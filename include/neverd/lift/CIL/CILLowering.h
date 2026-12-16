@@ -29,6 +29,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -64,6 +65,28 @@ struct CILLayout {
   static constexpr va_t FieldBase = va_t(1) << 57;
   static constexpr va_t StringBase = (va_t(1) << 57) + (va_t(1) << 54);
   static constexpr va_t HelperBase = (va_t(1) << 57) + (va_t(1) << 55);
+  /// The dispatch a callvirt makes to a method a derived type may override
+  /// at DispatchBase plus 16 times the method's row; the type test isinst or
+  /// castclass makes at TypeTestBase plus the type token's table shifted by
+  /// 40, 32 times its row, and 16 for a cast.
+  static constexpr va_t DispatchBase = (va_t(1) << 56) + (va_t(1) << 54);
+  static constexpr va_t TypeTestBase = (va_t(1) << 56) + (va_t(1) << 55);
+  /// The allocation newarr makes of an element type at NewArrayBase plus
+  /// the type token's table shifted by 40 and 16 times its row. An array is
+  /// its length (8 bytes) and then its elements.
+  static constexpr va_t NewArrayBase = (va_t(1) << 56) + (va_t(1) << 51);
+  static constexpr uint64_t ArrayLengthBytes = 8;
+  static va_t newArrayAddress(uint32_t TypeToken) {
+    return NewArrayBase + (va_t(TypeToken >> 24) << 40) +
+           16 * va_t(TypeToken & 0xFFFFFF);
+  }
+  static va_t dispatchAddress(uint32_t Method) {
+    return DispatchBase + 16 * va_t(Method);
+  }
+  static va_t typeTestAddress(uint32_t TypeToken, bool Cast) {
+    return TypeTestBase + (va_t(TypeToken >> 24) << 40) +
+           32 * va_t(TypeToken & 0xFFFFFF) + (Cast ? 16 : 0);
+  }
   static va_t memberRefAddress(uint32_t Row) {
     return MemberRefBase + 16 * va_t(Row);
   }
@@ -86,12 +109,18 @@ enum class CILHelper : uint8_t {
   Throw,
   FloatRemainder,
   DoubleRemainder,
+  ThrowIndexOutOfRange,
+  /// The check stelem makes of a reference stored to an array, which
+  /// raises ArrayTypeMismatchException when the array's element type does
+  /// not take the object's (III.4.25).
+  ArrayStoreCheck,
 };
-constexpr unsigned kCILHelperCount = 6;
+constexpr unsigned kCILHelperCount = 8;
 va_t helperAddress(CILHelper H);
 const char *helperName(CILHelper H);
-/// Whether the helper returns.
+/// Whether the helper returns, and whether the C library defines it.
 bool helperReturns(CILHelper H);
+bool helperFromCLibrary(CILHelper H);
 
 /// The value kinds of the evaluation stack (III.1.1), as the carrier keeps
 /// them: 32- and 64-bit integers, native integers and pointers, the two
@@ -112,8 +141,49 @@ llvm::Expected<SourceFunctionTypeHint> carrierSignature(const Metadata &M,
 /// (bool, char, int8, int16) its own width, a reference 8.
 uint16_t variableBytes(const SigType &T);
 
-/// The LowIR of the method \p Code holds.
-llvm::Expected<LowFunc> lowerMethod(const Metadata &M, const MethodCode &Code);
+/// The carrier's layout of the objects of a class the assembly defines: its
+/// base class's fields first, then its own instance fields in their order,
+/// each at the next offset its size divides, and last the fields of a type
+/// whose size the C does not know. The C holds an object as this record,
+/// which the runtime's allocation (Type__new) gives; nothing else reads the
+/// fields where the runtime would keep them.
+struct ObjectLayout {
+  /// The bytes of the fields the C places, and whether they are the whole
+  /// object (no field after them, and no unknown one).
+  uint32_t Size = 0;
+  uint32_t Align = 1;
+  bool Whole = true;
+  /// Each placed instance field's offset, by Field row, the base classes'
+  /// included.
+  std::map<uint32_t, uint32_t> Offsets;
+  /// Each instance field the C does not place, and why.
+  std::map<uint32_t, std::string> Unplaced;
+  /// Why the class has no layout the C knows, or empty.
+  std::string Why;
+};
+
+/// The layouts of an assembly's classes, each computed once, and what its
+/// signatures say of other assemblies' types.
+class ObjectLayouts {
+public:
+  explicit ObjectLayouts(const Metadata &M) : M(M) {}
+  const ObjectLayout &of(uint32_t TypeDef) const;
+  /// Whether the type \p Row names is a value type, as a signature of the
+  /// assembly tags it (II.23.2.12: CLASS or VALUETYPE), or none when no
+  /// signature does and the assembly does not define it.
+  std::optional<bool> isValueType(RowRef Row) const;
+
+private:
+  const ObjectLayout &compute(uint32_t TypeDef, unsigned Depth) const;
+  const Metadata &M;
+  mutable std::map<uint32_t, ObjectLayout> Layouts;
+  mutable std::optional<std::map<std::pair<uint8_t, uint32_t>, bool>> Tagged;
+};
+
+/// The LowIR of the method \p Code holds. \p Layouts gives the objects'
+/// layouts, computed for this method alone when none is given.
+llvm::Expected<LowFunc> lowerMethod(const Metadata &M, const MethodCode &Code,
+                                    const ObjectLayouts *Layouts = nullptr);
 
 } // namespace neverd::cil
 

@@ -774,7 +774,7 @@ NeverD 依赖，不穷举 CMake helper 统一提供的 LLVM 和 Capstone 库。
 
 WebAssembly 模块走同一条流水线。`loader/Wasm` 读取模块（`WasmModule`），并按规范的算法校验每个函数体（`WasmCode`）。`lift/Wasm/WasmLowering` 把校验过的函数降级为 AArch64 载体上的 LowIR，参数和返回值使用显式的源码签名。`lib/pipeline/WasmRecovery.cpp` 构建模块的映像（数据段、全局变量和名字），逐个函数决定是否拒绝，并输出 C。陷阱保持显式。降级无法读取的函数会被略去并注明原因，不做猜测。详见 [WebAssembly 反编译](wasm.md)。
 
-.NET（CLI）程序集走同一条路线。`loader/CIL` 读取程序集的元数据（`CILMetadata`）、签名（`CILSignature`），以及每个方法的 CIL 和其中的栈高度与跳转目标（`CILCode`）。`lift/CIL/CILLowering` 像校验算法那样为每个栈位置确定种类，再把方法降级为 AArch64 载体上的 LowIR，使用显式的源码签名。`lib/pipeline/CILRecovery.cpp` 构建程序集的映像（静态字段、字符串字面量和名字），在整个程序集范围内证明哪些方法不会返回，并输出 C。运行时提供的功能（分配、派发、异常）在 C 中是按名字调用的函数。降级无法读取的方法会被略去并注明原因，不做猜测。详见 [.NET（CLI）程序集反编译](cil.md)。
+.NET（CLI）程序集走同一条路线。`loader/CIL` 读取程序集的元数据（`CILMetadata`）、签名（`CILSignature`），以及每个方法的 CIL 和其中的栈高度与跳转目标（`CILCode`）。`lift/CIL/CILLowering` 像校验算法那样为每个栈位置确定种类，再把方法降级为 AArch64 载体上的 LowIR，使用显式的源码签名。其中的 `ObjectLayouts` 是对象字段位置的唯一依据：它为程序集中的每个类只排布一次，基类的字段在前。`lib/pipeline/CILRecovery.cpp` 构建程序集的映像（静态字段、字符串字面量和名字），在整个程序集范围内证明哪些方法不会返回，并输出 C。运行时提供的功能（分配、派发、异常）在 C 中是按名字调用的函数。降级无法读取的方法会被略去并注明原因，不做猜测。详见 [.NET（CLI）程序集反编译](cil.md)。
 
 ### 分析与化简的架构归属
 

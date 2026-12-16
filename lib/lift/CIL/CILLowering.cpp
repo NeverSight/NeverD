@@ -17,6 +17,7 @@
 
 #include "neverd/ir/NdTypes.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/CIL/CILNames.h"
 #include "neverd/loader/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 
 namespace neverd::cil {
@@ -46,6 +48,54 @@ const char *kindName(StackKind K) {
 SigType objectType() {
   SigType T;
   T.Kind = ElementType::Object;
+  return T;
+}
+
+/// The type ldind or stind reads or writes (III.3.42, III.3.62).
+SigType indirectType(Opcode C) {
+  SigType T;
+  switch (C) {
+  case 0x46:
+  case 0x52:
+    T.Kind = ElementType::I1;
+    break;
+  case 0x47:
+    T.Kind = ElementType::U1;
+    break;
+  case 0x48:
+  case 0x53:
+    T.Kind = ElementType::I2;
+    break;
+  case 0x49:
+    T.Kind = ElementType::U2;
+    break;
+  case 0x4A:
+  case 0x54:
+    T.Kind = ElementType::I4;
+    break;
+  case 0x4B:
+    T.Kind = ElementType::U4;
+    break;
+  case 0x4C:
+  case 0x55:
+    T.Kind = ElementType::I8;
+    break;
+  case 0x4D:
+  case 0xDF:
+    T.Kind = ElementType::I;
+    break;
+  case 0x4E:
+  case 0x56:
+    T.Kind = ElementType::R4;
+    break;
+  case 0x4F:
+  case 0x57:
+    T.Kind = ElementType::R8;
+    break;
+  default:
+    T.Kind = ElementType::Object;
+    break;
+  }
   return T;
 }
 
@@ -255,8 +305,9 @@ constexpr BranchForm BranchForms[10] = {
 
 class Lowering {
 public:
-  Lowering(const Metadata &M, const MethodCode &Code, Carrier Signature)
-      : M(M), Code(Code), Sig(std::move(Signature)) {
+  Lowering(const Metadata &M, const MethodCode &Code, Carrier Signature,
+           const ObjectLayouts &Layouts)
+      : M(M), Code(Code), Sig(std::move(Signature)), Layouts(Layouts) {
     for (const SigType &T : Code.Locals)
       Locals.push_back(underlyingType(M, T));
   }
@@ -267,6 +318,7 @@ private:
   const Metadata &M;
   const MethodCode &Code;
   Carrier Sig;
+  const ObjectLayouts &Layouts;
   /// The locals' types, an enum's its underlying type.
   std::vector<SigType> Locals;
   LowFunc F;
@@ -284,6 +336,9 @@ private:
   struct Live {
     NdVar Value;
     bool Dirty = false;
+    /// The value is the address of an element or a field CIL checked its
+    /// array or object for: a pointer that is not null.
+    bool NonNull = false;
   };
   std::vector<std::optional<Live>> Values;
   bool Reachable = true;
@@ -386,9 +441,13 @@ private:
     Stack.resize(Stack.size() - N);
     Values.resize(Stack.size());
   }
-  void push(StackKind K, NdVar V) {
+  void push(StackKind K, NdVar V, bool NonNull = false) {
     Stack.push_back(K);
-    Values.push_back(Live{V, true});
+    Values.push_back(Live{V, true, NonNull});
+  }
+  bool nonNull(unsigned Depth) const {
+    const auto &V = Values[Stack.size() - 1 - Depth];
+    return V && V->NonNull;
   }
   void pushNew(StackKind K, NdVar Constant) {
     const NdVar V = temp(bytesOf(K));
@@ -456,6 +515,38 @@ private:
     Current = Here;
     Values = Kept;
     Reachable = true;
+  }
+
+  /// The address of the element of the array at stack depth \p Array that
+  /// the index at depth \p Index picks, \p Bytes wide, after the checks
+  /// CIL makes: NullReferenceException for a null array and
+  /// IndexOutOfRangeException for an index past its length (III.4.7).
+  NdVar element(unsigned Array, unsigned Index, uint16_t Bytes) {
+    const NdVar Null = temp(1);
+    emit(NdOp::INT_EQUAL, Null, {operand(Array), NdVar::scalar(0, 8)});
+    throwIf(Null, CILHelper::ThrowNullReference);
+    const NdVar Length = temp(8);
+    emit(NdOp::LOAD, Length, {operand(Array)});
+    // An int32 index is a native one by its sign; one below zero is past
+    // every length as an unsigned number.
+    const NdVar At = convertKind(operand(Index), kindAt(Index), StackKind::I);
+    const NdVar Within = temp(1);
+    emit(NdOp::INT_LESS, Within, {At, Length});
+    const NdVar Past = temp(1);
+    emit(NdOp::BOOL_NOT, Past, {Within});
+    throwIf(Past, CILHelper::ThrowIndexOutOfRange);
+    // A temporary lives in its block: the index is read again past the
+    // check.
+    const NdVar Index64 =
+        convertKind(operand(Index), kindAt(Index), StackKind::I);
+    const NdVar Offset = temp(8);
+    emit(NdOp::INT_MULT, Offset, {Index64, NdVar::scalar(Bytes, 8)});
+    const NdVar Start = temp(8);
+    emit(NdOp::INT_ADD, Start,
+         {operand(Array), NdVar::scalar(CILLayout::ArrayLengthBytes, 8)});
+    const NdVar Address = temp(8);
+    emit(NdOp::INT_ADD, Address, {Start, Offset});
+    return Address;
   }
 
   NdVar slotAddress(int64_t Offset) {
@@ -529,10 +620,22 @@ private:
     va_t Address = 0;
   };
   llvm::Expected<StaticField> staticField(const Instruction &I) const;
+  /// An instance field's type and its offset in its class's objects.
+  struct InstanceField {
+    SigType Type;
+    uint32_t Offset = 0;
+  };
+  llvm::Expected<InstanceField> instanceField(const Instruction &I) const;
   /// The bytes `sizeof` of the type \p Token names gives: a built-in
   /// value type's (I.8.2.2), a native integer's or a pointer's 8, as the
   /// carrier holds them, an enum's its underlying type's.
   llvm::Expected<uint32_t> sizeOf(const Instruction &I) const;
+  /// The type the token \p I carries names, an enum as its underlying type.
+  llvm::Expected<SigType> tokenType(const Instruction &I) const;
+  /// The element type an array instruction reads or writes: the one its
+  /// token names or its opcode's. An element is a value of a built-in type,
+  /// an enum's or a reference: a value type's is refused.
+  llvm::Expected<SigType> elementType(const Instruction &I) const;
 
   llvm::Error typing();
   llvm::Error step(const Instruction &I, Kinds &S) const;
@@ -548,6 +651,89 @@ private:
 };
 
 llvm::Expected<uint32_t> Lowering::sizeOf(const Instruction &I) const {
+  auto Resolved = tokenType(I);
+  if (!Resolved)
+    return Resolved.takeError();
+  // A native integer, a pointer and a reference are 32 bits wide in an
+  // assembly that runs only in a 32-bit process (COMIMAGE_FLAGS_32BITREQUIRED).
+  constexpr uint32_t Requires32Bit = 0x2;
+  if ((M.Flags & Requires32Bit) && declaredBytes(*Resolved) == 8 &&
+      Resolved->Kind != ElementType::I8 && Resolved->Kind != ElementType::U8 &&
+      Resolved->Kind != ElementType::R8)
+    return fail(I.Offset, "sizeof " + typeName(M, *Resolved) +
+                              " in an assembly that runs only in a 32-bit "
+                              "process is not lowered yet");
+  switch (Resolved->Kind) {
+  case ElementType::ValueType:
+  case ElementType::GenericInst:
+  case ElementType::Var:
+  case ElementType::MVar:
+  case ElementType::TypedByRef:
+    return fail(I.Offset, "sizeof " + typeName(M, *Resolved) +
+                              ", whose layout the lowering does not read "
+                              "yet");
+  default:
+    // A reference type's sizeof is a reference's.
+    return declaredBytes(*Resolved);
+  }
+}
+
+llvm::Expected<SigType> Lowering::elementType(const Instruction &I) const {
+  SigType T;
+  switch (I.Code) {
+  case 0x90:
+  case 0x9C:
+    T.Kind = ElementType::I1;
+    return T;
+  case 0x91:
+    T.Kind = ElementType::U1;
+    return T;
+  case 0x92:
+  case 0x9D:
+    T.Kind = ElementType::I2;
+    return T;
+  case 0x93:
+    T.Kind = ElementType::U2;
+    return T;
+  case 0x94:
+  case 0x9E:
+    T.Kind = ElementType::I4;
+    return T;
+  case 0x95:
+    T.Kind = ElementType::U4;
+    return T;
+  case 0x96:
+  case 0x9F:
+    T.Kind = ElementType::I8;
+    return T;
+  case 0x97:
+  case 0x9B:
+    T.Kind = ElementType::I;
+    return T;
+  case 0x98:
+  case 0xA0:
+    T.Kind = ElementType::R4;
+    return T;
+  case 0x99:
+  case 0xA1:
+    T.Kind = ElementType::R8;
+    return T;
+  case 0x9A:
+  case 0xA2:
+    return objectType();
+  default:
+    break;
+  }
+  auto Named = tokenType(I);
+  if (!Named)
+    return Named.takeError();
+  if (!stackKind(*Named))
+    return fail(I.Offset,
+                "an array of " + typeName(M, *Named) + " is not lowered yet");
+  return Named;
+}
+
+llvm::Expected<SigType> Lowering::tokenType(const Instruction &I) const {
   const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
   SigType Type;
   if (Of == uint32_t(Table::TypeSpec) && Row &&
@@ -578,7 +764,9 @@ llvm::Expected<uint32_t> Lowering::sizeOf(const Instruction &I) const {
         {"System.Single", ElementType::R4},
         {"System.Double", ElementType::R8},
         {"System.IntPtr", ElementType::I},
-        {"System.UIntPtr", ElementType::U}};
+        {"System.UIntPtr", ElementType::U},
+        {"System.Object", ElementType::Object},
+        {"System.String", ElementType::String}};
     const RowRef Ref{Table(Of), Row};
     const std::string Name = rowTypeName(M, Ref);
     Type.Kind = ElementType::ValueType;
@@ -602,29 +790,46 @@ llvm::Expected<uint32_t> Lowering::sizeOf(const Instruction &I) const {
     return fail(I.Offset,
                 "token 0x" + llvm::utohexstr(I.Token) + " names no type");
   }
-  const SigType Resolved = underlyingType(M, Type);
-  // A native integer, a pointer and a reference are 32 bits wide in an
-  // assembly that runs only in a 32-bit process (COMIMAGE_FLAGS_32BITREQUIRED).
-  constexpr uint32_t Requires32Bit = 0x2;
-  if ((M.Flags & Requires32Bit) && declaredBytes(Resolved) == 8 &&
-      Resolved.Kind != ElementType::I8 && Resolved.Kind != ElementType::U8 &&
-      Resolved.Kind != ElementType::R8)
-    return fail(I.Offset, "sizeof " + typeName(M, Type) +
-                              " in an assembly that runs only in a 32-bit "
-                              "process is not lowered yet");
-  switch (Resolved.Kind) {
-  case ElementType::ValueType:
-  case ElementType::GenericInst:
-  case ElementType::Var:
-  case ElementType::MVar:
-  case ElementType::TypedByRef:
-    return fail(I.Offset, "sizeof " + typeName(M, Type) +
-                              ", whose layout the lowering does not read "
-                              "yet");
-  default:
-    // A reference type's sizeof is a reference's.
-    return declaredBytes(Resolved);
-  }
+  // Another assembly's type a signature here tags as a class is one.
+  if (Type.Kind == ElementType::ValueType && Of == uint32_t(Table::TypeRef) &&
+      Layouts.isValueType(Type.Type) == false)
+    Type.Kind = ElementType::Class;
+  return underlyingType(M, Type);
+}
+
+llvm::Expected<Lowering::InstanceField>
+Lowering::instanceField(const Instruction &I) const {
+  const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
+  if (Of == uint32_t(Table::MemberRef))
+    return fail(I.Offset, "a field of another assembly's type is not "
+                          "lowered yet");
+  if (Of != uint32_t(Table::Field) || !Row || Row > M.rows(Table::Field))
+    return fail(I.Offset,
+                "token 0x" + llvm::utohexstr(I.Token) + " names no field");
+  if (M.cell(Table::Field, Row, 0) & FieldStatic)
+    return fail(I.Offset, "a static field as an instance one");
+  const auto Owner = owningType(M, Table::Field, Row);
+  if (!Owner)
+    return fail(I.Offset, "field " + llvm::Twine(Row) + " has no type");
+  const ObjectLayout &Layout = Layouts.of(*Owner);
+  if (!Layout.Why.empty())
+    return fail(I.Offset, "a field of " +
+                              rowTypeName(M, RowRef{Table::TypeDef, *Owner}) +
+                              ", " + Layout.Why);
+  auto Blob = M.blob(M.cell(Table::Field, Row, 2));
+  if (!Blob)
+    return fail(I.Offset, llvm::toString(Blob.takeError()));
+  auto Type = parseFieldSig(*Blob);
+  if (!Type)
+    return fail(I.Offset, llvm::toString(Type.takeError()));
+  if (const auto Unplaced = Layout.Unplaced.find(Row);
+      Unplaced != Layout.Unplaced.end())
+    return fail(I.Offset,
+                Unplaced->second + " (" + tokenName(M, I.Token) + ")");
+  InstanceField Field;
+  Field.Type = underlyingType(M, *Type);
+  Field.Offset = Layout.Offsets.at(Row);
+  return std::move(Field);
 }
 
 llvm::Expected<Lowering::StaticField>
@@ -746,6 +951,142 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     S.push_back(StackKind::I4);
     return llvm::Error::success();
   }
+  case 0x46:
+  case 0x47:
+  case 0x48:
+  case 0x49:
+  case 0x4A:
+  case 0x4B:
+  case 0x4C:
+  case 0x4D:
+  case 0x4E:
+  case 0x4F:
+  case 0x50: { // ldind
+    if (auto E = Need(1))
+      return E;
+    if (S.back() != StackKind::Ref && S.back() != StackKind::I)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
+                                kindName(S.back()) + ", not an address");
+    S.back() = *stackKind(indirectType(C));
+    return llvm::Error::success();
+  }
+  case 0x51:
+  case 0x52:
+  case 0x53:
+  case 0x54:
+  case 0x55:
+  case 0x56:
+  case 0x57:
+  case 0xDF: { // stind
+    if (auto E = Need(2))
+      return E;
+    const StackKind K = *stackKind(indirectType(C));
+    if (!assignable(S.back(), K))
+      return fail(I.Offset, "stores " + llvm::Twine(kindName(S.back())) +
+                                " through an address of " + kindName(K));
+    S.pop_back();
+    if (S.back() != StackKind::Ref && S.back() != StackKind::I)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " to " +
+                                kindName(S.back()) + ", not an address");
+    S.pop_back();
+    return llvm::Error::success();
+  }
+  case 0x8D: { // newarr
+    auto Element = elementType(I);
+    if (!Element)
+      return Element.takeError();
+    if (auto E = Need(1))
+      return E;
+    if (S.back() != StackKind::I4 && S.back() != StackKind::I)
+      return fail(I.Offset,
+                  "newarr of " + llvm::Twine(kindName(S.back())) + " elements");
+    S.back() = StackKind::Ref;
+    return llvm::Error::success();
+  }
+  case 0x8E: // ldlen
+    if (auto E = Need(1))
+      return E;
+    if (S.back() != StackKind::Ref)
+      return fail(I.Offset, "ldlen of " + llvm::Twine(kindName(S.back())) +
+                                ", not an array");
+    S.back() = StackKind::I;
+    return llvm::Error::success();
+  case 0x8F:
+  case 0x90:
+  case 0x91:
+  case 0x92:
+  case 0x93:
+  case 0x94:
+  case 0x95:
+  case 0x96:
+  case 0x97:
+  case 0x98:
+  case 0x99:
+  case 0x9A:
+  case 0xA3:
+  case 0x9B:
+  case 0x9C:
+  case 0x9D:
+  case 0x9E:
+  case 0x9F:
+  case 0xA0:
+  case 0xA1:
+  case 0xA2:
+  case 0xA4: { // ldelema, ldelem, stelem
+    auto Element = elementType(I);
+    if (!Element)
+      return Element.takeError();
+    const StackKind K = *stackKind(*Element);
+    const bool Store = (C >= 0x9B && C <= 0xA2) || C == 0xA4;
+    // ldelema of a reference's element would check the array's exact type
+    // (III.4.9).
+    if (C == 0x8F && K == StackKind::Ref)
+      return fail(I.Offset, "ldelema of a reference's element is not "
+                            "lowered yet");
+    if (auto E = Need(Store ? 3 : 2))
+      return E;
+    if (Store) {
+      if (!assignable(S.back(), K))
+        return fail(I.Offset, "stores " + llvm::Twine(kindName(S.back())) +
+                                  " to an element of " + kindName(K));
+      S.pop_back();
+    }
+    if (S.back() != StackKind::I4 && S.back() != StackKind::I)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " at a " +
+                                kindName(S.back()) + " index");
+    S.pop_back();
+    if (S.back() != StackKind::Ref)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
+                                kindName(S.back()) + ", not an array");
+    S.pop_back();
+    if (C == 0x8F)
+      S.push_back(StackKind::Ref);
+    else if (!Store)
+      S.push_back(K);
+    return llvm::Error::success();
+  }
+  case 0x74:   // castclass
+  case 0x75: { // isinst
+    if (auto E = Need(1))
+      return E;
+    const uint32_t Of = I.Token >> 24;
+    if (Of != uint32_t(Table::TypeDef) && Of != uint32_t(Table::TypeRef) &&
+        Of != uint32_t(Table::TypeSpec))
+      return fail(I.Offset,
+                  "token 0x" + llvm::utohexstr(I.Token) + " names no type");
+    if (S.back() != StackKind::Ref)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
+                                kindName(S.back()) + ", not an object");
+    return llvm::Error::success();
+  }
+  case 0xFE06: { // ldftn
+    const uint32_t Of = I.Token >> 24;
+    if (Of != uint32_t(Table::MethodDef) && Of != uint32_t(Table::MemberRef))
+      return fail(I.Offset, "ldftn of a generic method's instance is not "
+                            "lowered yet");
+    S.push_back(StackKind::I);
+    return llvm::Error::success();
+  }
   case 0x15:
   case 0x16:
   case 0x17:
@@ -821,6 +1162,35 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     S.resize(S.size() - N);
     if (Carried->ResultType)
       S.push_back(*stackKind(*Carried->ResultType));
+    return llvm::Error::success();
+  }
+  case 0x7B:   // ldfld
+  case 0x7C:   // ldflda
+  case 0x7D: { // stfld
+    auto Field = instanceField(I);
+    if (!Field)
+      return Field.takeError();
+    const StackKind K = *stackKind(Field->Type);
+    if (C == 0x7D) {
+      if (auto E = Need(2))
+        return E;
+      if (!assignable(S.back(), K))
+        return fail(I.Offset, "stores " + llvm::Twine(kindName(S.back())) +
+                                  " to a field of " + kindName(K));
+      S.pop_back();
+    } else if (auto E = Need(1)) {
+      return E;
+    }
+    // The object: a reference to it (a value type's fields are refused
+    // with its layout).
+    if (S.back() != StackKind::Ref)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
+                                kindName(S.back()) + ", not an object");
+    S.pop_back();
+    if (C == 0x7B)
+      S.push_back(K);
+    else if (C == 0x7C)
+      S.push_back(StackKind::Ref);
     return llvm::Error::success();
   }
   case 0x7E:   // ldsfld
@@ -1175,9 +1545,13 @@ llvm::Error Lowering::call(const Instruction &I) {
     return fail(I.Offset, "callvirt of a static method");
   if (Virtual && Of == uint32_t(Table::MethodDef)) {
     const uint32_t Flags = M.cell(Table::MethodDef, Row, 2);
+    // A method a derived type may override: the dispatch the runtime makes
+    // on the object's type, which checks the object first.
     if ((Flags & MethodVirtual) && !(Flags & MethodFinal))
-      return fail(I.Offset, "a virtual call of a method a derived type may "
-                            "override is not lowered yet");
+      Address = CILLayout::dispatchAddress(Row);
+  }
+  if (Virtual && Of == uint32_t(Table::MethodDef) &&
+      Address == CILLayout::methodAddress(Row)) {
     // callvirt of a method no type overrides: the call, after the check for
     // a null object callvirt makes (III.4.2).
     const unsigned Depth = unsigned(N - 1);
@@ -1746,15 +2120,157 @@ llvm::Error Lowering::lower(const Instruction &I) {
     pushNew(StackKind::I4, NdVar::scalar(*Size, 4));
     return llvm::Error::success();
   }
+  case 0x46:
+  case 0x47:
+  case 0x48:
+  case 0x49:
+  case 0x4A:
+  case 0x4B:
+  case 0x4C:
+  case 0x4D:
+  case 0x4E:
+  case 0x4F:
+  case 0x50: { // ldind: a read through an address
+    const SigType T = indirectType(C);
+    // A null address raises NullReferenceException (III.3.42); one CIL
+    // made from a checked array or object is not null.
+    if (!nonNull(0)) {
+      const NdVar Null = temp(1);
+      emit(NdOp::INT_EQUAL, Null, {operand(0), NdVar::scalar(0, 8)});
+      throwIf(Null, CILHelper::ThrowNullReference);
+    }
+    const NdVar V = temp(declaredBytes(T));
+    LowOp &Load = emit(NdOp::LOAD, V, {operand(0)});
+    if (I.Volatile)
+      Load.MemoryOrdering = NdMemoryOrdering::Acquire;
+    pop(1);
+    push(*stackKind(T), fromDeclared(V, T));
+    return llvm::Error::success();
+  }
+  case 0x51:
+  case 0x52:
+  case 0x53:
+  case 0x54:
+  case 0x55:
+  case 0x56:
+  case 0x57:
+  case 0xDF: { // stind: a write through an address
+    const SigType T = indirectType(C);
+    if (!nonNull(1)) {
+      const NdVar Null = temp(1);
+      emit(NdOp::INT_EQUAL, Null, {operand(1), NdVar::scalar(0, 8)});
+      throwIf(Null, CILHelper::ThrowNullReference);
+    }
+    const NdVar V = toDeclared(operand(0), kindAt(0), T);
+    LowOp &Store = emit(NdOp::STORE, {}, {operand(1), V});
+    if (I.Volatile)
+      Store.MemoryOrdering = NdMemoryOrdering::Release;
+    pop(2);
+    return llvm::Error::success();
+  }
+  case 0x8D: { // newarr: the runtime's array of the element type
+    // A count below zero raises OverflowException (III.4.20).
+    const NdVar Count = convertKind(operand(0), kindAt(0), StackKind::I);
+    const NdVar Negative = temp(1);
+    emit(NdOp::INT_SLESS, Negative, {Count, NdVar::scalar(0, 8)});
+    throwIf(Negative, CILHelper::ThrowOverflow);
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8),
+         {convertKind(operand(0), kindAt(0), StackKind::I)});
+    pop(1);
+    emit(NdOp::CALL, {}, {NdVar::cst(CILLayout::newArrayAddress(I.Token), 8)});
+    push(StackKind::Ref, fromDeclared(NdVar::reg(a64reg::X0, 8), objectType()));
+    return llvm::Error::success();
+  }
+  case 0x8E: { // ldlen: the length before the elements
+    const NdVar Null = temp(1);
+    emit(NdOp::INT_EQUAL, Null, {operand(0), NdVar::scalar(0, 8)});
+    throwIf(Null, CILHelper::ThrowNullReference);
+    const NdVar Length = temp(8);
+    emit(NdOp::LOAD, Length, {operand(0)});
+    pop(1);
+    push(StackKind::I, Length);
+    return llvm::Error::success();
+  }
+  case 0x8F:
+  case 0x90:
+  case 0x91:
+  case 0x92:
+  case 0x93:
+  case 0x94:
+  case 0x95:
+  case 0x96:
+  case 0x97:
+  case 0x98:
+  case 0x99:
+  case 0x9A:
+  case 0xA3: { // ldelema, ldelem
+    auto Element = elementType(I);
+    if (!Element)
+      return Element.takeError();
+    const NdVar Address = element(1, 0, declaredBytes(*Element));
+    pop(2);
+    if (C == 0x8F) {
+      push(StackKind::Ref, Address, true);
+      return llvm::Error::success();
+    }
+    const NdVar V = temp(declaredBytes(*Element));
+    emit(NdOp::LOAD, V, {Address});
+    push(*stackKind(*Element), fromDeclared(V, *Element));
+    return llvm::Error::success();
+  }
+  case 0x9B:
+  case 0x9C:
+  case 0x9D:
+  case 0x9E:
+  case 0x9F:
+  case 0xA0:
+  case 0xA1:
+  case 0xA2:
+  case 0xA4: { // stelem
+    auto Element = elementType(I);
+    if (!Element)
+      return Element.takeError();
+    const NdVar Address = element(2, 1, declaredBytes(*Element));
+    const NdVar V = toDeclared(operand(0), kindAt(0), *Element);
+    // A reference stored to an array of references: the runtime checks the
+    // array's element type takes the object's (III.4.26).
+    if (*stackKind(*Element) == StackKind::Ref) {
+      emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {operand(2)});
+      emit(NdOp::COPY, NdVar::reg(a64reg::X1, 8), {V});
+      emit(NdOp::CALL, {},
+           {NdVar::cst(helperAddress(CILHelper::ArrayStoreCheck), 8)});
+    }
+    emit(NdOp::STORE, {}, {Address, V});
+    pop(3);
+    return llvm::Error::success();
+  }
+  case 0x74:
+  case 0x75: { // castclass, isinst: the runtime's test of the object's type
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {operand(0)});
+    pop(1);
+    emit(NdOp::CALL, {},
+         {NdVar::cst(CILLayout::typeTestAddress(I.Token, C == 0x74), 8)});
+    push(StackKind::Ref, fromDeclared(NdVar::reg(a64reg::X0, 8), objectType()));
+    return llvm::Error::success();
+  }
+  case 0xFE06: { // ldftn: the method's address
+    const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
+    const va_t Target = Of == uint32_t(Table::MethodDef)
+                            ? CILLayout::methodAddress(Row)
+                            : CILLayout::memberRefAddress(Row);
+    pushNew(StackKind::I, NdVar::codeAddress(Target, 8));
+    return llvm::Error::success();
+  }
   case 0x72: // ldstr: the string's characters, which the image holds
     pushNew(StackKind::Ref,
             NdVar::address(CILLayout::stringAddress(I.Token & 0xFFFFFF), 8));
     return llvm::Error::success();
   case 0x25: { // dup
     const StackKind K = kindAt(0);
+    const bool Checked = nonNull(0);
     const NdVar V = temp(bytesOf(K));
     emit(NdOp::COPY, V, {operand(0)});
-    push(K, V);
+    push(K, V, Checked);
     return llvm::Error::success();
   }
   case 0x26: // pop
@@ -1771,6 +2287,42 @@ llvm::Error Lowering::lower(const Instruction &I) {
     const NdVar Object = operand(0);
     pop(1);
     throwHere(CILHelper::Throw, Object);
+    return llvm::Error::success();
+  }
+  case 0x7B:
+  case 0x7C:
+  case 0x7D: { // ldfld, ldflda, stfld
+    auto Field = instanceField(I);
+    if (!Field)
+      return Field.takeError();
+    // The object, which CIL raises NullReferenceException for when null
+    // (III.4.10, III.4.28).
+    const unsigned Depth = C == 0x7D ? 1 : 0;
+    const NdVar Null = temp(1);
+    emit(NdOp::INT_EQUAL, Null, {operand(Depth), NdVar::scalar(0, 8)});
+    throwIf(Null, CILHelper::ThrowNullReference);
+    const NdVar Address = temp(8);
+    emit(NdOp::INT_ADD, Address,
+         {operand(Depth), NdVar::scalar(Field->Offset, 8)});
+    if (C == 0x7C) {
+      pop(1);
+      push(StackKind::Ref, Address, true);
+      return llvm::Error::success();
+    }
+    if (C == 0x7B) {
+      const NdVar V = temp(declaredBytes(Field->Type));
+      LowOp &Load = emit(NdOp::LOAD, V, {Address});
+      if (I.Volatile)
+        Load.MemoryOrdering = NdMemoryOrdering::Acquire;
+      pop(1);
+      push(*stackKind(Field->Type), fromDeclared(V, Field->Type));
+      return llvm::Error::success();
+    }
+    const NdVar V = toDeclared(operand(0), kindAt(0), Field->Type);
+    LowOp &Store = emit(NdOp::STORE, {}, {Address, V});
+    if (I.Volatile)
+      Store.MemoryOrdering = NdMemoryOrdering::Release;
+    pop(2);
     return llvm::Error::success();
   }
   case 0x7E:
@@ -2069,7 +2621,9 @@ static const char *const HelperNames[kCILHelperCount] = {
     "throw_NullReferenceException",
     "throw_exception",
     "fmodf",
-    "fmod"};
+    "fmod",
+    "throw_IndexOutOfRangeException",
+    "check_array_store"};
 
 va_t helperAddress(CILHelper H) {
   return CILLayout::HelperBase + 16 * va_t(static_cast<uint8_t>(H));
@@ -2078,10 +2632,213 @@ const char *helperName(CILHelper H) {
   return HelperNames[static_cast<uint8_t>(H)];
 }
 bool helperReturns(CILHelper H) {
+  return H == CILHelper::FloatRemainder || H == CILHelper::DoubleRemainder ||
+         H == CILHelper::ArrayStoreCheck;
+}
+bool helperFromCLibrary(CILHelper H) {
   return H == CILHelper::FloatRemainder || H == CILHelper::DoubleRemainder;
 }
 
 uint16_t variableBytes(const SigType &T) { return declaredBytes(T); }
+
+const ObjectLayout &ObjectLayouts::of(uint32_t TypeDef) const {
+  return compute(TypeDef, 0);
+}
+
+std::optional<bool> ObjectLayouts::isValueType(RowRef Row) const {
+  if (Row.Of == Table::TypeDef && Row.Row &&
+      Row.Row <= M.rows(Table::TypeDef)) {
+    auto Base =
+        M.decode(CodedIndex::TypeDefOrRef, M.cell(Table::TypeDef, Row.Row, 3));
+    if (!Base) {
+      llvm::consumeError(Base.takeError());
+      return std::nullopt;
+    }
+    const std::string Name = *Base ? rowTypeName(M, *Base) : "";
+    return Name == "System.ValueType" || Name == "System.Enum";
+  }
+  if (!Tagged) {
+    // Every signature of the assembly, each type in it tagged as a class
+    // or a value type.
+    Tagged.emplace();
+    std::function<void(const SigType &, unsigned)> Walk = [&](const SigType &T,
+                                                              unsigned Depth) {
+      if (Depth > limits::loader::kMaxCILSignatureDepth)
+        return;
+      if ((T.Kind == ElementType::Class || T.Kind == ElementType::ValueType) &&
+          T.Type)
+        Tagged->emplace(std::pair(static_cast<uint8_t>(T.Type.Of), T.Type.Row),
+                        T.Kind == ElementType::ValueType);
+      for (const SigType &Arg : T.Args)
+        Walk(Arg, Depth + 1);
+    };
+    const auto Blob = [&](uint32_t Index) -> llvm::ArrayRef<uint8_t> {
+      auto Bytes = M.blob(Index);
+      if (!Bytes) {
+        llvm::consumeError(Bytes.takeError());
+        return {};
+      }
+      return *Bytes;
+    };
+    const auto Method = [&](llvm::ArrayRef<uint8_t> Bytes) {
+      auto Sig = parseMethodSig(Bytes);
+      if (!Sig) {
+        llvm::consumeError(Sig.takeError());
+        return;
+      }
+      Walk(Sig->Return, 0);
+      for (const SigType &P : Sig->Params)
+        Walk(P, 0);
+    };
+    const auto Field = [&](llvm::ArrayRef<uint8_t> Bytes) {
+      auto Type = parseFieldSig(Bytes);
+      if (!Type) {
+        llvm::consumeError(Type.takeError());
+        return;
+      }
+      Walk(*Type, 0);
+    };
+    for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R)
+      Method(Blob(M.cell(Table::MethodDef, R, 4)));
+    for (uint32_t R = 1; R <= M.rows(Table::Field); ++R)
+      Field(Blob(M.cell(Table::Field, R, 2)));
+    for (uint32_t R = 1; R <= M.rows(Table::MemberRef); ++R) {
+      const auto Bytes = Blob(M.cell(Table::MemberRef, R, 2));
+      if (!Bytes.empty() && Bytes[0] == 0x06)
+        Field(Bytes);
+      else
+        Method(Bytes);
+    }
+    for (uint32_t R = 1; R <= M.rows(Table::StandAloneSig); ++R) {
+      const auto Bytes = Blob(M.cell(Table::StandAloneSig, R, 0));
+      if (Bytes.empty() || Bytes[0] != 0x07)
+        continue;
+      auto Locals = parseLocalsSig(Bytes);
+      if (!Locals) {
+        llvm::consumeError(Locals.takeError());
+        continue;
+      }
+      for (const SigType &T : *Locals)
+        Walk(T, 0);
+    }
+    for (uint32_t R = 1; R <= M.rows(Table::TypeSpec); ++R) {
+      auto Spec = parseTypeSpec(Blob(M.cell(Table::TypeSpec, R, 0)));
+      if (!Spec) {
+        llvm::consumeError(Spec.takeError());
+        continue;
+      }
+      Walk(*Spec, 0);
+    }
+  }
+  const auto It =
+      Tagged->find(std::pair(static_cast<uint8_t>(Row.Of), Row.Row));
+  if (It == Tagged->end())
+    return std::nullopt;
+  return It->second;
+}
+
+const ObjectLayout &ObjectLayouts::compute(uint32_t TypeDef,
+                                           unsigned Depth) const {
+  if (const auto It = Layouts.find(TypeDef); It != Layouts.end())
+    return It->second;
+  ObjectLayout Layout;
+  const auto Done = [&]() -> const ObjectLayout & {
+    return Layouts.insert_or_assign(TypeDef, std::move(Layout)).first->second;
+  };
+  if (!TypeDef || TypeDef > M.rows(Table::TypeDef)) {
+    Layout.Why = "a type the assembly does not define";
+    return Done();
+  }
+  // A class chain deeper than signatures nest is no assembly's.
+  if (Depth > limits::loader::kMaxCILSignatureDepth) {
+    Layout.Why = "whose base classes nest too deep";
+    return Done();
+  }
+  constexpr uint32_t LayoutMask = 0x18, Explicit = 0x10;
+  if ((M.cell(Table::TypeDef, TypeDef, 0) & LayoutMask) == Explicit) {
+    Layout.Why = "whose fields have explicit offsets, is not lowered yet";
+    return Done();
+  }
+  // The base class's fields first: none for System.Object or an interface;
+  // a value type's are its own (II.13), which the lowering does not read
+  // yet; another assembly's class's are that assembly's.
+  auto Base =
+      M.decode(CodedIndex::TypeDefOrRef, M.cell(Table::TypeDef, TypeDef, 3));
+  if (!Base) {
+    Layout.Why = llvm::toString(Base.takeError());
+    return Done();
+  }
+  if (*Base) {
+    const std::string Name = rowTypeName(M, *Base);
+    if (Name == "System.ValueType" || Name == "System.Enum") {
+      Layout.Why = "a value type, is not lowered yet";
+      return Done();
+    }
+    if (Base->Of == Table::TypeDef) {
+      const ObjectLayout &Inner = compute(Base->Row, Depth + 1);
+      if (!Inner.Why.empty()) {
+        Layout.Why =
+            "whose base class " + Name + " has no layout: " + Inner.Why;
+        return Done();
+      }
+      Layout.Size = Inner.Size;
+      Layout.Align = Inner.Align;
+      Layout.Whole = Inner.Whole;
+      Layout.Offsets = Inner.Offsets;
+      Layout.Unplaced = Inner.Unplaced;
+    } else if (Name != "System.Object") {
+      // Another assembly's class: its fields come first, in a size the C
+      // does not know.
+      Layout.Whole = false;
+    }
+  }
+  // A field after fields of a size the C does not know has no offset the C
+  // knows either.
+  const std::string After =
+      Layout.Whole ? std::string()
+                   : "a field after its base class's, whose size the C does "
+                     "not know, is not lowered yet";
+  constexpr uint32_t FieldStaticFlag = 0x0010;
+  std::vector<uint32_t> Unknown;
+  const auto [First, End] = M.ownedRange(Table::TypeDef, TypeDef, 4);
+  for (uint32_t Field = First; Field < End; ++Field) {
+    if (M.cell(Table::Field, Field, 0) & FieldStaticFlag)
+      continue;
+    auto Blob = M.blob(M.cell(Table::Field, Field, 2));
+    if (!Blob) {
+      Layout.Why = llvm::toString(Blob.takeError());
+      return Done();
+    }
+    auto Type = parseFieldSig(*Blob);
+    if (!Type) {
+      Layout.Why = llvm::toString(Type.takeError());
+      return Done();
+    }
+    const SigType Held = underlyingType(M, *Type);
+    if (!After.empty()) {
+      Layout.Unplaced.emplace(Field, After);
+      continue;
+    }
+    if (!stackKind(Held)) {
+      Unknown.push_back(Field);
+      Layout.Unplaced.emplace(Field, "a field of type " + typeName(M, *Type) +
+                                         ", whose size the C does not know, "
+                                         "is not lowered yet");
+      continue;
+    }
+    const uint32_t Bytes = declaredBytes(Held);
+    Layout.Size = (Layout.Size + Bytes - 1) & ~(Bytes - 1);
+    Layout.Offsets.emplace(Field, Layout.Size);
+    Layout.Size += Bytes;
+    Layout.Align = std::max(Layout.Align, Bytes);
+  }
+  Layout.Size = (Layout.Size + Layout.Align - 1) & ~(Layout.Align - 1);
+  // The fields of a size the C does not know follow the rest, so that the
+  // others keep their offsets; nothing after them has one.
+  if (!Unknown.empty())
+    Layout.Whole = false;
+  return Done();
+}
 
 llvm::Expected<SourceFunctionTypeHint> carrierSignature(const Metadata &M,
                                                         const MethodSig &Sig) {
@@ -2112,7 +2869,8 @@ llvm::Expected<SourceFunctionTypeHint> carrierSignature(const Metadata &M,
   return std::move(ABI);
 }
 
-llvm::Expected<LowFunc> lowerMethod(const Metadata &M, const MethodCode &Code) {
+llvm::Expected<LowFunc> lowerMethod(const Metadata &M, const MethodCode &Code,
+                                    const ObjectLayouts *Layouts) {
   if (!Code.Clauses.empty())
     return failure("method " + llvm::Twine(Code.Method) +
                    ": exception handling clauses are not lowered yet");
@@ -2125,7 +2883,10 @@ llvm::Expected<LowFunc> lowerMethod(const Metadata &M, const MethodCode &Code) {
   if (!Carried)
     return failure("method " + llvm::Twine(Code.Method) + ": " +
                    llvm::toString(Carried.takeError()));
-  Lowering L(M, Code, std::move(*Carried));
+  std::optional<ObjectLayouts> Own;
+  if (!Layouts)
+    Layouts = &Own.emplace(M);
+  Lowering L(M, Code, std::move(*Carried), *Layouts);
   return L.run();
 }
 

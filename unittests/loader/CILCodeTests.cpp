@@ -40,8 +40,28 @@ std::vector<uint8_t> fixture() {
   return std::vector<uint8_t>(Bytes.begin(), Bytes.end());
 }
 
+/// The token of the fixture's method or member \p Name (`Type::Method`):
+/// its MethodDef, else its MemberRef, else 0.
+uint32_t token(llvm::StringRef Name) {
+  const std::vector<uint8_t> Bytes = fixture();
+  auto M = readMetadata(Bytes);
+  if (!M) {
+    llvm::consumeError(M.takeError());
+    return 0;
+  }
+  for (const auto [Of, Tag] : {std::pair(Table::MethodDef, 0x06000000u),
+                               std::pair(Table::MemberRef, 0x0A000000u)})
+    for (uint32_t R = 1; R <= M->rows(Of); ++R)
+      if (tokenName(*M, Tag | R) == Name)
+        return Tag | R;
+  return 0;
+}
+
 // The fixture's MethodDef rows the tests read.
-constexpr uint32_t Add = 5, Pick = 24, Sum = 25, Hello = 37;
+const uint32_t Add = token("L::Add") & 0xFFFFFF,
+               Pick = token("L::Pick") & 0xFFFFFF,
+               Sum = token("L::Sum") & 0xFFFFFF,
+               Hello = token("L::Hello") & 0xFFFFFF;
 
 /// Why reading method \p Row of \p Bytes fails, or empty when it does not.
 std::string failure(const std::vector<uint8_t> &Bytes, uint32_t Row) {
@@ -78,6 +98,7 @@ TEST(CILCode, ReadsInstructionsHeightsAndBranchTargets) {
   ASSERT_FALSE(Bytes.empty());
   auto M = readMetadata(Bytes);
   ASSERT_TRUE(bool(M)) << llvm::toString(M.takeError());
+  ASSERT_TRUE(Add && Pick && Sum && Hello);
 
   // switch: five targets after it, the default a branch past them.
   auto Switch = readMethodCode(*M, Pick);
@@ -115,7 +136,7 @@ TEST(CILCode, ReadsInstructionsHeightsAndBranchTargets) {
   ASSERT_TRUE(bool(Call)) << llvm::toString(Call.takeError());
   ASSERT_EQ(Call->Instructions.size(), 3u);
   EXPECT_EQ(Call->Instructions[0].Token, 0x70000001u);
-  EXPECT_EQ(Call->Instructions[1].Token, 0x0A000007u);
+  EXPECT_EQ(Call->Instructions[1].Token, token("System.Console::WriteLine"));
   EXPECT_EQ(listMethod(*M, *Call), "IL_0000: ldstr \"hello, CIL\"\n"
                                    "IL_0005: call System.Console::WriteLine\n"
                                    "IL_000A: ret\n");

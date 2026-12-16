@@ -191,7 +191,64 @@ struct Names {
   std::set<va_t> Library;
 };
 
-Names nameAssembly(const Metadata &M) {
+/// A type's name as a stand-in spells it: a built-in type's as its System
+/// type's, an array's as its element's with `_array`.
+std::string specName(const Metadata &M, const SigType &T, unsigned Depth = 0) {
+  if (Depth > limits::loader::kMaxCILSignatureDepth)
+    return "?";
+  static const std::pair<ElementType, const char *> BuiltIn[] = {
+      {ElementType::Boolean, "Boolean"}, {ElementType::Char, "Char"},
+      {ElementType::I1, "SByte"},        {ElementType::U1, "Byte"},
+      {ElementType::I2, "Int16"},        {ElementType::U2, "UInt16"},
+      {ElementType::I4, "Int32"},        {ElementType::U4, "UInt32"},
+      {ElementType::I8, "Int64"},        {ElementType::U8, "UInt64"},
+      {ElementType::R4, "Single"},       {ElementType::R8, "Double"},
+      {ElementType::I, "IntPtr"},        {ElementType::U, "UIntPtr"},
+      {ElementType::String, "String"},   {ElementType::Object, "Object"}};
+  for (const auto &[Kind, Name] : BuiltIn)
+    if (T.Kind == Kind)
+      return Name;
+  switch (T.Kind) {
+  case ElementType::SzArray:
+    if (!T.Args.empty())
+      return specName(M, T.Args.front(), Depth + 1) + "_array";
+    break;
+  case ElementType::Class:
+  case ElementType::ValueType:
+    return shortTypeName(M, T.Type, Depth + 1);
+  case ElementType::GenericInst:
+    if (!T.Args.empty())
+      return shortTypeName(M, T.Args.front().Type, Depth + 1);
+    break;
+  default:
+    break;
+  }
+  return identifier(cil::typeName(M, T));
+}
+
+/// A type token's name as a type test's or an allocation's stand-in
+/// spells it.
+std::string testedTypeName(const Metadata &M, uint32_t Token) {
+  const auto Of = Table(Token >> 24);
+  if (Of == Table::TypeSpec && (Token & 0xFFFFFF) &&
+      (Token & 0xFFFFFF) <= M.rows(Table::TypeSpec)) {
+    auto Blob = M.blob(M.cell(Table::TypeSpec, Token & 0xFFFFFF, 0));
+    if (!Blob) {
+      llvm::consumeError(Blob.takeError());
+      return "?";
+    }
+    auto Spec = cil::parseTypeSpec(*Blob);
+    if (!Spec) {
+      llvm::consumeError(Spec.takeError());
+      return "?";
+    }
+    return specName(M, *Spec);
+  }
+  return shortTypeName(M, RowRef{Of, Token & 0xFFFFFF});
+}
+
+Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
+                   const std::set<uint32_t> &NewArrays) {
   Names N;
   llvm::StringSet<> Used;
   // Overloads share a name; each after the first adds its parameters'
@@ -217,7 +274,7 @@ Names nameAssembly(const Metadata &M) {
     const auto Helper = CILHelper(H);
     Used.insert(cil::helperName(Helper));
     N.Functions.emplace(cil::helperAddress(Helper), cil::helperName(Helper));
-    if (cil::helperReturns(Helper))
+    if (cil::helperFromCLibrary(Helper))
       N.Library.insert(cil::helperAddress(Helper));
   }
   for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R) {
@@ -243,6 +300,36 @@ Names nameAssembly(const Metadata &M) {
                         Unique(identifier(Owner + "__" + memberName(Name)),
                                Sig ? &*Sig : nullptr));
   }
+  // The dispatch callvirt makes to each method a derived type may override.
+  for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R) {
+    constexpr uint32_t Virtual = 0x0040, Final = 0x0020;
+    const uint32_t Flags = M.cell(Table::MethodDef, R, 2);
+    if (!(Flags & Virtual) || (Flags & Final))
+      continue;
+    const auto Owner = cil::owningType(M, Table::MethodDef, R);
+    const auto Sig = methodSig(M, M.cell(Table::MethodDef, R, 4));
+    N.Functions.emplace(
+        CILLayout::dispatchAddress(R),
+        Unique(identifier(
+                   (Owner ? shortTypeName(M, RowRef{Table::TypeDef, *Owner})
+                          : std::string()) +
+                   "__" + memberName(text(M, M.cell(Table::MethodDef, R, 3))) +
+                   "__virtual"),
+               Sig ? &*Sig : nullptr));
+  }
+  // The arrays the code allocates, by element type.
+  for (uint32_t Token : NewArrays)
+    N.Functions.emplace(
+        CILLayout::newArrayAddress(Token),
+        Unique(identifier(testedTypeName(M, Token) + "__newarr"), nullptr));
+  // The type tests the code makes.
+  for (uint32_t Token : TypeTests)
+    for (bool Cast : {false, true})
+      N.Functions.emplace(
+          CILLayout::typeTestAddress(Token, Cast),
+          Unique(identifier(testedTypeName(M, Token) +
+                            (Cast ? "__castclass" : "__isinst")),
+                 nullptr));
   // An allocation with each constructor.
   for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R) {
     if (text(M, M.cell(Table::MethodDef, R, 3)) != ".ctor")
@@ -281,7 +368,9 @@ Names nameAssembly(const Metadata &M) {
 }
 
 /// Each method's and stand-in's signature, which a call to it binds by.
-std::map<va_t, SourceFunctionTypeHint> signatures(const Metadata &M) {
+std::map<va_t, SourceFunctionTypeHint>
+signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
+           const std::set<uint32_t> &NewArrays) {
   std::map<va_t, SourceFunctionTypeHint> Hints;
   const auto Add = [&](va_t Address, const MethodSig &Sig) {
     auto ABI = cil::carrierSignature(M, Sig);
@@ -302,6 +391,11 @@ std::map<va_t, SourceFunctionTypeHint> signatures(const Metadata &M) {
   for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R)
     if (const auto Sig = methodSig(M, M.cell(Table::MethodDef, R, 4))) {
       Add(CILLayout::methodAddress(R), *Sig);
+      // The dispatch to an overridable method takes the method's signature.
+      constexpr uint32_t Virtual = 0x0040, Final = 0x0020;
+      const uint32_t Flags = M.cell(Table::MethodDef, R, 2);
+      if ((Flags & Virtual) && !(Flags & Final))
+        Add(CILLayout::dispatchAddress(R), *Sig);
       if (text(M, M.cell(Table::MethodDef, R, 3)) == ".ctor")
         Add(CILLayout::newAddress(0x06000000 | R), Allocation(*Sig));
     }
@@ -311,15 +405,33 @@ std::map<va_t, SourceFunctionTypeHint> signatures(const Metadata &M) {
       if (text(M, M.cell(Table::MemberRef, R, 1)) == ".ctor")
         Add(CILLayout::newAddress(0x0A000000 | R), Allocation(*Sig));
     }
+  // A type test takes the object and gives it back, or null (isinst).
+  MethodSig Test;
+  Test.Return.Kind = ElementType::Object;
+  Test.Params.push_back(Test.Return);
+  for (uint32_t Token : TypeTests)
+    for (bool Cast : {false, true})
+      Add(CILLayout::typeTestAddress(Token, Cast), Test);
+  // An array's allocation takes its length as a native integer.
+  MethodSig NewArray;
+  NewArray.Return.Kind = ElementType::Object;
+  NewArray.Params.emplace_back().Kind = ElementType::I;
+  for (uint32_t Token : NewArrays)
+    Add(CILLayout::newArrayAddress(Token), NewArray);
   // The throw helpers: `throw_exception` takes the object it throws.
   MethodSig Raise;
   Add(cil::helperAddress(CILHelper::ThrowDivideByZero), Raise);
   Add(cil::helperAddress(CILHelper::ThrowOverflow), Raise);
   Add(cil::helperAddress(CILHelper::ThrowNullReference), Raise);
+  Add(cil::helperAddress(CILHelper::ThrowIndexOutOfRange), Raise);
   SigType Object;
   Object.Kind = ElementType::Object;
   Raise.Params.push_back(Object);
   Add(cil::helperAddress(CILHelper::Throw), Raise);
+  // The array store check takes the array and the object stored.
+  MethodSig Check;
+  Check.Params = {Object, Object};
+  Add(cil::helperAddress(CILHelper::ArrayStoreCheck), Check);
   // The C library's remainders, by their C declarations.
   for (const auto [Helper, Kind] :
        {std::pair{CILHelper::FloatRemainder, ElementType::R4},
@@ -430,7 +542,8 @@ BinaryImage imageOf(const Metadata &M, const Names &N,
       Img.addSymbol(Name, Address, 0, true);
   // The throw helpers do not return, as a user would state of them.
   for (CILHelper H : {CILHelper::ThrowDivideByZero, CILHelper::ThrowOverflow,
-                      CILHelper::ThrowNullReference, CILHelper::Throw})
+                      CILHelper::ThrowNullReference, CILHelper::Throw,
+                      CILHelper::ThrowIndexOutOfRange})
     Img.UserNoReturn[cil::helperAddress(H)] = true;
   return Img;
 }
@@ -442,11 +555,11 @@ recoverCILSource(llvm::ArrayRef<uint8_t> File) {
   auto M = cil::readMetadata(File);
   if (!M)
     return M.takeError();
-  const Names N = nameAssembly(*M);
-  const auto Hints = signatures(*M);
-  // Each method's code, read once: the strings it loads go in the image.
+  // Each method's code, read once: the strings it loads go in the image,
+  // and the types it tests take stand-ins.
   std::vector<std::optional<llvm::Expected<cil::MethodCode>>> Codes;
   std::vector<uint32_t> Strings;
+  std::set<uint32_t> TypeTests, NewArrays;
   const uint32_t Methods = M->rows(Table::MethodDef);
   Codes.reserve(Methods);
   for (uint32_t R = 1; R <= Methods; ++R) {
@@ -456,10 +569,21 @@ recoverCILSource(llvm::ArrayRef<uint8_t> File) {
     }
     Codes.emplace_back(cil::readMethodCode(*M, R));
     if (auto &Code = *Codes.back())
-      for (const cil::Instruction &I : Code->Instructions)
+      for (const cil::Instruction &I : Code->Instructions) {
         if (I.Code == 0x72)
           Strings.push_back(I.Token & 0xFFFFFF);
+        const uint32_t Of = I.Token >> 24;
+        if ((I.Code == 0x74 || I.Code == 0x75) &&
+            (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
+             Of == uint32_t(Table::TypeSpec)))
+          TypeTests.insert(I.Token);
+        if (I.Code == 0x8D)
+          NewArrays.insert(I.Token);
+      }
   }
+  const Names N = nameAssembly(*M, TypeTests, NewArrays);
+  const auto Hints = signatures(*M, TypeTests, NewArrays);
+  const cil::ObjectLayouts Layouts(*M);
   llvm::sort(Strings);
   Strings.erase(std::unique(Strings.begin(), Strings.end()), Strings.end());
   const BinaryImage Img = imageOf(*M, N, Strings);
@@ -492,7 +616,7 @@ recoverCILSource(llvm::ArrayRef<uint8_t> File) {
                  : ABI.takeError());
       continue;
     }
-    auto Low = cil::lowerMethod(*M, **Code);
+    auto Low = cil::lowerMethod(*M, **Code, &Layouts);
     if (!Low) {
       Refuse(Low.takeError());
       continue;

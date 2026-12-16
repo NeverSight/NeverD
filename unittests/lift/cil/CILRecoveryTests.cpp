@@ -113,42 +113,107 @@ private:
 };
 
 /// What the runtime provides, for the C to call: the throw helpers raise
-/// by a jump back to the call that is running, the allocations give
-/// objects that name their types, and Console.WriteLine keeps its text.
+/// by a jump back to the call that is running; an object names its type
+/// before its fields, an array holds its length before its elements; the
+/// dispatch, the type tests and a delegate's call go by those names; and
+/// Console.WriteLine keeps its text.
 const char *const Runtime = R"(
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static jmp_buf Env;
 static const char *Thrown;
 static char Out[64];
-struct object {
-  const char *Type;
-};
-static struct object ACounter = {"Counter"};
-static struct object AFailure = {"InvalidOperationException"};
+static _Noreturn void raise(const char *Name) {
+  Thrown = Name;
+  longjmp(Env, 1);
+}
 _Noreturn void throw_DivideByZeroException(void) {
-  Thrown = "DivideByZeroException";
-  longjmp(Env, 1);
+  raise("DivideByZeroException");
 }
-_Noreturn void throw_OverflowException(void) {
-  Thrown = "OverflowException";
-  longjmp(Env, 1);
-}
+_Noreturn void throw_OverflowException(void) { raise("OverflowException"); }
 _Noreturn void throw_NullReferenceException(void) {
-  Thrown = "NullReferenceException";
-  longjmp(Env, 1);
+  raise("NullReferenceException");
 }
-_Noreturn void throw_exception(void *Object) {
-  Thrown = ((struct object *)Object)->Type;
-  longjmp(Env, 1);
+_Noreturn void throw_IndexOutOfRangeException(void) {
+  raise("IndexOutOfRangeException");
 }
+static void *allocate(const char *Type, size_t Bytes) {
+  char *P = calloc(1, 16 + Bytes);
+  if (!P)
+    raise("OutOfMemoryException");
+  *(const char **)P = Type;
+  return P + 16;
+}
+static const char *typeOf(void *Object) {
+  return *(const char **)((char *)Object - 16);
+}
+_Noreturn void throw_exception(void *Object) { raise(typeOf(Object)); }
 void Object__ctor(void *Self) { (void)Self; }
-void *Counter__new(void) { return &ACounter; }
+void *Counter__new(void) { return allocate("Counter", 0); }
+void *Holder__new(void) {
+  void *O = allocate("Holder", 64);
+  Holder__ctor(O);
+  return O;
+}
+void *Shape__new(void) {
+  void *O = allocate("Shape", 64);
+  Shape__ctor(O);
+  return O;
+}
+void *Square__new(void) {
+  void *O = allocate("Square", 64);
+  Square__ctor(O);
+  return O;
+}
 void *InvalidOperationException__new(void *Message) {
   (void)Message;
-  return &AFailure;
+  return allocate("InvalidOperationException", 0);
+}
+int32_t Shape__Corners__virtual(void *O) {
+  if (!O)
+    throw_NullReferenceException();
+  return strcmp(typeOf(O), "Square") ? Shape__Corners(O) : Square__Corners(O);
+}
+void *Square__isinst(void *O) {
+  return O && !strcmp(typeOf(O), "Square") ? O : NULL;
+}
+void *Square__castclass(void *O) {
+  if (O && strcmp(typeOf(O), "Square"))
+    raise("InvalidCastException");
+  return O;
+}
+struct op {
+  void *Target;
+  int64_t Method;
+};
+void *Op__new(void *Target, int64_t Method) {
+  struct op *D = allocate("Op", sizeof(struct op));
+  D->Target = Target;
+  D->Method = Method;
+  return D;
+}
+int32_t Op__Invoke__virtual(void *D, int32_t A) {
+  if (!D)
+    throw_NullReferenceException();
+  const struct op *Call = D;
+  return ((int32_t(*)(int32_t))(intptr_t)Call->Method)(A);
+}
+static void *array(int64_t Length, size_t Bytes, const char *Type) {
+  if (Length > 1024)
+    raise("OutOfMemoryException");
+  int64_t *A = allocate(Type, 8 + (size_t)Length * Bytes);
+  *A = Length;
+  return A;
+}
+void *Int16__newarr(int64_t N) { return array(N, 2, "short[]"); }
+void *Int32__newarr(int64_t N) { return array(N, 4, "int[]"); }
+void *Square__newarr(int64_t N) { return array(N, 8, "Square[]"); }
+void check_array_store(void *A, void *O) {
+  if (O && !(!strcmp(typeOf(A), "Square[]") && !strcmp(typeOf(O), "Square")))
+    raise("ArrayTypeMismatchException");
 }
 void Console__WriteLine(void *Text) {
   const uint16_t *Units = Text;
@@ -222,9 +287,34 @@ int main(void) {
   if (!setjmp(Env)) { printf("56 %llu\n", (unsigned long long)(L__Next(1))); } else printf("56 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("57 %lld\n", (long long)(L__Doubled(21))); } else printf("57 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("58 %lld\n", (long long)(L__Use(NULL, 1))); } else printf("58 x:%s\n", Thrown);
-  if (!setjmp(Env)) { printf("59 %lld\n", (long long)(L__Use(&ACounter, 4))); } else printf("59 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("59 %lld\n", (long long)(L__Use(Counter__Make(), 4))); } else printf("59 x:%s\n", Thrown);
   if (!setjmp(Env)) { L__Hello(); printf("60 out:%s\n", Out); } else printf("60 x:%s\n", Thrown);
   if (!setjmp(Env)) { L__Fail(NULL); printf("61 void\n"); } else printf("61 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("62 %lld\n", (long long)(L__Read(NULL))); } else printf("62 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("63 %lld\n", (long long)(L__Kept(-7))); } else printf("63 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("64 %lld\n", (long long)(L__Fields(7))); } else printf("64 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("65 %lld\n", (long long)(L__Fields(300))); } else printf("65 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("66 %lld\n", (long long)(L__Corners(Square__new()))); } else printf("66 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("67 %lld\n", (long long)(L__Corners(Shape__new()))); } else printf("67 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("68 %lld\n", (long long)(L__Corners(NULL))); } else printf("68 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("69 %lld\n", (long long)(L__IsSquare(Square__new()))); } else printf("69 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("70 %lld\n", (long long)(L__IsSquare(Counter__new()))); } else printf("70 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("71 %lld\n", (long long)(L__IsSquare(NULL))); } else printf("71 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("72 %lld\n", (long long)(L__AreaOf(L__MakeSquare(5)))); } else printf("72 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("73 %lld\n", (long long)(L__AreaOf(Counter__new()))); } else printf("73 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("74 %lld\n", (long long)(L__AreaOf(NULL))); } else printf("74 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("75 %lld\n", (long long)(L__Apply(20))); } else printf("75 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("76 %lld\n", (long long)(L__Squares(10))); } else printf("76 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("77 %lld\n", (long long)(L__Squares(0))); } else printf("77 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("78 %lld\n", (long long)(L__Squares(-1))); } else printf("78 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("79 %lld\n", (long long)(L__At(3, 2))); } else printf("79 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("80 %lld\n", (long long)(L__At(3, 3))); } else printf("80 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("81 %lld\n", (long long)(L__At(3, -1))); } else printf("81 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("82 %lld\n", (long long)(L__At(-2, 0))); } else printf("82 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("83 %lld\n", (long long)(L__Bump(1))); } else printf("83 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("84 %lld\n", (long long)(L__Bump(2))); } else printf("84 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("85 %lld\n", (long long)(L__StoreShape(0))); } else printf("85 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("86 %lld\n", (long long)(L__StoreShape(1))); } else printf("86 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -293,6 +383,31 @@ const char *const Expected = R"(0 -2147483648
 59 8
 60 out:hello, CIL
 61 x:InvalidOperationException
+62 x:NullReferenceException
+63 -7
+64 63
+65 90344
+66 4
+67 0
+68 x:NullReferenceException
+69 1
+70 0
+71 0
+72 25
+73 x:InvalidCastException
+74 x:NullReferenceException
+75 61
+76 285
+77 0
+78 x:OverflowException
+79 0
+80 x:IndexOutOfRangeException
+81 x:IndexOutOfRangeException
+82 x:OverflowException
+83 5
+84 x:IndexOutOfRangeException
+85 x:ArrayTypeMismatchException
+86 1
 )";
 
 } // namespace
@@ -321,18 +436,20 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 41u);
+  ASSERT_EQ(Result->Methods.size(), 62u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
-    EXPECT_TRUE(M.HasBody);
+    // The runtime provides a delegate's methods.
+    EXPECT_EQ(M.HasBody, !llvm::StringRef(M.FullName).starts_with("Op::"));
     EXPECT_EQ(M.Entry, neverd::va_t(M.Row) << 32);
     if (M.Name == "L__Guarded") {
       EXPECT_EQ(M.FullName, "L::Guarded");
       EXPECT_NE(M.Refusal.find("exception handling clauses are not lowered"),
                 std::string::npos)
           << M.Refusal;
-    } else if (M.Name == "L__Read") {
-      EXPECT_NE(M.Refusal.find("ldfld is not lowered yet"), std::string::npos)
+    } else if (M.Name == "L__Same") {
+      EXPECT_NE(M.Refusal.find("a generic method is not lowered yet"),
+                std::string::npos)
           << M.Refusal;
     } else {
       EXPECT_TRUE(M.Refusal.empty()) << M.Refusal;
@@ -340,7 +457,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   }
   const std::string &C = Result->Source;
   EXPECT_EQ(C.find("L__Guarded("), std::string::npos);
-  EXPECT_EQ(C.find("L__Read("), std::string::npos);
+  EXPECT_EQ(C.find("L__Same("), std::string::npos);
   // Signatures read as C#'s: an enum is its underlying byte.
   EXPECT_NE(C.find("int32_t L__Add(int32_t a0, int32_t a1)"), std::string::npos)
       << C;
@@ -357,7 +474,8 @@ TEST(CILRecovery, ThrowsEndThePathsTheyAreOn) {
   // throws does not either.
   for (const char *Helper :
        {"throw_DivideByZeroException(void)", "throw_OverflowException(void)",
-        "throw_NullReferenceException(void)", "throw_exception(void*)"})
+        "throw_NullReferenceException(void)",
+        "throw_IndexOutOfRangeException(void)", "throw_exception(void*)"})
     EXPECT_NE(
         C.find(std::string("extern __attribute__((noreturn)) void ") + Helper),
         std::string::npos)

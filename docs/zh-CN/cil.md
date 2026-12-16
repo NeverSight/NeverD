@@ -34,8 +34,10 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 - 移位、按位运算、取负、比较和全部跳转，包括 `switch`。
 - 全部转换，包括不带检查和带检查的。
 - 参数和局部变量，包括小整数类型和本程序集定义的枚举。
-- 静态字段，包括 volatile 访问。
-- 按签名调用本程序集和其他程序集的方法；对没有任何类型会重写的方法使用 `callvirt`；对类使用 `newobj`。
+- 静态字段，以及本程序集中类的实例字段（`ldfld`、`stfld`、`ldflda`），包括 volatile 访问。
+- 按签名调用本程序集和其他程序集的方法；虚调用；对类使用 `newobj`。
+- 类型检测（`isinst`、`castclass`）和方法地址（`ldftn`，用于构造委托）。
+- 内建类型、枚举和引用的一维数组（`newarr`、`ldlen`、`ldelem`、`stelem`，以及元素不是引用时的 `ldelema`），以及经地址的读写（`ldind`、`stind`）。
 - `ldstr`、`ldnull`、`throw`、内建类型的 `sizeof`、`dup` 和 `pop`。
 
 ## C 的读法
@@ -44,11 +46,14 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 
 - 方法名为 `Type__Method`，不带命名空间。嵌套类型写在外层类型之后（`Outer_Inner`），泛型类型去掉元数（`List`），`.ctor` 和 `.cctor` 写作 `ctor` 和 `cctor`。第一个之后的重载会加上参数类型（`Console__WriteLine_int`），仍冲突时再加编号。
 - 静态字段名为 `Type__field`。`newobj` 用某个构造函数完成的分配写作 `Type__new`。
+- 虚调用的分派写作 `Type__Method__virtual`，类型检测写作 `Type__isinst` 和 `Type__castclass`，数组的分配以元素类型命名，如 `Int32__newarr`；数组的数组写作 `Int32_array__newarr`。
 
 类型和值：
 
 - bool、char、int8 到 int64 及其无符号形式分别是 `uint8_t`、`uint16_t` 和相应宽度与符号的 C 整数。float32 和 float64 是 `float` 和 `double`。本程序集定义的枚举就是其底层整数。对象引用是 `void *`。
 - native int 和指针为 64 位，与 64 位运行时一致。
+- 对象引用是对象第一个字段的地址。本程序集的类先排布基类的字段，再按程序集声明的顺序排布自己的字段，每个字段按其自然对齐；运行时为对象保存的信息（包括其类型）位于这个地址之前。
+- 数组引用是其长度（一个 64 位整数）的地址，元素紧随其后，每个元素的宽度与其类型相同。
 - 方法的参数依次为 `a0`、`a1` 等；实例方法的 `this` 在最前面。
 - 整数运算回绕；比较、除法和转换采用其指令本身的有无符号。无序的浮点比较（`clt.un`、`bge.un` 等）在遇到 NaN 时成立。
 - 字符串字面量（`ldstr`）是其 UTF-16 码元加一个终止零的地址，即 `u"..."` 字面量：在这里，运行时的字符串对象就是它的字符。
@@ -61,13 +66,18 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 
 异常：
 
-- 除以零会调用 `throw_DivideByZeroException()`；`INT_MIN / -1` 和 `INT_MIN % -1`、溢出的带检查运算、超出范围的带检查转换会调用 `throw_OverflowException()`，与运行时抛出的异常一致。对没有任何类型会重写的方法使用 `callvirt` 时，先检查对象，若为空则调用 `throw_NullReferenceException()`。`throw` 调用 `throw_exception(object)`。
+- 除以零会调用 `throw_DivideByZeroException()`；`INT_MIN / -1` 和 `INT_MIN % -1`、溢出的带检查运算、超出范围的带检查转换会调用 `throw_OverflowException()`，与运行时抛出的异常一致。对没有任何类型会重写的方法使用 `callvirt`、访问字段、访问数组以及经地址读写时，都会先检查对象、数组或地址，若为空则调用 `throw_NullReferenceException()`。数组下标超出数组范围时调用 `throw_IndexOutOfRangeException()`，`newarr` 的长度为负时调用 `throw_OverflowException()`。`throw` 调用 `throw_exception(object)`。
 - 这些辅助函数不会返回：它们被声明为 `noreturn`，所有路径都会抛出异常的方法也会被标为 `_Noreturn`。它们的定义由运行时提供。
+- 把引用存入数组之前会先调用 `check_array_store(array, object)`：数组的元素类型不能接受该对象的类型时，它抛出 ArrayTypeMismatchException，否则返回。
 
 由运行时提供的功能，在 C 中是按名字调用的函数：
 
 - `Type__new(arguments)` 分配一个对象，并运行参数类型对应的构造函数。
 - 用 `callvirt` 调用其他程序集的方法，调用的是对象所属类型中的该方法，并会先检查对象是否为空。
+- `Type__Method__virtual(object, arguments)` 先检查对象是否为空，再调用对象所属类型为本程序集的虚方法 `Type::Method` 提供的方法。
+- 对象的类型是 `Type`、派生自它或实现了它时，`Type__isinst(object)` 返回该对象，否则返回空。对象为空或 `isinst` 成立时，`Type__castclass(object)` 返回该对象，否则抛出 InvalidCastException。
+- `Element__newarr(length)` 分配一个元素全为零的数组。
+- 委托写作 `Delegate__new(object, method)`，其中 method 是 `ldftn` 给出的地址，即该 C 函数的地址；调用委托写作 `Delegate__Invoke__virtual`。
 - 本程序集的静态字段是 C 全局变量，初值取自其初始数据（`FieldRVA`），否则为零；其他程序集的静态字段声明为 `extern`。volatile 读取具有 acquire 语义，volatile 写入具有 release 语义。
 - 类型的初始化器 `Type__cctor` 是一个独立的函数，由运行时在该类型的静态字段首次被使用之前运行；C 代码本身不会调用它。
 
@@ -78,19 +88,19 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 降级无法读取的方法会从 C 中略去，程序集的其余部分照常反编译。`neverd-cil` 在输出单元的开头列出每个被略去的方法，包括其名字、令牌和原因：
 
 ```c
-/* neverd.not-decompiled: L__Read (L::Read, token 0x06000028): CIL lowering: method 40 at IL_0001: ldfld is not lowered yet */
+/* neverd.not-decompiled: L__Same (L::Same, token 0x0600003D): CIL lowering: a generic method is not lowered yet */
 ```
 
 ## 限制
 
 以下内容尚未降级；用到它们的方法会被略去并注明原因：
 
-- 实例字段（`ldfld`、`stfld`、`ldflda`）。
-- 内建类型和本程序集枚举之外的值类型：作为参数、局部变量或返回值的结构体，其他程序集的枚举（其底层类型由那个程序集说明），局部变量和参数的地址，以及经指针的读写。
-- 数组（`newarr`、`ldlen`、`ldelem`、`stelem`、`ldelema`）。
+- 内建类型和本程序集枚举之外的值类型：作为参数、局部变量、返回值、字段或数组元素的结构体，其他程序集的枚举（其底层类型由那个程序集说明），以及局部变量和参数的地址。
+- 其他程序集中类的字段、基类由其他程序集定义的类的字段（C 不知道基类的字段在哪里结束），以及显式布局的类。
+- 多维数组，以及引用元素的 `ldelema`（它要检查数组的确切类型）。
 - 泛型方法、泛型类型参数和泛型方法实例。
 - 异常处理：`try`、`catch`、`finally`、`fault` 和过滤器，以及 `leave` 和 `endfinally`。
-- 类型检测与转换（`isinst`、`castclass`、`box`、`unbox`）、`ldtoken`、委托与函数指针（`ldftn`、`ldvirtftn`、`calli`）、`localloc`、`cpblk`、`initblk`、`ckfinite`、`break`，以及可变参数和类型化引用相关的指令。
-- 对派生类型可能重写的方法进行的虚调用、把其他程序集的实例方法当作其本身来调用（基类调用），以及可变参数和非托管调用约定。
+- 装箱（`box`、`unbox`、`unbox.any`）、`ldtoken`、`ldvirtftn`、`calli`、`localloc`、`cpblk`、`initblk`、`ckfinite`、`break`，以及可变参数和类型化引用相关的指令。
+- 把其他程序集的实例方法当作其本身来调用（基类调用），以及可变参数和非托管调用约定。
 - 只能在 32 位进程中运行的程序集（`32BITREQUIRED`）中的 native int：这类方法会被略去，而不是按 64 位计算。
 - CIL 超过 512 KiB 的方法。

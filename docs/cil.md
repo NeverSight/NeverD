@@ -43,9 +43,16 @@ problem is and why. Their limits are in `neverd/loader/Limits.h`.
   `switch` included.
 - Every conversion, unchecked and checked.
 - Arguments and locals, small integers and this assembly's enums included.
-- Static fields, volatile accesses included.
+- Static fields, and the instance fields of this assembly's classes
+  (`ldfld`, `stfld`, `ldflda`), volatile accesses included.
 - Calls of this assembly's methods and of other assemblies' methods by their
-  signatures; `callvirt` of a method no type overrides; `newobj` of a class.
+  signatures; virtual calls; `newobj` of a class.
+- Type tests (`isinst`, `castclass`) and method addresses (`ldftn`), which
+  make delegates.
+- One-dimensional arrays of built-in types, enums and references
+  (`newarr`, `ldlen`, `ldelem`, `stelem`, and `ldelema` of an element that
+  is not a reference), and loads and stores through an address (`ldind`,
+  `stind`).
 - `ldstr`, `ldnull`, `throw`, `sizeof` of a built-in type, `dup`, `pop`.
 
 ## How the C reads
@@ -59,6 +66,10 @@ Names:
   then a number.
 - A static field is `Type__field`. The allocation `newobj` makes with a
   constructor is `Type__new`.
+- The dispatch of a virtual call is `Type__Method__virtual`, the type tests
+  are `Type__isinst` and `Type__castclass`, and the allocation of an array
+  is its element type's `Int32__newarr`; an array of arrays is
+  `Int32_array__newarr`.
 
 Types and values:
 
@@ -67,6 +78,12 @@ Types and values:
   are `float` and `double`. An enum this assembly defines is its underlying
   integer. Object references are `void *`.
 - A native integer and a pointer are 64 bits, as on a 64-bit runtime.
+- An object reference is the address of the object's first field. A class
+  of this assembly lays out its base class's fields, then its own in the
+  order the assembly declares them, each at its natural alignment; what the
+  runtime keeps of the object, its type among it, is before that address.
+- An array reference is the address of its length, a 64-bit integer, and
+  its elements follow, each as wide as its type.
 - A method's parameters are `a0`, `a1`, and so on, after `this` for an
   instance method.
 - Integer operations wrap; comparisons, divisions and conversions take the
@@ -89,12 +106,19 @@ Exceptions:
 - A division by zero calls `throw_DivideByZeroException()`, and
   `INT_MIN / -1` and `INT_MIN % -1`, a checked operation that overflows and
   a checked conversion out of range call `throw_OverflowException()`, as the
-  runtime raises them. A `callvirt` of a method no type overrides checks its
-  object first and calls `throw_NullReferenceException()` on null. `throw`
-  calls `throw_exception(object)`.
+  runtime raises them. A `callvirt` of a method no type overrides, a field
+  access, an array access and a load or store through an address check
+  their object, array or address first and call
+  `throw_NullReferenceException()` on null. An array index outside the array
+  calls `throw_IndexOutOfRangeException()`, and a negative length for
+  `newarr` calls `throw_OverflowException()`. `throw` calls
+  `throw_exception(object)`.
 - These helpers do not return: they are declared `noreturn`, and a method
   every path of which throws is `_Noreturn` too. Their definitions are the
   runtime's.
+- A reference stored to an array first calls `check_array_store(array,
+  object)`, which raises ArrayTypeMismatchException when the array's
+  element type does not take the object's type, and returns otherwise.
 
 What the runtime provides is a function the C calls by name:
 
@@ -102,6 +126,17 @@ What the runtime provides is a function the C calls by name:
   those arguments' types.
 - A call of another assembly's method by `callvirt` is that method as the
   object's type has it, which checks the object for null first.
+- `Type__Method__virtual(object, arguments)` calls the method the object's
+  type has for this assembly's virtual `Type::Method`, after checking the
+  object for null.
+- `Type__isinst(object)` gives the object when its type is `Type`, derives
+  from it or implements it, else null. `Type__castclass(object)` gives the object
+  when it is null or `isinst` holds, and raises InvalidCastException
+  otherwise.
+- `Element__newarr(length)` allocates an array of zeroed elements.
+- A delegate is `Delegate__new(object, method)` with the address `ldftn`
+  gives, which is the C function's; calling it is
+  `Delegate__Invoke__virtual`.
 - A static field of this assembly is a C global at its initial data
   (`FieldRVA`), else zero; another assembly's is declared `extern`. A
   volatile read acquires and a volatile write releases.
@@ -119,29 +154,30 @@ assembly is still decompiled. `neverd-cil` names each method it leaves out
 at the head of the unit, with its name, its token and the reason:
 
 ```c
-/* neverd.not-decompiled: L__Read (L::Read, token 0x06000028): CIL lowering: method 40 at IL_0001: ldfld is not lowered yet */
+/* neverd.not-decompiled: L__Same (L::Same, token 0x0600003D): CIL lowering: a generic method is not lowered yet */
 ```
 
 ## Limitations
 
 These are not lowered yet; a method that uses one is left out and named:
 
-- Instance fields (`ldfld`, `stfld`, `ldflda`).
 - Value types other than built-in ones and this assembly's enums: a struct
-  as a parameter, local or result, another assembly's enum (its underlying
-  type is that assembly's to state), addresses of locals and arguments, and
-  loads and stores through pointers.
-- Arrays (`newarr`, `ldlen`, `ldelem`, `stelem`, `ldelema`).
+  as a parameter, local, result, field or array element, another assembly's
+  enum (its underlying type is that assembly's to state), and addresses of
+  locals and arguments.
+- The fields of another assembly's class, and those of a class whose base
+  class another assembly defines (the C does not know where the base's
+  fields end), and a class with an explicit layout.
+- Arrays of more than one dimension, and `ldelema` of a reference's
+  element, which checks the array's exact type.
 - Generic methods, generic type parameters and generic method instances.
 - Exception handling: `try`, `catch`, `finally`, `fault` and filters, and
   `leave` and `endfinally`.
-- Type tests and conversions (`isinst`, `castclass`, `box`, `unbox`),
-  `ldtoken`, delegates and function pointers (`ldftn`, `ldvirtftn`,
-  `calli`), `localloc`, `cpblk`, `initblk`, `ckfinite`, `break` and the
-  vararg and typed-reference instructions.
-- A virtual call of a method a derived type may override, a call of another
-  assembly's instance method as itself (a base call), and vararg and
-  unmanaged calling conventions.
+- Boxing (`box`, `unbox`, `unbox.any`), `ldtoken`, `ldvirtftn`, `calli`,
+  `localloc`, `cpblk`, `initblk`, `ckfinite`, `break` and the vararg and
+  typed-reference instructions.
+- A call of another assembly's instance method as itself (a base call),
+  and vararg and unmanaged calling conventions.
 - A native integer of an assembly that runs only in a 32-bit process
   (`32BITREQUIRED`): such a method is left out rather than computed with 64
   bits.

@@ -13,6 +13,21 @@ public sealed class Holder {
   public int Value;
 }
 
+// A base class with a virtual method, and a derived class whose fields
+// come after its base's.
+public class Shape {
+  public int Sides;
+  public byte Tag;
+  public virtual int Corners() => Sides;
+}
+
+public sealed class Square : Shape {
+  public long Area;
+  public override int Corners() => 4;
+}
+
+public delegate int Op(int a);
+
 public static class L {
   static int counter;
   static byte small;
@@ -102,6 +117,62 @@ public static class L {
   public static void Fail(string Message) =>
       throw new InvalidOperationException(Message);
 
+  // Fields, each its own width, after the base class's; a null object
+  // raises.
+  public static int Read(Holder h) => h.Value;
+  public static int Kept(int a) {
+    var h = new Holder();
+    h.Value = a;
+    return Read(h);
+  }
+  public static long Fields(int a) {
+    var s = new Square();
+    s.Sides = a;
+    s.Tag = (byte)a;
+    s.Area = (long)a * a;
+    return s.Sides + s.Tag + s.Area;
+  }
+  public static Square MakeSquare(int a) {
+    var s = new Square();
+    s.Area = (long)a * a;
+    return s;
+  }
+
+  // A virtual call goes to the object's type's method; a cast tests the
+  // type; a delegate calls the method it holds.
+  public static int Corners(Shape s) => s.Corners();
+  public static int IsSquare(object o) => o is Square ? 1 : 0;
+  public static long AreaOf(object o) => ((Square)o).Area;
+  public static int Triple(int a) => a * 3;
+  public static int Apply(int a) {
+    Op f = Triple;
+    return f(a) + 1;
+  }
+
+  // Arrays: a length, the bounds, an element's width, a reference to an
+  // element, and the check a store to an array of references makes.
+  public static int Squares(int n) {
+    var a = new short[n];
+    for (int i = 0; i < a.Length; i++)
+      a[i] = (short)(i * i);
+    int s = 0;
+    foreach (var v in a)
+      s += v;
+    return s;
+  }
+  public static int At(int n, int i) => (new int[n])[i];
+  public static int Bump(int i) {
+    var a = new int[2];
+    ref int r = ref a[i];
+    r += 5;
+    return a[i];
+  }
+  public static int StoreShape(int k) {
+    Shape[] a = new Square[1];
+    a[0] = k == 0 ? new Shape() : new Square();
+    return a.Length;
+  }
+
   // What the lowering leaves out, and says why.
   public static int Guarded(int a) {
     try {
@@ -110,5 +181,5 @@ public static class L {
       return -1;
     }
   }
-  public static int Read(Holder h) => h.Value;
+  public static T Same<T>(T x) => x;
 }

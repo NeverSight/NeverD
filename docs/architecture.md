@@ -12946,7 +12946,10 @@ metadata (`CILMetadata`), its signatures (`CILSignature`) and each method's
 CIL with its stack heights and branch targets (`CILCode`).
 `lift/CIL/CILLowering` gives each stack position its kind, as the
 verification algorithm does, and lowers a method to LowIR on the AArch64
-carrier with an explicit source signature. `lib/pipeline/CILRecovery.cpp`
+carrier with an explicit source signature. Its `ObjectLayouts` is the one
+authority for where an object's fields are: it lays out each of the
+assembly's classes once, its base class's fields first.
+`lib/pipeline/CILRecovery.cpp`
 builds the assembly's image (static fields, string literals and names),
 proves over the whole assembly which methods never return, and writes the
 C. What the runtime provides (allocation, dispatch, exceptions) is a
