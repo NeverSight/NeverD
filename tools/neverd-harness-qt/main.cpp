@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
   app.setWindowIcon(QIcon(":/harness/icons/brand.svg"));
   for (const char *name :
        {"NotoSans.ttf", "NotoSansCJK.ttc", "JetBrainsMonoNL-Regular.ttf",
-        "JetBrainsMonoNL-Medium.ttf"})
+        "JetBrainsMonoNL-Medium.ttf", "JetBrainsMonoNL-Bold.ttf"})
     if (QFontDatabase::addApplicationFont(QStringLiteral(":/harness/fonts/") +
                                           QLatin1String(name)) < 0)
       qFatal("Unable to load the bundled Harness font %s", name);

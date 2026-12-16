@@ -80,7 +80,8 @@ set(_harness_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/resources/fonts"
 qt_add_resources(neverd-harness-qt harness_fonts PREFIX "/harness/fonts" BASE "${_harness_font_dir}"
   FILES "${_harness_font_dir}/NotoSans.ttf" "${_harness_font_dir}/NotoSansCJK.ttc"
         "${_harness_font_dir}/JetBrainsMonoNL-Regular.ttf"
-        "${_harness_font_dir}/JetBrainsMonoNL-Medium.ttf")
+        "${_harness_font_dir}/JetBrainsMonoNL-Medium.ttf"
+        "${_harness_font_dir}/JetBrainsMonoNL-Bold.ttf")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${_harness_font_dir}/NotoSans-OFL.txt" "${_harness_font_dir}/NotoSansCJK-OFL.txt"
   "${_harness_font_dir}/JetBrainsMonoNL-OFL.txt" DESTINATION share/neverd-harness-qt/licenses/fonts)

@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>有数据时，这里会显示每秒输出的 Token 数。</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>当前会话最近一次有效的输出速度。</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>

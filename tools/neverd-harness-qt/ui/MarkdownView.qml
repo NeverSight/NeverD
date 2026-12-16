@@ -17,7 +17,7 @@ TextEdit {
     selectByMouse: true
     persistentSelection: true
     wrapMode: TextEdit.Wrap
-    color: Theme.text
+    color: markdown ? Theme.prose : Theme.text
     selectedTextColor: Theme.selectionText
     selectionColor: Theme.selection
     readonly property real codePointSize: Theme.codePointSize
@@ -32,11 +32,13 @@ TextEdit {
         if (!ready) return
         panelData = renderer.codePanels()
         quoteBars.model = renderer.quoteBars()
+        inlineBackgrounds.model = renderer.inlineCodeRects()
+        rules.model = renderer.tableRules()
     }
     function refresh() {
         const first = selectionStart
         const last = selectionEnd
-        renderer.render(source, markdown, Theme.text, Theme.code, Theme.link, Theme.border,
+        renderer.render(source, markdown, color, Theme.text, Theme.proseLink, Theme.emphasis,
                         view.font, codePointSize, Theme.replySyntax)
         Qt.callLater(view.layoutPanels)
         if (last > first) select(Math.min(first, length), Math.min(last, length))
@@ -71,6 +73,33 @@ TextEdit {
             height: Math.max(0, modelData.height - 2)
             radius: 1
             color: Theme.highContrast ? Theme.text : Theme.tint(Theme.secondary, 0.65)
+        }
+    }
+    Repeater {
+        id: rules
+        delegate: Rectangle {
+            required property rect modelData
+            x: Math.round(modelData.x)
+            y: Math.round(modelData.y)
+            width: Math.round(modelData.width)
+            height: modelData.height
+            color: Theme.tableRule
+            z: -1
+        }
+    }
+    Repeater {
+        id: inlineBackgrounds
+        delegate: Rectangle {
+            required property rect modelData
+            x: Math.round(modelData.x)
+            y: Math.round(modelData.y)
+            width: Math.round(modelData.width)
+            height: Math.round(modelData.height)
+            z: -1
+            radius: Math.min(5, height / 3)
+            color: Theme.inlineCode
+            border.width: Theme.highContrast ? 1 : 0
+            border.color: Theme.emphasis
         }
     }
     Repeater {

@@ -157,8 +157,9 @@ ListView {
         HoverHandler { id: messageHover }
         ColumnLayout {
             id: messageColumn
-            x: messageList.readingInset
-            width: Math.max(0, parent.width - 2 * messageList.readingInset)
+            // Leave room for both ends of a code span at a wrapped line edge.
+            x: Math.max(messageList.readingInset, messageRow.fromUser ? 0 : Theme.spaceTiny)
+            width: Math.max(0, parent.width - 2 * x)
             spacing: Theme.spaceTiny
             Label {
                 textFormat: Text.PlainText

@@ -53,6 +53,12 @@ QtObject {
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : tint(text, 0.06)
     readonly property color code: graphite ? Qt.lighter(content, 1.38) : chrome("Window")
+    readonly property color prose: graphite ? Qt.lighter(chrome("Text"), 1.15) : text
+    readonly property color emphasis: chrome("TabActiveText")
+    readonly property color inlineCode: highContrast ? content : Qt.tint(content, tint(text, light ? 0.09 : 0.14))
+    readonly property color proseLink: chrome("Link")
+    readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
+
     // Code uses the workbench token roles. Bring the quieter colors a
     // little closer to the reading text on the panel, especially in HC.
     function token(role) {

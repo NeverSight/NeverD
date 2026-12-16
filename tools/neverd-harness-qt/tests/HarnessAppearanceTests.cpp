@@ -451,6 +451,7 @@ private slots:
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     appearance.refresh();
+    QCOMPARE(useEnglish(appearance), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/OutputRateLabel.qml");
@@ -458,31 +459,88 @@ private slots:
     std::unique_ptr<QObject> label(component.create());
     QVERIFY2(label, qPrintable(component.errorString()));
     const auto text = [&] { return label->property("text").toString(); };
-    QCOMPARE(text(), "— TPS");
+    QVERIFY(text().isEmpty());
     QVariantMap usage{{"output", 125}, {"modelMs", 2000}, {"elapsedMs", 15000}};
     QVariantMap answer{
         {"role", "assistant"}, {"status", "succeeded"}, {"turnUsage", usage}};
-    QVariantMap session{{"running", false}, {"messages", QVariantList{answer}}};
+    QVariantMap session{{"running", false},
+                        {"messages", QVariantList{answer}},
+                        {"activeId", "project"},
+                        {"activeProject", QVariantMap{{"sessionId", "one"}}}};
     label->setProperty("session", session);
     QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    const auto hint = [&] { return label->property("hint").toString(); };
+    QVERIFY(hint().startsWith("Average output"));
     session["running"] = true;
     session["contextUsage"] = QVariantMap{};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
     session["contextUsage"] =
         QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}};
     label->setProperty("session", session);
     QCOMPARE(text(), "≈" + QLocale().toString(28.7, 'f', 1) + " TPS");
-    session["running"] = false;
-    answer["status"] = "cancelled";
-    session["messages"] = QVariantList{answer};
+    const auto live = text();
+    QVERIFY(hint().startsWith("Estimated output"));
+    session["contextUsage"] = QVariantMap{{"run", QVariantMap{{"liveTps", 0}}}};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), live);
+    session["contextUsage"] = QVariantMap{};
+    label->setProperty("session", session);
+    QCOMPARE(text(), live);
+    session["running"] = false;
+    const auto earlier = answer;
+    answer["status"] = "cancelled";
+    session["messages"] = QVariantList{earlier, answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), live);
     answer["status"] = "succeeded";
     answer["turnUsage"] = QVariantMap{{"elapsedMs", 2000}, {"output", 123}};
     session["messages"] = QVariantList{answer};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), live);
+    session["activeProject"] = QVariantMap{{"sessionId", "two"}};
+    label->setProperty("session", session);
+    QVERIFY(text().isEmpty());
+    answer["turnUsage"] = usage;
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    label->setProperty("session", QVariantMap{{"id", "side"},
+                                              {"running", false},
+                                              {"messages", QVariantList{}}});
+    QVERIFY(text().isEmpty());
+    QVariantMap side{
+        {"id", "side"},
+        {"running", true},
+        {"contextUsage", QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}}}};
+    label->setProperty("session", side);
+    QCOMPARE(text(), live);
+    side["contextUsage"] = QVariantMap{};
+    label->setProperty("session", side);
+    QCOMPARE(text(), live);
+    side["id"] = "other";
+    label->setProperty("session", side);
+    QVERIFY(text().isEmpty());
+
+    // Reopening a conversation loses the in-memory sample. Its most recent
+    // recorded rate still counts if a later reply has no usable timing.
+    QVariantMap cancelled = answer;
+    cancelled["status"] = "cancelled";
+    QVariantMap incomplete = answer;
+    incomplete["turnUsage"] =
+        QVariantMap{{"output", 42}, {"modelMs", 500}, {"incomplete", true}};
+    QVariantMap inherited = answer;
+    inherited["inherited"] = true;
+    inherited["turnUsage"] = QVariantMap{{"output", 64}, {"modelMs", 500}};
+    session["messages"] =
+        QVariantList{answer, cancelled, incomplete, inherited};
+    label->setProperty("session", session);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    QCOMPARE(hint(), "Last available output rate for this conversation.");
+    side["messages"] = session["messages"];
+    label->setProperty("session", side);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    QCOMPARE(hint(), "Last available output rate for this conversation.");
   }
 
   void contextPresetsKeepExactCustomLimits() {
@@ -738,7 +796,7 @@ ChatComposer {
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     edit->setProperty("streaming", true);
-    const QString start = "Summary\n\n```python\nprint(42)";
+    const QString start = "Summary of `sample.id`\n\n```python\nprint(42)";
     edit->setProperty("source", start);
     auto *renderer = edit->findChild<MarkdownDocument *>();
     QVERIFY(renderer);
@@ -755,10 +813,14 @@ ChatComposer {
     QVERIFY(QMetaObject::invokeMethod(edit, "select", Q_ARG(int, 0),
                                       Q_ARG(int, 7)));
     edit->setWidth(280);
-    edit->setProperty("source", start + "\n```\n\nA last paragraph.");
+    edit->setProperty("source", start +
+                                    "\n```\n\n| Name | Value |\n| --- | ---: |"
+                                    "\n| `size` | 42 |\n\nA last paragraph.");
     QTRY_VERIFY(
         renderer->textDocument().toPlainText().contains("last paragraph"));
     QCOMPARE(edit->property("selectedText").toString(), "Summary");
+    QCOMPARE(renderer->inlineCodeRects().size(), 2);
+    QCOMPARE(renderer->tableRules().size(), 1);
     QVERIFY(button && copy() == button);
     QTRY_VERIFY(button->x() < edit->width());
     edit->setProperty("streaming", false);

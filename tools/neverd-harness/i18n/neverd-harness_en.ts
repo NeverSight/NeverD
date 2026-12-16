@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>Output tokens per second will appear here when available.</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>Last available output rate for this conversation.</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
