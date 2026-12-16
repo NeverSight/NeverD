@@ -1521,7 +1521,7 @@ public:
       State &S = States.emplace_back();
       S.Func = &Func;
       S.Function = I;
-      S.Declared = declaredNoValue(Func);
+      S.Declared = declaredNoValue(Func, S.NameOnly);
       S.Settles = !S.Declared && settles(Func);
       S.IntegerResult = returnsInIntegerRegister(Func);
       if (S.Declared)
@@ -1657,6 +1657,8 @@ private:
     FunctionFacts Facts;
     /// What its declaration says: true for none.
     std::optional<bool> Declared;
+    /// The answer came only from the function name, not a typed definition.
+    bool NameOnly = false;
     /// Whether this pass settles it: nothing declares it and its type is an
     /// integer the lift inferred (settles).
     bool Settles = false;
@@ -1712,6 +1714,13 @@ private:
     std::vector<va_t> Entries;
     for (auto [Entry, Index] : IndexOf) {
       const State &S = States[Index];
+      // A kernel definition can share a name with a userspace library
+      // function. A matching definition outranks that spelling, including
+      // for a tail transfer with no independent return instruction.
+      if (S.NameOnly && S.Declared == false && settles(*S.Func)) {
+        Entries.push_back(Entry);
+        continue;
+      }
       if (!S.Settles)
         continue;
       if (llvm::any_of(S.Facts.Returns, [&](const auto &Site) {
@@ -1727,8 +1736,9 @@ private:
          DWARFDebugContext::embeddedVoidDefinitions(Img, Entries)) {
       State &S = States[IndexOf.at(Entry)];
       S.Declared = true;
+      S.NameOnly = false;
       S.Settles = false;
-      Declared.emplace(Entry, true);
+      Declared.insert_or_assign(Entry, true);
     }
   }
 
@@ -2133,7 +2143,8 @@ private:
   /// writers read it: a bound source signature, else debug information, else
   /// the target ABI/runtime prototype of an unpatched definition. None when
   /// nothing declares it.
-  std::optional<bool> declaredNoValue(const MedFunc &Func) const {
+  std::optional<bool> declaredNoValue(const MedFunc &Func,
+                                      bool &NameOnly) const {
     if (Func.SourceTypeHint && Func.SourceTypeHint->ReturnType)
       return Func.SourceTypeHint->ReturnType->Kind == NdTypeKind::Void;
     if (Dbg)
@@ -2174,7 +2185,9 @@ private:
         if (const Import *Stub = Img.findImportStubAt(Func.Entry))
           if (auto None = namedNoValue(Stub->Name))
             return None;
-      return namedNoValue(Func.Name, /*ByProgramPrototype=*/false);
+      auto Result = namedNoValue(Func.Name, /*ByProgramPrototype=*/false);
+      NameOnly = Result.has_value();
+      return Result;
     }
     return std::nullopt;
   }

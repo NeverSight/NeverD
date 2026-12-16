@@ -3282,7 +3282,8 @@ void checkKernelProjection(
 // or a genuine return. Only the exact linked C definition distinguishes them.
 TEST(X86LinuxKernelSource, EmbeddedDwarfDisambiguatesRegparmReturns) {
   enum class Signature { Void, Word, Lines, Broken };
-  auto Make = [](Signature Kind, bool Loop = false) {
+  auto Make = [](Signature Kind, bool Loop = false,
+                 llvm::StringRef Name = "sample") {
     // test edx,edx; jne compute; ret; compute: mov eax,7; ret
     std::vector<uint8_t> Code = {0x85, 0xd2, 0x75, 1, 0xc3, 0xb8,
                                  7,    0,    0,    0, 0xc3};
@@ -3295,7 +3296,7 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfDisambiguatesRegparmReturns) {
     const auto Length = static_cast<uint8_t>(Code.size());
     auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
     markLinkedKernel(I);
-    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Name = Name.str();
     I.Symbols.front().Origin = NameOrigin::Stated;
     auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
       Section S;
@@ -3316,12 +3317,13 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfDisambiguatesRegparmReturns) {
     Abbrev.insert(Abbrev.end(),
                   {0, 0, 3, 0x24, 0, 0x0b, 0x0b, 0x3e, 0x0b, 0, 0, 0});
     Add(".debug_abbrev", std::move(Abbrev));
-    std::vector<uint8_t> Info = {0,   0, 0, 0,    4, 0,   0,      0,   0,   0,
-                                 4,   1, 2, 0,    2, 's', 'a',    'm', 'p', 'l',
-                                 'e', 0, 0, 0x10, 0, 0,   Length, 0,   0,   0};
+    std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 1, 2, 0, 2};
+    Info.insert(Info.end(), Name.begin(), Name.end());
+    Info.insert(Info.end(), {0, 0, 0x10, 0, 0, Length, 0, 0, 0});
     if (Kind == Signature::Word || Kind == Signature::Broken)
-      Info.insert(Info.end(),
-                  {uint8_t(Kind == Signature::Word ? 34 : 99), 0, 0, 0});
+      Info.insert(
+          Info.end(),
+          {uint8_t(Kind == Signature::Word ? Info.size() + 4 : 99), 0, 0, 0});
     Info.insert(Info.end(), {3, 4, 5, 0});
     Info[0] = uint8_t(Info.size() - 4);
     Add(".debug_info", std::move(Info));
@@ -3339,6 +3341,17 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfDisambiguatesRegparmReturns) {
     });
   };
   Check(Make(Signature::Void), true);
+  // A libc spelling is not a prototype for a kernel definition. Neither
+  // incomplete debug information nor a real word result overrides it.
+  for (auto Kind : {Signature::Void, Signature::Word, Signature::Lines}) {
+    auto Collision = Make(Kind, false, "getpid");
+    checkKernelProjection(
+        Collision, [&](const MedFunc &F, llvm::StringRef Text) {
+          EXPECT_EQ(F.ReturnsNoValue, Kind == Signature::Void) << Text.str();
+          if (Kind == Signature::Void)
+            EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+        });
+  }
   auto Loop = Make(Signature::Void, true);
   checkKernelProjection(Loop, [](const MedFunc &F, llvm::StringRef Text) {
     EXPECT_TRUE(F.ReturnsNoValue) << Text.str();

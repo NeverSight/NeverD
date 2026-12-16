@@ -18218,6 +18218,8 @@ stack slot of a fixed kernel call is not alignment padding. A bare return
 can also leave EAX unchanged on just one edge. In both x86 C projections
 an unambiguous embedded DWARF C definition can establish a void return
 when the symbol, entry and extent agree. A line match alone cannot.
+Such a definition outranks a libc name match, including when the last
+transfer is a tail jump. Explicit prototypes retain priority.
 A void exit does not observe a dead EAX merge. Calls that feed the merge
 still execute.
 
