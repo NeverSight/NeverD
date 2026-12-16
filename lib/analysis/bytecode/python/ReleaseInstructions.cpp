@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Artifacts.h"
+#include "Operands.h"
 
 #include "neverd/analysis/PythonVersions.h"
 
@@ -139,6 +140,32 @@ void checkIndex(const Code &C, const Layout &L, uint32_t Arg, size_t At) {
     break;
   }
 }
+// What a checked operand designates.
+std::string argument(const Code &C, const Layout &L, uint32_t Arg) {
+  switch (L.Arg) {
+  case Operand::Constant:
+    return constantOperand(C, Arg);
+  case Operand::Name:
+    return nameOperand(*C.Names, "names", Arg);
+  case Operand::NameFlag:
+    return nameOperand(*C.Names, "names", Arg >> 1);
+  case Operand::PackedName:
+    return nameOperand(*C.Names, "names", Arg >> 2);
+  case Operand::Local:
+    return nameOperand(*C.Vars, "locals", Arg);
+  case Operand::LocalPair:
+    return nameOperand(*C.Vars, "locals", Arg >> 4) + ", " +
+           nameOperand(*C.Vars, "locals", Arg & 15);
+  case Operand::Free:
+    return closureOperand(C, Arg);
+  case Operand::Compare:
+    return comparisonOperand(C, Arg);
+  case Operand::Immediate:
+    return operatorOperand(L.Name, Arg);
+  default:
+    return {};
+  }
+}
 } // namespace
 
 void neverd::python::decodeRelease(Job &J, Function &F) {
@@ -202,6 +229,7 @@ void neverd::python::decodeRelease(Job &J, Function &F) {
     Starts[Start / Unit] = Rows.size();
     auto &Row = Rows.emplace_back(InstructionRecord{
         L->Name, At + Start, Start, PC, ID, static_cast<unsigned>(Arg)});
+    Row.Argument = argument(C, *L, static_cast<uint32_t>(Arg));
     if (V >= 311) {
       Row.OpcodePC = OpcodePC;
       Row.CacheUnits = L->Caches;

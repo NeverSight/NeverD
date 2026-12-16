@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Artifacts.h"
+#include "Operands.h"
 
 #include "llvm/ADT/StringRef.h"
 
@@ -201,6 +202,30 @@ InstructionRecord neverd::python::instructionRecord(const Function &F,
                         I.Arg};
   Row.Target = I.Target;
   Row.OriginalLine = I.Line;
+  // What the operand designates, which decoding checked.
+  const Code &C = *F.Node.Body;
+  switch (domain(I.Opcode)) {
+  case Domain::Constant:
+    Row.Argument = constantOperand(C, I.Arg);
+    break;
+  case Domain::Name:
+    Row.Argument = nameOperand(*C.Names, "names", I.Arg);
+    break;
+  case Domain::Local:
+    Row.Argument = nameOperand(*C.Vars, "locals", I.Arg);
+    break;
+  case Domain::Free:
+    Row.Argument = closureOperand(C, I.Arg);
+    break;
+  case Domain::Compare:
+    Row.Argument = comparisonOperand(C, I.Arg);
+    break;
+  case Domain::Immediate:
+    Row.Argument = operatorOperand(Row.Mnemonic, I.Arg);
+    break;
+  default:
+    break;
+  }
   if (Index < F.Lines.size() && F.Lines[Index])
     Row.SourceLine = F.Lines[Index];
   Row.Complete = F.Decoded;

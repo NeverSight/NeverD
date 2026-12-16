@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/analysis/bytecode/python/Artifacts.h"
+#include "../../lib/analysis/bytecode/python/Operands.h"
 #include "gtest/gtest.h"
 
 #include "neverd/analysis/PythonRecovery.h"
@@ -151,6 +152,103 @@ TEST(PythonRecovery, ReleaseFixturesMatchProducerInstructionsAndSource) {
   }
   for (const auto &R : Releases)
     EXPECT_TRUE(Seen.contains(R.Version)) << R.Number;
+}
+
+// An instruction says what its operand stands for, and a function lists the
+// tables its operands index, so a reader of a disassembly knows what each
+// LOAD_CONST loads and each STORE_NAME binds.
+TEST(PythonRecovery, OperandsSayWhatTheyStandFor) {
+  auto Path = std::filesystem::path(PYTHON_ARTIFACT_MANIFEST).parent_path() /
+              "releases.json";
+  auto File = MemoryBuffer::getFile(Path.string());
+  ASSERT_TRUE(File);
+  auto Manifest = json::parse((*File)->getBuffer());
+  ASSERT_TRUE(bool(Manifest));
+  unsigned Checked = 0;
+  for (const auto &Row : *Manifest->getAsArray()) {
+    const auto &Fixture = *Row.getAsObject();
+    auto Exact = *Fixture.getString("version");
+    SCOPED_TRACE(Exact.str());
+    StringRef Minor = Exact;
+    if (!Exact.starts_with("0.") && Exact.count('.') > 1)
+      Minor = Exact.rsplit('.').first;
+    const std::string Profile = ("cpython-" + Minor).str();
+    const unsigned Version = profileVersion(Profile);
+    // Earlier releases keep no table of local names.
+    if (Version < 200)
+      continue;
+    ++Checked;
+    auto R = recover(fixtureBytes(Fixture), "fixture.pyc", Profile,
+                     [] { return false; });
+    const auto &Functions = *R.getArray("functions");
+    ASSERT_FALSE(Functions.empty());
+    const auto &Module = *Functions.front().getAsObject();
+    std::set<std::string> Stored, Loaded;
+    for (const auto &Value : *Module.getArray("instructions")) {
+      const auto &I = *Value.getAsObject();
+      const auto Argument = I.getString("argument").value_or("").str();
+      if (I.getString("opcode") == "STORE_NAME")
+        Stored.insert(Argument);
+      if (I.getString("opcode") == "LOAD_CONST")
+        Loaded.insert(Argument);
+    }
+    EXPECT_TRUE(Stored.contains("base") && Stored.contains("combine") &&
+                Stored.contains("choose"));
+    EXPECT_TRUE(Loaded.contains("<code combine>") &&
+                Loaded.contains("<code choose>"));
+    const auto *Constants = Module.getArray("constants");
+    ASSERT_NE(Constants, nullptr);
+    EXPECT_TRUE(llvm::is_contained(*Constants, json::Value("<code combine>")));
+    EXPECT_FALSE(Module.get("constants_complete"));
+    const auto *Names = Module.getArray("names");
+    ASSERT_NE(Names, nullptr);
+    EXPECT_TRUE(llvm::is_contained(*Names, json::Value("base")));
+    // A function's locals, and the instructions that read them.
+    const auto *Combine = named(Functions, "combine");
+    ASSERT_NE(Combine, nullptr);
+    EXPECT_EQ(*Combine->getArray("locals"),
+              (json::Array{"left", "right", "value"}));
+    bool ReadsLeft = false, Adds = false;
+    for (const auto &Value : *Combine->getArray("instructions")) {
+      const auto &I = *Value.getAsObject();
+      const auto Argument = I.getString("argument").value_or("");
+      ReadsLeft |= Argument == "left" || Argument == "left, right";
+      Adds |= I.getString("opcode") == "BINARY_OP" && Argument == "+";
+    }
+    EXPECT_TRUE(ReadsLeft);
+    EXPECT_EQ(Adds, Version >= 311);
+  }
+  EXPECT_GT(Checked, 10u);
+}
+
+// A constant reads as Python spells it, and one too long to stand beside an
+// operand is named by its place in the table.
+TEST(PythonRecovery, ConstantsReadAsPythonSpellsThem) {
+  Object None, Seven{Object::Int}, Text{Object::Unicode}, Data{Object::Bytes},
+      Pair{Object::Tuple}, Long{Object::Bytes};
+  Seven.Number = 7;
+  Text.Data = "k\"ey";
+  Data.Data = StringRef("A'\0\xff", 4);
+  Pair.Items = {&Seven, &Text};
+  const std::string Many(100, 'x');
+  Long.Data = Many;
+  EXPECT_EQ(constantText(None, 64), "None");
+  EXPECT_EQ(constantText(Seven, 64), "7");
+  EXPECT_EQ(constantText(Text, 64), "\"k\\\"ey\"");
+  EXPECT_EQ(constantText(Data, 64), "b'A\\'\\x00\\xff'");
+  EXPECT_EQ(constantText(Pair, 64), "(7, \"k\\\"ey\")");
+  const auto Cut = constantText(Long, 16);
+  EXPECT_EQ(Cut, "b'xxxxxxxxxxxxxx ... (cut)");
+  Code C{};
+  C.Version = 314;
+  Object Consts{Object::Tuple};
+  Consts.Items = {&Seven, &Long};
+  C.Consts = &Consts;
+  EXPECT_EQ(constantOperand(C, 0), "7");
+  EXPECT_EQ(constantOperand(C, 1), "constants[1]");
+  EXPECT_EQ(comparisonOperand(C, 2 << 5), "==");
+  EXPECT_EQ(operatorOperand("BINARY_OP", 26), "[]");
+  EXPECT_EQ(operatorOperand("IS_OP", 1), "is not");
 }
 
 TEST(PythonRecovery, OwnedCodeObjectsMatchDisassembly) {

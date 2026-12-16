@@ -27,6 +27,8 @@ namespace {
 template <class Field, class Edges>
 void instructionFields(const InstructionRecord &I, Field Emit,
                        Edges EmitEdges) {
+  if (!I.Argument.empty())
+    Emit("argument", I.Argument);
   Emit("bytes", I.End - I.PC);
   if (I.OpcodePC)
     Emit("cache_units", I.CacheUnits);
