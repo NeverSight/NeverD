@@ -220,6 +220,11 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
     if (Field.first != "names" && Field.first != "comments" &&
         Field.first != "dry_run" && Field.first != "persist")
       return Fail("unknown option " + Field.first.str());
+  if (Options->get("names") && !Options->getString("names"))
+    return Fail("names must be a string");
+  for (const llvm::StringRef Key : {"comments", "dry_run", "persist"})
+    if (Options->get(Key) && !Options->getBoolean(Key))
+      return Fail(Key + " must be a boolean");
   const auto NamesMode = Options->getString("names").value_or("functions");
   if (NamesMode != "functions" && NamesMode != "all" && NamesMode != "none")
     return Fail("names must be functions, all or none");
