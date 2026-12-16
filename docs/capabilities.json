@@ -14944,6 +14944,130 @@
       }
     },
     {
+      "id": "analysis.cil-source-recovery",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "pipeline",
+      "targets": [
+        "CLI assemblies (ECMA-335: .NET DLLs and EXEs) of every metadata table and CIL instruction, whose methods' integer and floating arithmetic, conversions, branches, calls, static fields, allocations and throws docs/cil.md lists"
+      ],
+      "docs": [
+        "docs/cil.md"
+      ],
+      "limitations": [
+        "Instance fields, value types other than built-in ones and the assembly's own enums, addresses of locals and arguments, arrays, generics, exception handling, type tests and boxing, delegates and function pointers, virtual calls of methods a derived type may override, base calls, and vararg and unmanaged calls are not lowered. Each such method is left out of the C and named with its reason; the rest of the assembly is still decompiled.",
+        "What the runtime provides is a function the C calls by name and does not define: allocations (Type__new), other assemblies' methods, the throw helpers. A type's initializer (Type__cctor) is a function the C does not call. A string is its UTF-16 characters, not a runtime object.",
+        "Native integers and pointers are 64 bits wide. A method that holds a native integer in an assembly that runs only in a 32-bit process is left out."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILMetadataTests.cpp",
+          "filter": "CILMetadata.ReadsTheTablesHeapsAndBodiesOfAnAssembly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILMetadataTests.cpp",
+          "filter": "CILMetadata.MalformedAssembliesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILCodeTests.cpp",
+          "filter": "CILCode.ReadsInstructionsHeightsAndBranchTargets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILCodeTests.cpp",
+          "filter": "CILCode.IllFormedCodeFailsClearly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.TheCComputesWhatTheRuntimeComputes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.MethodsItCannotLowerAreNamedNotGuessed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.ThrowsEndThePathsTheyAreOn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.NativeIntegersOfA32BitAssemblyAreLeftOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.AFileThatIsNoAssemblyFails",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.interpreter-source-recovery",
       "kind": "analysis",
       "status": "experimental",

@@ -1470,6 +1470,12 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                 ConflictingSourceNativeSignatures.insert(Name.str());
             } else if (!IsDefinedIdentifier && !Ex.IsIndirectCall) {
               ExternalCallSources[Name.str()].insert(ResolvedName);
+              // Another unit's routine is declared not to return only when
+              // every binding of its calls says it does not.
+              const auto [Effect, Fresh] =
+                  SourceCallTermination.emplace(Name.str(), Hint.DoesNotReturn);
+              if (!Fresh)
+                Effect->second = Effect->second && Hint.DoesNotReturn;
             }
             Targets.insert(Name.str());
             const SourceNativeDeclaration Declaration{

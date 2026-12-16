@@ -1888,6 +1888,12 @@ target_include_directories(NeverDWasmRecoveryTests PRIVATE
 target_compile_definitions(NeverDWasmRecoveryTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 
+add_neverd_unittest(NeverDCILRecoveryTests
+  cil/CILRecoveryTests.cpp
+  LINK_COMPONENTS BackendC Pipeline)
+target_compile_definitions(NeverDCILRecoveryTests PRIVATE
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+
 add_neverd_unittest(NeverDSysVCallContractTests
   core/SysVCallContractTests.cpp
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"

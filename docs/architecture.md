@@ -12931,6 +12931,18 @@ function on its own, and writes the C. Traps stay explicit. A function the
 lowering cannot read is left out and named, not guessed. See
 [WebAssembly decompilation](wasm.md).
 
+.NET (CLI) assemblies take the same route. `loader/CIL` reads an assembly's
+metadata (`CILMetadata`), its signatures (`CILSignature`) and each method's
+CIL with its stack heights and branch targets (`CILCode`).
+`lift/CIL/CILLowering` gives each stack position its kind, as the
+verification algorithm does, and lowers a method to LowIR on the AArch64
+carrier with an explicit source signature. `lib/pipeline/CILRecovery.cpp`
+builds the assembly's image (static fields, string literals and names),
+proves over the whole assembly which methods never return, and writes the
+C. What the runtime provides (allocation, dispatch, exceptions) is a
+function the C calls by name. A method the lowering cannot read is left out
+and named, not guessed. See [.NET (CLI) assembly decompilation](cil.md).
+
 LLVMC can repeat a constant field-address expression rooted directly in a
 pointer parameter instead of materializing a shared address temporary. The
 existing expression budget still applies. This changes presentation only:

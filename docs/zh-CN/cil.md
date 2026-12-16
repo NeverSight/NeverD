@@ -1,0 +1,96 @@
+**语言**：[English](../cil.md) | [简体中文](cil.md)
+
+# .NET（CLI）程序集反编译
+
+`neverd-cil` 把 CLI 程序集（ECMA-335，即 .NET 的 DLL 或 EXE）中的方法反编译为 C。它们走与原生代码相同的流水线：读取元数据和 CIL，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
+
+```sh
+cmake --build build-release --target neverd-cil
+build-release/bin/neverd-cil Library.dll -o Library.c
+```
+
+## 组成部分
+
+| 部分 | 归属 | 职责 |
+|---|---|---|
+| 元数据读取器 | `lib/loader/CIL/CILMetadata.cpp` | 读取 CLI 头、元数据根及其各个流、全部表、各个堆，以及方法体和其中的异常子句 |
+| 签名 | `lib/loader/CIL/CILSignature.cpp` | 读取方法、字段、局部变量和类型的签名，以及枚举的底层类型 |
+| 代码读取器 | `lib/loader/CIL/CILCode.cpp` | 解码方法的 CIL：每条指令的操作数、执行前的栈高度和跳转目标 |
+| 名字 | `lib/loader/CIL/CILNames.cpp` | 按 C# 的写法命名令牌、类型和方法，并列出方法的 CIL |
+| 降级 | `lib/lift/CIL/CILLowering.cpp` | 为每个栈位置确定其种类，并把一个方法降级为 LowIR |
+| 恢复 | `lib/pipeline/CILRecovery.cpp` | 构建程序集的映像，逐个降级方法，证明哪些方法不会返回，并输出 C |
+
+读取器遇到格式错误的程序集会明确失败，消息会说明问题所在的位置和原因。它们的限制值定义在 `neverd/loader/Limits.h`。
+
+## 读取器接受的内容
+
+- 带 CLI 头（数据目录 14）的 PE 映像；其元数据根，以及优化（`#~`）或未优化（`#-`）的表流；`#Strings`、`#US`、`#GUID` 和 `#Blob` 堆；ECMA-335 II.22 中的全部表。
+- 精简与完整两种方法体，以及小型和完整两种异常子句。
+- 全部 CIL 指令和前缀，以及方法、字段、局部变量、类型规范和泛型实例化的签名。
+
+## 降级能读取的内容
+
+- int32、int64、native int、float32 和 float64 的整数与浮点运算：回绕运算、带检查的运算（`.ovf`）和除法。
+- 移位、按位运算、取负、比较和全部跳转，包括 `switch`。
+- 全部转换，包括不带检查和带检查的。
+- 参数和局部变量，包括小整数类型和本程序集定义的枚举。
+- 静态字段，包括 volatile 访问。
+- 按签名调用本程序集和其他程序集的方法；对没有任何类型会重写的方法使用 `callvirt`；对类使用 `newobj`。
+- `ldstr`、`ldnull`、`throw`、内建类型的 `sizeof`、`dup` 和 `pop`。
+
+## C 的读法
+
+名字：
+
+- 方法名为 `Type__Method`，不带命名空间。嵌套类型写在外层类型之后（`Outer_Inner`），泛型类型去掉元数（`List`），`.ctor` 和 `.cctor` 写作 `ctor` 和 `cctor`。第一个之后的重载会加上参数类型（`Console__WriteLine_int`），仍冲突时再加编号。
+- 静态字段名为 `Type__field`。`newobj` 用某个构造函数完成的分配写作 `Type__new`。
+
+类型和值：
+
+- bool、char、int8 到 int64 及其无符号形式分别是 `uint8_t`、`uint16_t` 和相应宽度与符号的 C 整数。float32 和 float64 是 `float` 和 `double`。本程序集定义的枚举就是其底层整数。对象引用是 `void *`。
+- native int 和指针为 64 位，与 64 位运行时一致。
+- 方法的参数依次为 `a0`、`a1` 等；实例方法的 `this` 在最前面。
+- 整数运算回绕；比较、除法和转换采用其指令本身的有无符号。无序的浮点比较（`clt.un`、`bge.un` 等）在遇到 NaN 时成立。
+- 字符串字面量（`ldstr`）是其 UTF-16 码元加一个终止零的地址，即 `u"..."` 字面量：在这里，运行时的字符串对象就是它的字符。
+
+对于 CIL 未规定的行为，C 像运行时一样取一种确定的做法：
+
+- 移位量大于或等于操作数宽度时，按掩码到该宽度后的移位量移位。
+- 不带检查地把超出整数范围的浮点数转换为整数时饱和，NaN 得到 0；窄于 32 位的结果先转换为 int32 再截断，与 .NET 9 及以后在所有平台上的转换一致。
+- 局部变量都从零开始，无论方法是否要求清零。
+
+异常：
+
+- 除以零会调用 `throw_DivideByZeroException()`；`INT_MIN / -1` 和 `INT_MIN % -1`、溢出的带检查运算、超出范围的带检查转换会调用 `throw_OverflowException()`，与运行时抛出的异常一致。对没有任何类型会重写的方法使用 `callvirt` 时，先检查对象，若为空则调用 `throw_NullReferenceException()`。`throw` 调用 `throw_exception(object)`。
+- 这些辅助函数不会返回：它们被声明为 `noreturn`，所有路径都会抛出异常的方法也会被标为 `_Noreturn`。它们的定义由运行时提供。
+
+由运行时提供的功能，在 C 中是按名字调用的函数：
+
+- `Type__new(arguments)` 分配一个对象，并运行参数类型对应的构造函数。
+- 用 `callvirt` 调用其他程序集的方法，调用的是对象所属类型中的该方法，并会先检查对象是否为空。
+- 本程序集的静态字段是 C 全局变量，初值取自其初始数据（`FieldRVA`），否则为零；其他程序集的静态字段声明为 `extern`。volatile 读取具有 acquire 语义，volatile 写入具有 release 语义。
+- 类型的初始化器 `Type__cctor` 是一个独立的函数，由运行时在该类型的静态字段首次被使用之前运行；C 代码本身不会调用它。
+
+每个方法的 `neverd.entry` 注释给出载体为它分配的地址：其 MethodDef 行号左移 32 位。
+
+## 被略去的方法
+
+降级无法读取的方法会从 C 中略去，程序集的其余部分照常反编译。`neverd-cil` 在输出单元的开头列出每个被略去的方法，包括其名字、令牌和原因：
+
+```c
+/* neverd.not-decompiled: L__Read (L::Read, token 0x06000028): CIL lowering: method 40 at IL_0001: ldfld is not lowered yet */
+```
+
+## 限制
+
+以下内容尚未降级；用到它们的方法会被略去并注明原因：
+
+- 实例字段（`ldfld`、`stfld`、`ldflda`）。
+- 内建类型和本程序集枚举之外的值类型：作为参数、局部变量或返回值的结构体，其他程序集的枚举（其底层类型由那个程序集说明），局部变量和参数的地址，以及经指针的读写。
+- 数组（`newarr`、`ldlen`、`ldelem`、`stelem`、`ldelema`）。
+- 泛型方法、泛型类型参数和泛型方法实例。
+- 异常处理：`try`、`catch`、`finally`、`fault` 和过滤器，以及 `leave` 和 `endfinally`。
+- 类型检测与转换（`isinst`、`castclass`、`box`、`unbox`）、`ldtoken`、委托与函数指针（`ldftn`、`ldvirtftn`、`calli`）、`localloc`、`cpblk`、`initblk`、`ckfinite`、`break`，以及可变参数和类型化引用相关的指令。
+- 对派生类型可能重写的方法进行的虚调用、把其他程序集的实例方法当作其本身来调用（基类调用），以及可变参数和非托管调用约定。
+- 只能在 32 位进程中运行的程序集（`32BITREQUIRED`）中的 native int：这类方法会被略去，而不是按 64 位计算。
+- CIL 超过 512 KiB 的方法。
