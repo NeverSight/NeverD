@@ -18444,6 +18444,10 @@ registers. On i386, keep register arguments across it, but do not move
 the I/O or extend the outgoing stack scan. The linked Linux
 `_raw_spin_unlock_irqrestore` takes a lock pointer and a word of saved
 flags and returns void, whether or not its body was selected.
+Merge partial register writes into the call's inputs before discarding
+clobbered writes. A byte written before a void call must not become part
+of a return value after it. In LLVMC, forwarding a frame load to a saved
+call result keeps the result live even if its only IR use was the store.
 
 For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
 patch record, absolute memory operand, slot, initializer, save/restore

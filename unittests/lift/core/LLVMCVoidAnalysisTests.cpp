@@ -27,6 +27,7 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/SourceMgr.h"
 
+#include <iterator>
 #include <stdexcept>
 
 namespace {
@@ -149,6 +150,56 @@ TEST(LLVMCVoidAnalysis, ReturnsNoValueOnlyWhereMedIRSettledIt) {
   EXPECT_FALSE(neverd::analyzeVoidReturn(State, *Unmarked));
   neverd::llvm_value_provenance::markReturnsNoValue(*Discarded);
   EXPECT_TRUE(neverd::analyzeVoidReturn(State, *Discarded));
+}
+
+TEST(LLVMCVoidAnalysis, ForwardedCallSurvivesAVoidReturn) {
+  // The only IR user of the first call is a store that is folded into
+  // the argument of consume. Its value must still be captured once.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare i64 @capture()
+declare void @intervening()
+declare void @consume(i64)
+define i64 @forward() {
+entry:
+  %frame = alloca [16 x i8], align 8
+  %saved = call i64 @capture()
+  store i64 %saved, ptr %frame
+  call void @intervening()
+  %reload = load i64, ptr %frame
+  call void @consume(i64 %reload)
+  ret i64 %reload
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto &F = *Module->getFunction("forward");
+  neverd::llvm_value_provenance::markReturnsNoValue(F);
+  neverd::LLVMCAnalysisState State;
+  neverd::analyzeStoreForwarding(State, F);
+  const auto *Saved =
+      llvm::cast<llvm::CallInst>(&*std::next(F.front().begin()));
+  ASSERT_EQ(State.ForwardedLoads.size(), 1u);
+  ASSERT_EQ(State.ForwardedLoads.begin()->second, Saved);
+  EXPECT_TRUE(neverd::isCallResultLive(State, Saved));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source + R"(
+static int stage;
+static uint64_t observed;
+uint64_t capture(void) { ++stage; return 0xabcdef0198765432ULL; }
+void intervening(void) { stage *= 2; }
+void consume(uint64_t value) { observed = value; }
+int main(void) {
+  forward();
+  return stage != 2 || observed != 0xabcdef0198765432ULL;
+}
+)",
+                  {Level});
 }
 
 TEST(LLVMCVoidAnalysis, PreservedSignaturesKeepNoValueContractsAndEffects) {
