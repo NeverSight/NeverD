@@ -65,6 +65,9 @@ struct X86LinuxCalls {
   std::optional<X86LinuxCall>
   siteCall(const MedFunc &Caller, const MedBlock &Block, const MedOp &Call,
            std::optional<uint64_t> XenSelector) const;
+  /// A selector carried through a preserved register can become an
+  /// exact integer only after SSA copy and constant propagation.
+  void refineXenArguments(MedFunc &Func) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *
@@ -130,7 +133,8 @@ struct X86LinuxCalls {
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 
 /// A checked linked declaration. This excludes thunks with a separate ABI.
-bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target);
+bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
+                             bool ReturnsWord);
 
 /// An exact linked void helper, including when the selected module has
 /// no call-argument pass for the omitted body.

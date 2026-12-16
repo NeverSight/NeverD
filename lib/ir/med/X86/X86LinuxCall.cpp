@@ -34,6 +34,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Endian.h"
@@ -108,7 +109,8 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
       Name == "panic_on_rcu_stall" || Name == "kernel_fpu_end" ||
       Name == "irq_enter_rcu" || Name == "irq_exit_rcu" ||
       Name == "thaw_processes" || Name == "syscore_resume" ||
-      Name == "mlock_page_drain_local")
+      Name == "mlock_page_drain_local" || Name == "gnttab_request_version" ||
+      Name == "xen_enable_sysenter" || Name == "xen_enable_syscall")
     return 0;
   // kernel/cgroup/cpuset.c: this notifier owns its lock pair and does
   // not forward a register bank to the final cpus_read_unlock().
@@ -276,12 +278,16 @@ X86LinuxCall registerGsiCall(Arch A) {
 // In particular, no register left by a diagnostic in a loop is an input.
 // An empty BTF prototype alone is not enough: assembly placeholders
 // can have implicit inputs. These C interfaces declare a 32-bit result
-// and no arguments on both regparm i386 and SysV AMD64.
+// and no arguments on both regparm i386 and SysV AMD64. The grant-table
+// setup, resume and initialization routines return int, unlike the void
+// version negotiation that precedes setup in drivers/xen/grant-table.c.
 bool nullaryWordResult(llvm::StringRef Name) {
   return Name == "acpi_tb_resize_root_table_list" ||
          Name == "acpi_tb_initialize_facs" ||
          Name == "acpi_tb_load_namespace" || Name == "get_next_ino" ||
-         Name == "gnttab_max_grant_frames" || Name == "syscore_suspend";
+         Name == "gnttab_max_grant_frames" || Name == "gnttab_setup" ||
+         Name == "gnttab_resume" || Name == "gnttab_init" ||
+         Name == "syscore_suspend";
 }
 
 // include/linux/tracepoint.h: static_call(tp_func_NAME)(__data, args).
@@ -578,6 +584,29 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // pointer forwarded unchanged to tz->ops->get_temp.
     if (Name == "__thermal_zone_get_temp")
       return registers({RAX, RDX}, RAX, Volatile);
+    // kernel/time/timekeeping.c and drivers/rtc/lib.c return a scalar
+    // ktime_t or time64_t in DX:AX. The high word can be the only word
+    // read, or be forwarded immediately as part of the next argument.
+    if (Name == "ktime_get" || Name == "ktime_get_raw" ||
+        Name == "ktime_get_seconds" || Name == "ktime_get_real_seconds") {
+      Pair = true;
+      return registers({}, RAX, Volatile);
+    }
+    if (Name == "rtc_tm_to_time64" || Name == "ktime_get_with_offset" ||
+        Name == "ktime_get_coarse_with_offset") {
+      Pair = true;
+      return registers({RAX}, RAX, Volatile);
+    }
+    // On regparm(3), a second ktime_t cannot fit in the one remaining
+    // register. Both words are stacked, not ECX followed by one slot.
+    if (Name == "ktime_add_safe") {
+      Pair = true;
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      for (int Offset : {4, 8})
+        Call.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::Stack, 0, Offset, 4});
+      return Call;
+    }
     if (nullaryWordResult(Name))
       return registers({}, RAX, Volatile);
     // drivers/base/devres.c: dev, release, match, match_data.
@@ -674,15 +703,19 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
   }
 }
 
+constexpr uint64_t XenRegisters[] = {RAX, RDI, RSI, RDX, R10, R8};
+
 // include/xen/interface/xen.h and arch/x86/include/asm/xen/hypercall.h.
 // Counts are amd64 payload words, not C arguments of the inline wrapper.
 // sched_op has both a two-word and a three-word form (suspend); do not
 // infer its arity from the selector alone.
-unsigned xenPayloadWords(uint64_t Selector) {
+unsigned xenPayloadWords(uint64_t Selector,
+                         std::optional<uint64_t> Command = std::nullopt) {
   switch (Selector) {
-  case 0: // set_trap_table
-  case 7: // platform_op
-  case 9: // get_debugreg
+  case 0:  // set_trap_table
+  case 7:  // platform_op
+  case 9:  // get_debugreg
+  case 48: // x86 arch_0: mca
     return 1;
   case 2:  // set_gdt
   case 8:  // set_debugreg
@@ -708,6 +741,11 @@ unsigned xenPayloadWords(uint64_t Selector) {
   case 1:  // mmu_update
   case 26: // mmuext_op
     return 4;
+  case 29: // sched_op: SCHEDOP_shutdown may carry the suspend MFN in DX.
+    // include/xen/interface/sched.h. Unknown commands are not evidence
+    // for the ordinary two-argument wrapper.
+    return Command && (*Command <= 1 || (*Command >= 3 && *Command <= 7)) ? 2
+                                                                          : 5;
   default:
     return 5;
   }
@@ -1028,10 +1066,14 @@ bool loadsMember(const LowBlock &Block, size_t Index,
 }
 } // namespace
 
-bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target) {
-  return (Image.Arch == Arch::X86 || Image.Arch == Arch::X64) &&
-         Image.isELF() && isLinuxKernelTypeImage(Image) &&
-         x86LinuxVoidParameters(helperName(Image, Target), Image.Arch) == 0;
+bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
+                             bool ReturnsWord) {
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
+      !isLinuxKernelTypeImage(Image))
+    return false;
+  const auto Name = helperName(Image, Target);
+  return ReturnsWord ? nullaryWordResult(Name)
+                     : x86LinuxVoidParameters(Name, Image.Arch) == 0;
 }
 
 // A selected .cold continuation inherits its parent's frame. On i386 we
@@ -1161,7 +1203,8 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   const auto &Params = Op.IntegerCallSignature->Parameters;
   const auto Target = Op.Inputs[0].ConstVal;
   if (Op.NumInputs == 1)
-    return Params.empty() && isX86LinuxNullaryVoidHelper(Image, Target);
+    return Params.empty() &&
+           isX86LinuxNullaryHelper(Image, Target, /*ReturnsWord=*/false);
   if (Op.IsTailCall || (Params.size() != 1 && Params.size() != 2) ||
       Op.NumInputs != 1 + Params.size() ||
       (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
@@ -1617,6 +1660,69 @@ X86LinuxCalls::forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
   return &It->second.Arguments;
 }
 
+void X86LinuxCalls::refineXenArguments(MedFunc &Func) const {
+  // Only revisit the conservative six-register binding of our verified
+  // trampoline. Keep the full clobber set even for a shorter operation.
+  // Propagation intentionally preserves register views at calls. Follow
+  // the actual SSA definition, not a previous write to the same register.
+  // A clobber, join, load or partial register merge is not a constant.
+  MedDefSiteIndex Defs(Func);
+  const auto Number = [&](MedVar V) -> std::optional<uint64_t> {
+    if (V.Size != 8)
+      return {};
+    llvm::SmallPtrSet<const MedOp *, 4> Seen;
+    unsigned Width = 8;
+    while (!V.isConst()) {
+      const auto Def = Defs.find(V);
+      const auto *Op = Def.Op;
+      if (Def.Ambiguous || !Op || Op->Dead || Op->Output.Size != V.Size ||
+          !Seen.insert(Op).second)
+        return {};
+      const auto &Input = Op->Inputs[0];
+      if (!((Op->Opcode == NdOp::COPY && Input.Size == V.Size) ||
+            (Op->Opcode == NdOp::INT_ZEXT && Input.Size < V.Size) ||
+            (Op->Opcode == NdOp::SUBBYTES && Op->Inputs[1].isConst() &&
+             !Op->Inputs[1].ConstVal && Input.Size > V.Size)) ||
+          (Input.Size != 4 && Input.Size != 8))
+        return {};
+      V = Input;
+      Width = std::min<unsigned>(Width, V.Size);
+    }
+    if (isAddressProvenance(V.Provenance))
+      return {};
+    return Width == 4 ? uint32_t(V.ConstVal) : V.ConstVal;
+  };
+  for (auto &Block : Func.Blocks)
+    for (auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::CALL || Op.IsTailCall ||
+          Op.NumInputs != 1 + std::size(XenRegisters) ||
+          !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != XenTrampoline ||
+          !Op.IntegerCallSignature || Op.SourceCallHint ||
+          Op.CalleeRegisterArgs != int(std::size(XenRegisters)))
+        continue;
+      const auto Selector = Number(Op.Inputs[1]);
+      if (!Selector)
+        continue;
+      const auto Command =
+          *Selector == 29 ? Number(Op.Inputs[2]) : std::nullopt;
+      const auto Count = 1 + xenPayloadWords(*Selector, Command);
+      const auto &Params = Op.IntegerCallSignature->Parameters;
+      if (Count == std::size(XenRegisters) ||
+          Params.size() != std::size(XenRegisters) ||
+          !llvm::all_of(llvm::enumerate(Params), [](const auto &Item) {
+            return Item.value() == FixedIntegerCallArguments::Parameter{
+                                       SourceABICarrierKind::IntegerRegister,
+                                       XenRegisters[Item.index()], 0, 8};
+          }))
+        continue;
+      auto Args = std::make_shared<FixedIntegerCallArguments>();
+      Args->Parameters.assign(Params.begin(), Params.begin() + Count);
+      Op.IntegerCallSignature = std::move(Args);
+      Op.CalleeRegisterArgs = Count;
+      Op.NumInputs = Count + 1;
+    }
+}
+
 std::optional<X86LinuxCall>
 X86LinuxCalls::siteCall(const MedFunc &Caller, const MedBlock &Block,
                         const MedOp &Call,
@@ -1632,12 +1738,11 @@ X86LinuxCalls::siteCall(const MedFunc &Caller, const MedBlock &Block,
     // asm/xen/hypercall.h: AX selects the operation, R10 (not CX)
     // carries argument four. A dynamic or unrecognized selection keeps
     // all five payload words. Never infer arity from populated registers.
-    constexpr uint64_t Payload[] = {RDI, RSI, RDX, R10, R8};
-    const unsigned Words =
-        XenSelector ? xenPayloadWords(*XenSelector) : std::size(Payload);
-    Add({RAX});
+    const unsigned Words = XenSelector ? 1 + xenPayloadWords(*XenSelector)
+                                       : std::size(XenRegisters);
+    ABI.Arguments.Parameters.reserve(Words);
     for (unsigned I = 0; I < Words; ++I)
-      Add({Payload[I]});
+      Add({XenRegisters[I]});
     // Only the five payload carriers and AX are clobbered, even for
     // short operations. R9 is not an argument and the PV wrapper saves
     // CX and R11 around SYSCALL.

@@ -2677,13 +2677,15 @@ MedFunc LowToMedConverter::convertFunction(
             if (!ABI.Result)
               MOp.Output.Id = -1;
           };
-          // Sibling jumps to linked void(void) helpers have the same
+          // Sibling jumps to linked nullary C helpers have the same
           // declaration. Do not apply ordinary call rules to assembly
           // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
               It != LinuxCalls->Direct.end() &&
               (!TailCall ||
-               (Image && isX86LinuxNullaryVoidHelper(*Image, Target)))) {
+               (Image && It->second.Arguments.Parameters.empty() &&
+                isX86LinuxNullaryHelper(*Image, Target,
+                                        It->second.Result.has_value())))) {
             BindKernel(It->second);
             if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
               LinuxWideSites.push_back(MOp.Addr);
@@ -3630,6 +3632,8 @@ MedFunc LowToMedConverter::convertFunction(
 
     propagate(Func);
     debugVerifyMedFunc(Func, "propagate");
+    if (XenSelectors)
+      LinuxCalls->refineXenArguments(Func);
     if (LinuxCalls && SourceReturnProjectionEnabled)
       bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the

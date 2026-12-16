@@ -18101,6 +18101,9 @@ a continuation binding.
 The C routes capture an otherwise unbound register only from an observed
 entry SSA seed. A published parameter wins. A version after a clobber is
 not a seed, and no additional argument is appended to a known prototype.
+An observed low byte or word without a parameter uses its 32-bit physical
+carrier at entry. Only the requested bits define that SSA view, including
+in a separately selected cold continuation.
 A partial write drops a dependency on old high bytes only when byte demand
 through joins, calls and returns proves those bytes unobserved. In
 particular, a conditional move reads its condition and carries the selected
@@ -18142,7 +18145,10 @@ and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
 Register copies and unrelated scheduled stores need not be adjacent to
 the call. A clobber or an unknown byte invalidates the selector proof.
-Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
+SSA can also establish the selector across a call through a preserved
+register. On x86, `mca` takes one payload word. For `sched_op`, a known
+two-word command such as yield or block suffices, but shutdown may pass
+a third word for suspend. Unknown or ambiguous cases keep all five. Unused
 payload registers can still be clobbered. `__stack_chk_fail` and
 `kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
@@ -18291,7 +18297,10 @@ exit. Require the same targets on the ordinary path, a saved RSP at the
 alternate stack top and a matching pop. Each indirect call keeps its own
 prototype; unrelated slots do not declare a shared external function.
 
-A linked `void(void)` helper also takes no arguments on a sibling jump.
+A linked nullary C helper takes no arguments on a sibling jump. For
+example, Xen grant-table version negotiation returns void, while setup
+and resume return a 32-bit status. An empty BTF record alone is not such
+a contract for an assembly routine.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
 An independently selected amd64 cold partition can read a byte or word
@@ -18312,6 +18321,11 @@ inherits its parent's register bank when the selected definition still
 uses a physical save area. For `logfc`, an indexed access to the message
 array needs a pointer-sized stride and an index proved below eight on
 every path. A stack clear cannot overwrite an initialized list field.
+A forward REP store may interleave the fields only when its complete
+write range misses the live list and register spills. Keep the store and
+its register outputs. Reinitializing the same list requires a complete
+initializer for every use and a separate `va_end` after each consumer
+in its block. A later call must not inherit a consumed cursor.
 When emitting a recovered logger alongside its caller, keep the format
 parameter pointer-typed even if the wrapper merely forwards it. Otherwise
 optimizing the call can turn a relocatable string into an integer literal
@@ -18392,7 +18406,11 @@ thunk or infer an argument list from the thunk name.
 
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
 the status of a user store is in ECX, not EAX; a user load can produce
-EDX:EAX. A register pair is not two independent C calls. Indirect calls
+EDX:EAX. A register pair is not two independent C calls. Scalar
+`ktime_t` and `time64_t` results from linked timekeeping and RTC helpers
+keep both halves even if the caller only reads EDX. In a regparm(3)
+call to `ktime_add_safe`, the first duration occupies EDX:EAX. The second
+cannot fit in ECX, so both of its words are on the stack. Indirect calls
 through a proved kernel slot keep their runtime target. A wide function
 whose address is taken elsewhere in the selection is not evidence about
 the result of an unrelated callback. Rebuilding a caller for a register
