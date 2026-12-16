@@ -839,9 +839,11 @@ private slots:
     QCOMPARE(advertises(server.Requests[step], "tool_search"), !eager);
     QVERIFY(advertises(server.Requests[step], "inspect_binary_overview"));
     QVERIFY(advertises(server.Requests[step], "search"));
-    // Instructions and mapped bytes need no discovery in either mode.
+    // Instructions, mapped bytes and the solver need no discovery in either
+    // mode.
     QVERIFY(advertises(server.Requests[step], "read_disassembly"));
     QVERIFY(advertises(server.Requests[step], "read_bytes"));
+    QVERIFY(advertises(server.Requests[step], "solve_constraints"));
     if (!eager && !explicitTool) {
       server.respond(step,
                      response({toolCall("tool_search", "discover",

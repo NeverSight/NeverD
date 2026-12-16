@@ -678,10 +678,12 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     // Instructions and mapped bytes are what a doubtful decompilation is
     // checked against. A model that has to discover them falls back on
     // decoding raw file bytes by hand, so they are offered from the start.
+    // So is the solver: a model that does not know it exists searches a
+    // constraint system by brute force in scripts instead.
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
         name == "read_decompilation" || name == "read_disassembly" ||
-        name == "read_bytes" || name == "search";
+        name == "read_bytes" || name == "search" || name == "solve_constraints";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
