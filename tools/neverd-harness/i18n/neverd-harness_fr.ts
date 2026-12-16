@@ -131,6 +131,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Edit message</source>
+        <translation>Modifier le message</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Modifié</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>Impossible d’enregistrer la modification.</translation>
+    </message>
+    <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · Conversation principale</translation>
     </message>

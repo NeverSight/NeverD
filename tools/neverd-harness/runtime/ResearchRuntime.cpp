@@ -249,6 +249,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ModeRefusals.clear();
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
+  Root->TranscriptRunId = RunId;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
   Root->AllowTextContinuation = plainChat && !options.CompactOnly;

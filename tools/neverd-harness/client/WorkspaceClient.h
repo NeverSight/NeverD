@@ -222,6 +222,8 @@ public:
   Q_INVOKABLE void cancelModelList();
   Q_INVOKABLE bool sendRequest(const QString &objectId);
   Q_INVOKABLE bool compactSession(bool side);
+  Q_INVOKABLE bool editMessage(const QString &id, const QString &text,
+                               bool side);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();

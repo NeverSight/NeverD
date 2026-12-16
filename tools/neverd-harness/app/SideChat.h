@@ -59,6 +59,7 @@ public:
   void setDraft(const QString &text);
   void cancel();
   void resumeQueue();
+  bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
   QString answer(const QString &messageId) const;
 signals:

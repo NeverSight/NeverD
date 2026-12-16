@@ -65,6 +65,8 @@ public:
   bool AllowTextContinuation = false;
   bool CompactOnly = false;
   QString RejectedPrompt;
+  // Link a retained turn to its transcript without sending IDs to the model.
+  QString TranscriptRunId;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;

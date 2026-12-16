@@ -131,6 +131,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>편집됨</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>변경 사항을 저장할 수 없습니다.</translation>
+    </message>
+    <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · 메인 대화</translation>
     </message>

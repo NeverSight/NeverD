@@ -6,6 +6,7 @@
 #include "Config.h"
 #include "app/HarnessController.h"
 #include "client/WorkspaceClient.h"
+#include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
@@ -389,6 +390,104 @@ private slots:
     QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
              "First question");
     QVERIFY(workspace.prepareClose());
+  }
+
+  void editTranscript_data() {
+    QTest::addColumn<bool>("side");
+    QTest::newRow("main") << false;
+    QTest::newRow("side") << true;
+  }
+  void editTranscript() {
+    QFETCH(bool, side);
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("project");
+    QString error;
+    const QString question = "Revised question";
+    const QString reply = "Two lines:\n    **revised**  ";
+    const auto protocol = ModelProtocol::Responses;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      if (side)
+        QVERIFY(workspace.createSideChat());
+      auto *chat = side ? workspace.sideChat() : nullptr;
+      QCOMPARE(bool(chat), side);
+      const auto messages = [&] {
+        return chat ? chat->messages() : workspace.messages();
+      };
+      const auto running = [&] {
+        return chat ? chat->running() : workspace.running();
+      };
+      const auto setDraft = [&](const QString &text) {
+        if (chat)
+          chat->setDraft(text);
+        else
+          workspace.setDraft(text);
+      };
+      const auto edit = [&](int index, const QString &text) {
+        const auto id = messages().at(index).toMap()["id"].toString();
+        return workspace.editMessage(id, text, side);
+      };
+      setDraft("Old question");
+      QVERIFY(side ? workspace.sendSideRequest() : workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      QTRY_VERIFY(running());
+      QTRY_COMPARE(messages().size(), 2);
+      QVERIFY(!edit(1, "Not in flight"));
+      server.respond(0, protocol, "Old reply");
+      QTRY_VERIFY(!running());
+      setDraft("Later question");
+      QVERIFY(side ? workspace.sendSideRequest() : workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, protocol, "Later reply");
+      QTRY_VERIFY(!running());
+      const auto original = messages();
+      QCOMPARE(original.size(), 4);
+      setDraft("Keep this draft");
+      QVERIFY(!edit(0, "  "));
+      QVERIFY(edit(0, question));
+      QVERIFY(edit(1, reply));
+      QTRY_COMPARE(messages()[1].toMap()["text"].toString(), reply);
+      QCOMPARE(messages()[0].toMap()["text"].toString(), question);
+      QVERIFY(messages()[0].toMap()["edited"].toBool());
+      QVERIFY(messages()[1].toMap()["edited"].toBool());
+      for (int i : {0, 1}) {
+        auto expected = original.at(i).toMap();
+        expected["text"] = i ? reply : question;
+        expected["edited"] = true;
+        QCOMPARE(messages().at(i).toMap(), expected);
+      }
+      QCOMPARE(messages().mid(2), original.mid(2));
+      QCOMPARE(chat ? chat->draft() : workspace.draft(), "Keep this draft");
+      QCOMPARE(server.Requests.size(), 2);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    auto *chat = side ? reopened.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto restored = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(restored.size(), 4);
+    QCOMPARE(restored[0].toMap()["text"].toString(), question);
+    QCOMPARE(restored[1].toMap()["text"].toString(), reply);
+    QVERIFY(restored[1].toMap()["edited"].toBool());
+    QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    const auto input = server.Requests[2]["input"].toArray();
+    QVERIFY(input.contains(ProviderCodec::message("user", question)));
+    QVERIFY(input.contains(ProviderCodec::message("assistant", reply)));
+    const auto serialized = QJsonDocument(input).toJson();
+    QVERIFY(!serialized.contains("Old question"));
+    QVERIFY(!serialized.contains("Old reply"));
+    QVERIFY(serialized.contains("Later reply"));
+    server.respond(2, protocol, "Done");
+    QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    QVERIFY(reopened.prepareClose());
   }
 
   void exportSnapshotsTheRequestedSessionWithoutSwitching() {

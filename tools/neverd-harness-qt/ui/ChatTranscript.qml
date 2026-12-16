@@ -13,6 +13,17 @@ ListView {
     property bool allowQuote: false
     property var backend: null
     property bool sideContext: false
+    // Keep unsaved text outside virtualized rows and separate from the composer.
+    property string editingId: ""
+    property string editBuffer: ""
+    property bool editorHovered: false
+    readonly property var owner: sideContext ? backend?.sideChat : backend
+    readonly property bool canEdit: !!owner && !owner.running && !backend.reviewBusy
+    function closeEditor() {
+        editingId = ""
+        editBuffer = ""
+        followTail = atYEnd
+    }
     signal linkRequested(string link)
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
@@ -39,6 +50,7 @@ ListView {
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
         if (reset) {
+            if (editingId && !items.some(item => item.id === editingId)) closeEditor()
             tailMotion.stop()
             messageList.followTail = true
             messageModel.clear()
@@ -48,7 +60,7 @@ ListView {
         if (items.length > known) messageModel.append(items.slice(known).map(entry => ({entry: entry})))
         for (let i = 0; i < known; ++i) {
             const old = messageModel.get(i).entry
-            if (old.text !== items[i].text || old.status !== items[i].status || old.runId !== items[i].runId
+            if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
                 messageModel.setProperty(i, "entry", items[i])
         }
@@ -67,7 +79,7 @@ ListView {
 
     property bool followTail: true
     function scheduleFollow() {
-        if (followTail && !followTimer.running) followTimer.start()
+        if (!editingId && followTail && !followTimer.running) followTimer.start()
     }
     onFollowTailChanged: {
         if (!followTail) {
@@ -109,6 +121,7 @@ ListView {
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
     WheelHandler {
         id: readingWheel
+        enabled: !messageList.editorHovered
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedModifiers: Qt.NoModifier
@@ -150,7 +163,7 @@ ListView {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spaceSmall
         z: 2
-        visible: !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
+        visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
         glyph: "latest"
         round: true
         hint: qsTr("Jump to latest")
@@ -170,6 +183,7 @@ ListView {
         id: messageRow
         required property var entry
         required property int index
+        readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
         readonly property bool fromUser: entry.role === "user"
         // Who spoke shows by where a message stands: the person's in a
         // bubble at the trailing edge, the answer plain across the column.
@@ -203,8 +217,110 @@ ListView {
                 Layout.leftMargin: messageRow.fromUser ? 0 : 2
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
             }
+            Loader {
+                Layout.fillWidth: true
+                active: messageRow.editing
+                visible: active
+                sourceComponent: ColumnLayout {
+                    id: editPanel
+                    spacing: Theme.spaceTiny
+                    property bool failed: false
+                    function save() {
+                        if (!saveButton.enabled) return
+                        if (messageList.backend.editMessage(messageRow.entry.id, body.text, messageList.sideContext)) {
+                            messageList.closeEditor()
+                            return
+                        }
+                        failed = true
+                        body.forceActiveFocus()
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(Math.max(84, body.contentHeight + 2 * body.padding),
+                                                         Math.max(84, messageList.height * 0.45))
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.vertical: ThemedScrollBar {}
+                        TextArea {
+                            id: body
+                            objectName: "messageEditor"
+                            Accessible.name: qsTr("Edit message")
+                            hoverEnabled: true
+                            Binding {
+                                target: messageList
+                                property: "editorHovered"
+                                value: body.hovered
+                            }
+                            ContextMenu.menu: EditMenu { editor: body }
+                            textFormat: TextEdit.PlainText
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            font.pointSize: Theme.bodyPointSize
+                            color: Theme.text
+                            selectionColor: Theme.selection
+                            selectedTextColor: Theme.selectionText
+                            padding: Theme.spaceMedium
+                            background: Rectangle {
+                                radius: Theme.controlRadius
+                                color: Theme.raised
+                                border.color: body.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                            }
+                            Component.onCompleted: {
+                                text = messageList.editBuffer
+                                if (messageRow.fromUser) cursorPosition = length
+                                forceActiveFocus()
+                            }
+                            onTextChanged: {
+                                if (messageRow.editing) messageList.editBuffer = text
+                                editPanel.failed = false
+                            }
+                            Keys.onPressed: event => {
+                                if (inputMethodComposing) return
+                                if (event.key === Qt.Key_Escape) {
+                                    event.accepted = true
+                                    messageList.closeEditor()
+                                } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
+                                           && (event.modifiers & Qt.ControlModifier)) {
+                                    event.accepted = true
+                                    editPanel.save()
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceSmall
+                        Label {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: editPanel.failed ? qsTr("Could not save this edit.") : ""
+                            wrapMode: Text.Wrap
+                            color: Theme.error
+                            font.pointSize: Theme.smallPointSize
+                        }
+                        ActionButton {
+                            text: qsTranslate("Main", "Cancel")
+                            quiet: true
+                            onClicked: messageList.closeEditor()
+                        }
+                        ActionButton {
+                            id: saveButton
+                            objectName: "saveMessage"
+                            text: qsTranslate("FunctionModesEditor", "Save")
+                            primary: true
+                            enabled: messageList.canEdit && body.text.trim().length > 0
+                            onClicked: editPanel.save()
+                        }
+                    }
+                }
+                onLoaded: {
+                    messageList.forceLayout()
+                    messageList.positionViewAtIndex(messageRow.index, ListView.Contain)
+                }
+            }
             Rectangle {
                 id: bubble
+                visible: !messageRow.editing
                 TextMetrics { id: userMetrics; text: messageRow.fromUser ? messageRow.entry.text : ""; font: messageText.font }
                 // The person's words are as wide as they are, within four
                 // fifths of the column; an answer takes the column.
@@ -267,6 +383,7 @@ ListView {
             // Under a message: how it ended, and while the pointer or the
             // keyboard is on it, when it was said and what can be done with it.
             RowLayout {
+                visible: !messageRow.editing
                 Layout.fillWidth: true
                 Layout.leftMargin: messageRow.fromUser ? 0 : -6
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceSmall : 0
@@ -274,6 +391,7 @@ ListView {
                 spacing: 2
                 readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
+                                              || editButton.hovered || editButton.activeFocus
                                               || reuseButton.hovered || reuseButton.activeFocus
                 ColumnLayout {
                     id: summary
@@ -302,6 +420,18 @@ ListView {
                             ? null : messageRow.entry.turnUsage || null
                     }
                 }
+                // Keep the actions beside the bubble, even after an edit.
+                Label {
+                    visible: !!messageRow.entry.edited
+                    textFormat: Text.PlainText
+                    text: qsTr("Edited")
+                    color: Theme.quiet
+                    font.pointSize: Theme.smallPointSize
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 6
+                    Layout.maximumWidth: messageColumn.width / 3
+                    elide: Text.ElideRight
+                }
                 ActionButton {
                     id: copyButton
                     glyph: copyTimer.running ? "check" : "copy"
@@ -310,6 +440,23 @@ ListView {
                     implicitHeight: 28
                     onClicked: { messageText.copyMessage(); copyTimer.restart() }
                     Timer { id: copyTimer; interval: 1500 }
+                }
+                ActionButton {
+                    id: editButton
+                    objectName: "editMessage:" + messageRow.entry.id
+                    visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
+                             && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
+                             && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
+                             && messageList.canEdit && !messageList.editingId
+                    glyph: "edit"
+                    hint: qsTr("Edit message")
+                    opacity: parent.shown ? 1 : 0
+                    implicitHeight: 28
+                    onClicked: {
+                        messageList.followTail = false
+                        messageList.editBuffer = messageRow.entry.text
+                        messageList.editingId = messageRow.entry.id
+                    }
                 }
                 ActionButton {
                     id: reuseButton
@@ -333,6 +480,7 @@ ListView {
                 Label {
                     textFormat: Text.PlainText
                     opacity: parent.shown ? 1 : 0
+                    visible: !messageRow.entry.edited || messageColumn.width >= 320
                     text: new Date(messageRow.entry.createdAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                     color: Theme.quiet
                     font.pointSize: Theme.smallPointSize

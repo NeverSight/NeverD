@@ -130,3 +130,7 @@ The Harness streaming guidance comes from NeverD's workspace and Qt tests:
 compare public text with a checked tool result, append code while selected,
 and interrupt automatic scrolling in both chat views. No external UI code
 or artwork was added.
+
+The inline editing checks use NeverD's main and side conversations, workspace
+persistence tests and the existing Microsoft Codicons edit path from the
+workbench. No additional icon pack or network assets are required.

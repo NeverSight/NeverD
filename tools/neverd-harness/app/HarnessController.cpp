@@ -699,6 +699,8 @@ QString HarnessController::sessionMarkdown(const QString &projectId,
       author = QCoreApplication::translate("ChatTranscript",
                                            "%1 · Main conversation")
                    .arg(author);
+    if (message["edited"].toBool())
+      author += " · " + QCoreApplication::translate("ChatTranscript", "Edited");
     markdown += "\n## " + author + " · " + message["createdAt"].toString();
     const auto status = message["status"].toString();
     if (status != "saved" && status != "succeeded")

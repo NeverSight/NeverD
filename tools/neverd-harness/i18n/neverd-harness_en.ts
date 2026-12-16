@@ -131,6 +131,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Edit message</source>
+        <translation>Edit message</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Edited</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>Could not save this edit.</translation>
+    </message>
+    <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · Main conversation</translation>
     </message>

@@ -581,6 +581,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
              .contains(message.value("status").toString()) ||
         (message["status"] == "partial" && message["role"] != "assistant") ||
         (message.contains("inherited") && !message["inherited"].isBool()) ||
+        (message.contains("edited") && !message["edited"].isBool()) ||
         !message.value("objectId").isString() ||
         !QDateTime::fromString(message.value("createdAt").toString(),
                                Qt::ISODateWithMs)

@@ -168,6 +168,7 @@ public:
   void cancelModelList();
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
+  bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
   }

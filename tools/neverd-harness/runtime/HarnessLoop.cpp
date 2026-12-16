@@ -718,10 +718,10 @@ QString HarnessLoop::requestInstructions() const {
           "requested format. Only use tools when the request needs them.";
     else if (PlainChat && ObservedEvidence.isEmpty())
       instructions +=
-          "\nAfter checking tool results, use submit_result. Put values "
-          "without a research_source only in result.answer, exactly in the "
-          "requested format. Use empty arrays for findings and unresolved "
-          "when none apply. Omit optional commentary for literal output.";
+          "\nCheck the tool results before calling submit_result. No source "
+          "records are available to cite: use findings: []. For a literal "
+          "answer return just the requested text in result.answer, with no "
+          "preamble, file names, steps or optional commentary.";
     else
       instructions +=
           "\nAnswer chat directly. Verify research, then call submit_result. "
@@ -829,6 +829,20 @@ void HarnessLoop::describeResearchTools() {
       required.append("value");
     } else {
       draft["answer"] = text;
+      if (PlainChat && ObservedEvidence.isEmpty()) {
+        // A file path is not an evidence ID. Describe the only valid
+        // findings array for this turn instead of inviting a citation
+        // and then asking the model to rewrite a correct literal.
+        draft["findings"] = QJsonObject{
+            {"type", "array"},
+            {"items", QJsonObject{{"type", "object"}}},
+            {"maxItems", 0},
+            {"description", "Must be empty. File reads are not records."}};
+        draft["answer"] = QJsonObject{
+            {"type", "string"},
+            {"description", "Final text in the requested format. If the user "
+                            "asks for a value only, output that value alone."}};
+      }
       required.append("answer");
     }
     const QJsonObject submission{
@@ -993,7 +1007,11 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   // Every finding cites a record read in this task. With none there is
   // nothing to resolve: explain the delivery once instead of rejecting each
   // reference the model made up for a project file or a calculation.
-  if (ObservedEvidence.isEmpty() && !findings.isEmpty())
+  if (ObservedEvidence.isEmpty() && !findings.isEmpty()) {
+    if (PlainChat && !OutputSchema)
+      return "No citable records. Resubmit with findings: [] and keep the "
+             "answer in the requested format. Do not move the findings or "
+             "an explanation of this correction into the answer.";
     return QStringLiteral(
                "Nothing read in this task has a research_source, so findings "
                "have nothing to cite. Analysis tools on an object return "
@@ -1003,6 +1021,7 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
                "state them in %1. Keep unresolved for requested facts that "
                "remain unknown.")
         .arg(OutputSchema ? "value" : "answer");
+  }
 
   QHash<QString, QJsonObject> records;
   const auto evidence = [&](const QString &id) -> QJsonObject {
@@ -2285,6 +2304,8 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
   auto groups = PastGroups;
   if (!items.isEmpty()) {
     QJsonObject group{{"prompt", Prompt}, {"answer", answer}, {"items", items}};
+    if (!TranscriptRunId.isEmpty())
+      group["runId"] = TranscriptRunId;
     if (PublicReply)
       group["plainChat"] = true;
     if (PublicReply && RebuiltThinkingReply)

@@ -354,6 +354,18 @@ a question does the same without searching. Neither path sends anything
 or restores old attachments. Pending messages, goals and inherited turns
 are excluded.
 
+In the main or a side chat, hover or tab to **Edit message** under a question
+or answer. Edit the original Markdown in place. **Enter** adds a line;
+**Save** or **Ctrl+Enter** (**⌘Enter** on macOS) saves, and **Cancel** or
+**Esc** discards the edit. The composer, later messages and the original run
+record stay intact. Saving does not send a request. The conversation and its
+Markdown export mark changed messages **Edited**.
+
+Only edit an idle chat's own messages, not inherited snapshots, goal rounds
+or steering inputs. A retained edited turn supplies its public question and
+answer to future requests instead of replaying the original tool exchange.
+Edits do not rewrite existing summaries, side-chat snapshots or run history.
+
 In a project's empty composer, type **/** to see local commands. Filter by
 command name or translated label. Use **↑/↓** to move, **Tab** to complete,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
@@ -558,10 +570,12 @@ given only one list files such limits as unknowns, and a solved task then
 reads as partly done. `blocker` is omitted unless work stopped at an obstacle
 that `unresolved` names, and one sent without an obstacle is refused with
 that instruction. Project files and project-level calculations leave no
-evidence record, so their results belong in the answer. When a task has read
-no record at all, a submission that cites something is rejected once with
-that instruction. The same answer with empty `findings` is then delivered as
-complete.
+evidence record, so their results belong in the answer. In plain chat with
+no evidence records the tool describes `findings` as an empty array. For a
+value-only request the answer should contain just the requested value. An
+invalid citation requires resubmission, not an explanation in the reply.
+The client does not trim the answer or hide genuine caveats.
+
 `--output-schema` adds a local JSON Schema draft 7 document to the same task.
 The submission then requires `value`, `findings` and `unresolved`.
 The public tool takes a single `result` object. If a structured call supplies

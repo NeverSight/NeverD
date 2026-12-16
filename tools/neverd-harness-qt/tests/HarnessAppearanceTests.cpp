@@ -1114,6 +1114,75 @@ Row {
     QTRY_COMPARE(face->size(), tool->size());
   }
 
+  void editMessagesInline() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 358; height: 470
+    property string saved: ""
+    backend: QtObject {
+        property bool running: false
+        function editMessage(id, text, side) {
+            if (text === "reject") return false
+            list.saved = id + ":" + text
+            return true
+        }
+    }
+    messages: [
+        {id:"u", role:"user", text:"Question", status:"saved"},
+        {id:"a", role:"assistant", text:"**Answer**", status:"succeeded"}
+    ]
+}
+)",
+                      QUrl::fromLocalFile(path).resolved(QUrl("EditTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(358, 470);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto prefs = appearance.preferences();
+    const auto editor = [&] { return visibleItem(list, "messageEditor"); };
+    for (const auto *theme : {"dark", "light", "hc-dark", "hc-light"}) {
+      prefs["theme"] = theme;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      QTRY_VERIFY(visibleItem(list, "editMessage:u"));
+      QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:u"),
+                                        "click"));
+      QTRY_VERIFY(editor() && editor()->hasActiveFocus());
+      QCOMPARE(editor()->property("text").toString(), "Question");
+      editor()->setProperty("text", "discard this");
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!editor());
+      QVERIFY(root->property("saved").toString().isEmpty());
+      QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:a"),
+                                        "click"));
+      QTRY_VERIFY(editor() && editor()->hasActiveFocus());
+      QCOMPARE(editor()->property("text").toString(), "**Answer**");
+      editor()->setProperty("text", "  ");
+      auto *save = visibleItem(list, "saveMessage");
+      QVERIFY(save && !save->isEnabled());
+      editor()->setProperty("text", "reject");
+      QVERIFY(QMetaObject::invokeMethod(save, "click"));
+      QVERIFY(editor());
+      editor()->setProperty("text", "# New\n你好");
+      QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
+      QTRY_VERIFY(!editor());
+      QCOMPARE(root->property("saved").toString(), "a:# New\n你好");
+      root->setProperty("saved", "");
+    }
+  }
+
   void promptHistoryAddsTextOnlyAndKeepsTheDraft() {
     // History replaces transient delegates while the window is laying out.
     QTest::failOnWarning(QRegularExpression("invalid context|Qt.callLater:"));

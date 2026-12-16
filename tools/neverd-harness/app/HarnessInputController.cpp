@@ -3,9 +3,165 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "models/ProviderCodec.h"
+
+#include <QDir>
 
 namespace neverd::harness {
+namespace {
+QString messagePrompt(const QJsonObject &message) {
+  ConversationInput input;
+  input.Text = message["text"].toString();
+  input.Context = message["context"].toArray();
+  return input.prompt();
+}
+
+// Only retained turns participate in future requests. Never reconstruct a
+// compacted turn from the transcript or change a run's original audit files.
+bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
+                qsizetype index, const QJsonObject &change) {
+  const bool user = change["role"] == "user";
+  const auto replyIndex = user ? index + 1 : index;
+  if (replyIndex <= 0 || replyIndex >= messages.size())
+    return false;
+  const auto question = messages[replyIndex - 1].toObject();
+  const auto reply = messages[replyIndex].toObject();
+  const auto run = reply["runId"].toString();
+  if (run.isEmpty() || question["role"] != "user" ||
+      reply["role"] != "assistant")
+    return false;
+  auto groups = context["groups"].toArray();
+  // Older contexts have no turn IDs. Align from the retained tail and
+  // require both original texts; never replace by a text search alone.
+  auto legacy = groups.size();
+  for (auto i = messages.size(); i > replyIndex; --i) {
+    const auto entry = messages[i - 1].toObject();
+    if (entry["role"] == "assistant" && !entry["runId"].toString().isEmpty())
+      --legacy;
+  }
+  for (qsizetype i = 0; i < groups.size(); ++i) {
+    auto group = groups[i].toObject();
+    if (group.value("requestOnly").toBool())
+      continue;
+    if (group.contains("runId")
+            ? group["runId"] != run
+            : (i != legacy || group["prompt"] != messagePrompt(question) ||
+               group["answer"] != reply["text"]))
+      continue;
+
+    const auto prompt =
+        user ? messagePrompt(change) : group["prompt"].toString();
+    const auto answer =
+        user ? reply["text"].toString() : change["text"].toString();
+    group["prompt"] = prompt;
+    group["answer"] = answer;
+    // The old tool calls and provider reasoning belong to the original
+    // exchange. Replay only the edited, public pair, as on a model switch.
+    group.remove("requiresTextOnly");
+    group["items"] = QJsonArray{ProviderCodec::message("user", prompt),
+                                ProviderCodec::message("assistant", answer)};
+    groups[i] = group;
+    context["groups"] = groups;
+    if (context.contains("usage")) {
+      auto usage = context["usage"].toObject();
+      usage["measured"] = false;
+      context["usage"] = usage;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool saveMessageEdit(const Project &project, const QString &session,
+                     QJsonObject &conversation, const QString &id,
+                     const QString &text, QString &error) {
+  if (text.trimmed().isEmpty())
+    return false;
+  auto messages = conversation["messages"].toArray();
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    auto entry = messages[i].toObject();
+    if (entry["id"] != id)
+      continue;
+    if (entry.value("inherited").toBool() || entry["status"] == "snapshot" ||
+        entry["status"] == "running" || entry["status"] == "pending" ||
+        entry.value("inputKind") == "steer" ||
+        !entry.value("goalId").toString().isEmpty())
+      return false;
+    if (entry["text"] == text)
+      return true;
+    entry["text"] = text;
+    entry["edited"] = true;
+
+    const auto path = QDir(ProjectStore::sessionDirectory(project, session))
+                          .filePath("router/context.json");
+    QJsonObject previous;
+    if (!ProjectStore::readJson(path, previous, error, true))
+      return false;
+    auto context = previous;
+    const bool revised = reviseTurn(context, messages, i, entry);
+    if (revised && !ProjectStore::writeJson(path, context, error))
+      return false;
+    messages[i] = entry;
+    auto saved = conversation;
+    saved["messages"] = messages;
+    if (!ProjectStore::saveConversation(project, saved, error, session)) {
+      QString rollback;
+      if (revised && !ProjectStore::writeJson(path, previous, rollback))
+        error += "\n" + rollback;
+      return false;
+    }
+    conversation = saved;
+    return true;
+  }
+  return false;
+}
+} // namespace
+
+bool HarnessController::editMessage(const QString &id, const QString &text,
+                                    bool side) {
+  if (side) {
+    auto *chat = sideChat();
+    return chat && chat->editMessage(id, text);
+  }
+  const auto session = activeSession();
+  const auto *project = findProject(ActiveId);
+  const auto *runtime = Runtimes.value(session);
+  if (!project || reviewBusy() || running() ||
+      (runtime && runtime->reviewPending()))
+    return false;
+  QString error;
+  auto value = activeConversation();
+  if (!saveMessageEdit(*project, session.Id, value, id, text, error)) {
+    if (!error.isEmpty())
+      emit operationError(error);
+    return false;
+  }
+  Conversations[session] = value;
+  emit messagesChanged();
+  emit workspaceChanged();
+  return true;
+}
+
+bool SideChat::editMessage(const QString &id, const QString &text) {
+  if (running() || reviewPending())
+    return false;
+  QString error;
+  if (!saveMessageEdit(ProjectValue, Id, Conversation, id, text, error)) {
+    if (!error.isEmpty())
+      emit operationError(error);
+    return false;
+  }
+  const auto title = conversationTitle(Conversation);
+  if (Title != title) {
+    Title = title;
+    emit titleChanged();
+  }
+  emit messagesChanged();
+  return true;
+}
+
 bool HarnessController::commitConversation(const SessionKey &session,
                                            const QJsonObject &value) {
   QString error;

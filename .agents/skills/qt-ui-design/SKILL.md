@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.44"
+  version: "1.45"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Measure first visible text, distinguish tool progress from replies, and test incremental Markdown and interruptible scrolling across themes."
+  changelog: "Edit public chat turns in place without resending, losing drafts, or replaying stale tool output; verify both roles in all themes."
 ---
 # Qt UI Design
 

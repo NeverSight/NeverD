@@ -5746,6 +5746,61 @@ private slots:
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
   }
+  void chainedFileReadsKeepLiteralAnswers() {
+    Server server;
+    QTemporaryDir directory;
+    HarnessController controller(directory.filePath("home"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    const auto project = directory.filePath("files");
+    QVERIFY(controller.createProject("Notes", project));
+    QFile index(QDir(project).filePath("index.txt"));
+    QFile leaf(QDir(project).filePath("next.txt"));
+    QVERIFY(index.open(QIODevice::WriteOnly));
+    index.write("next.txt");
+    index.close();
+    QVERIFY(leaf.open(QIODevice::WriteOnly));
+    leaf.write("label=blue sky!");
+    leaf.close();
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    controller.setDraft("Follow index.txt and return only the label.");
+    QVERIFY(controller.sendRequest(""));
+    QVERIFY(server.waitForRequest(0));
+    server.respond(0, response({toolCall("read_project_file", "index",
+                                         {{"path", "index.txt"}})}));
+    QVERIFY(server.waitForRequest(1));
+    server.respond(1, response({toolCall("read_project_file", "leaf",
+                                         {{"path", "next.txt"}})}));
+    QVERIFY(server.waitForRequest(2));
+    QJsonObject fields;
+    for (const auto &item : server.Requests[2]["tools"].toArray())
+      if (item.toObject()["name"] == "submit_result")
+        fields = item.toObject()["parameters"]
+                     .toObject()["properties"]
+                     .toObject()["result"]
+                     .toObject()["properties"]
+                     .toObject();
+    QCOMPARE(fields["findings"].toObject()["maxItems"].toInt(-1), 0);
+    QVERIFY(fields["answer"].toObject()["description"].toString().contains(
+        "requested format"));
+    // Even a client ignoring the schema cannot cite a file as a record.
+    const QJsonObject citation{{"claim", "blue sky!"},
+                               {"evidence_ids", QJsonArray{"R1"}}};
+    server.respond(2, response({submission("bad", "blue sky!", {citation})}));
+    QVERIFY(server.waitForRequest(3));
+    const auto repair = QJsonDocument(server.Requests[3]["input"].toArray())
+                            .toJson(QJsonDocument::Compact);
+    QVERIFY(repair.contains("invalid_result"));
+    QVERIFY(repair.contains("keep the answer"));
+    server.respond(3, response({submission("valid", "blue sky!", {})}));
+    QTRY_VERIFY(!controller.running());
+    QCOMPARE(controller.messages().last().toMap()["text"].toString(),
+             QString("blue sky!"));
+  }
   // A project file and a project-level calculation leave no evidence record.
   // The delivery tool says where their results belong, and a model that cites
   // them anyway is told once how to deliver instead of looping on citations.

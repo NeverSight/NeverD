@@ -131,6 +131,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Edit message</source>
+        <translation>編輯訊息</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>已編輯</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>無法儲存變更。</translation>
+    </message>
+    <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · 主對話</translation>
     </message>

@@ -2034,6 +2034,16 @@ the workbench.
   Keep lookup separate from navigation between side conversations. Insert
   plain text in one edit, without resending, replaying attachments or
   replacing a draft. Check Escape, IME and a change of conversation.
+- Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
+  same compact action row for both speakers. Load the raw Markdown editor
+  only for the active message, separate from the composer. Check focus, IME,
+  line breaks, cancel, blank input, failed saves and the edited marker in both
+  chats at narrow widths across all four themes. Reopen and verify later turns
+  and the draft survive; saving must not send. A retained edit changes the
+  public pair on the next request, not the execution log or old checkpoints.
+- For chained reads, compare requested format, submitted answer and visible
+  message separately. A file is not a citation. Guide the model at submission
+  rather than stripping lines from a checked answer or hiding real caveats.
 - Test scroll input over the answer and wide gutters. A notched wheel can
   carry a tiny pixel hint. Scale its angle once by desktop lines and body
   metrics. Preserve fractional steps, trackpad pixels and momentum. A reader

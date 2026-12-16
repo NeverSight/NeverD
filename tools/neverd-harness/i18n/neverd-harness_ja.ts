@@ -131,6 +131,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Edit message</source>
+        <translation>メッセージを編集</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>編集済み</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>変更を保存できませんでした。</translation>
+    </message>
+    <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · メイン会話</translation>
     </message>
