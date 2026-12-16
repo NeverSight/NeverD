@@ -990,7 +990,7 @@ HighCWriter::frameRecordLvalue(int64_t Disp, const TypeRef &Ty) const {
   if (Held->first == Disp && Member.Type && Member.Size == Ty->Size &&
       ((frameRecordInteger(Member.Type) && frameRecordInteger(Ty)) ||
        (isPlainFloat(Member.Type) && isPlainFloat(Ty))))
-    return kFrameStorageName.str() + "." + Member.Name;
+    return frameMemberName(Member.Name);
   // Otherwise a view of its bytes, spelled as every other scalar access is:
   // the same bytes at the same address on either byte order.
   if (!UnalignedTypesWritten)
@@ -1046,7 +1046,7 @@ std::string HighCWriter::frameRecordPointer(int64_t Disp) const {
   const auto *Held = frameRecordMemberHolding(Disp, 1);
   if (!Held)
     return frameStorageAddress(Disp);
-  const std::string Name = kFrameStorageName.str() + "." + Held->second.Name;
+  const std::string Name = frameMemberName(Held->second.Name);
   const int64_t Offset = Disp - Held->first;
   if (!Offset)
     return "&" + Name;
@@ -1070,7 +1070,7 @@ std::string HighCWriter::frameStorageView(int64_t Disp, const TypeRef &Ty,
     if (const auto Member = FrameRecordMembers.find(Disp);
         Member != FrameRecordMembers.end() && !Member->second.Type &&
         Member->second.Size == static_cast<uint64_t>(RegionBytes))
-      return kFrameStorageName.str() + "." + Member->second.Name;
+      return frameMemberName(Member->second.Name);
     return "(*(uint8_t (*)[" + std::to_string(RegionBytes) + "])" +
            frameRecordPointer(Disp) + ")";
   }
@@ -7340,7 +7340,7 @@ HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
   // A frame member holding a record's pointer reads as itself, the pointer.
   if (const FrameRecordMember *Member =
           statedFrameRecordMember(Addr, AccessSize))
-    return kFrameStorageName.str() + "." + Member->Name;
+    return frameMemberName(Member->Name);
   if (const auto Disp = frameDisplacement(Addr))
     if (auto FrameMember = frameTypedMemberAccess(*Disp, AccessSize))
       return FrameMember;

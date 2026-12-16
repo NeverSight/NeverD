@@ -1383,6 +1383,7 @@ public:
   /// crosses slots): its named slots print as members of one record laid out
   /// exactly like the frame bytes, spelled `FrameRecordName.slot`.
   bool FrameRecord = false;
+  bool IndirectFrameRecord = false;
   std::string FrameRecordName;
   /// \p Slot's spelling: its name, or its member of the frame record.
   std::string slotText(const NamedFrameSlot &Slot) const;

@@ -2218,6 +2218,12 @@ public:
   mutable std::optional<std::set<va_t>> OutOfLineSEHCallbacks;
   const std::vector<HighFunc> *SEHCallbackUnit = nullptr;
   bool InEHClauseBody = false;
+  bool InSEHFinally = false;
+  bool IndirectFrameRecord = false;
+  std::string frameMemberName(const std::string &Member) const {
+    return kFrameStorageName.str() + (IndirectFrameRecord ? "->" : ".") +
+           Member;
+  }
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.
   bool InCxxCleanupBody = false;

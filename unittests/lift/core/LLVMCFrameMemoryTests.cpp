@@ -7,11 +7,13 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
 
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/Verifier.h"
 
 #include <vector>
 
@@ -43,6 +45,127 @@ struct FrameFixture {
                             B.getPtrTy());
   }
 };
+
+TEST(LLVMCFrameMemory, EntrySpillNeedsAFullOverwriteOnEveryReadingPath) {
+  enum Case {
+    All,
+    Missing,
+    Partial,
+    Padding,
+    Volatile,
+    Escape,
+    LostBits,
+    Wide
+  };
+  for (Case Kind :
+       {All, Missing, Partial, Padding, Volatile, Escape, LostBits, Wide}) {
+    SCOPED_TRACE(Kind);
+    FrameFixture F;
+    F.Module.setTargetTriple(llvm::Triple("i686-pc-windows-msvc"));
+    if (Kind != Wide)
+      F.Module.setDataLayout("e-p:32:32");
+    auto &B = F.B;
+    auto *Seed = llvm_source_unknown::createEntrySeed(B, B.getInt32Ty());
+    auto *ESP = B.CreateTrunc(F.Base, B.getInt32Ty());
+    auto *Word = B.CreateSub(ESP, B.getInt32(8));
+    auto *Ptr = B.CreateIntToPtr(Word, B.getPtrTy());
+    auto *Store = B.CreateStore(Seed, Ptr, Kind == Volatile);
+    auto *Left = llvm::BasicBlock::Create(F.Context, "left", F.Fn);
+    auto *Right = llvm::BasicBlock::Create(F.Context, "right", F.Fn);
+    auto *Join = llvm::BasicBlock::Create(F.Context, "join", F.Fn);
+    B.CreateCondBr(F.Fn->getArg(0), Left, Right);
+    B.SetInsertPoint(Left);
+    if (Kind == Escape) {
+      auto Observer =
+          F.Module.getOrInsertFunction("inspect", B.getVoidTy(), B.getPtrTy());
+      B.CreateCall(Observer, {Ptr});
+    }
+    if (Kind == LostBits) {
+      auto *Short = B.CreateTrunc(Word, B.getInt16Ty());
+      auto *Other = B.CreateIntToPtr(Short, B.getPtrTy());
+      B.CreateLoad(B.getInt8Ty(), Other, true);
+    }
+    B.CreateStore(B.getInt32(1), Ptr);
+    B.CreateBr(Join);
+    B.SetInsertPoint(Right);
+    if (Kind == Partial)
+      B.CreateStore(B.getInt16(2), Ptr);
+    else if (Kind == Padding) {
+      // A store of {i8, i32} spans the word, but its first field only
+      // accounts for the low byte. Do not rely on the padding bytes.
+      auto *Pair = llvm::StructType::get(B.getInt8Ty(), B.getInt32Ty());
+      B.CreateStore(llvm::Constant::getNullValue(Pair), Ptr);
+    } else if (Kind != Missing)
+      B.CreateStore(B.getInt32(2), Ptr);
+    B.CreateBr(Join);
+    B.SetInsertPoint(Join);
+    B.CreateRet(B.CreateLoad(B.getInt32Ty(), F.address(F.Base, -8)));
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn);
+    EXPECT_EQ(State.DeadFrameStores.count(Store), Kind == All ? 1u : 0u);
+  }
+}
+
+TEST(LLVMCFrameMemory, EarlierOverlappingReadMattersOnlyOnABackEdge) {
+  for (bool Loop : {false, true}) {
+    SCOPED_TRACE(Loop);
+    FrameFixture F;
+    F.Module.setTargetTriple(llvm::Triple("i686-pc-windows-msvc"));
+    F.Module.setDataLayout("e-p:32:32");
+    auto &B = F.B;
+    auto *Seed = llvm_source_unknown::createEntrySeed(B, B.getInt32Ty());
+    auto *Word = B.CreateTrunc(F.Base, B.getInt32Ty());
+    auto *Ptr = B.CreateIntToPtr(Word, B.getPtrTy());
+    auto *Body = llvm::BasicBlock::Create(F.Context, "body", F.Fn);
+    auto *Exit = llvm::BasicBlock::Create(F.Context, "exit", F.Fn);
+    B.CreateStore(B.getInt32(7), Ptr);
+    B.CreateBr(Body);
+    B.SetInsertPoint(Body);
+    auto *Byte = B.CreateLoad(B.getInt8Ty(), F.address(F.Base, 3), true);
+    auto *Store = B.CreateStore(Seed, Ptr);
+    if (Loop)
+      B.CreateCondBr(F.Fn->getArg(0), Body, Exit);
+    else
+      B.CreateBr(Exit);
+    B.SetInsertPoint(Exit);
+    B.CreateRet(B.CreateZExt(Byte, B.getInt32Ty()));
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn);
+    EXPECT_EQ(State.DeadFrameStores.count(Store), Loop ? 0u : 1u);
+  }
+}
+
+TEST(LLVMCFrameMemory, ExceptionOnlyReadKeepsTheEntrySpill) {
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    FrameFixture F;
+    F.Module.setTargetTriple(llvm::Triple("i686-pc-windows-msvc"));
+    F.Module.setDataLayout("e-p:32:32");
+    auto &B = F.B;
+    F.Fn->setPersonalityFn(llvm::cast<llvm::Constant>(
+        F.Module.getOrInsertFunction("_except_handler3", B.getInt32Ty())
+            .getCallee()));
+    auto *Seed = llvm_source_unknown::createEntrySeed(B, B.getInt32Ty());
+    auto *Word = B.CreateTrunc(F.Base, B.getInt32Ty());
+    auto *Ptr = B.CreateIntToPtr(Word, B.getPtrTy());
+    auto *Store = B.CreateStore(Seed, Ptr);
+    auto *Normal = llvm::BasicBlock::Create(F.Context, "normal", F.Fn);
+    auto *Cleanup = llvm::BasicBlock::Create(F.Context, "cleanup", F.Fn);
+    B.CreateInvoke(F.Module.getOrInsertFunction("work", B.getVoidTy()), Normal,
+                   Cleanup);
+    B.SetInsertPoint(Normal);
+    B.CreateStore(B.getInt32(7), Ptr);
+    B.CreateRet(B.getInt32(0));
+    B.SetInsertPoint(Cleanup);
+    auto *Pad = B.CreateCleanupPad(llvm::ConstantTokenNone::get(F.Context), {});
+    B.CreateLoad(B.getInt8Ty(), F.address(F.Base, Overlap ? 3 : 4), true);
+    B.CreateCleanupRet(Pad, nullptr);
+    ASSERT_FALSE(llvm::verifyFunction(*F.Fn, &llvm::errs()));
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn);
+    EXPECT_EQ(State.DeadFrameStores.count(Store), Overlap ? 0u : 1u);
+  }
+}
 
 TEST(LLVMCFrameMemory, TargetIndexWidthPreservesNegativeTypedOffsets) {
   for (const char *Layout : {"e-p:32:32", "e-p:64:64:64:32", "e-p:64:64"}) {

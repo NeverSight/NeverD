@@ -45653,10 +45653,10 @@ TEST(HighCPointerAddresses, CorpusFuncLoadX86FilterThunksPrintTheirValue) {
     // Default display recovery defers native registration closure, so its
     // unstructured annotation must retain the same value at the exact thunk.
     ReadsTheLocal |=
-        Line.ends_with("__except (stack_storage.var_m20) {") ||
-        Line.ends_with("__except ((int32_t)stack_storage.var_m20) {") ||
+        Line.ends_with("__except (stack_storage->var_m20) {") ||
+        Line.ends_with("__except ((int32_t)stack_storage->var_m20) {") ||
         (Line.contains("filter @ 0x401683, handler @ 0x401687, state=1, ") &&
-         Line.ends_with("filter_value=(int32_t)stack_storage.var_m20"));
+         Line.ends_with("filter_value=(int32_t)stack_storage->var_m20"));
     ExecutesTheHandler |=
         Line.ends_with("__except (EXCEPTION_EXECUTE_HANDLER) {") ||
         (Line.contains("filter @ 0x4029BD, handler @ 0x4029C3, state=46, ") &&

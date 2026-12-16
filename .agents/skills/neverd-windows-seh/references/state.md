@@ -3,6 +3,60 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Win32 entry saves and nested cleanup state (2026-12-15)
+
+The 122 remaining raw LLVM C diagnostics in 50 functions were stores of
+incoming registers. Walk every use of the private i386 frame, including
+integer addresses which keep all 32 bits. Follow normal and exceptional
+edges from the instruction after the store, including loop backs. A
+covering write must write every byte, with no aggregate padding. Keep
+the store on an escape, an ambiguous address, a partial proof or budget
+exhaustion. An independent byte walk found 90 slots with no overlapping
+load, 24 read only before the store or on another path and eight fully
+overwritten before any read. Volatile readback controls kept all 244
+observations across the two selections.
+
+HighC had six of the same saves under a different diagnostic. The sole
+read takes a constant argument written in the finally body. Check that
+write and the path to the load. Twelve other functions need both sides
+of a phi for an indirect call of puts or _controlfp_s. Include the target
+in the read walk. [Windows run 49727649151](https://github.com/gmh5225/test_mac_intel/actions/runs/49727649151)
+passed 4,872 trials with controlled targets and real exceptions.
+
+On Win32, clang-cl could run the inlined inner cleanup twice when the
+next instruction faulted. Test67 returned 3 instead of 2. Give the end
+of the inner finally a compiler memory barrier. Align the synthetic
+record inside its storage on Clang to keep the frame base available to
+inline assembly. Keep FWAIT and the existing local optimization limit.
+Preserve EBX, ESI and EDI across LLVM C handler returns with an aligned
+record. Losing EDI in Test81 also broke the caller's next test at O2.
+
+The final HighC frame and statement extracts matched the inputs of
+[run 49722666575](https://github.com/gmh5225/test_mac_intel/actions/runs/49722666575),
+[run 49722954636](https://github.com/gmh5225/test_mac_intel/actions/runs/49722954636)
+and [run 49723350379](https://github.com/gmh5225/test_mac_intel/actions/runs/49723350379).
+Test57 and Test65 through Test68 passed 68,208 trials across 25 clang-cl
+and four MSVC configurations. The complete HighC parents passed 960
+cross-target IR and object checks. Native HighC execution covered the
+selected paths in a harness. The full LLVM C test suites in
+[raw](https://github.com/gmh5225/test_mac_intel/actions/runs/49724786441)
+and [optimized](https://github.com/gmh5225/test_mac_intel/actions/runs/49724872243)
+mode matched all 90 original lines on each of 12 images at O0 and O2.
+This includes five original skips and the C++ dependencies of Test82 and Test90.
+
+Against f41d39fdef, 80 of 1,536 outputs changed. The remaining 48
+ARM32 guards are unchanged in each mode. The Win32 source lost 122
+unrecovered-value traps and 36 separate incoming-register traps. The
+67 tracked functions passed 536 IR and object checks on 189 sites.
+The 31 regression groups reported 12,122 passes and 62 skips, including
+85 passes in the Windows EH corpus. All 36 i386 contract checks passed.
+The four focused Win32 tests failed against the baseline. Two still
+failed without the HighC registration change. All four passed together.
+
+Keep the frame alias cycle set local to the active path. Reuse plain
+pointer types only within the same header parse and for the same
+unqualified leaf. All 31 rendered libraries were byte-identical.
+
 ## ARM64 nested reference catches on a shared FH3 frame (2026-12-15)
 
 The last two optimized sites in the 1,017-site ledger throw a second

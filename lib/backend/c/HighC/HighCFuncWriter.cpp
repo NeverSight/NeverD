@@ -15,6 +15,7 @@
 #include "../CExceptionSupport.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFSEHTransfer.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
@@ -6812,6 +6813,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
   JoinPhiNames.clear();
@@ -7352,11 +7354,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
     return;
   }
+  const bool Win32WaitFrame =
+      Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty();
   if (EmitFunctionWrapper) {
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
-    if (Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty())
+    if (Win32WaitFrame)
       OS << "#if defined(__clang__) && "
             "defined(_MSC_VER)\n__attribute__((optnone))\n#endif\n";
     if (isLocalWin64Definition(Func.Entry))
@@ -7648,12 +7652,15 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
     collectFrameRecordMembers(Func, FrameBaseOffset, StorageSize);
+    IndirectFrameRecord = Win32WaitFrame && !FrameRecordMembers.empty();
+    const std::string RecordAddress =
+        (IndirectFrameRecord ? "" : "&") + kFrameStorageName.str();
     // The establisher frame, as far below the entry stack pointer in the
     // storage as in the original.
     if (!MsvcInvokes.empty() && !MsvcCatchFunclet &&
         MsvcEstablisherBytes <= FrameBaseOffset)
       MsvcEstablisherFrame =
-          "(void *)((uint8_t *)&" + kFrameStorageName.str() + " + " +
+          "(void *)((uint8_t *)" + RecordAddress + " + " +
           std::to_string(FrameBaseOffset - MsvcEstablisherBytes) + ")";
     const std::string FrameBaseInit =
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
@@ -7669,8 +7676,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       // The members at their byte offsets, the gaps named by offset as IDA
       // names a structure's gaps. The tag is the function's own: the C++,
       // Go and Rust views read every record into one namespace.
-      OS << "_Alignas(" << kSyntheticStackAlignment << ") struct frame_"
-         << llvm::utohexstr(Func.Entry) << " {\n";
+      const std::string Tag = "struct frame_" + llvm::utohexstr(Func.Entry);
+      if (!IndirectFrameRecord)
+        OS << "_Alignas(" << kSyntheticStackAlignment << ") ";
+      OS << Tag << " {\n";
       uint64_t At = 0;
       auto Gap = [&](uint64_t End) {
         if (End <= At)
@@ -7692,10 +7701,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       }
       Gap(StorageSize);
       emitIndent(1);
-      OS << "} " << kFrameStorageName << ";\n";
-      FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)&" +
-                             kFrameStorageName.str() + " + " +
-                             std::to_string(FrameBaseOffset) + ")";
+      if (IndirectFrameRecord) {
+        OS << "};\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
+      } else {
+        OS << "} " << kFrameStorageName << ";\n";
+      }
+      FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
+                             " + " + std::to_string(FrameBaseOffset) + ")";
     }
     // The rebuilt storage has the host's pointer width, which a 64-bit
     // target's source is compiled with: frame arithmetic is uint64_t already.

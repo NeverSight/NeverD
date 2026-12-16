@@ -8,6 +8,8 @@
 
 #include "neverd/backend/Limits.h"
 
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Instructions.h"
@@ -98,14 +100,19 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
         Offsets.pop_back();
     }
   };
-  std::function<void(const llvm::Value *, int64_t, bool,
-                     std::set<const llvm::Value *>)>
-      Walk = [&](const llvm::Value *Cur, int64_t Off, bool FromLoad,
-                 std::set<const llvm::Value *> Seen) {
-        if (!Cur || !Seen.insert(Cur).second ||
-            ++Visits >
-                ::neverd::limits::backend::
-                    kLLVMCFrameAliasesPeelSyntheticFramesWalkWalkVisitsLimit) {
+  // Cycle detection is local to the current path. Reuse its storage and
+  // pop on return: two arms may reach the same base at different offsets.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Path;
+  std::function<void(const llvm::Value *, int64_t, bool)> Walk =
+      [&](const llvm::Value *Cur, int64_t Off, bool FromLoad) {
+        if (!Cur || !Path.insert(Cur).second) {
+          Result.Incomplete = true;
+          return;
+        }
+        llvm::scope_exit Pop([&] { Path.erase(Cur); });
+        if (++Visits >
+            ::neverd::limits::backend::
+                kLLVMCFrameAliasesPeelSyntheticFramesWalkWalkVisitsLimit) {
           Result.Incomplete = true;
           return;
         }
@@ -135,45 +142,45 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
           // and exceptional paths. A textual last store is not its value.
           const JoinScope Join(JoinOffsets, Off);
           for (const llvm::Value *Stored : It->second)
-            Walk(Stored, Off, false, Seen);
+            Walk(Stored, Off, false);
           return;
         }
         if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Cur)) {
           const JoinScope Join(JoinOffsets, Off);
           for (const llvm::Value *Incoming : Phi->incoming_values())
-            Walk(Incoming, Off, false, Seen);
+            Walk(Incoming, Off, false);
           return;
         }
         if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(Cur)) {
           const JoinScope Join(JoinOffsets, Off);
-          Walk(Select->getTrueValue(), Off, false, Seen);
-          Walk(Select->getFalseValue(), Off, false, Seen);
+          Walk(Select->getTrueValue(), Off, false);
+          Walk(Select->getFalseValue(), Off, false);
           return;
         }
         if (const auto *I2P = llvm::dyn_cast<llvm::IntToPtrInst>(Cur)) {
           if (I2P->getOperand(0)->getType()->getIntegerBitWidth() ==
               DL.getPointerTypeSizeInBits(I2P->getType()))
-            return Walk(I2P->getOperand(0), Off, false, Seen);
+            return Walk(I2P->getOperand(0), Off, false);
           Result.Incomplete = true;
           return;
         }
         if (const auto *P2I = llvm::dyn_cast<llvm::PtrToIntInst>(Cur)) {
           if (P2I->getType()->getIntegerBitWidth() >=
               DL.getPointerTypeSizeInBits(P2I->getOperand(0)->getType()))
-            return Walk(P2I->getOperand(0), Off, false, Seen);
+            return Walk(P2I->getOperand(0), Off, false);
           Result.Incomplete = true;
           return;
         }
         if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Cur)) {
           if (llvm::isa<llvm::BitCastInst, llvm::ZExtInst>(Cast))
-            return Walk(Cast->getOperand(0), Off, false, Seen);
+            return Walk(Cast->getOperand(0), Off, false);
           // Truncation, sign extension and address-space conversion do not
           // establish that all address bits still name this allocation.
           Result.Incomplete = true;
           return;
         }
         if (const auto *Fr = llvm::dyn_cast<llvm::FreezeInst>(Cur))
-          return Walk(Fr->getOperand(0), Off, false, Seen);
+          return Walk(Fr->getOperand(0), Off, false);
         auto Adjust = [&](const llvm::Value *Base, int64_t Delta,
                           bool Subtract = false) {
           int64_t Adjusted;
@@ -182,7 +189,7 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
           if (Overflow)
             Result.Incomplete = true;
           else
-            Walk(Base, Adjusted, false, Seen);
+            Walk(Base, Adjusted, false);
         };
         if (const auto *GEP = llvm::dyn_cast<llvm::GEPOperator>(Cur)) {
           llvm::APInt Acc(DL.getIndexSizeInBits(GEP->getPointerAddressSpace()),
@@ -217,7 +224,7 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
           if (const auto *Slot = asAlloca(LI->getPointerOperand());
               Slot && !isSyntheticFrameAlloca(Slot)) {
             Result.UsesCarrierLoad = true;
-            return Walk(Slot, Off, true, Seen);
+            return Walk(Slot, Off, true);
           }
           Result.Incomplete = true;
           return;
@@ -231,9 +238,9 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
         }
         Result.Incomplete = true;
       };
-  Walk(V, 0, false, {});
+  Walk(V, 0, false);
   if (Result.Incomplete) {
-    std::set<const llvm::Value *> Seen;
+    llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
     std::function<void(const llvm::Value *)> FindFrames =
         [&](const llvm::Value *Cur) {
           if (!Cur || !Seen.insert(Cur).second)

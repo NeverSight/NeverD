@@ -816,19 +816,27 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
     });
   // What the function reads of its stack, how low a pointer into it goes, and
   // how many stack words a call takes.
-  std::vector<std::pair<int64_t, int64_t>> Read;
+  struct StackRead {
+    int64_t Begin, End;
+    const HighStmt *Statement;
+  };
+  std::vector<StackRead> Read;
+  const HighStmt *Reader = nullptr;
+  bool HasStackVariable = false;
   std::optional<int64_t> Lowest;
   bool FrameEscapes = false;
   size_t MostArguments = 0;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
     if (!E)
       return;
+    HasStackVariable |=
+        E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Stack;
     if (E->Kind == ExprKind::Call)
       MostArguments = std::max(MostArguments, E->Operands.size());
     if (E->Kind == ExprKind::Load && !E->Operands.empty()) {
       if (const auto Word = AddressOf(E->Operands[0])) {
         const int64_t Size = E->Type ? E->Type->Size : sizeof(int32_t);
-        Read.emplace_back(*Word, *Word + Size);
+        Read.push_back({*Word, *Word + Size, Reader});
         return;
       }
     } else if (E->Kind != ExprKind::Const) {
@@ -840,8 +848,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
         return;
       }
     }
-    for (const ExprPtr &Operand : E->Operands)
-      Visit(Operand);
+    E->forEachChildExpr(Visit);
   };
   const auto Written = [&](const HighStmt &S) -> std::optional<int64_t> {
     if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal ||
@@ -851,6 +858,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
     return AddressOf(S.StoreAddr);
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
+    Reader = &S;
     // An address a variable holds is read where the variable is.
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
         Addresses.count(varKey(S.Dst->Var)))
@@ -869,8 +877,8 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
   if (!Budget)
     return;
   const auto IsUnread = [&](int64_t Begin, int64_t End) {
-    return llvm::none_of(Read, [&](const std::pair<int64_t, int64_t> &R) {
-      return Begin < R.second && R.first < End;
+    return llvm::none_of(Read, [&](const StackRead &R) {
+      return Begin < R.End && R.Begin < End;
     });
   };
   // clang-cl reserves the words its calls take at the bottom of the frame,
@@ -880,6 +888,63 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
           ? Floor + int64_t(MostArguments) * int64_t(sizeof(uint32_t))
           : Floor;
   const std::set<va_t> Targets = gotoTargets(Func.Body);
+  // A finally runs with its own stack pointer. Its outgoing arguments
+  // can reuse an offset which denotes a register save in the prologue.
+  // Require the only read to be a reload of the full constant argument
+  // written earlier in the same straight-line stretch of the handler.
+  const auto ReusedInFinally = [&](size_t Index, int64_t Word) {
+    const auto &Value = *Func.Body[Index].StoreVal;
+    if (HasStackVariable || FrameEscapes || !Targets.empty() ||
+        !Facts.InteriorCalls.empty() || !Facts.LocalUnwinds.empty() ||
+        Func.UnstructuredExceptionRegions || Value.Kind != ExprKind::Var ||
+        Value.Var.Kind != MedVar::Reg || Value.Var.SSAVer ||
+        Value.Var.RenameTag >= 0 || Value.Var.Size != sizeof(uint32_t) ||
+        !getTargetRegInfo(Architecture)
+             .isCallPreserved(Value.Var.RegOff, Value.Var.Size,
+                              BinaryFormat::COFF) ||
+        Value.Type->Size != sizeof(uint32_t) ||
+        Word + int64_t(sizeof(uint32_t)) >
+            std::min(Floor, Lowest.value_or(Floor)))
+      return false;
+    const auto Try = llvm::find_if(Func.Body, [](const HighStmt &S) {
+      return S.Kind == StmtKind::SEHTry;
+    });
+    if (Try == Func.Body.end() || Try <= Func.Body.begin() + Index ||
+        Try->EHClauseBodies.size() != 1 || Try->EHClauses.size() != 1 ||
+        Try->EHClauses.front().Kind != HighEHClauseKind::SEHFinally)
+      return false;
+    const HighStmt *Load = nullptr;
+    const int64_t End = Word + int64_t(sizeof(uint32_t));
+    for (const auto &R : Read) {
+      if (!Budget)
+        return false;
+      --Budget;
+      if (Word >= R.End || R.Begin >= End)
+        continue;
+      if (Load || R.Begin != Word || R.End != End)
+        return false;
+      Load = R.Statement;
+    }
+    bool Covered = false;
+    for (const HighStmt &S : Try->EHClauseBodies.front()) {
+      if (!Budget)
+        return false;
+      --Budget;
+      if (&S == Load)
+        return Budget && Covered && S.Kind == StmtKind::Assign && S.Val &&
+               S.Val->Kind == ExprKind::Load &&
+               S.Val->MemoryOrdering == NdMemoryOrdering::None &&
+               S.Val->MemoryAddressSpace == NdMemoryAddressSpace::Default;
+      if (S.Kind == StmtKind::Store) {
+        if (Written(S) == Word && S.StoreVal->Type &&
+            S.StoreVal->Type->Size == sizeof(uint32_t) &&
+            S.StoreVal->Kind == ExprKind::Const)
+          Covered = true;
+      } else if (S.Kind != StmtKind::Assign || hasCallIn(S.Val))
+        Covered = false;
+    }
+    return false;
+  };
   forEachList(Func.Body, [&](std::vector<HighStmt> &List) {
     std::set<const HighStmt *> Dropped;
     for (size_t I = 0; I < List.size(); ++I) {
@@ -888,8 +953,13 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
       if (!Word || hasCallIn(S.StoreVal) || !S.StoreVal->Type)
         continue;
       const int64_t Size = S.StoreVal->Type->Size;
-      if (!IsUnread(*Word, *Word + Size))
+      if (!Budget)
+        break;
+      if (!IsUnread(*Word, *Word + Size)) {
+        if (&List == &Func.Body && ReusedInFinally(I, *Word))
+          Dropped.insert(&S);
         continue;
+      }
       if (*Word + Size > Reserved) {
         if (!FrameEscapes && (!Lowest || *Word + Size <= *Lowest))
           Dropped.insert(&S);
@@ -925,14 +995,15 @@ void finishRegistrationDisplay(HighFunc &Func, const MedFunc &Med,
   if (!Med.RegistrationStates || !Med.RegistrationStates->Display)
     return;
   // A phi's copy nothing reads stands between a jump and where it lands.
+  // A call reads its indirect target as well as its argument list. Either
+  // edge of a handler join can supply that target.
   std::set<VarKey> Read;
   std::function<void(const ExprPtr &)> Note = [&](const ExprPtr &E) {
     if (!E)
       return;
     if (E->Kind == ExprKind::Var)
       Read.insert(varKey(E->Var));
-    for (const ExprPtr &Operand : E->Operands)
-      Note(Operand);
+    E->forEachChildExpr(Note);
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     forEachExpr(S, [&](const ExprPtr &E) {

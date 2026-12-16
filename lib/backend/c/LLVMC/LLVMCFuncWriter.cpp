@@ -3363,6 +3363,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   SlotReadAtUses.clear();
   forgetReadCrossings();
   FrameRecord = false;
+  IndirectFrameRecord = false;
   FrameRecordName.clear();
   OverlappingFrameAccessOffsets.clear();
   FrameAccessExtents.clear();
@@ -10232,7 +10233,9 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
               !isThisFieldValueHome(AI)) &&
             !isJoinCallArgAlloca(AI) && !allocaHasPrintedLoad(AI))
           continue;
-        auto AllocName = getName(AI);
+        auto AllocName = IndirectFrameRecord && AI == SyntheticFrame
+                             ? FrameRecordName
+                             : getName(AI);
         // Same rule as instruction temps: an alloca declared for a load that
         // the statement walk never prints is not a live local.
         CallDeclNames.push_back(AllocName);
@@ -11585,6 +11588,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
         return Entry.second.Cleanup != nullptr;
       });
+  IndirectFrameRecord =
+      Win32HandlerCleanup && FrameRecord &&
+      SyntheticFrame->getAlign().value() == kSyntheticStackAlignment &&
+      Analysis.RawFrameAllocas.size() == 1;
   if (Win32HandlerCleanup)
     for (const auto &[BB, Chain] : BlockScopes->Protected) {
       if (Chain.empty())
@@ -12172,11 +12179,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   const size_t DeclInsertPos = Buffered.size();
   emitFunctionDecls(Fn);
   writeLabelTables(Fn);
-  // A Win32 exception continuation can resume with different nonvolatile
-  // registers. A leaf with no aligned frame would otherwise return the
-  // dispatcher's ESI to a caller that still holds its frame base there.
-  if (Win32HandlerCleanup && !FrameRecord && Analysis.RawFrameAllocas.empty() &&
-      Analysis.RawFrameLocations.empty())
+  // A Win32 exception continuation can resume with the dispatcher's
+  // nonvolatile registers. A realigned frame can save ESI yet still lose
+  // the caller's EDI or EBX. Keep all three across the handler.
+  if (Win32HandlerCleanup &&
+      (IndirectFrameRecord ||
+       (!FrameRecord && Analysis.RawFrameAllocas.empty() &&
+        Analysis.RawFrameLocations.empty())))
     OS << c_stub::ClangWinEH
        << "    __asm__ volatile (\"\" ::: \"esi\", \"edi\", "
           "\"ebx\");\n#endif\n";

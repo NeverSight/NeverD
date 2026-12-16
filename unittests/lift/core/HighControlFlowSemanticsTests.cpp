@@ -2,6 +2,7 @@
 #include "../../../lib/ir/high/lower/VariadicStackArguments.h"
 #include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "../../../lib/ir/high/structure/HighCFSimplifyDetail.h"
+#include "../../../lib/ir/high/structure/X86/X86RegistrationDisplay.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -11488,6 +11489,58 @@ TEST(HighControlFlowSemantics, CodeAfterALoopInAnArmMovesToItsOnlyBreak) {
   EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
   for (size_t I = 0; I < 4; ++I)
     EXPECT_EQ(execute(F, Inputs[I]), Results[I]) << Inputs[I];
+}
+
+TEST(HighControlFlowSemantics, FinallyArgumentsOnlyReplaceFullyCoveredSaves) {
+  enum Case { Covered, Early, Partial, OtherPath, Interrupted };
+  for (Case Kind : {Covered, Early, Partial, OtherPath, Interrupted}) {
+    SCOPED_TRACE(Kind);
+    RegistrationDisplayFacts Facts;
+    Facts.FrameFromEntry = -4;
+    Facts.StackFromEntry = -20;
+    HighFunc F;
+    F.FrameSize = 40;
+    MedVar SP;
+    SP.Kind = MedVar::Reg;
+    SP.TheArch = Arch::X86;
+    SP.RegOff = x86reg::RSP;
+    SP.Size = 4;
+    MedVar Saved = SP;
+    Saved.RegOff = x86reg::RBX;
+    const auto Word = HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
+                                          HighExpr::makeConst(32, 4));
+    HighStmt Save;
+    Save.Kind = StmtKind::Store;
+    Save.Addr = 0x1000;
+    Save.StoreAddr = Word;
+    Save.StoreVal = HighExpr::makeVar(Saved, NdType::makeInt(4));
+    HighStmt Argument = Save;
+    Argument.Addr = 0x1020;
+    Argument.StoreVal = HighExpr::makeConst(0, Kind == Partial ? 2 : 4);
+    HighStmt Load = assign(0x1030, 1, 0);
+    Load.Val = HighExpr::makeLoad(Word, NdType::makeInt(4));
+    HighStmt Try;
+    Try.Kind = StmtKind::SEHTry;
+    Try.EHClauses.resize(1);
+    Try.EHClauses.front().Kind = HighEHClauseKind::SEHFinally;
+    Try.EHClauseBodies = {{Argument, Load}};
+    auto &Body = Try.EHClauseBodies.front();
+    if (Kind == Early)
+      std::swap(Body.front(), Body.back());
+    if (Kind == OtherPath)
+      Try.Body.push_back(Load);
+    if (Kind == Interrupted) {
+      HighStmt Call;
+      Call.Kind = StmtKind::Call;
+      Call.CallExpr = HighExpr::makeCall("observe", 0x2000, {});
+      Body.insert(Body.begin() + 1, Call);
+    }
+    F.Body = {Save, Try};
+    dropUnreadRegistrationStackWrites(F, Facts, Arch::X86);
+    ASSERT_FALSE(F.Body.empty());
+    EXPECT_EQ(F.Body.front().Kind == StmtKind::SEHTry, Kind == Covered);
+    EXPECT_EQ(F.Body.back().EHClauseBodies.front().size(), Body.size());
+  }
 }
 
 TEST(HighControlFlowSemantics, BackwardJumpsAroundATryBecomeALoop) {

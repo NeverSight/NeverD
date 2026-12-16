@@ -2099,6 +2099,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       }
       {
         const bool SavedHandler = InEHClauseBody;
+        llvm::SaveAndRestore<bool> Cleanup(InSEHFinally, true);
         llvm::SaveAndRestore<va_t> Transfer(FinallyResume, Resume);
         llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Test);
         InEHClauseBody = true;
@@ -2142,6 +2143,15 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     emitIndent(Indent);
     OS << "}\n";
+    if (InSEHFinally && Clause.Kind == HighEHClauseKind::SEHFinally &&
+        Opts.TheArch == Arch::X86) {
+      // After inlining a nested cleanup Clang can leave its EH3 state
+      // active until the next call. A fault in that interval would run it
+      // twice. Give the state transition a boundary before any later access.
+      OS << c_stub::ClangWinEH;
+      emitIndent(Indent);
+      OS << "__asm__ __volatile__(\"\" ::: \"memory\");\n#endif\n";
+    }
     if (Resume != InvalidVA)
       c_stub::endSEHTransfer(OS, Indent);
     if (Test)

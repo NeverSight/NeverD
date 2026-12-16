@@ -13,6 +13,7 @@
 #include "../CDeferredValue.h"
 #include "../CDisplayFieldPath.h"
 #include "../CDisplayFrameRecord.h"
+#include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "LLVMCAtomicOrdering.h"
@@ -880,6 +881,10 @@ std::string LLVMCWriter::getName(const llvm::Value *V) {
                             !Type->isFloatingPointTy());
     recordSourceVariable(Opts.SourceMap->Variables, std::move(Variable));
   }
+  // Direct uses of the alloca still denote the record, including &frame
+  // in a filter. Keep the declared identifier in the source map.
+  if (IndirectFrameRecord && V == SyntheticFrame)
+    return "(*" + Name + ")";
   return Name;
 }
 
@@ -1733,7 +1738,9 @@ uint64_t frameMemberAlignment(const TypeRef &Ty) {
 } // namespace
 
 std::string LLVMCWriter::slotText(const NamedFrameSlot &Slot) const {
-  return FrameRecord ? FrameRecordName + "." + Slot.Name : Slot.Name;
+  if (!FrameRecord)
+    return Slot.Name;
+  return FrameRecordName + (IndirectFrameRecord ? "->" : ".") + Slot.Name;
 }
 
 bool LLVMCWriter::slotReadAtUses(const llvm::LoadInst &Load) const {
@@ -2160,6 +2167,13 @@ LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
                                 : "uint64_t " + Slot.Name) +
                ";\n";
     At = Off + frameMemberSize(Slot.MemberType);
+  }
+  if (IndirectFrameRecord) {
+    if (Size > At)
+      Members += Gap(At, Size - At);
+    const std::string Tag = "struct __neverd_" + FrameRecordName;
+    return "    " + Tag + " {\n" + Members + "    };\n" +
+           c_stub::win32AlignedRecord(Tag, FrameRecordName);
   }
   const std::string Alignment = llvmc::storageAlignment(
       Frame.getAllocatedType(), Frame.getModule()->getDataLayout(),

@@ -19,6 +19,7 @@
 
 #include "neverd/types/Limits.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -786,6 +787,7 @@ bool declspecWord(llvm::StringRef Word) {
 struct HeaderReferences {
   std::vector<TypeExprRef> Builtins;
   std::vector<TypeExprRef> Named;
+  llvm::DenseMap<const TypeExpr *, TypeExprRef> Pointers;
 };
 
 class Parser {
@@ -2289,6 +2291,21 @@ private:
     uint32_t Bytes = 0;
   };
 
+  TypeExprRef pointerReference(TypeExprRef Type, const DeclaratorPointer &P) {
+    if (!Refs || !Type || P.Const || P.Volatile || P.Reference ||
+        P.Bytes != pointerSize() || Type->Const || Type->Volatile ||
+        (Type->Kind != TypeExprKind::Builtin &&
+         Type->Kind != TypeExprKind::Named))
+      return qualified(makePointer(std::move(Type), P.Bytes, P.Reference),
+                       P.Const, P.Volatile);
+    // Each pointer owns its pointee, keeping the identity key alive. Only
+    // plain pointers to the shared header leaves use this cache.
+    auto &Pointer = Refs->Pointers[Type.get()];
+    if (!Pointer)
+      Pointer = makePointer(std::move(Type), P.Bytes);
+    return Pointer;
+  }
+
   struct DeclaratorPart {
     enum class Kind { Pointer, Array, Function };
     Kind TheKind = Kind::Pointer;
@@ -2311,9 +2328,7 @@ private:
     for (auto It = Parts.rbegin(); It != Parts.rend(); ++It) {
       switch (It->TheKind) {
       case DeclaratorPart::Kind::Pointer:
-        Type = qualified(makePointer(std::move(Type), It->Pointer.Bytes,
-                                     It->Pointer.Reference),
-                         It->Pointer.Const, It->Pointer.Volatile);
+        Type = pointerReference(std::move(Type), It->Pointer);
         break;
       case DeclaratorPart::Kind::Array:
         Type = makeArray(std::move(Type), It->Count);

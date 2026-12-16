@@ -12,10 +12,16 @@
 
 #include "LLVMCFrameAliases.h"
 
+#include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/c/pass/LLVMC/LLVMCPasses.h"
+#include "neverd/ir/Limits.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -75,6 +81,154 @@ bool isZeroSpillValue(const llvm::Value *V) {
   return Rec(V);
 }
 
+using FrameAccesses = llvm::DenseMap<const llvm::Instruction *, int64_t>;
+
+/// Follow every use of a private Win32 frame, including the copies of its
+/// cleanup on normal and exceptional paths. Raw LLVM C carries ESP in i64
+/// and truncates it back to i32. This preserves every address bit here, but
+/// is not a general alias rule. Reject any escape or unaccounted-for use.
+bool privateFrameAccesses(const llvm::AllocaInst &Frame,
+                          FrameAccesses &Accesses, size_t &Work) {
+  const auto &DL = Frame.getDataLayout();
+  const auto Bytes = Frame.getAllocationSize(DL);
+  if (!Frame.isStaticAlloca() || Frame.getAddressSpace() || !Bytes ||
+      Bytes->isScalable() || !llvm::isInt<32>(Bytes->getFixedValue()))
+    return false;
+  const int64_t Size = Bytes->getFixedValue();
+  llvm::SmallVector<std::pair<const llvm::Value *, int64_t>> Pending;
+  Pending.emplace_back(&Frame, 0);
+  while (!Pending.empty()) {
+    const auto [Base, Offset] = Pending.pop_back_val();
+    for (const auto *User : Base->users()) {
+      if (!Work)
+        return false;
+      --Work;
+      const auto *I = llvm::dyn_cast<llvm::Instruction>(User);
+      if (!I)
+        return false;
+      if (llvm::isa<llvm::LoadInst, llvm::StoreInst>(I)) {
+        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(I))
+          if (Store->getValueOperand() == Base)
+            return false;
+        const auto Width = DL.getTypeStoreSize(llvm::getLoadStoreType(I));
+        if (Width.isScalable() ||
+            Width.getFixedValue() > uint64_t(Size - Offset))
+          return false;
+        Accesses.try_emplace(I, Offset);
+        continue;
+      }
+      int64_t Next = Offset;
+      if (const auto *GEP = llvm::dyn_cast<llvm::GetElementPtrInst>(I)) {
+        llvm::APInt Delta(DL.getIndexSizeInBits(GEP->getPointerAddressSpace()),
+                          0);
+        if (!GEP->accumulateConstantOffset(DL, Delta))
+          return false;
+        Next += Delta.getSExtValue();
+      } else if (llvm::isa<llvm::PtrToIntInst, llvm::TruncInst, llvm::ZExtInst>(
+                     I)) {
+        if (I->getType()->getIntegerBitWidth() < DL.getPointerSizeInBits())
+          return false;
+      } else if (llvm::isa<llvm::IntToPtrInst>(I)) {
+        if (I->getType()->getPointerAddressSpace())
+          return false;
+      } else if (I->getOpcode() == llvm::Instruction::Add ||
+                 I->getOpcode() == llvm::Instruction::Sub) {
+        const auto *Delta = llvm::dyn_cast<llvm::ConstantInt>(I->getOperand(1));
+        if (!Delta || !Delta->getValue().isSignedIntN(32))
+          return false;
+        Next += I->getOpcode() == llvm::Instruction::Add
+                    ? Delta->getSExtValue()
+                    : -Delta->getSExtValue();
+      } else {
+        return false;
+      }
+      if (Next < 0 || Next > Size)
+        return false;
+      Pending.emplace_back(I, Next);
+    }
+  }
+  return true;
+}
+
+/// Start after the store, not at block entry. A back edge may still reach
+/// an earlier read. Stop a path only at a write covering the whole word.
+bool unreadBeforeOverwrite(const llvm::StoreInst &Seed, int64_t Offset,
+                           const FrameAccesses &Accesses, size_t &Work) {
+  const auto &DL = Seed.getDataLayout();
+  const uint64_t Width = DL.getTypeStoreSize(Seed.getValueOperand()->getType());
+  llvm::SmallVector<const llvm::Instruction *> Pending{Seed.getNextNode()};
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
+  while (!Pending.empty()) {
+    for (const auto *I = Pending.pop_back_val(); I; I = I->getNextNode()) {
+      if (!Work)
+        return false;
+      --Work;
+      if (auto It = Accesses.find(I); It != Accesses.end()) {
+        const int64_t At = It->second;
+        const uint64_t Bytes = DL.getTypeStoreSize(llvm::getLoadStoreType(I));
+        if (llvm::isa<llvm::LoadInst>(I)) {
+          if (frameRangesOverlap(At, Bytes, Offset, Width))
+            return false;
+        } else if (At <= Offset && Bytes >= uint64_t(Offset - At) + Width) {
+          // Only whole-byte integer writes prove coverage. An aggregate's
+          // storage extent also includes the gaps between its members.
+          auto *Type = llvm::getLoadStoreType(I);
+          if (Type->isIntegerTy() && DL.typeSizeEqualsStoreSize(Type))
+            break;
+        }
+      }
+      if (I->isTerminator())
+        for (auto *Next : llvm::successors(I->getParent())) {
+          if (!Work)
+            return false;
+          --Work;
+          if (Seen.insert(Next).second)
+            Pending.push_back(&Next->front());
+        }
+    }
+  }
+  return true;
+}
+
+bool isEntrySpill(const llvm::StoreInst &Store) {
+  const auto *Call = llvm::dyn_cast<llvm::CallInst>(Store.getValueOperand());
+  return Call && Call->arg_empty() && Store.isSimple() &&
+         !Store.hasMetadata() && Call->doesNotThrow() && Call->willReturn() &&
+         Call->doesNotAccessMemory() && llvm_source_unknown::isValue(Call) &&
+         Call->getParent() == &Store.getFunction()->getEntryBlock();
+}
+
+void findUnreadEntrySpills(LLVMCAnalysisState &State, llvm::Function &Fn,
+                           llvm::ArrayRef<const llvm::StoreInst *> Seeds) {
+  const auto &Target = Fn.getParent()->getTargetTriple();
+  const auto &DL = Fn.getDataLayout();
+  if (Target.getArch() != llvm::Triple::x86 || !Target.isOSWindows() ||
+      DL.getPointerSizeInBits() != 32 || DL.getIndexSizeInBits(0) != 32)
+    return;
+  size_t Work = limits::ir::kSourceEntrySpillWork;
+  for (const auto &Inst : Fn.getEntryBlock()) {
+    if (!Work)
+      return;
+    const auto *Frame = llvm::dyn_cast<llvm::AllocaInst>(&Inst);
+    if (!isSyntheticFrameAlloca(Frame))
+      continue;
+    FrameAccesses Accesses;
+    if (!privateFrameAccesses(*Frame, Accesses, Work))
+      continue;
+    // Use instruction order so exhaustion of the shared budget cannot
+    // make output depend on the allocator's order of addresses.
+    for (const auto *Store : Seeds) {
+      if (!Work)
+        return;
+      --Work;
+      const auto It = Accesses.find(Store);
+      if (It != Accesses.end() && !State.DeadFrameStores.count(Store) &&
+          unreadBeforeOverwrite(*Store, It->second, Accesses, Work))
+        State.DeadFrameStores.insert(Store);
+    }
+  }
+}
+
 } // anonymous namespace
 
 void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
@@ -103,12 +257,16 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
     return;
   const llvm::DataLayout &DL = Mod->getDataLayout();
 
+  llvm::SmallVector<const llvm::StoreInst *> EntrySpills;
   StoredValues Stores;
   for (auto &BB : Fn)
     for (auto &Inst : BB)
-      if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst))
+      if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {
         if (const llvm::AllocaInst *Slot = asAlloca(SI->getPointerOperand()))
           Stores[Slot].push_back(SI->getValueOperand());
+        if (isEntrySpill(*SI))
+          EntrySpills.push_back(SI);
+      }
 
   // A frame address passed to a call or stored to memory lets its consumer
   // read and write past every slot this function accesses. A returned one
@@ -503,6 +661,9 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
         State.DeadFrameStores.insert(SI);
     }
   }
+
+  if (!EntrySpills.empty())
+    findUnreadEntrySpills(State, Fn, EntrySpills);
 
   if (State.DeadFrameStores.empty() && State.DeadFrameAllocas.empty())
     return;
