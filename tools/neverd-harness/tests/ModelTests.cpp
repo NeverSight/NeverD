@@ -551,6 +551,60 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  void exactSearchKeepsUnrelatedAndUnavailableToolsOutOfContext() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    HarnessLoop loop("project", "search", profile, "",
+                     std::make_shared<RunBudget>());
+    QString error;
+    bool available = true;
+    const auto add = [&](const QString &name, const QString &alias) {
+      QVERIFY(loop.tools().addQuery(
+          name, "Read a frame", QJsonObject{{"type", "object"}},
+          [](auto call) { NphTools::succeed(call, {}); }, error,
+          [&, name] { return name != "read_cfg" || available; }));
+      loop.tools().defer(name, {alias});
+    };
+    add("read_stack_frame", "stack frame");
+    add("read_unwind_frame", "unwind");
+    add("read_cfg", "control flow graph");
+    const auto search = [](const QString &id, const QString &query) {
+      return response({toolCall("tool_search", id, {{"query", query}})});
+    };
+    loop.start("system", "inspect this function", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, search("alias", "stack frame"));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QVERIFY(advertises(server.Requests[1], "read_stack_frame"));
+    QVERIFY(!advertises(server.Requests[1], "read_unwind_frame"));
+    server.respond(1, search("names", "read_cfg、read_stack_frame, read_cfg"));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QVERIFY(advertises(server.Requests[2], "read_cfg"));
+    QVERIFY(!advertises(server.Requests[2], "read_unwind_frame"));
+    available = false;
+    server.respond(2, search("missing", "read_missing_frame"));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QVERIFY(!advertises(server.Requests[3], "read_cfg"));
+    QVERIFY(!advertises(server.Requests[3], "read_unwind_frame"));
+    server.respond(3, search("mixed", "read_cfg, read_unwind_frame"));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    QVERIFY(!advertises(server.Requests[4], "read_cfg"));
+    QVERIFY(advertises(server.Requests[4], "read_unwind_frame"));
+    QJsonObject output;
+    for (const auto &row : server.Requests[4]["input"].toArray())
+      if (row.toObject()["call_id"] == "mixed" &&
+          row.toObject()["type"] == "function_call_output")
+        output = QJsonDocument::fromJson(
+                     row.toObject()["output"].toString().toUtf8())
+                     .object();
+    QCOMPARE(output["tools"].toArray(), QJsonArray{"read_unwind_frame"});
+    QCOMPARE(output["unavailable"].toArray(), QJsonArray{"read_cfg"});
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    server.respond(4, response(answer("Finished the search.")));
+    QTRY_COMPARE(done.size(), 1);
+  }
   void nativeWorkerReadsWithTheSameToolInBothModes_data() {
     QTest::addColumn<bool>("eager");
     QTest::addColumn<bool>("explicitTool");

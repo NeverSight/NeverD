@@ -14,6 +14,7 @@
 #include "neverd/tools/ToolRegistry.h"
 
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -68,7 +69,10 @@ private:
   QHash<QString, QStringList> Aliases;
   QHash<QString, QJsonObject> QuerySchemas;
   QHash<QString, QJsonObject> ParameterSchemas;
-  QJsonArray Deferred;
+  struct SearchEntry {
+    QString Name, Description;
+  };
+  QList<SearchEntry> Deferred;
   QHash<QString, Done> Pending;
   QStringList Operations;
   QSet<QString> Concurrent;

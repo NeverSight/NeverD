@@ -80,8 +80,12 @@ The native worker makes `inspect_binary_overview`, `search`,
 Instructions and mapped bytes are what a doubtful decompilation is checked
 against, so a conversation never has to discover them first. An explicitly
 requested capability can also load its tool with the first request.
-`tool_search` searches additional tools by name or specialty. Its result lists
-matching names, and the next model request includes their input definitions.
+`tool_search` searches additional tools by name or specialty. A complete
+alias such as `stack frame` takes priority over incidental word matches.
+For a known set, pass up to four exact names in one query, for example
+`{"query":"read_cfg, read_stack_frame"}`. Names are deduplicated; unavailable
+names are reported separately, not replaced with similar tools. The next
+model request includes the matching input definitions.
 Definitions stay visible for the run while their exact registrations remain
 available. Tool discovery uses the same Harness execution loop on Responses,
 Messages and Chat Completions. The execution trace records searches and the
