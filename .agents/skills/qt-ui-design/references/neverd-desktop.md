@@ -2004,6 +2004,26 @@ the workbench.
   labelled Goal wide enough for its text. Don't shrink list rows, chips,
   Send or Jump to latest. Verify a press in the unpainted margin, contrast
   outlines, the settings page, a larger UI font and mirrored layout.
+- In model settings, put the API protocol beside the URL when there is
+  room. Keep the context and per-response fields aligned and labelled.
+  Selecting or typing a known ID must fill **both** from the CLI's table,
+  without a new network requirement. The model maximum is not necessarily
+  the request default. Keep server refresh separate from local defaults.
+  Show the numbers even in automatic mode; reveal presets on manual edit
+  and keep the explanatory paragraph under a disclosure. Never round
+  32,000 to 32K. Disable output presets that would leave no input space.
+  Test an ID-only list, a lower gateway cap, a late response after switching
+  models, offline reopening, restoring defaults and saved manual values.
+  Check both contrast themes as well as dark and light, RTL, long labels
+  and narrow windows. At 800 × 560, scroll under the fixed footer with
+  software rendering: a clipped label must not leave its vector glyph over
+  Test connection or Save. Use theme roles, not hard-coded fill colors.
+- Keep the exact server ID first in model lists. Add a quieter, searchable
+  family name where abbreviations hide the model. Use plain text and elide
+  the middle of long IDs so the revision stays visible. Test selecting by
+  family with Enter and confirm that the wire ID and protocol do not change.
+  Scope ambiguous aliases to the provider. Never strip a speed or version
+  suffix to guess a window, or claim a fixed budget for an automatic router.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus. Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels

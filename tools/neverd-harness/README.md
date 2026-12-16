@@ -877,14 +877,11 @@ and the terminal `run` command do not make title requests.
    add files. Files stay in place. SHA-256 calculation runs outside the UI thread.
 3. Open **Workspace settings → General → Configure model**
    (`Ctrl+,` opens the workspace settings) or run `neverd-harness-qt --show-settings`.
-   Select the protocol, API URL, model ID, key, context and output limits, and
-   an optional external MCP executable. Enable **Follow model context limit**
-   to query the server. To set the window yourself, choose **64K**, **128K**, **256K**,
-   **512K** or **1M** to fill the context field in multiples of 1,024 tokens.
-   **1M** fills in 1,048,576. For a server that accepts exactly 1,000,000,
-   enter `1000000` manually. The output limit is independent. Presets do not
-   query the provider. **Test connection** sends a short model request without
-   project data. Save to use the settings for new tasks.
+   Enter the protocol, API URL, model ID and any required key. You can also
+   select an external MCP executable. Selecting or typing a known model fills
+   both token limits. Edit either value for a custom budget, or select
+   **Use model defaults** to restore both. **Test connection** sends a short
+   model request without project data. Save to use the settings for new tasks.
    For DeepSeek use **OpenAI Chat Completions** and leave **Chat output field**
    on **Automatic**. This sends `max_tokens` to `api.deepseek.com` and for
    `deepseek-…` or `deepseek/deepseek-…` model IDs, and `max_completion_tokens`
@@ -1199,12 +1196,43 @@ self-hosted service elsewhere without a key may still use HTTP.
 In **Model and analysis settings**, enter the API URL and any required key,
 then select **Fetch models** beside **Model name**. The CLI queries the
 server's `models` endpoint with the current form settings. You can leave the
-model name blank while fetching. Search by ID and select a result with a
-click or the arrow keys and Enter. The arrow in the field reopens the list.
+model name blank while fetching. Search by the server ID or the family name
+shown beside it (for example, **DeepSeek** finds `morph-dsv41flash-1214`).
+Click a result or use the arrow keys and Enter. The arrow in the field
+reopens the list. Selecting a model never changes the protocol. For example,
+Morph documents [Chat Completions](https://docs.morphllm.com/endpoints) for
+general use and [Responses](https://docs.morphllm.com/guides/coding-agents)
+for Codex. A model list does not establish protocol support.
 Fetching leaves the current model unchanged. If the service has no list,
 type the model ID directly. Select **Save** to apply your choice.
-With **Follow model context limit** enabled, selecting a model uses the
-limit in the list when available and otherwise starts the usual lookup.
+
+The CLI and desktop form share an offline [model table](models/models.json).
+The table matches whole IDs and listed aliases, ignoring case and surrounding
+spaces. It never rewrites the ID sent to the server. Most entries use the
+context length and maximum completion size in
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI/blob/88bc4f757c09e2604cd84a1215f2c0dc0d5ff461/internal/registry/models/models.json).
+When plans disagree, the table uses the smaller values. For CLIProxyAPI
+entries whose output maximum fills the entire window, Harness starts at
+8,192 output tokens to leave space for input.
+
+[Morph's route limits](https://www.morphllm.com/api/models/json) can differ
+even for related names. For example, `morph-kimik31` has a 1,048,576-token
+window but `morph-kimik31-fast` has 262,144. Listed aliases without their
+own published limits use the corresponding family preset. Ambiguous aliases
+such as `kimi-latest`, `deepseek-flash-latest` and the `deepseek/` entries
+in the Morph table apply only on `api.morphllm.com`. The router, compactor,
+WarpGrep and transcription entries provide labels, not fixed chat budgets.
+Being listed does not make a specialized model a chat endpoint.
+
+For `morph-dsv41flash-1214` and `deepseek-flash`, Harness starts with
+**1,048,576** tokens of context and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-deepseek/README.md)
+allowance of **256,000** per response. Where an output maximum consumes
+the entire window, Morph Kimi and GLM routes start at **65,536** per
+response. These are request budgets, not provider ceilings. Smaller
+advertised limits reduce automatic budgets. Without a preset or server
+metadata a new configuration starts at **128,000 / 8,192**.
+Manual presets are multiples of 1,024: **1M** is 1,048,576, not 1,000,000.
+Type any exact value instead. Output must be positive and below the window.
 
 The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
@@ -1213,13 +1241,13 @@ the context popup indicates a connected stream waiting for the model.
 After generation begins each real delta starts a new idle interval.
 Heartbeat events do not extend either deadline. A non-streaming successful
 response extends the timeout as non-whitespace body data arrives.
-**Follow model context limit** starts enabled for a new model configuration.
-Existing configurations keep their manual limit until you opt in. The settings
-page looks up the selected model on the configured server. It displays the
-reported token count when available. A preset or an edit to the numeric field
-switches back to manual mode. If neither endpoint reports a usable limit, the
-form offers manual selection and keeps the previous number when available.
-The per-response output setting always stays independent.
+
+**Check server limits** (or **Follow model context limit** in manual mode)
+starts enabled for new configurations. Selecting a model can use limits in
+the fetched list without another request. Without a server response, known
+models keep the offline values or the last confirmed lower limits. Editing
+the context switches to manual mode. Editing just the response allowance
+leaves the server context option alone. Local presets do not send requests.
 
 The CLI requests metadata with `GET` on the API root's `models` and
 `models/{id}` endpoints, trying the model detail first for Messages. The two
@@ -1231,7 +1259,11 @@ that limit takes precedence. With only `max_input_tokens`, Harness reserves
 output inside that window. Output-only fields such as `max_tokens` do not
 establish a context limit.
 
-Saving stores `followModelContext` and the numeric `contextTokens` together.
+Saving stores `useModelDefaults` separately from `followModelContext` and
+the two numeric limits. Older profiles with the unchanged generic pair
+and server refresh off pick up known defaults on load, without opting into
+network requests. Other manual pairs are preserved. Once saved, even a
+manual choice of 128,000 / 8,192 remains manual.
 When following is enabled, both desktop clients refresh the saved limit when
 the profile loads. While waiting or offline, runs can still use the last
 confirmed number. A new limit applies to subsequent runs. Running tasks retain

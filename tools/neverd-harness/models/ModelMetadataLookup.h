@@ -45,6 +45,7 @@ private:
   QString Model;
   QUrl ModelsUrl;
   QJsonArray Models;
+  QJsonObject Capabilities;
   QSet<QString> ModelIds;
   qint64 RemainingBytes = model_limits::kMaxResponseBytes;
 };

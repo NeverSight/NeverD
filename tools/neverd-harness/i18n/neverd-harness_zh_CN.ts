@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</source>
         <translation>获取模型列表</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>额度说明</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>默认单次输出：%1 tokens</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>使用模型默认值</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>已使用内置额度</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>查询服务端上限</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>跟随模型上下文上限</translation>
     </message>

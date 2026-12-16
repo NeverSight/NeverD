@@ -576,6 +576,21 @@ private slots:
     QCOMPARE(field->property("text").toString(), "1000000");
     for (auto *button : presets)
       QVERIFY(!button->property("checked").toBool());
+
+    field->setProperty("text", "32000");
+    field->setProperty("contextTokens", 65536);
+    field->setProperty("output", true);
+    presets.clear();
+    for (auto *row : children)
+      for (auto *button : row->childItems())
+        if (button->objectName().startsWith("outputPreset"))
+          presets.insert(button->property("tokens").toInt(), button);
+    QCOMPARE(presets.keys(), QList<int>({4096, 8192, 16384, 32768, 65536}));
+    QVERIFY(!presets[65536]->isEnabled());
+    QVERIFY(!presets[32768]->property("checked").toBool());
+    QCOMPARE(field->property("text").toString(), "32000");
+    QVERIFY(QMetaObject::invokeMethod(presets[32768], "click"));
+    QCOMPARE(field->property("text").toString(), "32768");
   }
 
   void slashCommandsKeepFocusAndStayOutOfTheSendQueue() {
@@ -1376,10 +1391,14 @@ ApplicationWindow {
     engine.rootContext()->setContextProperty("appearance", &appearance);
     engine.rootContext()->setContextProperty("windowFrame",
                                              QVariantMap{{"shadowMargin", 0}});
+    WorkspaceClient catalog(directory.path());
+    engine.rootContext()->setContextProperty("catalog", &catalog);
     QQmlComponent backendComponent(&engine);
     backendComponent.setData(
         "import QtQuick\n"
         "QtObject {\n"
+        "function modelDefaults(id, url, context, output) { return "
+        "catalog.modelDefaults(id, url, context, output) }\n"
         "property var modelSettings: ({protocol: \"responses\", url: "
         "\"https://example.invalid/v1\",\n"
         "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
@@ -1489,6 +1508,48 @@ ApplicationWindow {
     QTRY_COMPARE(value("values().model").toString(), "manual");
     QCOMPARE(value("values().contextTokens").toInt(), manualLimit);
     QVERIFY(!value("values().followModelContext").toBool());
+
+    // Search a family label, choose its wire ID and resolve the limits offline.
+    clickFetch();
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'other'}, {id:'morph-dsv41flash-1214', "
+          "displayName:'DeepSeek V4.1 Flash'}], '')");
+    QTRY_VERIFY(filter->hasActiveFocus());
+    filter->setProperty("text", "deepseek");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().model").toString(), "morph-dsv41flash-1214");
+    QCOMPARE(value("values().contextTokens").toInt(), 1048576);
+    QCOMPARE(value("values().outputTokens").toInt(), 256000);
+    QVERIFY(value("values().useModelDefaults").toBool());
+    auto *out = page->findChild<QQuickItem *>("modelOutputLimit");
+    QVERIFY(out);
+    out->setProperty("text", "32000");
+    QVERIFY(QMetaObject::invokeMethod(out, "textEdited"));
+    QVERIFY(!value("values().useModelDefaults").toBool());
+    QCOMPARE(value("values().outputTokens").toInt(), 32000);
+    QCOMPARE(value("values().contextTokens").toInt(), 1048576);
+    clickFetch();
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'morph-dsv41flash-1214'}], '')");
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!filter->hasActiveFocus());
+    QCOMPARE(value("values().outputTokens").toInt(), 32000);
+    auto *defaults = page->findChild<QQuickItem *>("useModelDefaults");
+    QVERIFY(defaults);
+    QVERIFY(QMetaObject::invokeMethod(defaults, "click"));
+    QCOMPARE(value("values().outputTokens").toInt(), 256000);
+    auto *name = page->findChild<QQuickItem *>("modelName");
+    QVERIFY(name);
+    name->setProperty("text", "gpt-5.3-codex");
+    QVERIFY(QMetaObject::invokeMethod(name, "textEdited"));
+    QCOMPARE(value("values().contextTokens").toInt(), 400000);
+    QCOMPARE(value("values().outputTokens").toInt(), 128000);
+    name->setProperty("text", "gpt-5.3-codex-private");
+    QVERIFY(QMetaObject::invokeMethod(name, "textEdited"));
+    QCOMPARE(value("values().contextTokens").toInt(), 128000);
+    QCOMPARE(value("values().outputTokens").toInt(), 8192);
+    QVERIFY(!value("values().useModelDefaults").toBool());
     clickFetch();
     QVERIFY(backend->property("listTicket").toInt() > 0);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));

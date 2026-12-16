@@ -1237,6 +1237,26 @@ Revisión del análisis %3 · %4</translation>
         <translation>Obtener modelos</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>Cómo funcionan los límites</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Salida predeterminada: %1 tokens</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Usar valores del modelo</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Se usan los límites integrados</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Consultar límites del servidor</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>Usar el límite de contexto del modelo</translation>
     </message>

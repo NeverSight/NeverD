@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</source>
         <translation>جلب النماذج</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>شرح الحدود</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>حد الإخراج الافتراضي: %1 رمز</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>استخدام إعدادات النموذج الافتراضية</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>الحدود المضمّنة قيد الاستخدام</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>التحقق من حدود الخادم</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>استخدام حد سياق النموذج</translation>
     </message>

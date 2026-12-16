@@ -8,7 +8,8 @@ Popup {
     property var models: []
     readonly property var matches: {
         const query = filter.text.trim().toLowerCase()
-        return query ? models.filter(model => model.id.toLowerCase().includes(query)) : models
+        return query ? models.filter(model => model.id.toLowerCase().includes(query)
+                                      || model.displayName?.toLowerCase().includes(query)) : models
     }
     signal selected(string modelId, int contextTokens, var capabilities)
 
@@ -57,6 +58,7 @@ Popup {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ThemedScrollBar {}
             delegate: ItemDelegate {
+                id: row
                 required property var modelData
                 required property int index
                 width: list.width
@@ -64,15 +66,33 @@ Popup {
                 text: modelData.id
                 highlighted: ListView.isCurrentItem
                 onClicked: picker.choose(index)
-                contentItem: Text {
-                    id: name
-                    text: parent.text
-                    textFormat: Text.PlainText
-                    verticalAlignment: Text.AlignVCenter
-                    color: parent.highlighted || parent.hovered ? Theme.menuSelectionText : Theme.menuText
-                    elide: Text.ElideMiddle
+                Accessible.description: family.text
+                contentItem: RowLayout {
+                    spacing: Theme.spaceSmall
+                    Text {
+                        id: name
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        text: row.text
+                        textFormat: Text.PlainText
+                        color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.menuText
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        id: family
+                        Layout.maximumWidth: row.availableWidth * 0.4
+                        visible: !!text
+                        text: row.modelData.displayName || ""
+                        textFormat: Text.PlainText
+                        font.pointSize: Theme.smallPointSize
+                        color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.secondary
+                        elide: Text.ElideRight
+                    }
                 }
-                ThemedToolTip { visible: parent.hovered && name.truncated; text: name.text }
+                ThemedToolTip {
+                    visible: row.hovered && (name.truncated || family.truncated)
+                    text: family.text ? name.text + "\n" + family.text : name.text
+                }
                 background: Rectangle {
                     radius: Theme.toolRadius
                     color: parent.highlighted || parent.hovered ? Theme.menuSelection : "transparent"

@@ -36,9 +36,13 @@ struct ModelProfile {
   int chatOutputLimit() const;
   bool supportsLowEffort() const;
   // Store the last resolved limit as well as the choice to follow the server.
-  int ContextTokens = 128000;
+  static constexpr int kDefaultContextTokens = 128000;
+  static constexpr int kDefaultOutputTokens = 8192;
+  int ContextTokens = kDefaultContextTokens;
   bool FollowModelContext = false;
-  int OutputTokens = 8192;
+  int OutputTokens = kDefaultOutputTokens;
+  // Local presets do not imply permission to refresh from the server.
+  bool UseModelDefaults = false;
   int TimeoutSeconds = 120;
   int MaxAgents = 4;
   int MaxDepth = 3;

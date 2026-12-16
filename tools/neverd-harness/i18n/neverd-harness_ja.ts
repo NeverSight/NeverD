@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</source>
         <translation>モデル一覧を取得</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>上限について</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>既定の出力：%1 トークン</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>モデルの既定値を使用</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>組み込みの上限を使用中</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>サーバーの上限を確認</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>モデルのコンテキスト上限に合わせる</translation>
     </message>

@@ -9,6 +9,8 @@
 
 #include "ModelProfile.h"
 
+#include "ModelDefaults.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QHostAddress>
@@ -70,8 +72,15 @@ QUrl ModelProfile::modelsEndpoint() const {
 
 QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   QJsonObject result;
-  const auto limit = entry["max_output_tokens"].toInt();
-  if (limit > 0)
+  int limit = 0;
+  const auto provider = entry["top_provider"].toObject();
+  for (const auto *field :
+       {"max_output_tokens", "max_completion_tokens", "outputTokenLimit"}) {
+    for (const int value : {entry[field].toInt(), provider[field].toInt()})
+      if (value > 0)
+        limit = limit ? std::min(limit, value) : value;
+  }
+  if (limit)
     result["max_output_tokens"] = limit;
   const auto effort = entry["effort"].toObject();
   QJsonArray levels;
@@ -241,6 +250,7 @@ QJsonObject ModelProfile::toJson() const {
                      {"credentialId", CredentialId},
                      {"contextTokens", ContextTokens},
                      {"followModelContext", FollowModelContext},
+                     {"useModelDefaults", UseModelDefaults},
                      {"outputTokens", OutputTokens},
                      {"timeoutSeconds", TimeoutSeconds},
                      {"maxAgents", MaxAgents},
@@ -274,12 +284,12 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
-  if (value.contains("followModelContext") &&
-      !value["followModelContext"].isBool()) {
-    error = Text::tr("Wrong type for model configuration field: %1")
-                .arg("followModelContext");
-    return std::nullopt;
-  }
+  for (const char *key : {"followModelContext", "useModelDefaults"})
+    if (value.contains(key) && !value[key].isBool()) {
+      error = Text::tr("Wrong type for model configuration field: %1")
+                  .arg(QLatin1String(key));
+      return std::nullopt;
+    }
   result.FollowModelContext = value["followModelContext"].toBool();
   result.BaseUrl = value.value("url").toString(result.BaseUrl).trimmed();
   result.Model = value.value("model").toString().trimmed();
@@ -319,6 +329,24 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   }
   if (!result.validate(error, false))
     return std::nullopt;
+
+  // Old clients wrote the generic pair even for an unconfigured model.
+  // An explicit false now protects a manual choice of those very numbers.
+  const bool legacy = !value.contains("useModelDefaults") &&
+                      !result.FollowModelContext &&
+                      result.ContextTokens == kDefaultContextTokens &&
+                      result.OutputTokens == kDefaultOutputTokens;
+  if (legacy || value["useModelDefaults"].toBool()) {
+    const auto limits =
+        modelDefaults(result.Model, QUrl(result.BaseUrl),
+                      legacy ? 0 : value["contextTokens"].toInt(),
+                      result.Capabilities.value("max_output_tokens").toInt());
+    if (limits.Known) {
+      result.UseModelDefaults = true;
+      result.ContextTokens = limits.ContextTokens;
+      result.OutputTokens = limits.OutputTokens;
+    }
+  }
   return result;
 }
 } // namespace neverd::harness

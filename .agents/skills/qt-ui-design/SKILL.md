@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.41"
+  version: "1.43"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Measure Harness type at matched display scales. Keep navigation labels stable on selection and size prose and code independently."
+  changelog: "Search gateway IDs by model family without renaming routes. Keep protocol, provider ceilings and automatic budgets distinct."
 ---
 # Qt UI Design
 

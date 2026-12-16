@@ -1237,6 +1237,26 @@ Analyserevision %3 · %4</translation>
         <translation>Modelle abrufen</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>Hinweise zu Limits</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Standardausgabe: %1 Token</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Modellvorgaben verwenden</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Integrierte Limits aktiv</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Serverlimits prüfen</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>Kontextlimit des Modells verwenden</translation>
     </message>

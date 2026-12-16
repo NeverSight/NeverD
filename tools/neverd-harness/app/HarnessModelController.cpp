@@ -10,6 +10,7 @@
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/Credentials.h"
+#include "models/ModelDefaults.h"
 #include "models/ModelMetadataLookup.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
@@ -355,13 +356,33 @@ void HarnessController::startModelContext(int requestId,
             if (!refresh)
               return;
             // Keep the last confirmed value if the server cannot be reached.
-            if (tokens <= Profile.OutputTokens ||
-                (tokens == Profile.ContextTokens &&
-                 caps == Profile.Capabilities))
-              return;
             const auto previous = Profile;
-            Profile.ContextTokens = tokens;
-            Profile.Capabilities = caps;
+            if (Profile.UseModelDefaults) {
+              if (tokens <= 1 && caps.isEmpty())
+                return;
+              // A partial answer is not permission to drop a known ceiling.
+              auto current = caps;
+              if (!current.contains("max_output_tokens") &&
+                  Profile.Capabilities.contains("max_output_tokens"))
+                current["max_output_tokens"] =
+                    Profile.Capabilities["max_output_tokens"];
+              const auto limits =
+                  modelDefaults(Profile.Model, QUrl(Profile.BaseUrl),
+                                tokens > 1 ? tokens : Profile.ContextTokens,
+                                current.value("max_output_tokens").toInt());
+              Profile.ContextTokens = limits.ContextTokens;
+              Profile.OutputTokens = limits.OutputTokens;
+              Profile.Capabilities = current;
+            } else {
+              if (tokens <= Profile.OutputTokens)
+                return;
+              Profile.ContextTokens = tokens;
+              Profile.Capabilities = caps;
+            }
+            if (Profile.ContextTokens == previous.ContextTokens &&
+                Profile.OutputTokens == previous.OutputTokens &&
+                Profile.Capabilities == previous.Capabilities)
+              return;
             QString error;
             if (!saveSettings(error)) {
               Profile = previous;

@@ -172,16 +172,22 @@ private slots:
                                   QJsonObject{{"context_length", 128000}}}},
                      QJsonObject{{"id", "family/model"}},
                      QJsonObject{{"id", " "}}, QJsonObject{{"id", "bad\nid"}},
-                     QJsonObject{{"id", "second"}, {"max_tokens", 1024}}}}});
+                     QJsonObject{{"id", "second"}, {"max_tokens", 1024}},
+                     QJsonObject{{"id", "morph-dsv41flash-1214"}}}}});
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toInt(), 1);
     QVERIFY(done[0][2].toString().isEmpty());
     const auto models = done[0][1].toJsonArray();
-    QCOMPARE(models.size(), 2);
+    QCOMPARE(models.size(), 3);
     QCOMPARE(models[0].toObject()["id"].toString(), "family/model");
     QCOMPARE(models[0].toObject()["contextTokens"].toInt(), 128000);
     QCOMPARE(models[1].toObject()["id"].toString(), "second");
     QCOMPARE(models[1].toObject()["contextTokens"].toInt(), 0);
+    // A local label is not an advertised limit or a replacement route.
+    const auto morph = models[2].toObject();
+    QCOMPARE(morph["id"].toString(), "morph-dsv41flash-1214");
+    QCOMPARE(morph["displayName"].toString(), "DeepSeek V4.1 Flash");
+    QCOMPARE(morph["contextTokens"].toInt(), 0);
     QCOMPARE(controller.modelSettings(), saved);
     QCOMPARE(server.Requests.size(), 1);
   }
@@ -371,6 +377,189 @@ private slots:
     QVERIFY(server.waitForRequest(4));
     controller.cancelModelContext();
     QCOMPARE(done.size(), 2);
+  }
+
+  void morphRoutesKeepTheirIdsAndProtocol_data() {
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<int>("context");
+    QTest::addColumn<int>("output");
+    QTest::newRow("revision")
+        << QString("morph-dsv41flash-1214-fast") << 1048576 << 256000;
+    QTest::newRow("namespace")
+        << QString("deepseek/deepseek-v4-flash-0731") << 1048576 << 256000;
+    QTest::newRow("glm") << QString("morph-glm53flash-turbo") << 1048576
+                         << 65536;
+    QTest::newRow("kimi") << QString("morph-kimik31") << 1048576 << 65536;
+    QTest::newRow("kimi-fast")
+        << QString("morph-kimik31-fast") << 262144 << 65536;
+    QTest::newRow("latest") << QString("kimi-latest") << 1048576 << 65536;
+    QTest::newRow("ergo") << QString("morph-ergo") << 1048576 << 131072;
+    QTest::newRow("qwen") << QString("morph-qwen4-35b-a3b") << 1048576
+                          << 131072;
+    QTest::newRow("apply") << QString("morph-v3-fast") << 262144 << 131072;
+  }
+
+  void morphRoutesKeepTheirIdsAndProtocol() {
+    QFETCH(QString, model);
+    QFETCH(int, context);
+    QFETCH(int, output);
+    ModelProfile p;
+    p.BaseUrl = "https://api.morphllm.com/v1";
+    p.Model = model;
+    for (auto protocol :
+         {ModelProtocol::Responses, ModelProtocol::ChatCompletions}) {
+      p.Protocol = protocol;
+      auto json = p.toJson();
+      json.remove("useModelDefaults");
+      QString error;
+      const auto profile = ModelProfile::fromJson(json, error);
+      QVERIFY2(profile, qPrintable(error));
+      QVERIFY(profile->UseModelDefaults);
+      QCOMPARE(profile->ContextTokens, context);
+      QCOMPARE(profile->OutputTokens, output);
+      QCOMPARE(profile->endpoint(), p.endpoint());
+      QVERIFY(profile->Capabilities.isEmpty());
+      const auto body = ProviderCodec::request(*profile, {}, {}, {});
+      QCOMPARE(body["model"].toString(), model);
+      const auto field = protocol == ModelProtocol::Responses
+                             ? QStringLiteral("max_output_tokens")
+                             : profile->chatTokenField();
+      QCOMPARE(body[field].toInt(), output);
+    }
+  }
+
+  void morphAliasesAreNotUniversal() {
+    ModelProfile p;
+    auto json = p.toJson();
+    json.remove("useModelDefaults");
+    for (const auto &id : {"kimi-latest", "deepseek-flash-latest",
+                           "deepseek/deepseek-v4-flash"}) {
+      json["model"] = id;
+      json["url"] = "https://api.morphllm.com.example.org/v1";
+      QString error;
+      const auto other = ModelProfile::fromJson(json, error);
+      QVERIFY2(other, qPrintable(error));
+      QVERIFY(!other->UseModelDefaults);
+      json["url"] = "https://api.morphllm.com/v1/responses";
+      const auto morph = ModelProfile::fromJson(json, error);
+      QVERIFY2(morph, qPrintable(error));
+      QVERIFY(morph->UseModelDefaults);
+    }
+    for (const auto &id : {"auto", "morph-transcribe", "morph-compactor",
+                           "morph-warp-grep-v2.1", "morph-kimik31-future"}) {
+      json["model"] = id;
+      QString error;
+      const auto profile = ModelProfile::fromJson(json, error);
+      QVERIFY2(profile, qPrintable(error));
+      QVERIFY(!profile->UseModelDefaults);
+      QCOMPARE(profile->ContextTokens, p.ContextTokens);
+      QCOMPARE(profile->OutputTokens, p.OutputTokens);
+    }
+  }
+
+  void modelDefaultsMigrateOnlyTheOldGenericPair() {
+    ModelProfile p;
+    p.Model = "morph-dsv41flash-1214";
+    auto json = p.toJson();
+    json.remove("useModelDefaults");
+    QString error;
+    const auto upgraded = ModelProfile::fromJson(json, error);
+    QVERIFY2(upgraded, qPrintable(error));
+    QCOMPARE(upgraded->ContextTokens, 1048576);
+    QCOMPARE(upgraded->OutputTokens, 256000);
+    QCOMPARE(upgraded->Model, p.Model);
+    QVERIFY(!upgraded->FollowModelContext);
+    QVERIFY(upgraded->toJson()["useModelDefaults"].toBool());
+    const auto body = ProviderCodec::request(*upgraded, {}, {}, {});
+    QCOMPARE(body["model"].toString(), p.Model);
+    QCOMPARE(body["max_output_tokens"].toInt(), 256000);
+    const auto restored = ModelProfile::fromJson(upgraded->toJson(), error);
+    QVERIFY(restored);
+    QCOMPARE(restored->toJson(), upgraded->toJson());
+
+    json["model"] = "DeepSeek-V4.1-Flash-1214";
+    json["capabilities"] = QJsonObject{{"max_output_tokens", 32768}};
+    const auto capped = ModelProfile::fromJson(json, error);
+    QVERIFY(capped);
+    QCOMPARE(capped->ContextTokens, 1048576);
+    QCOMPARE(capped->OutputTokens, 32768);
+    json.remove("capabilities");
+    json["model"] = p.Model + "-other";
+    const auto unknown = ModelProfile::fromJson(json, error);
+    QVERIFY(unknown);
+    QCOMPARE(unknown->ContextTokens, p.ContextTokens);
+    QCOMPARE(unknown->OutputTokens, p.OutputTokens);
+    json["model"] = "deepseek-flash";
+    json["outputTokens"] = 32000;
+    const auto custom = ModelProfile::fromJson(json, error);
+    QVERIFY(custom);
+    QCOMPARE(custom->ContextTokens, 128000);
+    QCOMPARE(custom->OutputTokens, 32000);
+    json["outputTokens"] = 8192;
+    json["useModelDefaults"] = false;
+    const auto manual = ModelProfile::fromJson(json, error);
+    QVERIFY(manual);
+    QCOMPARE(manual->ContextTokens, 128000);
+    QCOMPARE(manual->OutputTokens, 8192);
+    json["useModelDefaults"] = "false";
+    QVERIFY(!ModelProfile::fromJson(json, error));
+  }
+
+  void autoModelDefaultsFitSmallerGatewayLimits() {
+    QTemporaryDir home;
+    Server server;
+    ModelProfile p;
+    p.BaseUrl = server.url();
+    p.Model = "deepseek-flash";
+    auto json = p.toJson();
+    json["useModelDefaults"] = true;
+    json["followModelContext"] = true;
+    json["contextTokens"] = 1048576;
+    json["outputTokens"] = 256000;
+    QString error;
+    {
+      HarnessController editor(home.path());
+      QVERIFY(editor.initialize(error));
+      QVERIFY(editor.updateModelSettings(json.toVariantMap(), {}, false, {}));
+    }
+    HarnessController reopened(home.path());
+    QVERIFY(reopened.initialize(error));
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject entry{
+        {"id", p.Model},
+        {"inputTokenLimit", 131072},
+        {"outputTokenLimit", 64000},
+        {"max_completion_tokens", 32768},
+        {"top_provider", QJsonObject{{"max_completion_tokens", 16000}}}};
+    server.respond(0, {{"data", QJsonArray{entry}}});
+    QTRY_COMPARE(reopened.modelSettings()["contextTokens"].toInt(), 131072);
+    QCOMPARE(reopened.modelSettings()["outputTokens"].toInt(), 16000);
+    QCOMPARE(reopened.modelSettings()["capabilities"]
+                 .toMap()["max_output_tokens"]
+                 .toInt(),
+             16000);
+  }
+
+  void outputCapSurvivesASeparateWindowLookup() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    ModelProfile p;
+    p.Model = "deepseek-v4.1-flash";
+    p.BaseUrl = server.url();
+    QSignalSpy done(&controller, &HarnessController::modelContextResolved);
+    controller.requestModelContext(1, p.toJson().toVariantMap(), {}, false);
+    QVERIFY(server.waitForRequest(0));
+    server.respond(
+        0, {{"data", QJsonArray{QJsonObject{
+                         {"id", p.Model}, {"max_completion_tokens", 12000}}}}});
+    QVERIFY(server.waitForRequest(1));
+    server.respond(1, {{"id", p.Model},
+                       {"context_length", 200000},
+                       {"max_output_tokens", 64000}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done.first()[1].toInt(), 200000);
+    QCOMPARE(done.first()[3].toMap()["max_output_tokens"].toInt(), 12000);
   }
 
   void persistedAutoContextRefreshesWithoutChangingManualProfiles() {

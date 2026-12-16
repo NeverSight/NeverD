@@ -118,3 +118,10 @@ The Harness typography review compared the same navigation labels in
 the supplied Codex screenshot and a native Retina capture. The desktop
 profile records the resulting type and spacing checks. No external fonts,
 stylesheets or images were added.
+
+The model settings review compared the supplied Codex settings layout with
+Harness at the same scale. The desktop profile now covers automatic token
+budgets, manual overrides and narrower gateways. The catalog provenance and
+license are in THIRD_PARTY_NOTICES.md. The follow-up model picker review
+used the names returned by Morph and its published route specifications.
+Only local text labels and existing palette roles were used.

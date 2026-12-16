@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</translation>
         <translation>Fetch models</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>How limits work</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Default output: %1 tokens</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Use model defaults</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Using built-in limits</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Check server limits</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>Follow model context limit</translation>
     </message>

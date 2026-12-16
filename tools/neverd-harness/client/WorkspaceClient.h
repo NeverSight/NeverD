@@ -210,6 +210,9 @@ public:
   Q_INVOKABLE void testConnection(const QVariantMap &settings,
                                   const QString &key, bool clearKey);
   Q_INVOKABLE void cancelConnectionTest();
+  Q_INVOKABLE QVariantMap modelDefaults(const QString &model,
+                                        const QUrl &server, int serverContext,
+                                        int serverOutput) const;
   Q_INVOKABLE void requestModelContext(int requestId,
                                        const QVariantMap &settings,
                                        const QString &key, bool clearKey);

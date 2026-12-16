@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</source>
         <translation>Получить модели</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>О лимитах</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Вывод по умолчанию: %1 токенов</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Использовать настройки модели</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Применены встроенные лимиты</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Проверять лимиты сервера</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>Использовать лимит контекста модели</translation>
     </message>

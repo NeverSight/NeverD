@@ -10,6 +10,7 @@
 #include "ModelMetadataLookup.h"
 
 #include "ModelClient.h"
+#include "ModelDefaults.h"
 
 #include <QJsonDocument>
 #include <algorithm>
@@ -32,8 +33,10 @@ int advertisedWindow(const QJsonObject &model) {
   consider(model["top_provider"].toObject()["context_length"]);
   // When only an input window is advertised, still reserve the user's
   // output allowance within it. Never inflate a limit by adding output.
-  if (!window)
+  if (!window) {
     consider(model["max_input_tokens"]);
+    consider(model["inputTokenLimit"]);
+  }
   return window;
 }
 
@@ -107,7 +110,7 @@ void ModelMetadataLookup::cancel() {
 void ModelMetadataLookup::fail(int status) {
   cancel();
   if (Requested == Query::Context)
-    emit resolved(0);
+    emit resolved(0, Capabilities);
   else
     emit listed({}, status ? tr("Could not fetch models (HTTP %1).").arg(status)
                            : tr("Could not fetch models. Check the API URL or "
@@ -134,6 +137,9 @@ void ModelMetadataLookup::readPage(const QByteArray &bytes) {
       continue;
     ModelIds.insert(id);
     QJsonObject model{{"id", id}, {"contextTokens", advertisedWindow(entry)}};
+    const auto preset = modelDefaults(id, ModelsUrl);
+    if (!preset.DisplayName.isEmpty())
+      model["displayName"] = preset.DisplayName;
     const auto caps = ModelProfile::capabilities(entry);
     if (!caps.isEmpty())
       model["capabilities"] = caps;
@@ -193,13 +199,22 @@ void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
     const auto metadata =
         ok ? metadataFor(reply->readAll(), Model, detail) : QJsonObject{};
     const int tokens = advertisedWindow(metadata);
+    // One endpoint may supply the response cap and the other the window.
+    const auto caps = ModelProfile::capabilities(metadata);
+    for (auto it = caps.begin(); it != caps.end(); ++it) {
+      if (it.key() == "max_output_tokens" && Capabilities.contains(it.key()))
+        Capabilities[it.key()] =
+            std::min(Capabilities[it.key()].toInt(), it.value().toInt());
+      else
+        Capabilities[it.key()] = it.value();
+    }
     // Do not follow redirects or retry authorization and rate-limit errors.
     if (!tokens && allowFallback && (ok || status == 404 || status == 405)) {
       fetch(!detail, false);
       return;
     }
     Deadline.stop();
-    emit resolved(tokens, ModelProfile::capabilities(metadata));
+    emit resolved(tokens, Capabilities);
   });
 }
 } // namespace neverd::harness

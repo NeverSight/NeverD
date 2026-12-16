@@ -1237,6 +1237,26 @@ Analysis revision %3 · %4</source>
         <translation>모델 목록 가져오기</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>한도 안내</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>기본 출력: 토큰 %1개</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>모델 기본값 사용</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>기본 한도 사용 중</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>서버 한도 확인</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>모델 컨텍스트 한도 따르기</translation>
     </message>

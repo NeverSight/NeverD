@@ -41,13 +41,20 @@ set(NEVERD_HARNESS_SOURCES
   runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
+# The settings preview and CLI must use the same offline model budgets.
+add_library(neverd-harness-model-defaults STATIC models/ModelDefaults.cpp)
+target_compile_features(neverd-harness-model-defaults PUBLIC cxx_std_20)
+target_link_libraries(neverd-harness-model-defaults PUBLIC Qt6::Core)
+qt_add_resources(neverd-harness-model-defaults harness_model_defaults
+  PREFIX "/harness" FILES models/models.json)
+
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
-target_link_libraries(neverd-harness-objects PUBLIC Qt6::Core Qt6::Concurrent Qt6::Network neverd_tools neverd_binary_queries nlohmann_json_schema_validator::validator)
+target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-model-defaults Qt6::Core Qt6::Concurrent Qt6::Network neverd_tools neverd_binary_queries nlohmann_json_schema_validator::validator)
 if(WIN32)
   target_link_libraries(neverd-harness-objects PUBLIC crypt32)
 elseif(APPLE)

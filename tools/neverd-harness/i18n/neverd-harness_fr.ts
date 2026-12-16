@@ -1237,6 +1237,26 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Charger les modèles</translation>
     </message>
     <message>
+        <source>How limits work</source>
+        <translation>Détail des limites</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Sortie par défaut : %1 jetons</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Valeurs par défaut du modèle</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Limites intégrées utilisées</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Vérifier les limites du serveur</translation>
+    </message>
+    <message>
         <source>Follow model context limit</source>
         <translation>Utiliser la limite de contexte du modèle</translation>
     </message>

@@ -8,6 +8,7 @@
 
 #include "WorkspaceClient.h"
 
+#include "models/ModelDefaults.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 
@@ -82,6 +83,17 @@ void SideChatClient::notify() {
     emit titleChanged();
   if (changed.contains("runChanged"))
     emit runChanged();
+}
+
+QVariantMap WorkspaceClient::modelDefaults(const QString &model,
+                                           const QUrl &server,
+                                           int serverContext,
+                                           int serverOutput) const {
+  const auto limits =
+      harness::modelDefaults(model, server, serverContext, serverOutput);
+  return {{"known", limits.Known},
+          {"contextTokens", limits.ContextTokens},
+          {"outputTokens", limits.OutputTokens}};
 }
 
 WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
