@@ -90,8 +90,12 @@
         <translation>Предыдущих вопросов нет</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  Добавить в черновик     Esc  Закрыть</translation>
+        <source>Go to question</source>
+        <translation>Перейти к вопросу</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  Добавить в черновик     %1  Перейти к вопросу</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · Время %3</translation>
+        <translation>Ввод %1 · вывод %2 · время %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Новый ответ</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Показать расход токенов</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Скрыть расход токенов</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Изменить сообщение</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Размер текста · %1 пикс.</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Побочный чат · Ожидает подтверждения</translation>

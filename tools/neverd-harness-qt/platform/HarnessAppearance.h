@@ -45,6 +45,8 @@ public:
   HarnessAppearance(const QString &directory, const QFont &desktopFont,
                     QObject *parent = nullptr);
   Q_INVOKABLE void refresh();
+  /// Adjust this window's reading fonts in logical pixels; zero resets both.
+  Q_INVOKABLE int adjustReadingSize(int step);
   /// Return an empty string on success. Failed writes leave the window alone.
   Q_INVOKABLE QString save(const QVariantMap &values);
   QVariantList languages() const;
@@ -72,6 +74,7 @@ signals:
   void languageChanged();
   void themeChanged();
   void preferencesChanged();
+  void readingSizeAboutToChange();
   void fontsChanged();
 
 private:
@@ -79,9 +82,11 @@ private:
   void updateFonts();
   qreal defaultCodePoints() const;
   qreal points(const QString &key, qreal automatic) const;
+  qreal readingPoints(qreal base) const;
   const QString Path;
   const QFont DesktopFont;
   const qreal PointsPerPixel;
+  int ReadingOffset = 0;
   QVariantMap Preferences;
   QFont InterfaceFont;
   QString Language;

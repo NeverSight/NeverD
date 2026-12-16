@@ -90,8 +90,12 @@
         <translation>No hay preguntas anteriores</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Intro  Añadir al borrador     Esc  Cerrar</translation>
+        <source>Go to question</source>
+        <translation>Ir a la pregunta</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Intro  Añadir al borrador     %1  Ir a la pregunta</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · duración %3</translation>
+        <translation>Entrada %1 · salida %2 · duración %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Nueva respuesta</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Mostrar uso de tokens</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Ocultar uso de tokens</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Editar mensaje</translation>
@@ -863,6 +879,10 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Tamaño de lectura · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Chat lateral · Solicitud de aprobación pendiente</translation>

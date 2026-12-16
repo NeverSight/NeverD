@@ -345,7 +345,15 @@ copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. A mouse wheel scrolls in steps
 scaled to the conversation font and system settings. Precision gestures keep
 their pixel distances. Scroll up to pause following a reply, then scroll to
-the end or choose **Jump to latest** to resume.
+the end or choose **Jump to latest** to resume. While paused, the arrow
+says **New reply** when new answer text arrives. A status or usage update
+alone does not change it.
+
+Use **Ctrl++** or **Ctrl+=** to enlarge the text in both chats and
+**Ctrl+-** to reduce it (**⌘** instead of **Ctrl** on macOS). **Ctrl+0**
+resets the reading size. Prose, code and draft text change together without
+resizing the interface or rewriting saved font settings. This adjustment
+lasts until you reset it, save a different reading size or close the window.
 
 Send and Save use the same high-emphasis face. Scope and model controls
 stay flat until hovered. High-contrast themes keep explicit button and
@@ -362,10 +370,13 @@ unavailable during inline editing.
 Press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
 questions in this conversation. Type words in any order. **↑/↓** moves
 between matches; **Enter**, **Tab** or a click appends the original text
-to the draft for editing. **Esc** cancels. The **Add to draft** action under
-a question does the same without searching. Neither path sends anything
-or restores old attachments. Pending messages, goals and inherited turns
-are excluded.
+to the draft for editing. To read the answer instead, click the arrow at the
+end of a result or press **Ctrl+Enter** (**⌘Enter**) to jump to the question
+without changing the draft. Identical questions lead to the most recent
+occurrence. **Esc** cancels. **Add to draft** under a question inserts the
+same text without searching. None of these actions sends a message or
+restores old attachments. Pending messages, goals and inherited turns are
+excluded.
 
 In the main or a side chat, hover or tab to **Edit message** under a question
 or answer. Edit the original Markdown in place. **Enter** adds a line;
@@ -1611,7 +1622,11 @@ New replies without execution records omit the empty log; older conversations
 keep their existing log access.
 
 Each finished reply in the desktop app saves its own input and output token
-counts and elapsed time. This includes calls for subtasks and compaction.
+counts and elapsed time. Click the clock below the reply or focus it and
+press **Space** to show or hide token and cache details. An interruption
+notice stays visible even when these details are hidden.
+
+The totals include calls for subtasks and compaction.
 Parallel work counts once toward the elapsed time. Side chats and individual
 goal rounds have separate totals. An estimate carries ≈. If a request ends
 without reporting usage, ≥ marks the known subtotal and — means unavailable.

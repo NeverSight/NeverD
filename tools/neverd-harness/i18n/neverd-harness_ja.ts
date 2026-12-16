@@ -90,8 +90,12 @@
         <translation>まだ質問がありません</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  下書きに追加     Esc  閉じる</translation>
+        <source>Go to question</source>
+        <translation>質問に移動</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  下書きに追加     %1  質問に移動</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 所要時間 %3</translation>
+        <translation>入力 %1 · 出力 %2 · 所要時間 %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>新しい返信</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>トークン使用量を表示</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>トークン使用量を隠す</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>メッセージを編集</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>文字サイズ · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>サイドチャット · 承認待ちのリクエストあり</translation>

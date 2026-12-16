@@ -90,8 +90,12 @@
         <translation>No previous prompts</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  Add to draft     Esc  Close</translation>
+        <source>Go to question</source>
+        <translation>Go to question</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  Add to draft     %1  Go to question</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>New reply</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Show token usage</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Hide token usage</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Edit message</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Reading size · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Side chat · Approval request pending</translation>

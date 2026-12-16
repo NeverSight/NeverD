@@ -86,11 +86,12 @@ Label {
             lines.push(qsTr("— unavailable · ≈ estimated · ≥ partial"))
         return lines.join("\n")
     }
+    readonly property string elapsed: usage && Number.isFinite(usage.elapsedMs)
+        && Number.isFinite(usage.input) && Number.isFinite(usage.output) ? duration(usage.elapsedMs) : ""
     readonly property string headline: {
-        if (!usage || !Number.isFinite(usage.elapsedMs)
-                || !Number.isFinite(usage.input) || !Number.isFinite(usage.output)) return ""
+        if (!elapsed) return ""
         const summary = qsTr("%1 in / %2 out · %3 elapsed").arg(tokens(usage.input))
-            .arg(tokens(usage.output)).arg(duration(usage.elapsedMs))
+            .arg(tokens(usage.output)).arg(elapsed)
         if (usage.cacheIncomplete === undefined && usage.cached === undefined) return summary
         const cache = cacheText()
         const line = summary + " · " + cache

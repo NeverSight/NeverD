@@ -90,8 +90,12 @@
         <translation>이전 질문 없음</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  초안에 추가     Esc  닫기</translation>
+        <source>Go to question</source>
+        <translation>질문으로 이동</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  초안에 추가     %1  질문으로 이동</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 소요 시간 %3</translation>
+        <translation>입력 %1 · 출력 %2 · 소요 시간 %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>새 답변</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>토큰 사용량 표시</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>토큰 사용량 숨기기</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>메시지 편집</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>읽기 글자 크기 · %1px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>사이드 채팅 · 승인 요청 대기 중</translation>

@@ -90,8 +90,12 @@
         <translation>Noch keine Fragen</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Eingabe  Zum Entwurf hinzufügen     Esc  Schließen</translation>
+        <source>Go to question</source>
+        <translation>Zur Frage springen</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Eingabe  Zum Entwurf hinzufügen     %1  Zur Frage springen</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · Dauer %3</translation>
+        <translation>Eingabe %1 · Ausgabe %2 · Dauer %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Neue Antwort</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Tokenverbrauch anzeigen</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Tokenverbrauch ausblenden</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Nachricht bearbeiten</translation>
@@ -863,6 +879,10 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Leseschriftgröße · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Nebenchat · Genehmigungsanfrage ausstehend</translation>

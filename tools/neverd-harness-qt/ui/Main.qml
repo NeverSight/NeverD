@@ -156,6 +156,13 @@ ApplicationWindow {
             if (!details.findInFocusedChat()) mainChat.findInChat()
         }
     }
+    function zoomReading(step) {
+        zoomNotice.pixels = appearance.adjustReadingSize(step)
+        zoomNotice.restart()
+    }
+    Shortcut { enabled: !settingsDialog.visible; sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.zoomReading(1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+-"; onActivated: window.zoomReading(-1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
@@ -421,7 +428,13 @@ ApplicationWindow {
                         // what an action just did: a note that leaves again.
                         Rectangle {
                             id: notice
-                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…") : window.noticeText
+                            Timer {
+                                id: zoomNotice
+                                property int pixels: 0
+                                interval: 1500
+                            }
+                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…")
+                                : zoomNotice.running ? qsTr("Reading size · %1 px").arg(zoomNotice.pixels) : window.noticeText
                             visible: message.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top

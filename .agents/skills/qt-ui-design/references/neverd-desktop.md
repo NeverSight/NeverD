@@ -2034,6 +2034,9 @@ the workbench.
   Keep lookup separate from navigation between side conversations. Insert
   plain text in one edit, without resending, replaying attachments or
   replacing a draft. Check Escape, IME and a change of conversation.
+  Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
+  Resolve the newest matching message by ID, not a stale row number. Click
+  the arrow itself and verify that it never triggers the row's insertion.
 - Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
   same compact action row for both speakers. Load the raw Markdown editor
   only for the active message, separate from the composer. Check focus, IME,
@@ -2048,7 +2051,23 @@ the workbench.
   carry a tiny pixel hint. Scale its angle once by desktop lines and body
   metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
   scrolling up owns the position until reaching the end or choosing the
-  return arrow. Test this while the next chunk arrives.
+  return arrow. Test this while the next chunk arrives. Give the arrow
+  a **New reply** label only for new public reply text, not a status
+  change, an edit or an updated count. Clear it on returning to the end.
+- For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
+  while keeping the interface and saved size choices intact. Restore exact
+  fractional font sizes on reset. Check the same paragraph after reflow,
+  not the same pixel offset: the document can change before the rows
+  above it have their new heights. Test a thread longer than the row cache.
+- Keep elapsed time quiet and operable. Show token and cache details on
+  request with click or Space. Preserve the existing counts and estimate
+  markers. At 260 pixels wide, try an edited, interrupted reply with
+  hour-long timing and three actions. Give the notice and expanded details
+  their own lines; neither should compete with buttons for horizontal room.
+  Check all four themes, including the focused and expanded states.
+  Check the outer edge too: in software rendering, a cached vector glyph
+  can paint through an empty viewport clip. Isolate only the small glyph
+  and scroll it past both ends. Keep the full focus ring inside the inset.
 - Keep replies in one selectable document. Scale headings from conversation
   type; leave code size independent. Reflow quote rules and code panels with
   the document. Check adjacent fenced languages, partial streams, table

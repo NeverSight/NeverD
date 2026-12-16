@@ -90,8 +90,12 @@
         <translation>尚未提過問題</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  加入草稿     Esc  關閉</translation>
+        <source>Go to question</source>
+        <translation>跳至提問</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  加入草稿     %1  跳至提問</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 耗時 %3</translation>
+        <translation>輸入 %1 · 輸出 %2 · 耗時 %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>有新回覆</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>顯示 token 用量</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>收合 token 用量</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>編輯訊息</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>閱讀字級 · %1 像素</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>側邊聊天 · 有待核准的要求</translation>

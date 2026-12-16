@@ -169,12 +169,36 @@ qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
   return px ? px * PointsPerPixel : automatic;
 }
 
+int HarnessAppearance::adjustReadingSize(int step) {
+  const int base = qRound(points("conversationPx", DesktopFont.pointSizeF()) /
+                          PointsPerPixel);
+  const int offset = step ? qBound(FirstPixelSize - base, ReadingOffset + step,
+                                   LastPixelSize - base)
+                          : 0;
+  if (ReadingOffset != offset) {
+    emit readingSizeAboutToChange();
+    ReadingOffset = offset;
+    emit fontsChanged();
+  }
+  return base + ReadingOffset;
+}
+
+qreal HarnessAppearance::readingPoints(qreal base) const {
+  // Clamp each role independently. Reset restores the exact desktop
+  // size, which need not be a whole number of pixels.
+  if (!ReadingOffset)
+    return base;
+  return qBound(FirstPixelSize * PointsPerPixel,
+                base + ReadingOffset * PointsPerPixel,
+                LastPixelSize * PointsPerPixel);
+}
+
 qreal HarnessAppearance::conversationPoints() const {
-  return points("conversationPx", DesktopFont.pointSizeF());
+  return readingPoints(points("conversationPx", DesktopFont.pointSizeF()));
 }
 
 qreal HarnessAppearance::codePoints() const {
-  return points("codePx", defaultCodePoints());
+  return readingPoints(points("codePx", defaultCodePoints()));
 }
 
 void HarnessAppearance::updateFonts() {
@@ -204,10 +228,15 @@ QString HarnessAppearance::save(const QVariantMap &values) {
       !file.commit())
     return tr("Could not save appearance settings: %1").arg(file.errorString());
   const auto previous = Language;
-  const bool fontsChanged =
-      values["interfacePx"] != Preferences["interfacePx"] ||
+  const bool readingChanged =
       values["conversationPx"] != Preferences["conversationPx"] ||
       values["codePx"] != Preferences["codePx"];
+  const bool fontsChanged =
+      readingChanged || values["interfacePx"] != Preferences["interfacePx"];
+  if (readingChanged) {
+    emit readingSizeAboutToChange();
+    ReadingOffset = 0;
+  }
   Preferences = object.toVariantMap();
   refresh();
   if (previous == Language && fontsChanged)

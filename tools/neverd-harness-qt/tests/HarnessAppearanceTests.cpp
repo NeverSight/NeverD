@@ -167,6 +167,7 @@ private slots:
     QTest::qWait(180);
     QVERIFY(!list->property("followTail").toBool());
     QVERIFY(qAbs(y() - paused) < 1);
+    QTRY_VERIFY(!latest->property("text").toString().isEmpty());
     scroll(-1200, 0);
     QTRY_VERIFY(settledAtEnd());
     const qreal end = y();
@@ -177,6 +178,12 @@ private slots:
     QVERIFY(notch < list->height());
     QVERIFY(!list->property("followTail").toBool());
     QTRY_VERIFY(latest->isVisible());
+    QVERIFY(latest->property("text").toString().isEmpty());
+    // A status change alone is not fresh reply text.
+    reply["status"] = "done";
+    messages.last() = reply;
+    root->setProperty("messages", messages);
+    QVERIFY(latest->property("text").toString().isEmpty());
     for (int i = 0; i < 4; ++i)
       scroll(30, 0);
     QVERIFY(qAbs(end - y() - 2 * notch) < 1);
@@ -195,11 +202,34 @@ private slots:
     messages += turn(turns + 1);
     root->setProperty("messages", messages);
     QTRY_VERIFY(list->property("atYBeginning").toBool());
+    QTRY_VERIFY(!latest->property("text").toString().isEmpty());
     const auto center = latest->mapToScene(latest->boundingRect().center());
     QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
     QTRY_VERIFY(settledAtEnd());
     QVERIFY(list->property("followTail").toBool());
     QVERIFY(!latest->isVisible());
+
+    // A paused reader should still see the same paragraph after reflow,
+    // even when most of the transcript is outside the delegate cache.
+    scroll(480, 0);
+    QQmlExpression bodyExpression(qmlContext(list), list,
+                                  "itemAtIndex(count - 1).messageBody");
+    auto *body = bodyExpression.evaluate().value<QQuickItem *>();
+    QVERIFY(body);
+    const auto height = body->height();
+    QQmlExpression hit(qmlContext(body), body,
+                       "positionAt(0, mapFromItem(null, 0, 20).y)");
+    const int pos = hit.evaluate().toInt();
+    QVERIFY(pos > 0);
+    QQmlExpression line(
+        qmlContext(body), body,
+        QString("mapToItem(null, 0, positionToRectangle(%1).y).y").arg(pos));
+    const auto before = line.evaluate().toReal();
+    QVERIFY(!line.hasError());
+    appearance.adjustReadingSize(3);
+    QTRY_VERIFY(body->height() > height);
+    QTRY_VERIFY(qAbs(before - line.evaluate().toReal()) < 30);
+    QVERIFY(!list->property("followTail").toBool());
   }
 
   // The usage line asks how wide it may be, to put the cache figure on a
@@ -270,13 +300,35 @@ private slots:
         QString("%1 in / %2 out · 1m 5s elapsed · Cache hits %3 (50%)")
             .arg(QLocale().toString(123456), QLocale().toString(2345),
                  QLocale().toString(61728));
+    QTRY_VERIFY(visibleItem(list, "usageToggle"));
+    auto *toggle = visibleItem(list, "usageToggle");
+    QCOMPARE(toggle->property("text").toString(), "1m 5s");
+    QVERIFY(usageText().isEmpty());
+    toggle->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Space);
     QTRY_COMPARE(usageText(), oneLine);
     // A column too narrow for the line gives the cache figure its own, and
     // a wide one takes it back.
     list->setWidth(260);
+    QTRY_VERIFY(toggle->mapToItem(list, QPointF()).x() >= 0);
     QTRY_COMPARE(usageText(), QString(oneLine).replace(" · Cache", "\nCache"));
     list->setWidth(640);
     QTRY_COMPARE(usageText(), oneLine);
+    QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+    QTRY_VERIFY(usageText().isEmpty());
+    QVERIFY(toggle->isVisible());
+
+    // Interruptions can have both usage and a long, translated notice.
+    list->setWidth(260);
+    list->setProperty("allowQuote", true);
+    answer["status"] = "interrupted";
+    answer["edited"] = true;
+    root->setProperty("messages", QVariantList{question, answer});
+    QTRY_VERIFY(visibleItem(list, "messageStatus"));
+    auto *status = visibleItem(list, "messageStatus");
+    QTRY_VERIFY(status->property("lineCount").toInt() > 1);
+    QTRY_VERIFY(status->mapToItem(toggle, QPointF(0, status->height())).y() <=
+                0);
     QTest::qWait(50);
   }
 
@@ -773,8 +825,12 @@ ChatComposer {
     checkMainWindow(WindowCheck::Find);
   }
 
+  void readingZoomPreservesDraftAndPreferences() {
+    checkMainWindow(WindowCheck::Zoom);
+  }
+
 private:
-  enum class WindowCheck { Resize, Export, Find };
+  enum class WindowCheck { Resize, Export, Find, Zoom };
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -809,6 +865,42 @@ private:
     window->resize(1280, 760);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
+    if (check == WindowCheck::Zoom) {
+      auto prefs = appearance.preferences();
+      prefs["conversationPx"] = 16;
+      prefs["codePx"] = 14;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      const auto original = appearance.interfaceFont();
+      const auto unit =
+          72.0 / QGuiApplication::primaryScreen()->logicalDotsPerInchY();
+      auto *main = visibleItem(window->contentItem(), "requestComposer");
+      auto *side = visibleItem(window->contentItem(), "sideChatComposer");
+      QVERIFY(main && side);
+      main->forceActiveFocus();
+      main->setProperty("text", "Keep my notes");
+      const auto zoom = [&](Qt::Key key) {
+        QTest::keyClick(window, key, Qt::ControlModifier);
+      };
+      zoom(Qt::Key_Equal);
+      QTRY_COMPARE(appearance.conversationPoints(), 17 * unit);
+      QCOMPARE(appearance.codePoints(), 15 * unit);
+      for (auto *editor : {main, side})
+        QCOMPARE(editor->property("font").value<QFont>().pointSizeF(),
+                 17 * unit);
+      zoom(Qt::Key_Minus);
+      QCOMPARE(appearance.conversationPoints(), 16 * unit);
+      side->forceActiveFocus();
+      zoom(Qt::Key_Plus);
+      QCOMPARE(appearance.conversationPoints(), 17 * unit);
+      QCOMPARE(appearance.interfaceFont(), original);
+      QCOMPARE(appearance.preferences(), prefs);
+      zoom(Qt::Key_0);
+      QCOMPARE(appearance.conversationPoints(), 16 * unit);
+      QCOMPARE(appearance.codePoints(), 14 * unit);
+      QCOMPARE(main->property("text").toString(), "Keep my notes");
+      QVERIFY(side->hasActiveFocus());
+      return;
+    }
     if (check == WindowCheck::Find) {
       auto *toggle = visibleItem(window->contentItem(), "toggleInherited");
       QVERIFY(toggle && QMetaObject::invokeMethod(toggle, "click"));
@@ -1430,6 +1522,7 @@ import QtQuick
 Item {
     ChatTranscript {
         id: thread
+        objectName: "thread"
         width: 360; height: 310
         messages: [
             {id:"1", role:"user", text:"Alpha\nbeta @"},
@@ -1489,6 +1582,38 @@ Item {
     key(Qt::Key_Escape);
     QTRY_VERIFY(editor->hasActiveFocus());
     QCOMPARE(draft(), "Alpha\nbeta @");
+    // Open a question in context without adding it to a non-empty draft.
+    auto *thread = root->findChild<QQuickItem *>("thread");
+    QVERIFY(thread);
+    QTRY_VERIFY(thread->property("atYEnd").toBool());
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    QTRY_VERIFY(visible());
+    key(Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY(!visible());
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QQmlExpression first(qmlContext(thread), thread,
+                         "indexAt(10, contentY + 10)");
+    QTRY_COMPARE(first.evaluate().toInt(), 1);
+    QVERIFY(!thread->property("followTail").toBool());
+    QCOMPARE(draft(), "Alpha\nbeta @");
+    QCOMPARE(sends.count(), 0);
+
+    // A repeated question points to its newest occurrence. Clicking the
+    // arrow must not trigger the result's normal Add to draft action.
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    QTRY_VERIFY(visible());
+    QTRY_VERIFY(visibleItem(window.contentItem(), "jumpToPrompt:7"));
+    auto *jump = visibleItem(window.contentItem(), "jumpToPrompt:7");
+    QTRY_VERIFY(jump->width() > 0);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        jump->mapToScene(jump->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!visible());
+    QTRY_VERIFY(thread->property("atYEnd").toBool());
+    QVERIFY(editor->hasActiveFocus());
+    QCOMPARE(draft(), "Alpha\nbeta @");
+
     QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
     QTRY_VERIFY(visible());
     key(Qt::Key_Down);
@@ -2047,6 +2172,36 @@ ApplicationWindow {
     QCOMPARE(appearance.conversationPoints(), 14 * unit);
     QCOMPARE(appearance.codePoints(), 13 * unit);
     QCOMPARE(appearance.defaults(), defaults);
+  }
+
+  void readingZoomBoundsAndReset() {
+    QTemporaryDir directory;
+    const auto unit =
+        72.0 / QGuiApplication::primaryScreen()->logicalDotsPerInchY();
+    auto desktop = QGuiApplication::font();
+    desktop.setPointSizeF(14.25 * unit);
+    HarnessAppearance appearance(directory.path(), desktop);
+    appearance.refresh();
+    QCOMPARE(appearance.adjustReadingSize(20), 28);
+    QCOMPARE(appearance.conversationPoints(), 28 * unit);
+    QCOMPARE(appearance.adjustReadingSize(-20), 11);
+    QCOMPARE(appearance.codePoints(), 11 * unit);
+    QCOMPARE(appearance.adjustReadingSize(0), 14);
+    QCOMPARE(appearance.conversationPoints(), 14.25 * unit);
+    QCOMPARE(appearance.codePoints(), 13.25 * unit);
+    auto prefs = appearance.preferences();
+    prefs["conversationPx"] = 16;
+    prefs["codePx"] = 20;
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QCOMPARE(appearance.adjustReadingSize(20), 28);
+    QCOMPARE(appearance.codePoints(), 28 * unit);
+    prefs["theme"] = "light";
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QCOMPARE(appearance.conversationPoints(), 28 * unit);
+    prefs["codePx"] = 18;
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QCOMPARE(appearance.conversationPoints(), 16 * unit);
+    QCOMPARE(appearance.codePoints(), 18 * unit);
   }
 
   void defaultAndOverride() {

@@ -90,8 +90,12 @@
         <translation>Aucune question précédente</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Entrée  Ajouter au brouillon     Échap  Fermer</translation>
+        <source>Go to question</source>
+        <translation>Aller à la question</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Entrée  Ajouter au brouillon     %1  Aller à la question</translation>
     </message>
 </context>
 <context>
@@ -142,7 +146,7 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · durée %3</translation>
+        <translation>Entrée %1 · sortie %2 · durée %3</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Nouvelle réponse</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Afficher la consommation de jetons</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Masquer la consommation de jetons</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Modifier le message</translation>
@@ -863,6 +879,10 @@ Révision de l’analyse %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Taille de lecture · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Discussion parallèle · Demande d’approbation en attente</translation>

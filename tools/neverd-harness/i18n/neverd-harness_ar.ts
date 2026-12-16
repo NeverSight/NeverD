@@ -90,8 +90,12 @@
         <translation>لا توجد أسئلة سابقة</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  إضافة إلى المسودة     Esc  إغلاق</translation>
+        <source>Go to question</source>
+        <translation>الانتقال إلى السؤال</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  إضافة إلى المسودة     %1  الانتقال إلى السؤال</translation>
     </message>
 </context>
 <context>
@@ -205,6 +209,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>رد جديد</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>عرض استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>إخفاء استخدام الرموز</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>تعديل الرسالة</translation>
@@ -863,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>حجم خط القراءة · %1 بكسل</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>الدردشة الجانبية · طلب موافقة معلّق</translation>

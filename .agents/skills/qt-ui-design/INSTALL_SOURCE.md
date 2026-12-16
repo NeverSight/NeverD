@@ -140,3 +140,8 @@ screenshot and the public [appearance](https://learn.chatgpt.com/docs/reference/
 and [shortcut](https://learn.chatgpt.com/docs/reference/commands) references.
 The palette uses NeverD's chrome and listing roles. The interaction uses Qt
 text selection and the existing local Codicons; no external assets were added.
+
+The reading-size controls follow the [Codex font shortcuts](https://learn.chatgpt.com/docs/reference/commands).
+Question navigation, live-edge labels and expandable usage were designed and
+checked against NeverD's own Qt conversation views. They reuse existing
+Codicons and theme roles; no third-party code or assets were imported.
