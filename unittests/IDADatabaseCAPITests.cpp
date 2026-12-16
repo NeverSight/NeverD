@@ -56,6 +56,9 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
   const std::string Clang = NEVERD_TEST_CLANG;
   // The arguments own their text for as long as the line refers to it.
   const std::vector<std::string> Arguments{"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                                           "-fuse-ld=lld",
+#endif
                                            "-O1",
                                            "-fPIC",
                                            "-shared",
