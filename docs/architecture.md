@@ -8187,8 +8187,10 @@ string parameter `a` reads as `a_str` and `a_len`, a slice `xs` as
 DWARF locates an unused one there. Of the other 28, 6 are values of no bytes,
 which take no register, 12 are slices on the stack whose DWARF leaves out a
 piece, 1 is a spill slot past the results, which the check does not model,
-and 9 are location lists the code shows wrong, in functions that swap their
-parameters, such as math/big's `(*Int).And`.
+and 9 are location lists the register ABI contradicts: in 8, functions that
+swap their parameters such as math/big's `(*Int).And`, the code reads the
+value where the placement puts it, and the ninth gives two words of one
+slice the same register.
 
 An interface value is two words, its itab and its data, and the itab's `fun`
 holds the code of the interface's methods in the order its type lists them.
