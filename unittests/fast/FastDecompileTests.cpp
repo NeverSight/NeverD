@@ -2616,8 +2616,8 @@ TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
 // This small implementation uses no arguments. The kernel declaration
 // still defines what a caller passes, including an unused byte on the stack.
 TEST(FastDecompile, KernelHeadingsUseDeclaredArgumentPositions) {
-  constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
-  const auto Heading = [&](const char *Name, uint16_t Subsystem = 1) {
+  static constexpr uint8_t Code[] = {0x31, 0xc0, 0xc3}; // xor eax, eax; ret
+  const auto Heading = [](const char *Name, uint16_t Subsystem = 1) {
     const auto Image = win64Caller(Code, Subsystem, "unused.dll", "unused");
     return fasttest::decompile(Image, {{0x401000, Name}});
   };
@@ -2662,13 +2662,13 @@ TEST(FastDecompile, KernelCallsPassOnlyTheDeclaredStackPrefix) {
 }
 
 TEST(FastDecompile, KernelCallsReadOnlyTheDeclaredPartOfARegister) {
-  constexpr uint8_t Code[] = {
+  static constexpr uint8_t Code[] = {
       0x41, 0xb0, 1,                // mov r8b, 1
       0xba, 1,    0,    0,    0,    // mov edx, 1
       0xff, 0x15, 0xf2, 0x1f, 0, 0, // call [0x403000]
       0xc3,                         // ret
   };
-  const auto Call = [&](const char *Name) {
+  const auto Call = [](const char *Name) {
     const auto Image = win64Caller(Code, /*Native=*/1, "ntoskrnl.exe", Name);
     return fasttest::decompile(Image, {{0x401000, "caller"}});
   };
@@ -5363,7 +5363,7 @@ TEST(FastDecompile, PE64RuntimeExitsStillTrackRefinedCallArguments) {
 TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
   // The first switch sends 0 and 2 on to a second table indexed by the
   // same register. 1 returns early and its second entry is not code.
-  constexpr uint8_t Code[] = {
+  static constexpr uint8_t Code[] = {
       0x83, 0xe1, 3,    0x48, 0x8d, 0x15, 0xf6, 0xef, 0xff, 0xff, 0x8b, 0x84,
       0x8a, 0,    0x20, 0,    0,    0x48, 1,    0xd0, 0xff, 0xe0, 0x83, 0xf9,
       2,    0x77, 0x1b, 0x48, 0x63, 0xc1, 0x8b, 0x84, 0x82, 0x10, 0x20, 0,
@@ -5372,7 +5372,7 @@ TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
   uint8_t Tables[] = {0x16, 0x10, 0, 0, 0x36, 0x10, 0, 0, 0x16, 0x10, 0, 0,
                       0x36, 0x10, 0, 0, 0x2a, 0x10, 0, 0, 0,    0,    0, 0,
                       0x30, 0x10, 0, 0};
-  const auto Render = [&] {
+  const auto Render = [&Tables] {
     auto Image = win64Caller(Code, 1, "unused.dll", "unused");
     fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
                        SegmentFlags::Readable, std::begin(Tables),
