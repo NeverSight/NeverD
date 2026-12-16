@@ -392,6 +392,17 @@ NEVERD_API void neverd_session_set_map_path(neverd_session_t Sess,
 NEVERD_API int neverd_session_set_map_path_ex(neverd_session_t Sess,
                                               const char *Path, int Unchecked);
 
+/// Read the function names of the IDA 9 database (.i64) at \p Path in the
+/// next neverd_session_load(), read without IDA. They rank after a PDB or
+/// DWARF and a MAP, whose names outrank them: they fill only the addresses
+/// those leave unnamed, and name the image alone where none describes it. The
+/// named database is authoritative: the load fails if it cannot be read, keeps
+/// no SHA-256 of its input, describes another input, or names no function
+/// where the image maps code. Nothing is saved; neverd_ida_import_json saves
+/// a database's names as the user's. Pass NULL or "" to read none. UTF-8.
+NEVERD_API void neverd_session_set_ida_database_path(neverd_session_t Sess,
+                                                     const char *Path);
+
 /// The linker MAP at \p MapPath read against the loaded image, as
 /// neverd_map_reference_json() reports one, without changing the session.
 /// NULL with neverd_last_error when it cannot be read or names no function.

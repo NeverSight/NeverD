@@ -30,7 +30,7 @@ namespace neverd {
 struct BinaryImage;
 
 /// Which loader produced a DebugContext.
-enum class DebugInfoKind { None, DWARF, PDB, Map };
+enum class DebugInfoKind { None, DWARF, PDB, Map, IDADatabase };
 
 /// Human-readable name of \p Kind, for diagnostics and the C API.
 const char *debugInfoKindName(DebugInfoKind Kind);
@@ -76,6 +76,11 @@ struct DebugInfoRequest {
   /// A named MAP takes the place of the one beside the binary.  It is read
   /// after a PDB or DWARF, named or found, which outrank its names.
   std::filesystem::path MapPath;
+  /// The function names of an IDA 9 database of this very file, matched by
+  /// the database's record of its input's SHA-256. They are read after a
+  /// PDB or DWARF and a MAP, whose names outrank them, and are never found
+  /// beside the binary: only a named database is read.
+  std::filesystem::path IDADatabasePath;
 
   /// Set false to read the image alone.  The escape hatch for a stale or
   /// mismatched companion file that names functions worse than the image does.
@@ -131,6 +136,9 @@ struct DebugInfoResult {
   /// A named MAP read beside a PDB or DWARF in \c Context: its names fill
   /// the addresses \c Context leaves unnamed.  Null otherwise.
   std::unique_ptr<DebugContext> Supplement;
+  /// An IDA database's names read beside \c Context and \c Supplement:
+  /// they fill the addresses both leave unnamed.  Null otherwise.
+  std::unique_ptr<DebugContext> AnalysisNames;
 
   /// The files read, \c Context's first.
   std::vector<DebugInfoFile> Files;

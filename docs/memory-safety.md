@@ -73,8 +73,9 @@ established, chosen by this precedence:
 2. `import` — an IAT (PE), PLT (ELF), or dyld-bind / stub (Mach-O) entry
 3. `export` / `symbol` — an already-stated image export, symbol-table entry,
    or other non-placeholder image name
-4. `pdb` / `dwarf` / `map` — a debug symbol that establishes a placeholder or
-   agrees with the image's stated name, by loader kind
+4. `pdb` / `dwarf` / `map` / `ida` — a debug symbol that establishes a
+   placeholder or agrees with the image's stated name, by loader kind (`ida`
+   for the names an IDA 9 database gives)
 5. `sig` — a signature-database match
 6. `synthetic` — a placeholder minted for an unnamed routine
 

@@ -1559,6 +1559,11 @@ _declare(
     ["neverd_session_t", "const char *", "int"],
 )
 _declare(
+    "neverd_session_set_ida_database_path",
+    "void",
+    ["neverd_session_t", "const char *"],
+)
+_declare(
     "neverd_session_inspect_map_json",
     "const char *",
     ["neverd_session_t", "const char *"],

@@ -4597,6 +4597,12 @@ Borland's MAPs without an Rva+Base column, and names made up from an address
 dialects the output sections' addresses and sizes, and most functions outside
 the image's code mean another layout. Discovery passes over a MAP that
 mismatches; a named one fails the load unless the request takes it unchecked.
+An IDA 9 database the caller names (`neverd_session_set_ida_database_path`,
+the command line's `--ida-database`) is read last and never found beside the
+image (`debug/IDADatabaseNames`): its function names, where the image maps
+code, fill what the image, a PDB or DWARF and a MAP leave unnamed. It must
+record its input's SHA-256, and that must be the loaded file's; otherwise the
+load fails.
 
 DWARF companions are found in GDB's order (`DWARFLocation.def`): the image's own
 sections, a `.dSYM` beside a Mach-O image, the file a debug directory keeps under
@@ -4649,7 +4655,8 @@ packed (compressed) database, or a tree whose pages, entries or keys do not fit
 where they are fails clearly. A record of a known kind that does not unpack is
 reported with the reason, and its list is marked partial.
 `neverd_ida_database_json` pages through what a database states, one kind at a
-time, without a session. `neverd_ida_import_json` gives a session's image the
+time, without a session. A load can read a database's function names as debug
+information of names alone (see Debug information files), which saves nothing. `neverd_ida_import_json` gives a session's image the
 database's function names, or all of its names, and its comments, and only
 once the database's SHA-256 of its input is the loaded file's. A name the
 image's name check refuses, or one at an address the image does not map, is

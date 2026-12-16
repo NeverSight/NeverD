@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../loader/IDADatabaseWriter.h"
 #include "NeverDLiftFixture.h"
 #include "gtest/gtest.h"
 
@@ -15,6 +16,7 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/SHA256.h"
 
 #include <algorithm>
 #include <array>
@@ -1043,6 +1045,101 @@ kept:
   EXPECT_NE(FastBody("kept").find("__neverd_x86_read_mxcsr("),
             std::string::npos)
       << FastBody("kept");
+}
+
+TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
+  // `--ida-database` reads the function names of an IDA 9 database of this
+  // very file, as --map reads a MAP's: they fill what the image and its
+  // debug information leave unnamed (the stripped, hidden `inc`), and a name
+  // the image states (the exported `twice`) outranks them. A database of
+  // another input fails the load.
+  const fs::path Source = tmpFile("ida-names.c");
+  std::ofstream(Source)
+      << "__attribute__((visibility(\"hidden\"), noinline)) int inc(int x) {"
+         " return x + 1; }\n"
+         "int twice(int x) { return inc(x) * 2; }\n";
+  const auto Build = [&](const fs::path &Output, bool Strip) {
+    std::vector<std::string> Args = {"--target=x86_64-linux-gnu",
+                                     "-O1",
+                                     "-fPIC",
+                                     "-shared",
+                                     "-nostdlib",
+                                     "-o",
+                                     Output.string(),
+                                     Source.string()};
+    if (Strip)
+      Args.insert(Args.begin() + 4, "-Wl,--strip-all");
+    return exec("clang", Args);
+  };
+  const fs::path Named = tmpFile("ida-names-symbols.so");
+  const fs::path Library = tmpFile("ida-names.so");
+  ASSERT_EQ(Build(Named, false).exitCode, 0);
+  ASSERT_EQ(Build(Library, true).exitCode, 0);
+  // Stripping leaves the code where it was: the copy with symbols says where.
+  const auto Symbol = [&](const char *Name) -> uint64_t {
+    auto Object = llvm::object::ObjectFile::createObjectFile(Named.string());
+    if (!Object) {
+      llvm::consumeError(Object.takeError());
+      return 0;
+    }
+    for (const auto &Sym : Object->getBinary()->symbols())
+      if (auto SymName = Sym.getName(); SymName && *SymName == Name)
+        if (auto Address = Sym.getAddress())
+          return *Address;
+    return 0;
+  };
+  const uint64_t Inc = Symbol("inc"), Twice = Symbol("twice");
+  ASSERT_TRUE(Inc && Twice);
+  std::ifstream Input(Library, std::ios::binary);
+  const std::string Bytes((std::istreambuf_iterator<char>(Input)), {});
+  const auto Digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(Bytes));
+  const auto Write = [&](const fs::path &Path, const std::string &Hash) {
+    ida_test::Records Contents{
+        {ida_test::key(Inc, 'N'), "plus_one"},
+        {ida_test::key(Twice, 'N'), "double_it"},
+        ida_test::functionRange(Inc, 4),
+        ida_test::functionRange(Twice, 4),
+        {"N$ funcs", ida_test::le64(ida_test::FunctionsNode)},
+        {"NRoot Node", ida_test::le64(ida_test::RootNode)},
+        {ida_test::key(ida_test::RootNode, 'S', 0x545), Hash}};
+    std::ofstream(Path, std::ios::binary)
+        << ida_test::database(Contents, /*Split=*/true)->getBuffer().str();
+  };
+  const fs::path Database = tmpFile("ida-names.i64");
+  Write(Database, std::string(Digest.begin(), Digest.end()));
+  const auto Read = [](const fs::path &Path) {
+    std::ifstream In(Path);
+    return std::string((std::istreambuf_iterator<char>(In)), {});
+  };
+
+  const fs::path C = tmpFile("ida-names.c.out");
+  const auto Decompiled =
+      exec(ndBin(), {"decompile", "--ida-database", Database.string(), "-o",
+                     C.string(), Library.string()});
+  ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+  EXPECT_NE(Decompiled.out.find("Debug: ida (ida-names.i64)"),
+            std::string::npos)
+      << Decompiled.out;
+  const std::string Text = Read(C);
+  EXPECT_FALSE(definitionBody(Text, "plus_one").empty()) << Text;
+  EXPECT_NE(definitionBody(Text, "twice").find("plus_one("), std::string::npos)
+      << Text;
+  EXPECT_TRUE(definitionBody(Text, "double_it").empty()) << Text;
+
+  const fs::path Plain = tmpFile("ida-names-plain.c.out");
+  const auto Again =
+      exec(ndBin(), {"decompile", "-o", Plain.string(), Library.string()});
+  ASSERT_EQ(Again.exitCode, 0) << Again.err;
+  EXPECT_EQ(Read(Plain).find("plus_one"), std::string::npos) << Read(Plain);
+
+  const fs::path Other = tmpFile("ida-other.i64");
+  Write(Other, std::string(32, '\x5A'));
+  const auto Refused =
+      exec(ndBin(), {"decompile", "--ida-database", Other.string(), "-o",
+                     tmpFile("ida-other.c.out").string(), Library.string()});
+  EXPECT_NE(Refused.exitCode, 0);
+  EXPECT_NE(Refused.err.find("describes another input"), std::string::npos)
+      << Refused.err;
 }
 
 TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
