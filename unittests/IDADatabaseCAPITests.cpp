@@ -16,7 +16,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -111,6 +113,34 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
   ASSERT_TRUE(Names->getAsObject()->getArray("items"));
   EXPECT_EQ(Names->getAsObject()->getArray("items")->size(), 3u);
 
+  // Wrong option types are rejected before importing, even for a matching image.
+  for (const auto &[Options, Key] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {R"({"dry_run":"true"})", "dry_run"},
+           {R"({"persist":0})", "persist"},
+           {R"({"comments":null})", "comments"},
+           {R"({"names":false})", "names"}}) {
+    SCOPED_TRACE(Options);
+    const char *Unexpected =
+        neverd_ida_import_json(Session, Path.c_str(), Options);
+    EXPECT_EQ(Unexpected, nullptr);
+    neverd_free_string(Unexpected);
+    EXPECT_NE(std::string(neverd_last_error(Session)).find(Key),
+              std::string::npos);
+    EXPECT_EQ(Entry("inc"), Inc);
+    EXPECT_EQ(Entry("plus_one"), 0u);
+    EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
+  }
+
+  auto Preview = llvm::json::parse(takeString(
+      neverd_ida_import_json(Session, Path.c_str(), R"({"dry_run":true})")));
+  ASSERT_TRUE(bool(Preview)) << llvm::toString(Preview.takeError());
+  ASSERT_TRUE(Preview->getAsObject());
+  EXPECT_EQ(Preview->getAsObject()->getBoolean("dry_run"), true);
+  EXPECT_EQ(Entry("inc"), Inc);
+  EXPECT_EQ(Entry("plus_one"), 0u);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
+
   // Held for the session: the names and the comment apply, and the address
   // the image does not map is listed, not named.
   auto Imported = llvm::json::parse(takeString(
@@ -137,6 +167,7 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
   ASSERT_EQ(neverd_session_load(Session, Library.string().c_str()), 1);
   EXPECT_EQ(Entry("plus_one"), 0u);
   EXPECT_EQ(Entry("inc"), Inc);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
 
   // A database of another input names nothing.
   const std::string Other = Write(std::string(32, '\x5A'));
