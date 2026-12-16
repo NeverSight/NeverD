@@ -237,6 +237,38 @@ inline constexpr size_t kMaxIDATreeDepth = 64;
 /// The reasons one inventory keeps for the records it could not read.
 inline constexpr size_t kMaxIDAUnreadReasons = 64;
 
+// lib/loader/Wasm/WasmModule.cpp
+/// The largest WebAssembly module read.
+inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;
+/// The most of each kind a module may hold, as WebAssembly's JavaScript
+/// interface bounds a module an engine compiles.
+inline constexpr uint32_t kMaxWasmTypes = 1000000;
+inline constexpr uint32_t kMaxWasmFunctions = 1000000;
+inline constexpr uint32_t kMaxWasmImports = 100000;
+inline constexpr uint32_t kMaxWasmExports = 100000;
+inline constexpr uint32_t kMaxWasmGlobals = 1000000;
+inline constexpr uint32_t kMaxWasmDataSegments = 100000;
+inline constexpr uint32_t kMaxWasmElementSegments = 10000000;
+inline constexpr uint32_t kMaxWasmTableElements = 10000000;
+inline constexpr uint32_t kMaxWasmTables = 100000;
+inline constexpr uint32_t kMaxWasmMemories = 100;
+inline constexpr uint32_t kMaxWasmTags = 1000000;
+inline constexpr uint32_t kMaxWasmFunctionParams = 1000;
+inline constexpr uint32_t kMaxWasmFunctionResults = 1000;
+inline constexpr uint32_t kMaxWasmFunctionLocals = 50000;
+inline constexpr uint32_t kMaxWasmFunctionBodyBytes = 7654321;
+/// The most instructions of one constant expression evaluated.
+inline constexpr unsigned kMaxWasmConstantSteps = 1024;
+// lib/loader/Wasm/WasmCode.cpp
+/// The most targets one br_table may name, and the most instructions one
+/// function's code may hold (a body is at most kMaxWasmFunctionBodyBytes).
+inline constexpr uint32_t kMaxWasmBranchTargets = 1000000;
+inline constexpr size_t kMaxWasmFunctionInstructions = 7654321;
+/// The most 64 KiB pages a memory addresses: all of a 32-bit index space,
+/// or what memory64 allows of a 64-bit one.
+inline constexpr uint64_t kMaxWasmMemoryPages = 65536;
+inline constexpr uint64_t kMaxWasm64MemoryPages = uint64_t(1) << 48;
+
 // lib/loader/ObjC/ObjCBlockCallHints.cpp
 inline constexpr size_t kObjCBlockCallHintsDiscardedResultAcrossCFGBudget =
     4096;
