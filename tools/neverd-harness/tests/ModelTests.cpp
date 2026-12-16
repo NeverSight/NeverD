@@ -7843,6 +7843,76 @@ private slots:
     QTest::newRow("oversized-retry") << false << true;
     QTest::newRow("reopen-after-retry-limit") << true << false;
   }
+  // A summary the model wrote malformed and then ran out of room for: the
+  // larger allowance a cut-off summary earns is still tried, not given up.
+  void truncatedSummaryRetryFollowsAMalformedOne() {
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ContextTokens = 18500;
+    profile.OutputTokens = 4096;
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "session", profile, "", budget);
+    loop.TransientRetryDelayMs = 5;
+    loop.ReadResultEvidence = [](const QString &) { return QJsonObject{}; };
+    QString error;
+    QVERIFY(loop.tools().add(
+        "read_file_bytes", "Read a batch", {},
+        [&](auto call) {
+          NphTools::succeed(
+              call,
+              {{"structuredContent", QJsonObject{{"encoding", "hex"},
+                                                 {"bytes_read", 4096},
+                                                 {"data", QString(8192, 'a')}}},
+               {"evidence_id", "record-1"},
+               {"tail", QString(24000, 'x') + "end-of-receipt"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Reconcile the ledger", path);
+    int step = 0;
+    QVERIFY(server.waitForRequest(step));
+    auto reply = response({toolCall("read_file_bytes", "1")});
+    reply["usage"] =
+        QJsonObject{{"input_tokens", 6500}, {"output_tokens", 150}};
+    server.respond(step++, reply);
+    QVERIFY(server.waitForRequest(step));
+    QCOMPARE(server.Requests[step]["instructions"].toString(),
+             compactionInstructions());
+    const QString malformed =
+        R"({"objective":"draft","facts":[],"evidence":[],"open_questions":[],"next_steps":["continue"})";
+    server.respond(step++, response(answer(malformed)));
+    QVERIFY(server.waitForRequest(step));
+    QVERIFY(QJsonDocument(server.Requests[step])
+                .toJson()
+                .contains("Invalid checkpoint JSON at byte"));
+    server.respond(step++, {{"status", "incomplete"},
+                            {"incomplete_details",
+                             QJsonObject{{"reason", "max_output_tokens"}}},
+                            {"output", answer("cut off")}});
+    QVERIFY(server.waitForRequest(step));
+    QCOMPARE(server.Requests[step]["max_output_tokens"].toInt(),
+             profile.OutputTokens);
+    // The rest of the transcript may follow as further segments.
+    server.respond(step++, response(answer(checkpoint("through batch 1"))));
+    QVERIFY(server.waitForRequest(step));
+    while (server.Requests[step]["instructions"].toString() ==
+           compactionInstructions()) {
+      server.respond(step++, response(answer(checkpoint("through batch 1"))));
+      QVERIFY(server.waitForRequest(step));
+    }
+    QVERIFY(QJsonDocument(server.Requests[step])
+                .toJson()
+                .contains("through batch 1"));
+    server.respond(step++, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+  }
+
   void repeatedCompactionRecoversWithinASmallWindow() {
     QFETCH(bool, reopen);
     QFETCH(bool, split);

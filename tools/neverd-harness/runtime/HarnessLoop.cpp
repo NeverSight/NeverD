@@ -2545,7 +2545,11 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
       scheduleRetry(turn);
       return;
     }
-    if (CompactRetryReason.isEmpty() && correctable) {
+    // A cut-off summary earns the larger allowance once, even after an
+    // earlier attempt at this segment was corrected for another reason: a
+    // model that reasons spends part of a small allowance before writing.
+    const bool firstTruncation = turn.OutputLimited && !CompactOutputLimited;
+    if (correctable && (CompactRetryReason.isEmpty() || firstTruncation)) {
       CompactRetryReason = error;
       // If the one-eighth share was the bottleneck, first try to keep
       // values and their source labels together. compactNext still sizes
