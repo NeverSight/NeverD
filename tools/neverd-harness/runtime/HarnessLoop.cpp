@@ -1504,18 +1504,18 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         return;
       }
       Checkpoint = previous["checkpoint"].toString();
+      if (reports.isString() && previous["profile"] == Profile.identity()) {
+        // The same profile can reopen with a smaller context window.
+        const auto paths = reports.toString().toUtf8();
+        if (paths.size() <= observationBudget(Profile))
+          ReportPaths = paths;
+      }
       if (PlainChat && previous["plainCheckpoint"].toBool())
         CheckpointPreview = QJsonDocument::fromJson(Checkpoint.toUtf8())
                                 .object()["objective"]
                                 .toString();
       if (previous["profile"] != Profile.identity())
         Usage.Measured = false;
-      else {
-        // The same profile can reopen with a smaller context window.
-        const auto paths = reports.toString().toUtf8();
-        if (paths.size() <= observationBudget(Profile))
-          ReportPaths = paths;
-      }
     }
     for (const auto &entry : previous["groups"].toArray()) {
       const auto group = entry.toObject();
@@ -2163,6 +2163,7 @@ void HarnessLoop::compactNext() {
       complete({}, tr("Unable to save context checkpoint: %1").arg(error));
       return;
     }
+    PendingToolSave = ToolSave::None;
     ModelCheckpoint = modelSummary;
     ExchangeStarts = RetainedExchangeStarts;
     FirstInput = -1;
@@ -2376,10 +2377,10 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
     groups.append(group);
   }
   auto usage = Usage.toJson(Profile);
-  // Restoring a snapshot never resumes an in-flight summary request.
-  usage["compacting"] = false;
   if (!CheckpointPreview.isEmpty())
     usage["checkpointPreview"] = CheckpointPreview;
+  // Restoring a snapshot never resumes an in-flight summary request.
+  usage["compacting"] = false;
   QJsonObject result{{"version", 2},
                      {"profile", Profile.identity()},
                      {"checkpoint", Checkpoint},
@@ -2428,19 +2429,18 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
 }
 bool HarnessLoop::saveToolProgress() {
   QString error;
-  if (persist(kTaskInProgress, Current, error))
+  if (persist(kTaskInProgress, Current, error)) {
+    PendingToolSave = ToolSave::None;
     return true;
+  }
   complete({}, tr("Unable to persist Harness context: %1").arg(error));
   return false;
 }
 bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
                           QString &error) {
-  if (!SessionPath.isEmpty() &&
-      !ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
-                               error))
-    return false;
-  PendingToolSave = ToolSave::None;
-  return true;
+  return SessionPath.isEmpty() ||
+         ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
+                                 error);
 }
 void HarnessLoop::recordOperation(const ModelToolCall &call) {
   // Updating the checklist or retrying delivery is not a new observation.
