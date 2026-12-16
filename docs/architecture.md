@@ -18449,6 +18449,14 @@ clobbered writes. A byte written before a void call must not become part
 of a return value after it. In LLVMC, forwarding a frame load to a saved
 call result keeps the result live even if its only IR use was the store.
 
+An x86 Linux driver may flush a posted write by reading a different
+register before unlocking. Preserve the existing same-width read if
+its scratch register is clobbered by the bound void call and its value
+is otherwise unused. Decide this after local SSA, not during optional
+module-wide call recovery: direct-only amd64 HighC can skip that pass.
+HighC and LLVMC retain the access without synthesizing a read or an
+atomic ordering. This does not identify a device from an address.
+
 For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
 patch record, absolute memory operand, slot, initializer, save/restore
 sequence and native target together. A callee-save call with the i386

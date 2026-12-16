@@ -23,6 +23,7 @@
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -2141,15 +2142,67 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
   }
   return std::nullopt;
 }
+
+// Some drivers complete a posted write by reading a different device
+// register before dropping the lock. The call kills the scratch register,
+// not the access. Walk only to the preceding store or effect in this block.
+MedOp *readbackBeforeCall(MedBlock &B, size_t I, const TargetRegInfo &TRI) {
+  const auto &Call = B.Ops[I];
+  MedOp *Read = nullptr;
+  while (I) {
+    auto &Op = B.Ops[--I];
+    if (Op.Dead)
+      continue;
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.PrologueSave || Op.ReturnAddressRead)
+      return nullptr;
+    if (Op.Opcode == NdOp::STORE)
+      return Read && Op.NumInputs == 2 && Op.Inputs[1].Size == Read->Output.Size
+                 ? Read
+                 : nullptr;
+    if (Op.Opcode != NdOp::LOAD) {
+      if (medReadsInputsWhole(Op))
+        return nullptr;
+      continue;
+    }
+    if (Read) {
+      // The device base may itself be reloaded after the store.
+      if (Op.Output.Size != TRI.PointerSize)
+        return nullptr;
+      continue;
+    }
+    const auto &Copy = B.Ops[I + 1];
+    if (Copy.Dead || Copy.Opcode != NdOp::COPY || Copy.Addr != Op.Addr ||
+        Copy.NumInputs != 1 || Copy.Inputs[0] != Op.Output ||
+        Copy.Output.Kind != MedVar::Reg || Copy.Output.Size != Op.Output.Size ||
+        !callClobbersRegister(Call, Copy.Output.RegOff, Copy.Output.Size, TRI,
+                              BinaryFormat::ELF))
+      return nullptr;
+    Read = &Op;
+  }
+  return nullptr;
+}
+
+void settleByteDemand(const MedFunc &Func, MedByteDemand &Demand,
+                      size_t Count) {
+  Demand.reserve(Count);
+  for (const auto &Call : Func.CallInfos)
+    for (const auto &Arg : Call.Args)
+      Demand.need(Arg, medBytesOf(Arg));
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      Demand.define(Phi);
+    for (const auto &Op : B.Ops)
+      Demand.define(Op);
+  }
+  Demand.settle();
+}
 } // namespace
 
-void markX86LinuxGuardReads(MedFunc &Func) {
+void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
   if (Func.SkippedSSA)
     return;
-  // A volatile bit test may be checked again by BUG_ON or WARN_ON.
-  // Keeping only the SSA value of the first test makes a reachable
-  // assertion look contradictory. Preserve the two existing accesses;
-  // do not manufacture a reload or change unrelated kernel loads.
   llvm::DenseMap<int, MedBlock *> Sparse;
   auto block = [&](int Id) -> MedBlock * {
     if (static_cast<size_t>(Id) < Func.Blocks.size() &&
@@ -2160,6 +2213,37 @@ void markX86LinuxGuardReads(MedFunc &Func) {
         Sparse.try_emplace(B.Id, &B);
     return Sparse.lookup(Id);
   };
+  // Direct-only x64 HighC need not run module-wide argument recovery.
+  // Decide read observability here, after SSA and the local call bindings
+  // common to both source routes. Only candidates need a demand graph.
+  llvm::SmallVector<MedOp *, 2> Readbacks;
+  size_t Count = 0;
+  for (auto &B : Func.Blocks) {
+    Count += B.Ops.size() + B.Phis.size();
+    if (Func.CallClobbers.empty() || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty())
+      continue;
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      const auto &Call = B.Ops[I];
+      if (Call.Opcode != NdOp::CALL || Call.Dead || Call.Output.Size ||
+          !Call.IntegerCallSignature)
+        continue;
+      if (auto *Read = readbackBeforeCall(B, I, getTargetRegInfo(TheArch)))
+        Readbacks.push_back(Read);
+    }
+  }
+  if (!Readbacks.empty()) {
+    MedByteDemand Demand(getTargetRegInfo(TheArch), false);
+    settleByteDemand(Func, Demand, Count);
+    for (auto *Read : Readbacks)
+      if (!Demand.bytesRead(Read->Output))
+        Read->SourceObservedLoad = true;
+  }
+
+  // A volatile bit test may be checked again by BUG_ON or WARN_ON.
+  // Keeping only the SSA value of the first test makes a reachable
+  // assertion look contradictory. Preserve the two existing accesses;
+  // do not manufacture a reload or change unrelated kernel loads.
   for (const auto &Exit : Func.Blocks) {
     const auto Site =
         llvm::find_if(Exit.Ops, [](const MedOp &Op) { return !Op.Dead; });
@@ -2232,17 +2316,7 @@ void foldX86LinuxUnreadMerges(MedFunc &Func, Arch TheArch) {
   if (Merges.empty())
     return;
   MedByteDemand Demand(getTargetRegInfo(TheArch), false);
-  Demand.reserve(Count);
-  for (const auto &Call : Func.CallInfos)
-    for (const auto &Arg : Call.Args)
-      Demand.need(Arg, medBytesOf(Arg));
-  for (const auto &B : Func.Blocks) {
-    for (const auto &Phi : B.Phis)
-      Demand.define(Phi);
-    for (const auto &Op : B.Ops)
-      Demand.define(Op);
-  }
-  Demand.settle();
+  settleByteDemand(Func, Demand, Count);
   for (MedOp *Op : Merges) {
     const auto LowBytes = Op->Opcode == NdOp::CONCAT ? Op->Inputs[1].Size : 1;
     if (Demand.bytesRead(Op->Output) >> LowBytes)

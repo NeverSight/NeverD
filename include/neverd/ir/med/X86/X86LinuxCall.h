@@ -159,8 +159,8 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// Preserve a word recheck on an x86 kernel warning or fatal guard.
-void markX86LinuxGuardReads(MedFunc &Func);
+/// Preserve repeated guard reads and discarded post-write readbacks.
+void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch);
 
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.

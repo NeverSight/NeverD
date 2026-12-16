@@ -8369,6 +8369,45 @@ TEST(X86LinuxKernelSource, SpinRestoreConsumesSavedFlagsWithoutReturningThem) {
       }
 }
 
+TEST(X86LinuxKernelSource, PreserveDiscardedReadbackBeforeUnlock) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Store : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(Store);
+      // A posted write followed by a read from a different register.
+      // No caller reads CL, but the read itself can complete the write.
+      const uint8_t Base = A == Arch::X64 ? 7 : 0;
+      std::vector<uint8_t> Code;
+      if (Store)
+        Code.insert(Code.end(), {0xc6, uint8_t(0x40 | Base), 5, 1});
+      Code.insert(Code.end(),
+                  {0x8a, uint8_t(0x48 | Base), 11, 0xe9, 0, 0, 0, 0, 0xc3});
+      const auto Size = Code.size() - 1;
+      auto I = image(A, BinaryFormat::ELF, std::move(Code));
+      I.Symbols.front().Size = Size;
+      I.addSymbol("_raw_spin_unlock_irqrestore", Entry + Size, 1, true).Origin =
+          NameOrigin::Stated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Observed = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.SourceObservedLoad) {
+              EXPECT_EQ(Op.Opcode, NdOp::LOAD);
+              EXPECT_EQ(Op.Output.Size, 1);
+              EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);
+              ++Observed;
+            }
+        EXPECT_EQ(Observed, Store ? 1u : 0u) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        if (Store) {
+          auto Read = std::min(C.find("const volatile "), C.find(" volatile*"));
+          EXPECT_NE(Read, llvm::StringRef::npos) << C.str();
+          EXPECT_LT(Read, C.rfind("_raw_spin_unlock_irqrestore(")) << C.str();
+        }
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RegisterSetupCrossesLockedMemoryUpdate) {
   // lea eax,[eax+32]; lock or byte ptr [edx],128; call consume; ret
   auto I = image(Arch::X86, BinaryFormat::ELF,

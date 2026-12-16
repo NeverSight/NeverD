@@ -3834,7 +3834,7 @@ MedFunc LowToMedConverter::convertFunction(
       // unused carry/borrow calculations look like escaping cursor uses.
       if (HasSegmentAccess)
         bindPerCpuOffsets(Func, *Image);
-      markX86LinuxGuardReads(Func);
+      markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);
