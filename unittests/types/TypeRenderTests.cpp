@@ -1144,12 +1144,16 @@ TEST(TypeRender, KeywordNamespacesKeepTheirDistinctSpellings) {
   TypeLibrary Library;
   for (const char *Name :
        {"auto", "class", "func", "end", "return", "yield", "self", "Self",
-        "crate", "super", "_", "neverd_keyword"})
+        "crate", "super", "_", "neverd_keyword", "__func__"})
     Library.define(
         structure(Name, 4, {member("value", makeBuiltin(Builtin::Int), 0)}));
   using Names = std::map<std::string, std::string>;
-  const Names Cpp = {
-      {"auto", "auto_"}, {"class", "class_"}, {"return", "return_"}};
+  // C predefines __func__ in every function, which a compiler reads as
+  // that name wherever it stands, a record's tag too.
+  const Names Cpp = {{"auto", "auto_"},
+                     {"class", "class_"},
+                     {"return", "return_"},
+                     {"__func__", "__func___"}};
   const std::pair<Language, Names> Cases[] = {
       // Library views of C also escape C++ keywords.
       {Language::C, Cpp},
