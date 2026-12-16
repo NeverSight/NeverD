@@ -247,6 +247,51 @@ struct Script {
   QList<QByteArray> Runs;
 };
 
+// Instruction decoders and flag tests select bit fields, as in
+// `(word & 0x0ffffff0) == 0x012fff30`. The mask and the pattern it selects
+// share most bytes with the words they decode, yet neither is a copy of one.
+// A mask is an operand of a single `&`; a pattern is compared with a field
+// such a mask selects, has zeros wherever the mask does, and the mask clears
+// some bit of its width. Truncation to a width, `(h & 0xffffffff) ==
+// 0x...`, selects no field, so the value it compares is still checked.
+bool fieldMaskOrPattern(QStringView text, qsizetype start, qsizetype end,
+                        const Integer &typed) {
+  auto before = start;
+  while (before > 0 && (text[before - 1].isSpace() || text[before - 1] == '('))
+    --before;
+  if (before > 0 && text[before - 1] == '&' &&
+      (before < 2 || text[before - 2] != '&'))
+    return true;
+  auto after = end;
+  while (after < text.size() && (text[after].isSpace() || text[after] == ')'))
+    ++after;
+  if (after < text.size() && text[after] == '&' &&
+      (after + 1 == text.size() || text[after + 1] != '&'))
+    return true;
+
+  static const QRegularExpression maskBefore(
+      R"((?<!&)&\s*0[xX]([0-9A-Fa-f_]+)\s*\)?\s*[=!]=\s*$)");
+  static const QRegularExpression maskAfter(
+      R"(^\s*[=!]=\s*\(?[^()&\n]*(?<!&)&\s*0[xX]([0-9A-Fa-f_]+))");
+  const auto lineStart = text.first(start).lastIndexOf(u'\n') + 1;
+  auto lineEnd = text.indexOf(u'\n', end);
+  if (lineEnd < 0)
+    lineEnd = text.size();
+  auto found = maskBefore.matchView(text.sliced(lineStart, start - lineStart));
+  if (!found.hasMatch())
+    found = maskAfter.matchView(text.sliced(end, lineEnd - end));
+  if (!found.hasMatch())
+    return false;
+  QString digits = found.captured(1);
+  digits.remove(u'_');
+  if (digits.size() > 16)
+    return false;
+  bool ok = false;
+  const auto mask = digits.toULongLong(&ok, 16);
+  const quint64 full = typed.Width == 8 ? ~quint64{0} : quint64{0xffffffff};
+  return ok && (mask & full) != full && (typed.Number & ~mask & full) == 0;
+}
+
 Script readScript(const QString &code) {
   static const QRegularExpression quoted(
       R"re([bBrRuU]{0,2}("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'))re");
@@ -297,7 +342,8 @@ Script readScript(const QString &code) {
        it.hasNext() && script.Integers.size() < kLiteralScriptIntegers;) {
     const auto match = it.next();
     auto integer = integerOf(match.capturedView(1));
-    if (!integer.Width)
+    if (!integer.Width || fieldMaskOrPattern(plain, match.capturedStart(),
+                                             match.capturedEnd(), integer))
       continue;
     integer.Shown = match.captured(0);
     script.Integers.append(integer);

@@ -7,7 +7,8 @@
 /// \file
 /// Compare the values a script spells out with the records its task has
 /// read. A value one byte away from recorded data is a copying slip, while an
-/// exact copy, an address and unrelated data are none.
+/// exact copy, an address, a bit-field mask or the pattern it selects, and
+/// unrelated data are none.
 ///
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_LITERALCHECK_H

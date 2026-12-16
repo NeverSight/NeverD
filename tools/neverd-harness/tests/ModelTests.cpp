@@ -4255,6 +4255,20 @@ private slots:
     QTest::newRow("mask beside a mask")
         << "v = x & 0xFFFFFFFF00000000;" << "low = 0xFFFFFFFF00000001"
         << QString();
+    // ARM words as a decoder reads them: masks and the field patterns they
+    // select differ from the code bytes in one byte, by design.
+    const QString code = "{\"address\":\"0x3a8\",\"data\":"
+                         "\"00482de930ff2fe1010000ea0f0000ea\"}";
+    QTest::newRow("instruction fields")
+        << code
+        << "if (w & 0x0ffffff0) == 0x012fff30: op = 'blx'\n"
+           "if (w&0x0fb00ff0)==0x01000090: op = 'swp'\n"
+           "if 0xe92d0000 == (w & 0xffff0000): op = 'push'\n"
+           "kind = w & 0x0f0000f0\nlink = 0x0ffffff0 & w"
+        << QString();
+    QTest::newRow("truncated value is still data")
+        << key << "if (h & 0xffffffff) == 0xfe25fc5d: print('found')"
+        << "0xfe25fc5d here, 0xfe25fa5d in R1 (5d fa 25 fe)";
     QTest::newRow("unrelated values")
         << compare
         << "delta = 0x9E3779B9\nseed = 0x0123456789ABCDEF\n"
