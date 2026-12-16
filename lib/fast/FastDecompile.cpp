@@ -3255,6 +3255,7 @@ llvm::Error run(const BinaryImage &Image,
   };
   // Both full visits see the same entries with the same weights.
   std::vector<size_t> Order;
+  size_t SingleWalkCount = Count;
   const auto Schedule = [&](auto Work) {
     if (Todo.size() != Count || CalledFunctions ||
         Count < neverd::limits::kMinParallelIRWorkItems) {
@@ -3276,16 +3277,38 @@ llvm::Error run(const BinaryImage &Image,
         Start = Next;
         Next += Length;
       }
+      // Preserve individual claims for outliers. Short walks occupy a
+      // contiguous suffix in this order. Group them only when there are
+      // enough claims to keep the parallel loop above its serial cutoff.
+      constexpr uint64_t SeparateWalkSize = fast::limits::kSeparateWalkBytes;
+      static_assert(SeparateWalkSize > 1 &&
+                    (SeparateWalkSize & (SeparateWalkSize - 1)) == 0);
+      if (Count >= neverd::limits::kMinParallelIRWorkItems *
+                       fast::limits::kShortWalkBatch)
+        SingleWalkCount = Starts[llvm::countl_zero(SeparateWalkSize - 1)];
       Order.resize(Count);
       for (size_t I = 0; I < Count; ++I)
         Order[Starts[llvm::countl_zero(Weight[I])]++] = I;
     }
-    parallelForEach(Count, [&](auto Claim, size_t Total) {
+    constexpr size_t WalkBatchSize = fast::limits::kShortWalkBatch;
+    const size_t Short = Count - SingleWalkCount;
+    const size_t WalkClaims =
+        SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
+    parallelForEach(WalkClaims, [&](auto Claim, size_t Total) {
+      size_t WalkCursor = 0, End = 0;
       auto Next = [&] {
-        const size_t I = Claim();
-        return I < Total ? Order[I] : Total;
+        if (WalkCursor == End) {
+          const size_t I = Claim();
+          if (I >= Total)
+            return Count;
+          if (I < SingleWalkCount)
+            return Order[I];
+          WalkCursor = SingleWalkCount + (I - SingleWalkCount) * WalkBatchSize;
+          End = std::min(WalkCursor + WalkBatchSize, Count);
+        }
+        return Order[WalkCursor++];
       };
-      Work(Next, Total);
+      Work(Next, Count);
     });
   };
   // Both passes start the longest walks first. Keep one outlier's

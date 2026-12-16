@@ -267,14 +267,23 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
     const StackUse Use = stackUse(Function, Insn);
     ReadsFloating |= Use.Deepest >= 0;
     PushesFloating |= Use.Pops < 0;
-    // A pop changes the register bank even without a store. An exchange
-    // can also write the bank seen by the next entry. Preserve the exact
-    // instruction without assuming an argument or a depth on either side.
-    if (!Gap.Reason.empty())
-      ChangesStack |= Use.Pops > 0 || (Insn.FallsIntoEntry && Use.Deepest > 0 &&
-                                       llvm::any_of(Ops, [](const WalkOp &Op) {
-                                         return stackRegister(Op.Output) >= 0;
-                                       }));
+    if (!Gap.Reason.empty()) {
+      // A load into the stack accesses memory even without proof that
+      // the next callee consumes the value. Keep its encoding only.
+      const bool PushesFromMemory =
+          Use.Pops < 0 &&
+          llvm::any_of(
+              Ops, [](const WalkOp &Op) { return Op.Opcode == NdOp::LOAD; });
+      // A pop changes the bank even without a store. So does an exchange
+      // at an entry boundary, or an MMX operation that reads and writes
+      // physical registers. Neither proves a depth or a calling convention.
+      const bool ReadsBank = (Insn.FallsIntoEntry && Use.Deepest > 0) ||
+                             (Use.Partial && Use.Deepest >= 0);
+      ChangesStack |= Use.Pops > 0 || PushesFromMemory ||
+                      (ReadsBank && llvm::any_of(Ops, [](const WalkOp &Op) {
+                         return stackRegister(Op.Output) >= 0;
+                       }));
+    }
     for (const WalkOp &Op : Ops) {
       HasFloatingStore |= Op.Opcode == NdOp::STORE;
       const NdVar &Out = Op.Output;

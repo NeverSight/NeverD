@@ -16842,6 +16842,17 @@ or malformed range discards the table. Bounded reads and the fallback
 use the loader's exact entry and containing-range queries. Workers share
 the table for that read only. Each worker keeps its own liveness results
 keyed by immutable lift and outgoing flags, including single operations.
+On full visits, workers claim long walks individually and take nearby
+short walks in batches. Each block drains its touched register mask in
+cell order, including on failure. The printer follows operands in
+reverse value order and allocates floating-point votes only for register
+cells and live selections of a supported width.
+
+The x86 lifter rejects PadLock instructions whose implicit memory and
+register effects it cannot model. Discovery can follow their decoded
+fallthrough when checking for transfers alone. The listing can keep earlier
+instructions and identify the unsupported operation. A relocation field
+that extends beyond an unlifted entry instruction prevents quoting it.
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
@@ -16957,6 +16968,8 @@ values, invalidates other written register cells, clears saved frame
 values and keeps potentially observed stores. Calls cannot receive an
 argument from a stale floating register. A local read of a floating
 operand or a floating store alongside a call can survive this way.
+With immutable instruction bytes, the listing can also show a load into
+the x87 stack or an MMX instruction that both reads and writes the bank.
 A bare transfer cannot justify this recovery. If the new walk also
 encounters an unproved call boundary, the retained prefix carries both
 diagnostics. These listings supply no new callee facts.
@@ -17259,7 +17272,10 @@ nonreturning call or an x87 result still triggers the usual propagation.
 
 The loader reads entries of 32-bit PE jump tables through
 `readImmutablePE32JumpTableTarget`, which proves the relocation and the
-bytes it names. Every return must find the stack pointer at its entry
+bytes it names. A jump through a fixed, readable data slot can still
+appear as a runtime transfer when the image cannot prove its destination.
+The listing preserves the indirection and supplies no call signature.
+Every return must find the stack pointer at its entry
 position. An incorrect cleanup fails this test when the function counts
 back to its initial position. Restoring the stack pointer from a frame
 register only verifies the final position. An incorrect signature can
@@ -17271,7 +17287,10 @@ the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
 assignment. An unplaced stack can retain the machine return after an
 independent store. This terminates the path without supplying a C return
-value or a cleanup amount.
+value or a cleanup amount. If a displaced return cannot be quoted, the
+evaluator checks for a surviving register assignment before clearing the
+block. It rebuilds the prefix and verifies the assignment again before
+showing it. The omitted return has no instruction position.
 
 Compilers pass the arguments of a function whose every call they see in
 `eax`, `edx` and `ecx`, and not all in the same order: a function takes

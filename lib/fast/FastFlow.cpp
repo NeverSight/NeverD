@@ -1373,20 +1373,24 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
 
   // The cells that carry results, and those a block writes, have a place
   // in the masks whether or not anything reads their incoming value.
+  uint64_t Results = 0;
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
                         Registers.FloatResult})
     if (Cell != UINT32_MAX)
-      track(Cell);
-  for (uint32_t Id : Graph.Order)
+      if (const unsigned Index = track(Cell); Index < 64)
+        Results |= uint64_t(1) << Index;
+  // Tracking assigns a stable bit on first use. Collect the writes in
+  // the same order, before projecting call clobbers onto the full set.
+  const size_t Blocks = Graph.Blocks.size();
+  Writes.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
+    uint64_t Written = 0;
     for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
-      track(Out.Cell);
+      if (const unsigned Index = track(Out.Cell); Index < 64)
+        Written |= uint64_t(1) << Index;
+    Writes[Id] = Written;
+  }
 
-  uint64_t Results = 0;
-  for (unsigned I = 0; I < Tracked.size(); ++I)
-    if (Tracked[I] == Registers.IntegerResult ||
-        Tracked[I] == Registers.IntegerResultHigh ||
-        Tracked[I] == Registers.FloatResult)
-      Results |= uint64_t(1) << I;
   // By block: the tracked cells that hold, where it ends, what a call left.
   auto LeftByCalls = [&](const BlockBody &B) {
     uint64_t Mask = 0;
@@ -1401,19 +1405,11 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     return Mask;
   };
 
-  const size_t Blocks = Graph.Blocks.size();
   CallWrites.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order)
     CallWrites[Id] = LeftByCalls(Body.Blocks[Id]);
-  Writes.assign(Blocks, 0);
   WrittenOut.assign(Blocks, 0);
   WrittenIn.assign(Blocks, 0);
-  for (uint32_t Id : Graph.Order) {
-    const BlockBody &B = Body.Blocks[Id];
-    for (const CellValue &Out : Body.outs(B))
-      if (const unsigned Index = CellIndex[Out.Cell]; Index < 64)
-        Writes[Id] |= uint64_t(1) << Index;
-  }
   // Written on some path: forward, to a fixed point. A call writes the
   // cells its convention returns results in. While the facts of later
   // functions are to come, also the cells a path may have written or lost

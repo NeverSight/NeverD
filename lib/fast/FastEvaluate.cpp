@@ -267,7 +267,6 @@ void BlockEvaluator::settle(uint32_t Cell) {
   CellState &S = Cells[Cell];
   if (!S.Touched) {
     S.Touched = true;
-    Touched.push_back(Cell);
     TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
   }
   if (const uint32_t Lost = lostTick(Cell); Lost > S.Stamp) {
@@ -326,7 +325,6 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
   CellState &S = Cells[Cell];
   if (!S.Touched) {
     S.Touched = true;
-    Touched.push_back(Cell);
     TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
   }
   S.V = V;
@@ -507,7 +505,6 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
     // asks for it, which the widening write that usually follows never does.
     if (!S.Touched) {
       S.Touched = true;
-      Touched.push_back(Cell);
       TouchedBits[Cell >> 6] |= uint64_t(1) << (Cell & 63);
     }
     if (lostTick(Cell) > S.Stamp)
@@ -1558,6 +1555,22 @@ void BlockEvaluator::recordRegisterWriter() {
   }
 }
 
+// Check the surviving register writes while the failing block still owns
+// its cells. The next attempt rebuilds from the entry and must establish
+// an independent effect again, without the disputed return.
+bool BlockEvaluator::canStopBeforeReturn() const {
+  if (!AllowSymbolicStack)
+    return false;
+  // Pending cleanups can still depend on the return. In that case
+  // require an independent effect outside the disputed stack.
+  if (!Body->Unknowns.empty())
+    return Body->hasIndependentEffect(Values, false);
+  // A later arm may not have been evaluated yet.
+  return Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true) ||
+         (FailedReturn == ReturnStackFailure::Displaced &&
+          preparedRegister(true) != UINT32_MAX);
+}
+
 // The listing may encounter a shared epilogue with a different incoming
 // frame. Stop that path at the actual near RET. Never turn it into a C
 // return or use it to infer a cleanup. A fragment can also unwind its
@@ -2156,6 +2169,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             break;
           FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
                                              : ReturnStackFailure::Unplaced;
+          if (canStopBeforeReturn())
+            ConflictAt = Insn.Address;
           return fail("the stack pointer at the return at " +
                       hex(Insn.Address) + " is not where the function started");
         }
@@ -2189,6 +2204,17 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   return true;
 }
 
+// Entry facts and results must observe all stamps before resetting any
+// cell. Both the normal exit and the refusal path drain the same mask.
+template <typename Fn>
+static void drainCells(std::vector<uint64_t> &Mask, Fn Visit) {
+  for (size_t Word = 0; Word < Mask.size(); ++Word) {
+    for (uint64_t Bits = Mask[Word]; Bits; Bits &= Bits - 1)
+      Visit(static_cast<uint32_t>(Word * 64 + llvm::countr_zero(Bits)));
+    Mask[Word] = 0;
+  }
+}
+
 bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   const Block &B = Graph->Blocks[Id];
   BlockBody &Out = Body->Blocks[Id];
@@ -2201,8 +2227,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   ArgumentsTouched = 0;
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
-  std::fill(std::begin(LostTick), std::end(LostTick), 0);
-  LostCells = 0;
+  if (LostCells) {
+    std::fill(std::begin(LostTick), std::end(LostTick), 0);
+    LostCells = 0;
+  }
   WideLostTick = 0;
   clearFrame();
   EntryFacts.clear();
@@ -2403,12 +2431,6 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   // by it; a cell the call redefined is the call's.
   Out.FirstOut = static_cast<uint32_t>(Body->Outs.size());
   Out.FirstFact = static_cast<uint32_t>(Body->Facts.size());
-  // The cells it touched, in order.
-  Touched.clear();
-  for (size_t Word = 0; Word < TouchedBits.size(); ++Word)
-    for (uint64_t Bits = TouchedBits[Word]; Bits; Bits &= Bits - 1)
-      Touched.push_back(
-          static_cast<uint32_t>(Word * 64 + llvm::countr_zero(Bits)));
   // What the calls left, less what the block wrote after them.
   Out.Lost = 0;
   for (uint64_t Left = LostCells; Left; Left &= Left - 1) {
@@ -2457,7 +2479,13 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       Body->Outs.push_back({ResultCells[K], cell(ResultCells[K])});
       Out.ResultOf[K] = NoStatement;
     }
-  for (uint32_t Cell : Touched) {
+  // What the block was given and did not change still holds where it ends.
+  for (const auto &[Cell, V] : EntryFacts) {
+    const CellState &S = Cells[Cell];
+    if (S.Stamp == 0 && lostTick(Cell) == 0)
+      Body->Facts.push_back({Cell, V});
+  }
+  drainCells(TouchedBits, [&](uint32_t Cell) {
     const CellState &S = Cells[Cell];
     if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
       const Value V = cell(Cell);
@@ -2469,23 +2497,14 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
           (Values.isStackRelative(V) || Values.isConstant(V) || padValue(V)))
         Body->Facts.push_back({Cell, V});
     }
-  }
+    Cells[Cell] = CellState();
+  });
   Out.OutCount = static_cast<uint32_t>(Body->Outs.size()) - Out.FirstOut;
-  // What the block was given and did not change still holds where it ends.
-  for (const auto &[Cell, V] : EntryFacts) {
-    const CellState &S = Cells[Cell];
-    if (S.Stamp == 0 && lostTick(Cell) == 0)
-      Body->Facts.push_back({Cell, V});
-  }
   std::sort(
       Body->Facts.begin() + Out.FirstFact, Body->Facts.end(),
       [](const CellValue &L, const CellValue &R) { return L.Cell < R.Cell; });
   Out.FactCount = static_cast<uint32_t>(Body->Facts.size()) - Out.FirstFact;
 
-  for (uint32_t Cell : Touched)
-    Cells[Cell] = CellState();
-  Touched.clear();
-  std::fill(TouchedBits.begin(), TouchedBits.end(), 0);
   Out.Evaluated = true;
   // An edge from here that closes a loop is checked at once against what
   // a computed jump asked to have assumed where the loop starts: the rest
@@ -2619,10 +2638,8 @@ bool BlockEvaluator::evaluateOnce() {
   for (uint32_t Id : G.evaluationOrder())
     if (!evaluateBlock(Id)) {
       // Leave the cell table clean for the next function.
-      for (uint32_t Cell : Touched)
-        Cells[Cell] = CellState();
-      Touched.clear();
-      std::fill(TouchedBits.begin(), TouchedBits.end(), 0);
+      drainCells(TouchedBits,
+                 [&](uint32_t Cell) { Cells[Cell] = CellState(); });
       return false;
     }
   // The assumptions made about edges that close loops. One that does not

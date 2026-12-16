@@ -12,6 +12,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
+#include "neverd/lift/X86/X86PadLock.h"
 
 #include <cstddef>
 #include <cstring>
@@ -90,10 +91,17 @@ Decoder::liftUnitToLow(const DecodedExecutionUnit &Unit,
 
 void Decoder::liftForControlFlow(const DecodedExecutionUnit &Unit,
                                  std::vector<LowOp> &Ops) {
-  if (AArch64)
+  if (AArch64) {
     liftAArch64ToLow(Unit.Head, Ops, {}, true);
-  else
+    return;
+  }
+  try {
     liftUnitToLow(Unit, Ops);
+  } catch (const UnliftedPadLock &) {
+    // A transfer-only probe can follow the decoded fallthrough. The
+    // ordinary lift still refuses the unknown memory and register effects.
+    return;
+  }
 }
 
 } // namespace neverd
