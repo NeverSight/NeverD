@@ -169,6 +169,15 @@ What the runtime provides is a function the C calls by name:
   the assembly that defines it says is virtual, in a type that is not
   sealed, or one whose assembly is not among the references. A non-virtual
   call of a method no type overrides calls `Type__Method`.
+- A constrained call (`constrained. Type callvirt Method`) takes the
+  address of a value: of a reference type, it calls the method on the
+  object the address holds; of a value type that implements the method,
+  it calls that implementation with the address as `this`, this
+  assembly's method or `Type__Method(address, arguments)` for another
+  assembly's type (`Enumerator__Dispose`); of one that does not, such as
+  an enum's `GetHashCode`, it calls the method on `Type__box(address)`.
+  The type's methods come from the assembly that defines it, so another
+  assembly's value type needs its references.
 - A call of another assembly's method by `callvirt` is that method as the
   object's type has it, which checks the object for null first.
 - `Type__Method__virtual(object, arguments)` calls the method the object's
@@ -255,7 +264,8 @@ These are not lowered yet; a method that uses one is left out and named:
 - `box` and `unbox.any` of a reference type, `ldtoken`, `ldvirtftn`, `calli`,
   `localloc`, `cpblk`, `initblk`, `ckfinite`, `break` and the vararg and
   typed-reference instructions.
-- A constrained call, and vararg and unmanaged calling conventions.
+- Vararg and unmanaged calling conventions, and a constrained call whose
+  value type implements the method more than once.
 - A native integer of an assembly that runs only in a 32-bit process
   (`32BITREQUIRED`): such a method is left out rather than computed with 64
   bits.

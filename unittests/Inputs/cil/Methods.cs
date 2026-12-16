@@ -257,6 +257,9 @@ public static class L {
   public static int Sign(bool positive) => positive ? 1 : -1;
   public static int Choose(int a, int b, bool first) => first ? a : b;
   public static int AddShort(int a, short s) => a + s;
+  // A constrained call of a method the value's type does not override,
+  // which the value's boxed object takes.
+  public static int ModeHash(int a) => ((Mode)a).GetHashCode();
   public static int Narrow(int a) =>
       Sign(a > 0) * 100 + Choose(a, -a, a == 3) + Choose(7, 9, a < -1) +
       AddShort(a, (short)(a * 1000));

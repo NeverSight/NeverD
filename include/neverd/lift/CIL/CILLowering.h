@@ -104,6 +104,14 @@ struct CILLayout {
   static va_t methodSpecAddress(uint32_t Row) {
     return MethodSpecBase + 16 * va_t(Row);
   }
+  /// Another assembly's value type's own implementation of the method a
+  /// constrained call names (ObjectLayouts::constrainedCall), which takes
+  /// the value's address as `this`, at ConstrainedBase plus 16 times its
+  /// index among them.
+  static constexpr va_t ConstrainedBase = (va_t(1) << 56) + (va_t(1) << 47);
+  static va_t constrainedAddress(uint32_t Index) {
+    return ConstrainedBase + 16 * va_t(Index);
+  }
   static va_t dispatchAddress(uint32_t Method) {
     return DispatchBase + 16 * va_t(Method);
   }
@@ -241,6 +249,24 @@ public:
   /// signatures, computed once.
   const ValueLayout &valueLayout(const SigType &T) const;
 
+  /// What `constrained. Type callvirt Method` calls (III.2.1): for a
+  /// reference type, the method on the object the pointer holds; for a
+  /// value type that implements the method, that implementation with the
+  /// pointer as `this`, this assembly's method or another's stand-in; for
+  /// one that does not, the method on the value boxed.
+  struct ConstrainedCall {
+    enum class Kind { Refused, Reference, Own, Implemented, Boxed };
+    Kind How = Kind::Refused;
+    /// Own: this assembly's MethodDef row.
+    uint32_t Method = 0;
+    /// Implemented: the stand-in's address (CILLayout::constrainedAddress).
+    va_t Address = 0;
+    /// Refused: why.
+    std::string Why;
+  };
+  const ConstrainedCall &constrainedCall(uint32_t TypeToken,
+                                         uint32_t MethodToken) const;
+
 private:
   const ObjectLayout &compute(uint32_t TypeDef, unsigned Depth) const;
   /// The layout of value type \p T of assembly \p A, whose generic
@@ -256,6 +282,8 @@ private:
   mutable std::map<uint32_t, ObjectLayout> Layouts;
   mutable std::optional<std::map<std::pair<uint8_t, uint32_t>, bool>> Tagged;
   mutable std::map<const Metadata *, std::unique_ptr<ObjectLayouts>> Others;
+  mutable std::map<std::pair<uint32_t, uint32_t>, ConstrainedCall> Constrained;
+  mutable uint32_t ConstrainedStandIns = 0;
 };
 
 /// The LowIR of the method \p Code holds. \p Layouts gives the objects'

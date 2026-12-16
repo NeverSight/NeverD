@@ -268,9 +268,26 @@ std::string testedTypeName(const Metadata &M, uint32_t Token) {
   return shortTypeName(M, RowRef{Of, Token & 0xFFFFFF});
 }
 
+/// Another assembly's value type's own implementation a constrained call
+/// calls (ObjectLayouts::constrainedCall): the type the call names, the
+/// method it calls, and the stand-in's address.
+struct ConstrainedStandIn {
+  uint32_t Type = 0;
+  uint32_t Method = 0;
+  va_t Address = 0;
+};
+
+/// The name of the method \p Token, a MethodDef or a MemberRef.
+std::string methodNameOf(const Metadata &M, uint32_t Token) {
+  const uint32_t Of = Token >> 24, Row = Token & 0xFFFFFF;
+  return text(M,
+              M.cell(Table(Of), Row, Of == uint32_t(Table::MemberRef) ? 1 : 3));
+}
+
 Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
                    const std::set<uint32_t> &NewArrays,
-                   const std::set<uint32_t> &Boxes) {
+                   const std::set<uint32_t> &Boxes,
+                   const std::vector<ConstrainedStandIn> &Constrained) {
   Names N;
   llvm::StringSet<> Used;
   // Overloads share a name; each after the first adds its parameters'
@@ -387,6 +404,13 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
     N.Functions.emplace(
         CILLayout::newArrayAddress(Token),
         Unique(identifier(testedTypeName(M, Token) + "__newarr"), nullptr));
+  // The implementations of another assembly's value types constrained
+  // calls make: the type's and the method's name, `Int32__ToString`.
+  for (const ConstrainedStandIn &C : Constrained)
+    N.Functions.emplace(
+        C.Address, Unique(identifier(testedTypeName(M, C.Type) + "__" +
+                                     memberName(methodNameOf(M, C.Method))),
+                          nullptr));
   // The boxes the code makes of value types, and their unboxes.
   for (uint32_t Token : Boxes)
     for (bool Unbox : {false, true})
@@ -442,8 +466,8 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
 /// Each method's and stand-in's signature, which a call to it binds by.
 std::map<va_t, SourceFunctionTypeHint>
 signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
-           const std::set<uint32_t> &NewArrays,
-           const std::set<uint32_t> &Boxes) {
+           const std::set<uint32_t> &NewArrays, const std::set<uint32_t> &Boxes,
+           const std::vector<ConstrainedStandIn> &Constrained) {
   std::map<va_t, SourceFunctionTypeHint> Hints;
   const auto Add = [&](va_t Address, const MethodSig &Sig) {
     auto ABI = cil::carrierSignature(M, Sig);
@@ -507,6 +531,15 @@ signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
   for (uint32_t Token : Boxes) {
     Add(CILLayout::boxAddress(Token, false), Box);
     Add(CILLayout::boxAddress(Token, true), Unbox);
+  }
+  // A value type's implementation takes the value's address as `this`.
+  for (const ConstrainedStandIn &C : Constrained) {
+    auto Sig = cil::calleeSignature(M, C.Method);
+    if (!Sig) {
+      llvm::consumeError(Sig.takeError());
+      continue;
+    }
+    Add(C.Address, *Sig);
   }
   // An array's allocation takes its length as a native integer.
   MethodSig NewArray;
@@ -663,6 +696,8 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
   std::vector<std::optional<llvm::Expected<cil::MethodCode>>> Codes;
   std::vector<uint32_t> Strings;
   std::set<uint32_t> TypeTests, NewArrays, Boxes;
+  std::vector<ConstrainedStandIn> Constrained;
+  const cil::ObjectLayouts Layouts(*M);
   const uint32_t Methods = M->rows(Table::MethodDef);
   Codes.reserve(Methods);
   for (uint32_t R = 1; R <= Methods; ++R) {
@@ -686,11 +721,24 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
             (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
              Of == uint32_t(Table::TypeSpec)))
           Boxes.insert(I.Token);
+        // A constrained call boxes a value type that does not implement
+        // the method, and calls another assembly's that does through its
+        // stand-in.
+        if (I.Code == 0x6F && I.Constrained) {
+          using Kind = cil::ObjectLayouts::ConstrainedCall::Kind;
+          const auto &Plan = Layouts.constrainedCall(I.Constrained, I.Token);
+          if (Plan.How == Kind::Boxed)
+            Boxes.insert(I.Constrained);
+          if (Plan.How == Kind::Implemented &&
+              llvm::none_of(Constrained, [&](const ConstrainedStandIn &C) {
+                return C.Address == Plan.Address;
+              }))
+            Constrained.push_back({I.Constrained, I.Token, Plan.Address});
+        }
       }
   }
-  const Names N = nameAssembly(*M, TypeTests, NewArrays, Boxes);
-  const auto Hints = signatures(*M, TypeTests, NewArrays, Boxes);
-  const cil::ObjectLayouts Layouts(*M);
+  const Names N = nameAssembly(*M, TypeTests, NewArrays, Boxes, Constrained);
+  const auto Hints = signatures(*M, TypeTests, NewArrays, Boxes, Constrained);
   llvm::sort(Strings);
   Strings.erase(std::unique(Strings.begin(), Strings.end()), Strings.end());
   const BinaryImage Img = imageOf(*M, N, Strings);

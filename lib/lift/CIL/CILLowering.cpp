@@ -318,7 +318,7 @@ NdVar floatConstant(double Value, uint16_t Bytes) {
 }
 
 constexpr uint32_t MethodVirtual = 0x0040, MethodFinal = 0x0020,
-                   FieldStatic = 0x0010;
+                   MethodStatic = 0x0010, FieldStatic = 0x0010;
 
 /// How a compare-and-branch instruction tests (III.3.5-3.13): the compare
 /// instruction (0xFE01-0xFE05) it branches on for integers and for floats,
@@ -1969,8 +1969,6 @@ llvm::Error Lowering::call(const Instruction &I) {
   auto Carried = carrierOf(M, Called);
   if (!Carried)
     return fail(I.Offset, llvm::toString(Carried.takeError()));
-  if (I.Constrained)
-    return fail(I.Offset, "a constrained call is not lowered yet");
   const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
   va_t Address = 0;
   if (New && !NewValue)
@@ -1987,21 +1985,67 @@ llvm::Error Lowering::call(const Instruction &I) {
   const size_t N = Carried->ParamTypes.size();
   if (Virtual && !Target->HasThis)
     return fail(I.Offset, "callvirt of a static method");
-  if (Virtual && Of == uint32_t(Table::MethodDef)) {
+  // constrained. Type callvirt (III.2.1), whose `this` is a pointer: the
+  // call ObjectLayouts::constrainedCall says, of the object a reference
+  // type's pointer holds, of a value type's own implementation with the
+  // pointer, or of the value boxed.
+  std::optional<NdVar> ConstrainedThis;
+  bool Implementation = false;
+  if (I.Constrained) {
+    if (!Virtual)
+      return fail(I.Offset, "constrained. before " + opcodeName(I.Code));
+    const auto &Plan = Layouts.constrainedCall(I.Constrained, I.Token);
+    const unsigned Depth = unsigned(N - 1);
+    const NdVar Pointer =
+        convertKind(operand(Depth), kindAt(Depth), StackKind::I);
+    using Kind = ObjectLayouts::ConstrainedCall::Kind;
+    switch (Plan.How) {
+    case Kind::Refused:
+      return fail(I.Offset, Plan.Why);
+    case Kind::Reference: {
+      const NdVar Object = temp(8);
+      emit(NdOp::LOAD, Object, {Pointer});
+      ConstrainedThis = Object;
+      break;
+    }
+    case Kind::Own:
+      Address = CILLayout::methodAddress(Plan.Method);
+      ConstrainedThis = Pointer;
+      Implementation = true;
+      break;
+    case Kind::Implemented:
+      Address = Plan.Address;
+      ConstrainedThis = Pointer;
+      Implementation = true;
+      break;
+    case Kind::Boxed: {
+      emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {Pointer});
+      emit(NdOp::CALL, {},
+           {NdVar::cst(CILLayout::boxAddress(I.Constrained, false), 8)});
+      const NdVar Object = temp(8);
+      emit(NdOp::COPY, Object, {NdVar::reg(a64reg::X0, 8)});
+      ConstrainedThis = Object;
+      break;
+    }
+    }
+  }
+  if (Virtual && !Implementation && Of == uint32_t(Table::MethodDef)) {
     const uint32_t Flags = M.cell(Table::MethodDef, Row, 2);
     // A method a derived type may override: the dispatch the runtime makes
     // on the object's type, which checks the object first.
     if ((Flags & MethodVirtual) && !(Flags & MethodFinal))
       Address = CILLayout::dispatchAddress(Row);
   }
-  if (Virtual && Of == uint32_t(Table::MethodDef) &&
+  if (Virtual && !Implementation && Of == uint32_t(Table::MethodDef) &&
       Address == CILLayout::methodAddress(Row)) {
     // callvirt of a method no type overrides: the call, after the check for
     // a null object callvirt makes (III.4.2).
     const unsigned Depth = unsigned(N - 1);
     const NdVar Null = temp(1);
     emit(NdOp::INT_EQUAL, Null,
-         {convertKind(operand(Depth), kindAt(Depth), StackKind::Ref),
+         {ConstrainedThis
+              ? *ConstrainedThis
+              : convertKind(operand(Depth), kindAt(Depth), StackKind::Ref),
           NdVar::scalar(0, 8)});
     throwIf(Null, CILHelper::ThrowNullReference);
   }
@@ -2058,7 +2102,8 @@ llvm::Error Lowering::call(const Instruction &I) {
     // A value type's argument: the address of its value, which is the
     // stack's own copy.
     const NdVar V =
-        isValueKind(kindAt(Depth))
+        K == 0 && ConstrainedThis ? *ConstrainedThis
+        : isValueKind(kindAt(Depth))
             ? operand(Depth)
             : toDeclared(operand(Depth), kindAt(Depth), Carried->ParamTypes[K]);
     Pass(Carried->Params[K], V, declaredSigned(Carried->ParamTypes[K]));
@@ -3508,6 +3553,162 @@ bool isValueTypeSignature(const SigType &T) {
   return T.Kind == ElementType::ValueType ||
          (T.Kind == ElementType::GenericInst && !T.Args.empty() &&
           T.Args.front().Kind == ElementType::ValueType);
+}
+
+namespace {
+/// Whether the signature types \p A, of \p MA, and \p B, of \p MB, are
+/// one type, as two assemblies name it; a parameter of B's type (!0) is the
+/// argument \p Arguments, of \p MA, give it.
+bool sameType(const Metadata &MA, const SigType &A, const Metadata &MB,
+              const SigType &B, llvm::ArrayRef<SigType> Arguments,
+              unsigned Depth = 0) {
+  if (Depth > limits::loader::kMaxCILSignatureDepth)
+    return false;
+  if (B.Kind == ElementType::Var && B.Number < Arguments.size())
+    return sameType(MA, A, MA, Arguments[B.Number], {}, Depth + 1);
+  if (A.Kind != B.Kind || A.Number != B.Number ||
+      A.Args.size() != B.Args.size())
+    return false;
+  if ((A.Kind == ElementType::Class || A.Kind == ElementType::ValueType) &&
+      rowTypeName(MA, A.Type) != rowTypeName(MB, B.Type))
+    return false;
+  for (size_t I = 0; I < A.Args.size(); ++I)
+    if (!sameType(MA, A.Args[I], MB, B.Args[I], Arguments, Depth + 1))
+      return false;
+  return true;
+}
+} // namespace
+
+const ObjectLayouts::ConstrainedCall &
+ObjectLayouts::constrainedCall(uint32_t TypeToken, uint32_t MethodToken) const {
+  auto [It, Added] = Constrained.try_emplace(std::pair(TypeToken, MethodToken));
+  ConstrainedCall &C = It->second;
+  if (!Added)
+    return C;
+  using Kind = ConstrainedCall::Kind;
+  const auto Refuse = [&](std::string Why) -> const ConstrainedCall & {
+    C.How = Kind::Refused;
+    C.Why = std::move(Why);
+    return C;
+  };
+  const auto Failed = [&](llvm::Error E) -> const ConstrainedCall & {
+    return Refuse(llvm::toString(std::move(E)));
+  };
+  // The type the prefix names, of a generic type's instance the type it
+  // instantiates.
+  RowRef Type{Table(TypeToken >> 24), TypeToken & 0xFFFFFF};
+  std::optional<bool> Value;
+  // A generic type's instance's arguments, which its methods' signatures
+  // name as its parameters (!0).
+  std::vector<SigType> Arguments;
+  if (Type.Of == Table::TypeSpec) {
+    auto Blob = M.blob(M.cell(Table::TypeSpec, Type.Row, 0));
+    if (!Blob)
+      return Failed(Blob.takeError());
+    auto Spec = parseTypeSpec(*Blob);
+    if (!Spec)
+      return Failed(Spec.takeError());
+    if (Spec->Kind != ElementType::GenericInst || Spec->Args.empty())
+      return Refuse("a constrained call on " + typeName(M, *Spec) +
+                    " is not lowered yet");
+    Value = isValueTypeSignature(*Spec);
+    Type = Spec->Args.front().Type;
+    Arguments.assign(Spec->Args.begin() + 1, Spec->Args.end());
+  }
+  if (Type.Of != Table::TypeDef && Type.Of != Table::TypeRef)
+    return Refuse("a constrained call names no type");
+  // The assembly that defines the type, and its row there.
+  const Metadata *Defining = nullptr;
+  uint32_t Row = 0;
+  if (Type.Of == Table::TypeDef && Type.Row &&
+      Type.Row <= M.rows(Table::TypeDef)) {
+    Defining = &M;
+    Row = Type.Row;
+  } else if (Type.Of == Table::TypeRef && M.Referenced) {
+    if (const auto Defined = M.Referenced->resolve(M, Type.Row)) {
+      Defining = Defined->Assembly;
+      Row = Defined->TypeDef;
+    }
+  }
+  if (!Value)
+    Value = isValueType(Type);
+  if (!Value && Defining) {
+    auto Base = Defining->decode(CodedIndex::TypeDefOrRef,
+                                 Defining->cell(Table::TypeDef, Row, 3));
+    if (!Base)
+      return Failed(Base.takeError());
+    const std::string Name = *Base ? rowTypeName(*Defining, *Base) : "";
+    Value = Name == "System.ValueType" || Name == "System.Enum";
+  }
+  if (!Value)
+    return Refuse("a constrained call on another assembly's type, which "
+                  "its references do not give, is not lowered yet");
+  // A reference type's pointer holds the object the method is called on.
+  if (!*Value) {
+    C.How = Kind::Reference;
+    return C;
+  }
+  if (!Defining)
+    return Refuse("a constrained call on another assembly's value type, "
+                  "whose methods its references do not give, is not "
+                  "lowered yet");
+  // The method the call names, by its name and its parameters.
+  const uint32_t Of = MethodToken >> 24, MethodRow = MethodToken & 0xFFFFFF;
+  if (Of != uint32_t(Table::MemberRef) && Of != uint32_t(Table::MethodDef))
+    return Refuse("a constrained call of a generic method's instance is not "
+                  "lowered yet");
+  auto Name = M.string(
+      M.cell(Table(Of), MethodRow, Of == uint32_t(Table::MemberRef) ? 1 : 3));
+  if (!Name)
+    return Failed(Name.takeError());
+  auto Called = calleeSignature(M, MethodToken);
+  if (!Called)
+    return Failed(Called.takeError());
+  // The value type's own instance method of that name and those parameters,
+  // or its explicit implementation (`System.IDisposable.Dispose`),
+  // implements it; a method its type does not have is its base type's,
+  // which the call makes on the value boxed.
+  std::vector<uint32_t> Found;
+  const auto [Begin, End] = Defining->ownedRange(Table::TypeDef, Row, 5);
+  for (uint32_t R = Begin; R < End; ++R) {
+    auto Method = Defining->string(Defining->cell(Table::MethodDef, R, 3));
+    if (!Method)
+      return Failed(Method.takeError());
+    if (*Method != *Name && !Method->ends_with(("." + *Name).str()))
+      continue;
+    if (Defining->cell(Table::MethodDef, R, 2) & MethodStatic)
+      continue;
+    auto Blob = Defining->blob(Defining->cell(Table::MethodDef, R, 4));
+    if (!Blob)
+      return Failed(Blob.takeError());
+    auto Sig = parseMethodSig(*Blob);
+    if (!Sig)
+      return Failed(Sig.takeError());
+    if (Sig->Params.size() != Called->Params.size() ||
+        !sameType(M, Called->Return, *Defining, Sig->Return, Arguments))
+      continue;
+    bool Same = true;
+    for (size_t I = 0; Same && I < Sig->Params.size(); ++I)
+      Same =
+          sameType(M, Called->Params[I], *Defining, Sig->Params[I], Arguments);
+    if (Same)
+      Found.push_back(R);
+  }
+  if (Found.empty()) {
+    C.How = Kind::Boxed;
+    return C;
+  }
+  if (Found.size() > 1)
+    return Refuse("a constrained call whose value type implements the "
+                  "method more than once is not lowered yet");
+  if (Defining == &M) {
+    C.How = Kind::Own;
+    C.Method = Found.front();
+    return C;
+  }
+  C.How = Kind::Implemented;
+  C.Address = CILLayout::constrainedAddress(ConstrainedStandIns++);
+  return C;
 }
 
 const ValueLayout &ObjectLayouts::valueLayout(const SigType &T) const {
