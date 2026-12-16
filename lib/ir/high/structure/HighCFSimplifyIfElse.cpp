@@ -21,6 +21,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/support/Diagnostic.h"
 
@@ -656,6 +657,57 @@ static void invertSkipGotosGuarded(std::vector<HighStmt> &Body) {
   }
 }
 
+static bool stmtListFallsThrough(const std::vector<HighStmt> &Body);
+
+/// Whether \p S is a trap: an intrinsic statement that never returns, as a
+/// WebAssembly trap's __builtin_trap() or an AArch64 UDF.
+static bool stmtIsTrap(const HighStmt &S) {
+  const HighExpr *E = S.Kind == StmtKind::Call       ? S.CallExpr.get()
+                      : S.Kind == StmtKind::ExprStmt ? S.Val.get()
+                                                     : nullptr;
+  if (!E || E->Kind != ExprKind::Call || E->IntrinsicId == Intrinsic::None)
+    return false;
+  std::optional<uint64_t> Code;
+  if (!E->Operands.empty() && E->Operands.front() &&
+      E->Operands.front()->Kind == ExprKind::Const)
+    Code = E->Operands.front()->ConstVal;
+  return intrinsicNeverReturns(E->IntrinsicId, Code);
+}
+
+/// Turn `if (c) { A } trap;`, where A never falls through and nothing but
+/// the `if` reaches the trap, into the guard `if (!c) { trap; } A`: a check
+/// that traps reads as one before the work it guards (`if (b == 0)
+/// __builtin_trap();`), not as that work nested in the check. Inner lists
+/// go first, so checks in a row become guards in a row.
+static void trapArmsAsGuardClausesNested(std::vector<HighStmt> &Body,
+                                         const std::set<va_t> &Targets) {
+  for (HighStmt &S : Body) {
+    trapArmsAsGuardClausesNested(S.Body, Targets);
+    trapArmsAsGuardClausesNested(S.ElseBody, Targets);
+    for (SwitchCase &Case : S.Cases)
+      trapArmsAsGuardClausesNested(Case.Body, Targets);
+    trapArmsAsGuardClausesNested(S.DefaultBody, Targets);
+    for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
+      trapArmsAsGuardClausesNested(Clause, Targets);
+  }
+  if (Body.size() < 2)
+    return;
+  HighStmt &Check = Body[Body.size() - 2];
+  const HighStmt &Trap = Body.back();
+  if ((Check.Kind != StmtKind::If && Check.Kind != StmtKind::IfElse) ||
+      !Check.Cond || !Check.ElseBody.empty() || Check.Body.empty() ||
+      stmtListFallsThrough(Check.Body) || !stmtIsTrap(Trap) ||
+      Targets.count(Trap.Addr))
+    return;
+  std::vector<HighStmt> Work = std::move(Check.Body);
+  Check.Body.clear();
+  Check.Body.push_back(std::move(Body.back()));
+  Body.pop_back();
+  Check.Cond = invertHighCond(std::move(Check.Cond));
+  Body.insert(Body.end(), std::make_move_iterator(Work.begin()),
+              std::make_move_iterator(Work.end()));
+}
+
 void invertSkipGotos(HighFunc &Func) {
   const std::set<va_t> Starts = statementStarts(Func.Body);
   const std::vector<HighStmt> *SavedBody = IfElseFunctionBody;
@@ -697,6 +749,7 @@ void invertSkipGotos(HighFunc &Func) {
       rewriteGuardedCallThis(Func.Body);
   }
   hoistIdenticalIfElseSuffixesNested(Func.Body, gotoTargets(Func.Body));
+  trapArmsAsGuardClausesNested(Func.Body, gotoTargets(Func.Body));
 }
 
 // Keep a no-op hook so session-destroy crashes can be A/B tested without
