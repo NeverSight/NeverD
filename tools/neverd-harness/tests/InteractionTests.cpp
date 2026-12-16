@@ -712,8 +712,9 @@ private slots:
 
   void compactPlainChat_data() {
     QTest::addColumn<QString>("mode");
-    for (const auto *mode : {"main", "side", "cancel", "overflow", "rejected",
-                             "generic", "auth", "call", "empty", "editing"})
+    for (const auto *mode :
+         {"main", "side", "cancel", "overflow", "rejected", "generic", "auth",
+          "call", "empty", "editing", "tiny-main", "tiny-side"})
       QTest::newRow(mode) << QString(mode);
   }
   void compactPlainChat() {
@@ -752,14 +753,15 @@ private slots:
       QVERIFY(workspace.prepareClose());
       return;
     }
-    workspace.setDraft("Please keep the last line.");
+    const bool tiny = mode.startsWith("tiny-");
+    workspace.setDraft(tiny ? "Hi" : "Please keep the last line.");
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 1);
-    server.respond(0, profile.Protocol, QString(6000, u'春'));
+    server.respond(0, profile.Protocol, tiny ? "OK" : QString(6000, u'春'));
     QTRY_VERIFY(!workspace.running());
     const auto original = workspace.messages();
-    const bool side = mode == "side";
-    const bool manual = side || mode == "main" || mode == "cancel";
+    const bool side = mode == "side" || mode == "tiny-side";
+    const bool manual = side || tiny || mode == "main" || mode == "cancel";
     if (side)
       QVERIFY(workspace.createSideChat());
     auto *chat = side ? workspace.sideChat() : nullptr;
@@ -771,6 +773,26 @@ private slots:
         chat->setDraft("Still editing");
       else
         workspace.setDraft("Still editing");
+      if (tiny) {
+        QSignalSpy notices(&workspace, &WorkspaceClient::notice);
+        QSignalSpy errors(&workspace, &WorkspaceClient::operationError);
+        for (int i = 1; i <= 2; ++i) {
+          QVERIFY(workspace.compactSession(side));
+          QTRY_VERIFY(notices.size() == i || !errors.isEmpty() ||
+                      server.Requests.size() > 1);
+          QCOMPARE(server.Requests.size(), 1);
+          QVERIFY(errors.isEmpty());
+          QTRY_VERIFY(!running());
+          QCOMPARE(workspace.messages(), original);
+          QCOMPARE(chat ? chat->draft() : workspace.draft(), "Still editing");
+          const auto usage =
+              chat ? chat->contextUsage() : workspace.contextUsage();
+          QCOMPARE(usage["compactions"].toInt(), 0);
+          QCOMPARE(usage["summaryInput"].toInt(), 0);
+        }
+        QVERIFY(workspace.prepareClose());
+        return;
+      }
       QVERIFY(workspace.compactSession(side));
     } else {
       workspace.setDraft("What was the last line?");

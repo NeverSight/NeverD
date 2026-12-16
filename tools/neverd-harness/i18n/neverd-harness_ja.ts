@@ -2255,6 +2255,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>サービスが混雑しています。%1 秒後に再試行します（%2/%3）</translation>
+    </message>
+    <message>
         <source>The service ran out of resources. You can continue in this chat.</source>
         <translation>サービスのリソースが不足しています。このチャットで続行できます。</translation>
     </message>

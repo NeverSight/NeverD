@@ -373,8 +373,10 @@ commands or requests to the model.
   confirmation before spending model tokens on a summary of earlier messages.
   It works in an idle text conversation, without project objects, a workbench
   attachment, queued messages or an active goal. It never sends the command
-  as a question, adds a chat bubble or deletes messages. A cancelled, invalid
-  or non-reducing summary leaves the prior context in place.
+  as a question, adds a chat bubble or deletes messages. If even the smallest
+  valid checkpoint with the retained turns cannot reduce the request estimate,
+  Harness shows a notice without calling the model. A cancelled, invalid or
+  non-reducing summary leaves the prior context in place.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -1482,8 +1484,15 @@ The separate total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
 A model request that times out before any response body arrives, loses its
 connection or gets HTTP 408, 429, 500, 502, 503, 504 or 529 is sent again
-up to two more times. The pause starts at two seconds, doubles, follows a
-`Retry-After` the provider names and never exceeds thirty seconds. A rejected
+up to two more times. Local backoff starts at two seconds and doubles, up to
+thirty seconds. For both ordinary replies and summaries, a longer
+[`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+is a minimum, not subject to this cap. The service may give whole seconds or
+a GMT date. Harness uses the response's `Date` when available to avoid clock
+skew. Invalid or expired values leave local backoff in effect; a delay outside
+the timer range stops the retry rather than shortening it. You can cancel
+while waiting. This applies to [DeepSeek rate limits and service overload](https://api-docs.deepseek.com/quick_start/error_codes/)
+as well as other providers that send this header. A rejected
 request, a refused key or a timeout after a partial body does not trigger
 this retry. Completed tool calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
@@ -1514,8 +1523,12 @@ public chat pairs and a text-only checkpoint when they fit, the current
 question, the visible opening and a temporary instruction. It does not copy
 native reasoning, tool calls or old unclassified turns. A successful
 continuation becomes one assistant message, including in saved history and
-Markdown exports. Both requests count toward usage. Stop cancels the
-continuation.
+Markdown exports. If the service repeats the entire draft or its final
+Markdown section starting at a complete heading, the repeated opening is
+shown only once. Section matching is exact, including whitespace, and is
+disabled for drafts containing code fences. Ordinary repeated lines and
+partial matches are not trimmed. Both requests count toward usage. Stop
+cancels the continuation.
 
 If the continuation hits the limit again or the service is unavailable,
 the next message can pick up from the saved public text, even after reopening

@@ -113,6 +113,7 @@ private:
                      const QJsonArray &current) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
+  void scheduleRetry(const ModelTurn &turn);
   void beginCompaction(bool forReplay);
   void keepHistory(const QString &reason);
   void compactNext();
@@ -143,7 +144,7 @@ private:
   ModelClient Client;
   QString StreamedText;
   QString ContinuationPrefix;
-  bool MatchingPrefix = false;
+  qsizetype MatchingLength = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool RebuiltThinkingReply = false;
   NphTools Tools;

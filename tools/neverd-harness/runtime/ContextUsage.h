@@ -44,6 +44,8 @@ private:
 /// not useful summary evidence; provider history remains intact elsewhere.
 QString compactionTranscript(ModelProtocol protocol, const QJsonArray &history);
 QString compactionInstructions();
+/// Smallest valid handoff, only for estimating whether a summary can fit.
+QString minimumCheckpoint();
 QString checkpointGuidance(const ModelProfile &profile,
                            const QString &previous);
 QString parseCheckpoint(const QString &text, QString &error);

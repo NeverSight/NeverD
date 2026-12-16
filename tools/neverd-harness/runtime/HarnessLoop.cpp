@@ -23,11 +23,32 @@
 
 namespace neverd::harness {
 namespace {
-int retryDelayMs(int initial, int retries, const ModelTurn &turn) {
-  return std::min<qint64>(
-      model_limits::kTransientRetryMaxDelayMs,
-      std::max<qint64>(qint64(initial) << retries,
-                       qint64(turn.RetryAfterSeconds) * 1000));
+// A text continuation may restart the whole draft or replay its final
+// Markdown section. Match complete headings and the exact text after them,
+// never a common word, a repeated line of verse or a line inside code.
+qsizetype replayLength(QStringView draft, QStringView reply,
+                       bool allowPartial = false) {
+  if (reply.startsWith(draft))
+    return draft.size();
+  const auto start = draft.lastIndexOf(u"\n#");
+  if (start < 0 || draft.contains(u"```") || draft.contains(u"~~~"))
+    return 0;
+  const auto section = draft.sliced(start + 1);
+  const auto end = section.indexOf(u'\n');
+  if (end < 0)
+    return 0;
+  const auto heading = section.first(end);
+  qsizetype hashes = 0;
+  while (hashes < heading.size() && heading[hashes] == '#')
+    ++hashes;
+  if (hashes > 6 || hashes == heading.size() ||
+      (heading[hashes] != ' ' && heading[hashes] != '\t') ||
+      heading.sliced(hashes).trimmed().isEmpty())
+    return 0;
+  return reply.startsWith(section) ||
+                 (allowPartial && section.startsWith(reply))
+             ? section.size()
+             : 0;
 }
 
 QJsonArray blockerKinds() {
@@ -385,9 +406,6 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         // The request got no answer and nothing was added to the history,
         // so the same request goes out again. One dropped connection or a
         // busy provider used to end a question after dozens of rounds.
-        const int delay =
-            retryDelayMs(TransientRetryDelayMs, TransientRetries, turn);
-        ++TransientRetries;
         // A retry before any output is still the first plain-chat request.
         // Keep its eventual reply eligible for public history and compaction.
         AllowTextContinuation = firstChatReply && StreamedText.isEmpty() &&
@@ -396,15 +414,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         // answer until the final one replaces it. Keep the next try apart.
         if (!StreamedText.isEmpty() && !OutputSchema)
           emit textDelta("\n\n");
-        Activity = tr("No answer from the model service. Retrying (%1 of %2)")
-                       .arg(TransientRetries)
-                       .arg(model_limits::kTransientRetries);
-        emit changed();
-        if (audit({{"kind", "model_retry"},
-                   {"attempt", TransientRetries},
-                   {"delayMs", delay},
-                   {"error", turn.Error}}))
-          QTimer::singleShot(delay, this, &HarnessLoop::next);
+        scheduleRetry(turn);
         return;
       }
       if (turn.InvalidToolArguments && !RequestedArgumentCorrection) {
@@ -533,27 +543,27 @@ void HarnessLoop::rejectInput(const QString &reason) {
 void HarnessLoop::appendText(const QString &text) {
   const auto offset = StreamedText.size();
   StreamedText += text;
-  if (!MatchingPrefix) {
+  if (!MatchingLength) {
     emit textDelta(text);
     return;
   }
-  // A provider can restart from the beginning. Hold only the matching
-  // leading deltas, not the rest of the stream. Never trim Markdown.
-  if (QStringView(ContinuationPrefix).mid(offset).startsWith(text))
+  // Compare each delta only to the pending candidate. On the first
+  // mismatch we can still switch from a full replay to a section replay.
+  const auto candidate = QStringView(ContinuationPrefix).right(MatchingLength);
+  if (candidate.mid(offset).startsWith(text))
     return;
-  MatchingPrefix = false;
-  emit textDelta(StreamedText.startsWith(ContinuationPrefix)
-                     ? StreamedText.mid(ContinuationPrefix.size())
-                     : StreamedText);
+  const auto skip = replayLength(ContinuationPrefix, StreamedText, true);
+  MatchingLength = skip > StreamedText.size() ? skip : 0;
+  if (skip < StreamedText.size())
+    emit textDelta(StreamedText.mid(skip));
 }
 
 QString HarnessLoop::visibleDraft() const {
   // While matching a possible replay, appendText hasn't shown those bytes.
-  if (MatchingPrefix)
+  if (MatchingLength)
     return ContinuationPrefix;
-  if (StreamedText.startsWith(ContinuationPrefix))
-    return StreamedText;
-  return ContinuationPrefix + StreamedText;
+  return ContinuationPrefix +
+         StreamedText.mid(replayLength(ContinuationPrefix, StreamedText));
 }
 
 bool HarnessLoop::needsTextOnlyHistory() const {
@@ -636,17 +646,13 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
   }
-  // A short ending can also be the opening of the draft (e.g. the closing
-  // Markdown fence). Suppress only a complete replay of the opening.
-  const bool restarted = turn.Text.startsWith(ContinuationPrefix);
-  const auto suffix =
-      QStringView(turn.Text).mid(restarted ? ContinuationPrefix.size() : 0);
+  const auto skip = replayLength(ContinuationPrefix, turn.Text);
+  const auto suffix = QStringView(turn.Text).mid(skip);
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
     finishOutputLimit(turn.TextOnly ? turn.Text : QString{}, turn.TextOnly);
     return false;
   }
-  if (!restarted)
-    turn.Text.prepend(ContinuationPrefix);
+  turn.Text.replace(0, skip, ContinuationPrefix);
   // Neither the temporary instruction nor a partial provider item belongs
   // in the conversation. Store a single, complete assistant message.
   turn.Output = {ProviderCodec::message("assistant", turn.Text)};
@@ -1311,10 +1317,13 @@ void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
   // Some providers send the last text in the terminal event, not a delta.
   if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
     appendText(text.mid(StreamedText.size()));
-  if (MatchingPrefix && !StreamedText.isEmpty() &&
-      StreamedText.size() < ContinuationPrefix.size()) {
-    MatchingPrefix = false;
-    emit textDelta(StreamedText);
+  if (MatchingLength) {
+    MatchingLength = 0;
+    // The final heading may also be the draft's opening. A cutoff can
+    // settle that ambiguity without another delta to flush the match.
+    const auto skip = replayLength(ContinuationPrefix, StreamedText);
+    if (skip < StreamedText.size())
+      emit textDelta(StreamedText.mid(skip));
   }
   complete({},
            tr("The model reached its output limit. You can send "
@@ -1585,6 +1594,36 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   RequestSent = false;
   emit changed();
 }
+void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
+  const bool summary = Usage.Compacting;
+  auto &attempt = summary ? SummaryRetries : TransientRetries;
+  // Only our exponential backoff is capped, not the provider's minimum.
+  const int backoff =
+      std::min<qint64>(model_limits::kTransientRetryMaxDelayMs,
+                       qint64(TransientRetryDelayMs) << attempt);
+  const int delay = std::max(backoff, turn.RetryAfterSeconds * 1000);
+  ++attempt;
+  Activity = delay > backoff
+                 ? tr("Service busy. Retrying in %1 s (%2 of %3)")
+                       .arg(turn.RetryAfterSeconds)
+                       .arg(attempt)
+                       .arg(model_limits::kTransientRetries)
+                 : tr("No answer from the model service. Retrying (%1 of %2)")
+                       .arg(attempt)
+                       .arg(model_limits::kTransientRetries);
+  emit changed();
+  QJsonObject event{{"kind", summary ? "context_summary_retry" : "model_retry"},
+                    {"attempt", attempt},
+                    {"delayMs", delay}};
+  if (summary)
+    event["offset"] = CompactOffset;
+  else
+    event["error"] = turn.Error;
+  if (audit(event))
+    QTimer::singleShot(delay, Qt::PreciseTimer, this,
+                       summary ? &HarnessLoop::compactNext
+                               : &HarnessLoop::next);
+}
 void HarnessLoop::next() {
   if (!Running || Completing)
     return;
@@ -1606,7 +1645,7 @@ void HarnessLoop::next() {
       finishModelFailure({}, {}, true);
       return;
     }
-    MatchingPrefix = !ContinuationPrefix.isEmpty();
+    MatchingLength = ContinuationPrefix.size();
     sendTurn(instructions, input, {}, request);
     return;
   }
@@ -1740,7 +1779,6 @@ void HarnessLoop::keepHistory(const QString &reason) {
 void HarnessLoop::beginCompaction(bool forReplay) {
   ReplayCheckpoint = forReplay;
   Usage.Compacting = true;
-  Usage.Before = Usage.Tokens;
   SummaryRetries = 0;
   CompactBeforeEstimate = ContextUsage::estimate(ProviderCodec::request(
       Profile, requestInstructions(), History, VisibleTools));
@@ -1759,8 +1797,6 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   // A manual request or provider rejection may arrive long before our
   // estimated threshold. Aim to halve this history, not the entire window.
   const bool shrink = CompactOnly || RecoveringOverflow;
-  if (shrink)
-    Usage.Before = CompactBeforeEstimate;
   const qint64 basis = forReplay ? CompactBeforeEstimate
                                  : Profile.ContextTokens - Profile.OutputTokens;
   const qint64 target =
@@ -1779,10 +1815,11 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return result;
   };
   const auto retainedCost = [&](const QJsonArray &groups,
-                                const QJsonArray &current) {
+                                const QJsonArray &current,
+                                const QString &summary = {}) {
     return ContextUsage::estimate(ProviderCodec::request(
         Profile, requestInstructions(),
-        withInvestigation(history({}, groups, current)), VisibleTools));
+        withInvestigation(history(summary, groups, current)), VisibleTools));
   };
   // A cached system prompt alone says nothing about reuse of the transcript.
   // Only fork a live history when most of the last input was a cache hit.
@@ -1851,6 +1888,19 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   }
   for (qsizetype i = requests.size(); i > 0; --i)
     RetainedGroups.prepend(requests[i - 1]);
+  // A manual request can be smaller than the checkpoint envelope itself.
+  // Use the same wire estimate and retained turns as the commit check.
+  if (CompactOnly &&
+      retainedCost(RetainedGroups, RetainedCurrent, minimumCheckpoint()) >=
+          CompactBeforeEstimate) {
+    if (audit({{"kind", "context_compaction_skipped"},
+               {"trigger", "manual"},
+               {"reason", "no_possible_savings"}}))
+      complete(tr("This conversation is too short to compact. No model "
+                  "request was sent."));
+    return;
+  }
+  Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
   auto older = history(
       CheckpointWithoutReads.isEmpty() ? Checkpoint : CheckpointWithoutReads,
       range(PastGroups, 0, groupsFrom),
@@ -2131,18 +2181,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
     // to the model. All segments share this compaction's retry allowance.
     if (turn.Transient && !turn.TimedOut &&
         SummaryRetries < model_limits::kTransientRetries) {
-      const int delay =
-          retryDelayMs(TransientRetryDelayMs, SummaryRetries, turn);
-      ++SummaryRetries;
-      Activity = tr("No answer from the model service. Retrying (%1 of %2)")
-                     .arg(SummaryRetries)
-                     .arg(model_limits::kTransientRetries);
-      emit changed();
-      if (audit({{"kind", "context_summary_retry"},
-                 {"offset", CompactOffset},
-                 {"attempt", SummaryRetries},
-                 {"delayMs", delay}}))
-        QTimer::singleShot(delay, this, &HarnessLoop::compactNext);
+      scheduleRetry(turn);
       return;
     }
     if (CompactRetryReason.isEmpty() &&
@@ -2524,7 +2563,7 @@ bool HarnessLoop::applySteering() {
     RecoveringOverflow = PublicReply = false;
     RebuiltThinkingReply = false;
     ContinuationPrefix.clear();
-    MatchingPrefix = false;
+    MatchingLength = 0;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
     CompletedCalls.clear();

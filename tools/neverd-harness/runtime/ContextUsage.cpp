@@ -16,6 +16,9 @@
 
 namespace neverd::harness {
 namespace {
+constexpr const char *kCheckpointLists[] = {"facts", "evidence",
+                                            "open_questions", "next_steps"};
+
 bool count(const QJsonObject &object, const char *key, qint64 &result,
            bool required = true) {
   const auto value = object.value(key);
@@ -249,6 +252,14 @@ QString checkpointGuidance(const ModelProfile &profile,
   return hint;
 }
 
+QString minimumCheckpoint() {
+  QJsonObject object{{"objective", "x"}};
+  for (const auto *field : kCheckpointLists)
+    object[field] = QJsonArray{};
+  return QString::fromUtf8(
+      QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
 QString parseCheckpoint(const QString &text, QString &error) {
   QJsonParseError syntax;
   const auto document = QJsonDocument::fromJson(text.toUtf8(), &syntax);
@@ -265,8 +276,7 @@ QString parseCheckpoint(const QString &text, QString &error) {
     error = "Expected a checkpoint object with an objective and four lists.";
     return {};
   }
-  for (const auto *field :
-       {"facts", "evidence", "open_questions", "next_steps"}) {
+  for (const auto *field : kCheckpointLists) {
     const auto list = object.value(field);
     if (!list.isArray() ||
         std::ranges::any_of(list.toArray(), [](const auto &entry) {

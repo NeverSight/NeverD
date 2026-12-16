@@ -130,12 +130,13 @@ public:
     }
     return Requests.size() == index + 1;
   }
-  void respond(int i, QJsonObject object, int status = 200) {
+  void respond(int i, QJsonObject object, int status = 200,
+               const QByteArray &extraHeaders = {}) {
     auto *socket = Sockets[i].data();
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     socket->write("HTTP/1.1 " + QByteArray::number(status) +
-                  " Response\r\nContent-Type: application/json\r\n"
-                  "Connection: close\r\nContent-Length: " +
+                  " Response\r\nContent-Type: application/json\r\n" +
+                  extraHeaders + "Connection: close\r\nContent-Length: " +
                   QByteArray::number(bytes.size()) + "\r\n\r\n" + bytes);
     socket->disconnectFromHost();
   }
@@ -4719,6 +4720,51 @@ private slots:
       QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
   }
 
+  void deepSeekRetryAfter_data() {
+    QTest::addColumn<QByteArray>("advice");
+    QTest::addColumn<int>("expected");
+    QTest::newRow("seconds") << QByteArray("120") << 120000;
+    QTest::newRow("server-clock")
+        << QByteArray("Sat, 01 Jan 2000 00:02:00 GMT") << 120000;
+    QTest::newRow("past") << QByteArray("Fri, 31 Dec 1999 23:59:59 GMT")
+                          << 2000;
+    QTest::newRow("backoff-floor") << QByteArray("1") << 2000;
+    QTest::newRow("signed") << QByteArray("+120") << 2000;
+    QTest::newRow("malformed") << QByteArray("later") << 2000;
+    QTest::newRow("out-of-range") << QByteArray("999999999999999999999") << -1;
+  }
+  void deepSeekRetryAfter() {
+    QFETCH(QByteArray, advice);
+    QFETCH(int, expected);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    int delay = -1;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      if (event["kind"] == "model_retry")
+        delay = event["delayMs"].toInt();
+      return true;
+    };
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Write a poem", {});
+    QVERIFY(server.waitForRequest(0));
+    server.respond(0, {}, 429,
+                   "Date: Sat, 01 Jan 2000 00:00:00 GMT\r\n"
+                   "Retry-After: " +
+                       advice + "\r\n");
+    QTRY_VERIFY(delay != -1 || !done.isEmpty());
+    QCOMPARE(delay, expected);
+    if (expected >= 0)
+      loop.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(loop.status(), expected >= 0 ? "cancelled" : "failed");
+    QCOMPARE(server.Requests.size(), 1);
+  }
   void retryPreservesPlainChatForCompaction_data() {
     QTest::addColumn<QString>("outcome");
     for (const auto *name : {"answer", "output_limit", "input_overflow"})
@@ -4778,6 +4824,85 @@ private slots:
     QVERIFY(groups.first().toObject()["plainChat"].toBool());
     if (outcome == "output_limit")
       QCOMPARE(groups.first().toObject()["answer"].toString(), "First line.");
+  }
+  void deepSeekContinuationOverlap_data() {
+    QTest::addColumn<QString>("opening");
+    QTest::addColumn<QString>("repeated");
+    QTest::addColumn<QString>("stop");
+    QTest::addColumn<bool>("deduplicate");
+    const QString heading = "## 春天  \n";
+    const QString draft = "Part one\n\n" + heading;
+    for (const auto *stop : {"stop", "length", "eof", "aborted"})
+      QTest::newRow(stop) << draft << heading << QString(stop) << true;
+    QTest::newRow("full") << draft << draft << QString("stop") << true;
+    QTest::newRow("heading-only-echo") << (heading + "Part one\n" + heading)
+                                       << heading << QString("echo") << true;
+    QTest::newRow("near-match")
+        << draft << QString("## 春天\n") << QString("stop") << false;
+    QTest::newRow("poem") << QString("Spring\nAgain\n") << QString("Again\n")
+                          << QString("stop") << false;
+    QTest::newRow("code") << ("~~~text\n" + heading) << heading
+                          << QString("stop") << false;
+  }
+  void deepSeekContinuationOverlap() {
+    QFETCH(QString, opening);
+    QFETCH(QString, repeated);
+    QFETCH(QString, stop);
+    QFETCH(bool, deduplicate);
+    Server server;
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    QString live;
+    connect(&loop, &HarnessLoop::textDelta, this,
+            [&](const QString &delta) { live += delta; });
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Write a poem", path);
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject choice{
+        {"finish_reason", "length"},
+        {"message", ProviderCodec::message("assistant", opening)}};
+    server.respond(0, {{"choices", QJsonArray{choice}}});
+    QVERIFY(server.waitForRequest(1));
+    auto *socket = server.Sockets[1].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n");
+    const auto send = [&](const QString &part, const QString &reason = {}) {
+      const QJsonObject item{{"delta", QJsonObject{{"content", part}}},
+                             {"finish_reason", reason}};
+      socket->write(sseEvent({{"choices", QJsonArray{item}}}));
+    };
+    send(repeated.left(1));
+    send(repeated.mid(1, repeated.size() - 2));
+    const QString ending = stop == "echo" ? "" : "下";
+    send(repeated.right(1) + ending,
+         stop == "eof" || stop == "echo" ? "stop" : stop);
+    if (stop != "eof")
+      socket->write("data: [DONE]\r\n\r\n");
+    socket->disconnectFromHost();
+    QTRY_COMPARE(done.size(), 1);
+    const QString expected =
+        opening + (deduplicate ? QString{} : repeated) + ending;
+    QCOMPARE(live, expected);
+    QCOMPARE(loop.status(), stop == "stop"  ? "succeeded"
+                            : stop == "eof" ? "failed"
+                                            : "interrupted");
+    QJsonObject saved;
+    QString error;
+    QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+    const auto group = saved["groups"].toArray().last().toObject();
+    const auto body = group["answer"].toString();
+    QCOMPARE(body,
+             stop == "stop" ? expected : "Unfinished reply:\n" + expected);
+    QCOMPARE(group["items"].toArray().last().toObject()["content"].toString(),
+             body);
+    QCOMPARE(server.Requests.size(), 2);
   }
   void streamEndsBeforeDone_data() {
     QTest::addColumn<QString>("mode");

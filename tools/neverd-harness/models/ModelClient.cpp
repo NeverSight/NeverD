@@ -9,9 +9,12 @@
 #include "ModelClient.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QNetworkRequest>
 #include <QTimer>
+#include <algorithm>
+#include <limits>
 
 namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
@@ -34,6 +37,39 @@ std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
 }
 
 namespace {
+// Retry-After is a lower bound. Ignore malformed advice, but do not
+// schedule an earlier retry if a valid delay cannot fit our ms timer.
+std::optional<int> retryAfterSeconds(const QNetworkReply &reply) {
+  const auto value = reply.rawHeader("Retry-After").trimmed();
+  if (value.isEmpty())
+    return 0;
+  qint64 seconds = 0;
+  if (std::ranges::all_of(value, [](char c) { return c >= '0' && c <= '9'; })) {
+    bool ok;
+    seconds = value.toLongLong(&ok);
+    if (!ok)
+      return std::nullopt;
+  } else {
+    const auto httpDate = [](const QByteArray &header) {
+      return QDateTime::fromString(
+          QString::fromLatin1(header),
+          QStringLiteral("ddd, dd MMM yyyy HH:mm:ss t"));
+    };
+    const auto deadline = httpDate(value);
+    if (!deadline.isValid())
+      return 0;
+    // Use the server's clock when supplied. Otherwise rounding the local
+    // time down to seconds avoids waking before the named instant.
+    const auto date = httpDate(reply.rawHeader("Date"));
+    seconds = deadline.toSecsSinceEpoch() -
+              (date.isValid() ? date.toSecsSinceEpoch()
+                              : QDateTime::currentSecsSinceEpoch());
+  }
+  if (seconds > std::numeric_limits<int>::max() / 1000)
+    return std::nullopt;
+  return int(std::max<qint64>(0, seconds));
+}
+
 // Statuses a provider answers with while it is overloaded or restarting.
 bool transientStatus(int status) {
   return status == 408 || status == 429 || status == 500 || status == 502 ||
@@ -157,7 +193,11 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
                        .arg(error["message"].toString(Reply->errorString()));
       turn.Transient =
           status ? transientStatus(status) : transientFailure(Reply->error());
-      turn.RetryAfterSeconds = Reply->rawHeader("Retry-After").toInt();
+      if (turn.Transient) {
+        const auto seconds = retryAfterSeconds(*Reply);
+        turn.Transient = seconds.has_value();
+        turn.RetryAfterSeconds = seconds.value_or(0);
+      }
     } else if (Reply->error() != QNetworkReply::NoError) {
       turn.Error = Reply->errorString();
       turn.Transient = transientFailure(Reply->error());
