@@ -111,6 +111,27 @@ NEVERD_API const char *neverd_jvm_recover_json_v1(const char *Path,
                                                   neverd_cancel_probe_fn Stop,
                                                   void *Context);
 
+/// Decompile the functions of the WebAssembly binary module at \p Path to C,
+/// as neverd-wasm does (docs/wasm.md). \p Options is NULL or a JSON object:
+/// "functions", an array of C names and function indices, reads only those
+/// functions; "source": false names the functions without reading code.
+/// The owned report is {"ok":true,"source"?,"functions":[{"index","name",
+/// "code_offset","body_size","entry","selected"?,"refusal"?}],"data":[{
+/// "file_offset","size","active","memory"?,"address"?,"global"?,"addend"?}]}:
+/// a function the lowering does not read is left out of the source and
+/// keeps its "refusal", one the options leave out has "selected":false, and
+/// an active data segment names the memory address its bytes are placed
+/// at, a constant or a global plus an addend. A file that is no module the
+/// readers accept, one larger than the module size NeverD reads, a name or
+/// index the module defines no function for, and invalid options give
+/// {"ok":false,"error"}; \p Stop, polled with \p Context between
+/// functions, adds "cancelled":true. The module is read, never run. Free
+/// with neverd_free_string(); NULL means the report could not be built.
+NEVERD_API const char *neverd_wasm_recover_json_v1(const char *Path,
+                                                   const char *Options,
+                                                   neverd_cancel_probe_fn Stop,
+                                                   void *Context);
+
 /// Return a language-recovery-v1 report; release it with neverd_free_string.
 NEVERD_API const char *
 neverd_python_recover_json_v1(const char *Path, const char *Profile,

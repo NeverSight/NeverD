@@ -11,6 +11,10 @@ cmake --build build-release --target neverd-wasm
 build-release/bin/neverd-wasm module.wasm -o module.c
 ```
 
+不开会话时，`neverd_wasm_recover_json_v1`（`neverd/sdk/NeverDCAPISession.h`）以 JSON 报告给出同样的 C：源码；模块定义的每个函数的索引、名称、文件偏移以及可能的 `refusal`；每个数据段的字节在文件中的位置，以及活动段放入内存的地址。选项可以只读取按 C 名称或索引指定的函数，也可以只列出函数而不读取任何代码。取消探针在函数之间轮询。
+
+原生加载器不读取的模块，在智能体会话中提供两个工具。`list_wasm_module` 分页列出函数（可按名称过滤）或数据段，小数据段直接给出字节，较大的段用 `read_file_bytes` 读取。`read_wasm_source` 分页读取整个模块的 C，或按名称读取单个函数的 C。函数多于一次读取上限（`tools/common/binary/ResourceLimits.h` 中的 `kToolsWasmWholeSourceMaxFunctions`）的模块按函数逐个读取。
+
 ## 组成
 
 | 部分 | 所在文件 | 职责 |

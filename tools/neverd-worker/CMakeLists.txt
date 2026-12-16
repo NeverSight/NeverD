@@ -47,7 +47,7 @@ target_link_libraries(neverd_worker_graph PUBLIC neverd_worker_protocol)
 set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
   PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
   LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
-  ProjectHistory.cpp Contributions.cpp ToolQueries.cpp InputBytes.cpp
+  ProjectHistory.cpp Contributions.cpp ToolQueries.cpp InputBytes.cpp WasmSource.cpp
   ../common/binary/EngineBackend.cpp ../common/binary/FileBackend.cpp)
 add_library(neverd_worker_engine STATIC ${_worker_engine_sources})
 target_compile_features(neverd_worker_engine PUBLIC cxx_std_20)

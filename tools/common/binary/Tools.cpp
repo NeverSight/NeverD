@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 #include <string_view>
@@ -157,6 +158,25 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
+      tool(
+          "list_wasm_module", WasmModuleOperation,
+          "List this WebAssembly module's functions (part functions, "
+          "filtered by name) or its data segments (part data): each "
+          "segment's memory address, size and file offset, and the bytes "
+          "of a small one. read_file_bytes reads a larger one.",
+          page({{"part", {{"type", "string"}, {"enum", {"functions", "data"}}}},
+                {"filter", Filter}})),
+      tool("read_wasm_source", WasmSourceOperation,
+           "Read the C NeverD recovers from this WebAssembly module, or "
+           "from one function of it by name. The C reads linear memory at "
+           "plain addresses, the data segments' addresses. left_out names "
+           "a function the C leaves out and why. Continue at next_offset.",
+           {{"function", Node},
+            {"offset", integer(0, std::numeric_limits<int>::max())},
+            {"limit",
+             integer(1, ::neverd::limits::binary_tools::
+                            kToolsCatalogReadWasmSourceLimitIntegerMaximum)},
+            {"format", CodeFormat}}),
       tool(
           arm_modes::AssumeOperation, arm_modes::AssumeOperation,
           "Decode functions of this 32-bit ARM image as ARM or Thumb code "
@@ -1076,6 +1096,39 @@ compactResult(const std::string &Operation, const Json &Arguments,
                           truthy(member(Arguments, "exact")),
                           member(Arguments, "format") == "json", Numbers),
             false};
+  if (Operation == WasmModuleOperation) {
+    copy(Payload, Out, {"part"});
+    if (member(Payload, "part") == "data")
+      return {encode(table(Payload, std::move(Out),
+                           {"index", "address", "size", "file_offset", "bytes"},
+                           [](const Json &Item) {
+                             return Ordered::array({column(Item, "index"),
+                                                    column(Item, "address"),
+                                                    column(Item, "size"),
+                                                    column(Item, "file_offset"),
+                                                    column(Item, "bytes")});
+                           })),
+              false};
+    return {encode(table(Payload, std::move(Out),
+                         {"index", "name", "body_size", "code_offset"},
+                         [](const Json &Item) {
+                           return Ordered::array({column(Item, "index"),
+                                                  column(Item, "name"),
+                                                  column(Item, "body_size"),
+                                                  column(Item, "code_offset")});
+                         })),
+            false};
+  }
+  if (Operation == WasmSourceOperation) {
+    copy(Payload, Out,
+         {"function", "offset", "total_lines", "next_offset", "complete",
+          "left_out", "left_out_total"});
+    const auto &Body = member(Payload, "text");
+    return {code(std::move(Out),
+                 Body.is_string() ? Body.get<std::string>() : "",
+                 member(Arguments, "format") == "json"),
+            false};
+  }
   if (Operation == "call_paths")
     return {callPaths(Payload, std::move(Out)), false};
   if (Operation == "call_tree")

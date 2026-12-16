@@ -695,6 +695,62 @@ MCP_TEST(DisassemblyJSONRetainsTheTextPage) {
           "the rows before the stop, and why it stopped: " + Stopped.dump());
 }
 
+MCP_TEST(AWasmModuleReadsAsItsCPageByPage) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "1"},
+      {"payload",
+       {{"function", "add"},
+        {"offset", 0},
+        {"total_lines", 3},
+        {"next_offset", 2},
+        {"complete", false},
+        {"left_out", Json::array({{{"index", 1},
+                                   {"name", "wide"},
+                                   {"refusal", "reads v128 values"}}})},
+        {"text", "int32_t add(int32_t a0, int32_t a1) {\n    return a0 + "
+                 "a1;\n"}}}};
+  const auto [Header, Body] = code(
+      call(Service, "read_wasm_source", {{"function", "add"}, {"limit", 2}}));
+  require(Session.Calls.back().Operation == "wasm_source" &&
+              Session.Calls.back().Payload.at("limit") == 2 &&
+              Session.Calls.back().Payload.at("function") == "add",
+          "the function and page the reader asked for");
+  require(Header.at("function") == "add" && Header.at("next_offset") == 2 &&
+              Header.at("complete") == false &&
+              Header.at("left_out").at(0).at("name") == "wide" &&
+              Body.rfind("int32_t add(", 0) == 0,
+          "the C, where it continues, and what it leaves out: " +
+              Header.dump());
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"part", "data"},
+                        {"total", 1},
+                        {"offset", 0},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"items", Json::array({{{"index", 0},
+                                                {"address", "0x400"},
+                                                {"size", 3},
+                                                {"file_offset", "0x45"},
+                                                {"bytes", "6b6579"}}})}}}};
+  const auto Listed =
+      Json::parse(text(call(Service, "list_wasm_module", {{"part", "data"}})));
+  require(Session.Calls.back().Operation == "wasm_module" &&
+              Session.Calls.back().Payload.at("part") == "data",
+          "the part the reader asked for");
+  require(Listed.at("columns") == Json::array({"index", "address", "size",
+                                               "file_offset", "bytes"}) &&
+              Listed.at("rows").at(0) ==
+                  Json::array({0, "0x400", 3, "0x45", "6b6579"}),
+          "each segment's address, size, file offset and bytes: " +
+              Listed.dump());
+}
+
 MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
   FakeBackend Session;
   Server Service(Session);

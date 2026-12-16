@@ -1100,6 +1100,49 @@ Json fixtureInstructions(neverd_va_t address, int count, bool flow, bool stack,
   }
   return result;
 }
+// A WebAssembly module: add, whose C is three lines, wide, which the C
+// leaves out, and two bytes placed at 0x400.
+const char *neverd_wasm_recover_json_v1(const char *path, const char *options,
+                                        neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".wasm"))
+    return copy(Json{{"ok", false}, {"error", "not a module"}}.dump());
+  const auto chosen =
+      options && *options ? Json::parse(options) : Json::object();
+  const bool code = chosen.value("source", true);
+  const auto named = chosen.value("functions", Json::array());
+  const auto selected = [&](const char *name) {
+    return named.empty() ||
+           std::find(named.begin(), named.end(), Json(name)) != named.end();
+  };
+  Json add{{"index", 0},
+           {"name", "add"},
+           {"code_offset", "0x24"},
+           {"body_size", 7},
+           {"entry", "0x0"}};
+  Json wide{{"index", 1},
+            {"name", "wide"},
+            {"code_offset", "0x30"},
+            {"body_size", 40},
+            {"entry", "0x10"}};
+  if (!code || !selected("add"))
+    add["selected"] = false;
+  if (!code || !selected("wide"))
+    wide["selected"] = false;
+  else
+    wide["refusal"] = "reads v128 values";
+  Json report{{"ok", true},
+              {"functions", Json::array({add, wide})},
+              {"data", Json::array({{{"file_offset", "0x8"},
+                                     {"size", 2},
+                                     {"active", true},
+                                     {"memory", 0},
+                                     {"address", "0x400"}}})}};
+  if (code)
+    report["source"] = selected("add") ? "int32_t add(int32_t a0, int32_t a1) "
+                                         "{\n    return a0 + a1;\n}\n"
+                                       : "";
+  return copy(report.dump());
+}
 const char *neverd_disasm_json(neverd_session_t s, neverd_va_t address,
                                int count) {
   auto &state = *session(s);

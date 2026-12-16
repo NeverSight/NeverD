@@ -21,8 +21,10 @@ cannot load (`load_failed`) still opens as the file it is: `project_metadata`
 gives its name, `file_size`, `sha256` and the engine's reason as `load_error`,
 `read_file_bytes` reads it, the overview is that metadata, the queries that
 read no image (`solve_constraints`, `simplify_expression`, `optimize_llvm_ir`)
-answer as usual. Only those available tools are listed; direct calls that
-require an image still answer `not_loaded` with the reason.
+answer as usual, and a WebAssembly module adds `list_wasm_module` and
+`read_wasm_source` (`neverd_wasm_recover_json_v1`). Only those available tools
+are listed; direct calls that require an image still answer `not_loaded` with
+the reason.
 For such files the native `analysis_tools_open` response also includes the
 metadata's `load_error`, so an already requested image tool can be declined
 with that reason without dispatching an unlisted operation.

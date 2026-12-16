@@ -17,7 +17,9 @@
 #include "neverd-worker/Engine.h"
 #include "neverd-worker/EngineSymbols.h"
 #include "neverd-worker/InputBytes.h"
+#include "neverd-worker/WasmSource.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -118,6 +120,161 @@ FileBackend::FileBackend(std::unique_ptr<worker::Engine> Owned,
       Location.swap(Other);
   }
   Failure = named(named(Refusal, Location, Name), Other, Name);
+  Wasm = worker::isWasmModule(Path) && worker::offersWasmSource();
+}
+
+const Json &FileBackend::wasmContents() {
+  if (!WasmContents)
+    WasmContents = worker::wasmRecovery(Path, Size, Time, {{"source", false}});
+  return *WasmContents;
+}
+
+const FileBackend::WasmSource &
+FileBackend::wasmSource(const std::string &Function) {
+  namespace limits = ::neverd::limits::binary_tools;
+  if (const auto Found = WasmSources.find(Function); Found != WasmSources.end())
+    return Found->second;
+  const auto &Functions = wasmContents().at("functions");
+  Json Options = Json::object();
+  if (Function.empty()) {
+    if (Functions.size() > limits::kToolsWasmWholeSourceMaxFunctions)
+      throw transport::Error(
+          "budget_exceeded",
+          "This module defines " + std::to_string(Functions.size()) +
+              " functions, more than are read at once (" +
+              std::to_string(limits::kToolsWasmWholeSourceMaxFunctions) +
+              "). Name one with function; list_wasm_module lists them.");
+  } else {
+    if (std::none_of(Functions.begin(), Functions.end(), [&](const Json &Item) {
+          return Item.value("name", std::string()) == Function;
+        }))
+      throw transport::Error(
+          "not_found", "This module defines no function named '" + Function +
+                           "'; list_wasm_module lists its functions.");
+    Options["functions"] = Json::array({Function});
+  }
+  auto Report = worker::wasmRecovery(Path, Size, Time, Options);
+  WasmSource Read;
+  const auto &Source = Report.at("source").get_ref<const std::string &>();
+  for (std::size_t At = 0; At < Source.size();) {
+    const auto End = Source.find('\n', At);
+    Read.Lines.push_back(Source.substr(
+        At, End == std::string::npos ? std::string::npos : End - At));
+    At = End == std::string::npos ? Source.size() : End + 1;
+  }
+  Read.LeftOut = Json::array();
+  for (const auto &Item : Report.at("functions"))
+    if (Item.contains("refusal"))
+      Read.LeftOut.push_back({{"name", Item.at("name")},
+                              {"index", Item.at("index")},
+                              {"refusal", Item.at("refusal")}});
+  // The whole module's C stays; of single functions, the latest few.
+  if (!Function.empty()) {
+    WasmSourceOrder.push_back(Function);
+    if (WasmSourceOrder.size() > limits::kToolsWasmCachedFunctionSources) {
+      WasmSources.erase(WasmSourceOrder.front());
+      WasmSourceOrder.erase(WasmSourceOrder.begin());
+    }
+  }
+  return WasmSources.emplace(Function, std::move(Read)).first->second;
+}
+
+Json FileBackend::wasmSourcePage(const Json &Payload) {
+  namespace limits = ::neverd::limits::binary_tools;
+  const auto Function = Payload.value("function", std::string());
+  const auto &Read = wasmSource(Function);
+  const auto &Lines = Read.Lines;
+  const std::size_t Offset = Payload.value("offset", std::size_t(0));
+  const std::size_t Limit = Payload.value(
+      "limit", std::size_t(limits::kToolsCatalogReadWasmSourceLimitDefault));
+  if (Offset > Lines.size())
+    throw transport::Error("invalid_request", "offset is past the source");
+  const auto End = std::min(Lines.size(), Offset + Limit);
+  std::string Text;
+  for (auto At = Offset; At < End; ++At)
+    Text += Lines[At] + "\n";
+  Json Page{{"offset", Offset},
+            {"total_lines", Lines.size()},
+            {"next_offset", End < Lines.size() ? Json(End) : Json(nullptr)},
+            {"complete", End == Lines.size()}};
+  if (!Function.empty())
+    Page["function"] = Function;
+  // What the C leaves out, and why, where it starts.
+  if (Offset == 0 && !Read.LeftOut.empty()) {
+    Json LeftOut = Json::array();
+    for (const auto &Item : Read.LeftOut) {
+      if (LeftOut.size() == limits::kToolsWasmLeftOutMaxItems)
+        break;
+      LeftOut.push_back(Item);
+    }
+    Page["left_out"] = std::move(LeftOut);
+    if (Read.LeftOut.size() > limits::kToolsWasmLeftOutMaxItems)
+      Page["left_out_total"] = Read.LeftOut.size();
+  }
+  Page["text"] = std::move(Text);
+  return Page;
+}
+
+Json FileBackend::wasmModulePage(const Json &Payload) {
+  namespace limits = ::neverd::limits::binary_tools;
+  const auto Part = Payload.value("part", std::string("functions"));
+  const auto Filter = Payload.value("filter", std::string());
+  const auto &Contents = wasmContents();
+  const bool Data = Part == "data";
+  if (!Data && Part != "functions")
+    throw transport::Error("invalid_request",
+                           "part is functions or data, not " + Part);
+  const auto &Items = Contents.at(Data ? "data" : "functions");
+  std::vector<Json> Rows;
+  for (std::size_t Index = 0; Index < Items.size(); ++Index) {
+    const auto &Item = Items[Index];
+    if (Data) {
+      Json Row{{"index", Index},
+               {"size", Item.at("size")},
+               {"file_offset", Item.at("file_offset")}};
+      Row["address"] =
+          Item.contains("address") ? Item.at("address")
+          : Item.contains("global")
+              ? Json("global " + Item.at("global").dump() +
+                     (Item.contains("addend")
+                          ? " + " + Item.at("addend").get<std::string>()
+                          : ""))
+              : Json(Item.value("active", true) ? "" : "passive");
+      Rows.push_back(std::move(Row));
+      continue;
+    }
+    const auto Name = Item.value("name", std::string());
+    if (!Filter.empty() && Name.find(Filter) == std::string::npos)
+      continue;
+    Rows.push_back({{"index", Item.at("index")},
+                    {"name", Name},
+                    {"body_size", Item.at("body_size")},
+                    {"code_offset", Item.at("code_offset")}});
+  }
+  const std::size_t Offset = Payload.value("offset", std::size_t(0));
+  const std::size_t Limit = Payload.value(
+      "limit", std::size_t(limits::kToolsCatalogListWasmModuleLimitDefault));
+  const auto End = std::min(Rows.size(), Offset + Limit);
+  Json Page{{"part", Part},
+            {"total", Rows.size()},
+            {"offset", Offset},
+            {"next_offset", End < Rows.size() ? Json(End) : Json(nullptr)},
+            {"complete", End >= Rows.size()},
+            {"items", Json::array()}};
+  for (auto At = Offset; At < End; ++At) {
+    auto Row = std::move(Rows[At]);
+    // A small segment's bytes come with it; a larger one's, read_file_bytes
+    // reads at its file offset.
+    if (Data && Row.at("size").get<std::size_t>() > 0 &&
+        Row.at("size").get<std::size_t>() <= limits::kToolsWasmInlineDataBytes)
+      Row["bytes"] =
+          worker::readInputBytes(Path, Size, Time,
+                                 {{"file_offset", Row.at("file_offset")},
+                                  {"size", Row.at("size")}})
+              .at("data");
+    Page["items"].push_back(std::move(Row));
+  }
+  return Page;
 }
 
 FileBackend::~FileBackend() = default;
@@ -126,6 +283,8 @@ bool FileBackend::offers(const std::string &Operation) const {
   if (Operation == "metadata" || Operation == "file_bytes" ||
       Operation == "binary_overview")
     return true;
+  if (Operation == WasmSourceOperation || Operation == WasmModuleOperation)
+    return Wasm;
   const auto *Query = findAnalysisQuery(Operation);
   return Query && !Query->ReadsImage && Engine &&
          worker::Engine::offersAnalysis(*Query);
@@ -143,11 +302,17 @@ Json FileBackend::query(const std::string &Operation, const Json &Payload,
       throw transport::Error(
           "stale_revision",
           "Project revision changed; refresh before retrying");
-    if (Operation == "metadata")
+    if (Operation == "metadata") {
       Response["payload"] = {{"path", utf8(Path)},
                              {"file_size", std::to_string(Size)},
                              {"sha256", Hash},
                              {"load_error", Failure}};
+      if (Wasm)
+        Response["payload"]["format"] = "WebAssembly";
+    } else if (Operation == WasmSourceOperation && Wasm)
+      Response["payload"] = wasmSourcePage(Payload);
+    else if (Operation == WasmModuleOperation && Wasm)
+      Response["payload"] = wasmModulePage(Payload);
     else if (Operation == "file_bytes")
       Response["payload"] = worker::readInputBytes(Path, Size, Time, Payload);
     else if (const auto *Query = findAnalysisQuery(Operation);
@@ -157,9 +322,14 @@ Json FileBackend::query(const std::string &Operation, const Json &Payload,
       Response["payload"] = Engine->execute(Operation, Payload);
     else
       throw transport::Error(
-          "not_loaded", "The engine could not load this file (" + Failure +
-                            "), so it has no image to read. read_file_bytes "
-                            "reads its bytes by file offset.");
+          "not_loaded",
+          "The engine could not load this file (" + Failure +
+              "), so it has no image to read. " +
+              (Wasm ? "It is a WebAssembly module: list_wasm_module lists "
+                      "its functions and data, read_wasm_source reads the C "
+                      "NeverD recovers from them, and "
+                    : "") +
+              "read_file_bytes reads its bytes by file offset.");
     Response["status"] = "ok";
   } catch (const transport::Error &Refused) {
     Response["status"] = "error";

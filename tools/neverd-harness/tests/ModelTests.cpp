@@ -961,6 +961,76 @@ private slots:
     QVERIFY2(!sent.contains("host folder"), sent.constData());
   }
 
+  // NeverD's own worker on a WebAssembly module, which it loads as no image:
+  // once its session says so, the model reads the module's C and where its
+  // data lies.
+  void nativeWorkerReadsAWasmModuleAsC() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to read a module with NeverD.");
+    // add(i32, i32) -> i32, exported, a memory, and "key" placed at 0x400.
+    static const char module[] =
+        "\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x07\x01\x60\x02\x7f\x7f"
+        "\x01\x7f\x03\x02\x01\x00\x05\x03\x01\x00\x01\x07\x07\x01\x03"
+        "\x61\x64\x64\x00\x00\x0a\x09\x01\x07\x00\x20\x00\x20\x01\x6a"
+        "\x0b\x0b\x0a\x01\x00\x41\x80\x08\x0b\x03\x6b\x65\x79";
+    Server server;
+    QTemporaryDir directory;
+    QFile file(directory.filePath("module.wasm"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(module, sizeof(module) - 1),
+             qint64(sizeof(module) - 1));
+    file.close();
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Wasm", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(file.fileName()), error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "What does it add?",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &row : server.Requests[request]["input"].toArray())
+        if (row.toObject()["type"] == "function_call_output" &&
+            row.toObject()["call_id"] == callId)
+          return row.toObject()["output"].toString();
+      return QString();
+    };
+    // Until its session opened, nothing says the object is a module.
+    QVERIFY(!advertises(server.Requests[0], "read_wasm_source"));
+    server.respond(
+        0, response({toolCall("inspect_binary_overview", "overview", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 120000);
+    auto said = output(1, "overview");
+    QVERIFY2(said.contains("WebAssembly"), qPrintable(said));
+    QVERIFY(advertises(server.Requests[1], "read_wasm_source"));
+    server.respond(1, response({toolCall("read_wasm_source", "source", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 120000);
+    said = output(2, "source");
+    QVERIFY2(said.contains("int32_t add(int32_t a0, int32_t a1)") &&
+                 !said.contains("\"error\""),
+             qPrintable(said.left(800)));
+    QVERIFY(advertises(server.Requests[2], "list_wasm_module"));
+    server.respond(2, response({toolCall("list_wasm_module", "data",
+                                         {{"part", "data"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 120000);
+    said = output(3, "data");
+    // The address the C reads "key" at, and its bytes.
+    QVERIFY2(said.contains("0x400") && said.contains("6b6579") &&
+                 !said.contains("\"error\""),
+             qPrintable(said.left(800)));
+    runtime.cancel();
+  }
+
   // A system of 20 byte equations, the size a key check copied from C has,
   // goes through the tool path whole and comes back solved and unique.
   // NeverD's own worker on a 32-bit ARM image that does not record the mode

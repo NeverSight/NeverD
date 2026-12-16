@@ -134,7 +134,12 @@ gives its name, size, SHA-256 and the engine's reason as `load_error`,
 metadata. The catalog also lists the available tools that take their entire
 input in the request (`solve_constraints`, `simplify_expression` and
 `optimize_llvm_ir`). Image tools and the functions resource are omitted;
-direct image queries still answer `not_loaded` with that reason.
+direct image queries still answer `not_loaded` with that reason. A
+WebAssembly module, whose metadata says `format: WebAssembly`, also lists
+`list_wasm_module` (its functions or its data segments, each segment's
+memory address and file offset) and `read_wasm_source`, the C NeverD
+recovers from the whole module or from one function by name
+([WebAssembly decompilation](../../docs/wasm.md)).
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

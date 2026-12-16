@@ -11,6 +11,22 @@ cmake --build build-release --target neverd-wasm
 build-release/bin/neverd-wasm module.wasm -o module.c
 ```
 
+Without a session, `neverd_wasm_recover_json_v1` (in
+`neverd/sdk/NeverDCAPISession.h`) returns the same C as a JSON report: the
+source, each function the module defines with its index, name, file offsets
+and any `refusal`, and each data segment with where its bytes lie in the file
+and, for an active one, the memory address they are placed at. Its options
+read only some functions, named by C name or index, or name the functions
+without reading any code. Its cancel probe is polled between functions.
+
+An agent session for a module the native loader does not read offers two
+tools. `list_wasm_module` pages the functions, filtered by name, or the data
+segments, showing the bytes of a small one; `read_file_bytes` reads a larger
+one. `read_wasm_source` pages the C of the whole module, or of one function by
+name. A module with more functions than one read covers
+(`kToolsWasmWholeSourceMaxFunctions` in
+`tools/common/binary/ResourceLimits.h`) is read a function at a time.
+
 ## Components
 
 | Part | Owner | Role |

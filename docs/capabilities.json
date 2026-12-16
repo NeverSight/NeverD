@@ -15006,13 +15006,28 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.WasmModuleDecompilesWithoutASession",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
-        "c": [],
+        "c": [
+          "neverd_wasm_recover_json_v1"
+        ],
         "python": [],
         "cli": [],
-        "json": []
+        "json": [
+          "neverd_wasm_recover_json_v1"
+        ]
       }
     },
     {

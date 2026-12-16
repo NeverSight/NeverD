@@ -19,9 +19,11 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace neverd::worker {
 class Engine;
@@ -81,6 +83,23 @@ class FileBackend final : public Backend {
   std::filesystem::file_time_type Time;
   std::string Hash;
   std::string Failure;
+  /// A WebAssembly module, which the engine reads as C instead of an image.
+  bool Wasm = false;
+  /// Its functions and data segments, once listed.
+  std::optional<Json> WasmContents;
+  /// The C read, as lines, and what it left out: the whole module's under
+  /// "", and the latest single functions' under their names.
+  struct WasmSource {
+    std::vector<std::string> Lines;
+    Json LeftOut;
+  };
+  std::map<std::string, WasmSource> WasmSources;
+  std::vector<std::string> WasmSourceOrder;
+
+  const Json &wasmContents();
+  const WasmSource &wasmSource(const std::string &Function);
+  Json wasmSourcePage(const Json &Payload);
+  Json wasmModulePage(const Json &Payload);
 
 public:
   /// \p Refusal is the engine's reason; a missing or unreadable file throws
