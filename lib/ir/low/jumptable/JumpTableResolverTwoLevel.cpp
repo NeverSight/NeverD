@@ -24,6 +24,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/loader/RelocationProvenance.h"
 
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1245,15 +1246,16 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     if (!Img.getSegmentFor(JmpTab))
       return false;
   }
-  // A linked x64 PE switch stores 32-bit RVAs without relocations, addresses
-  // both tables as `image base + index + table RVA` and branches to
-  // `image base + entry`.  MSVC places such tables in the executable section
-  // after the function.  Admit that exact encoding only when the branch target
-  // is proven to add the image base to the zero-extended inner entry.
-  bool PEImageRVA = false;
+  // Linked x64 PE has two relocation-free forms. Image-relative tables add
+  // a zero-extended RVA to the image base. Independently addressed tables
+  // add a signed displacement to a code label, not to either table base.
+  const bool ImageBased = JmpDisp != 0 && JmpBase == Img.Base;
+  const bool DirectBases =
+      JmpDisp == 0 && IdxDisplaced.ByteAddend == 0 && !Clamp.Present;
+  std::optional<va_t> PEAnchor;
   if (Img.isCOFF() && !Img.IsRelocatable && Img.Arch == Arch::X64 &&
-      Img.getPointerSize() == 8 && W2 == sizeof(uint32_t) && JmpDisp != 0 &&
-      JmpBase == Img.Base) {
+      Img.getPointerSize() == 8 && W2 == sizeof(uint32_t) &&
+      (ImageBased || DirectBases)) {
     if (!consumeProduct(Ops.size(), size_t(limits::kMaxQuasiCopyDepth) * 4))
       return false;
     int BranchIdx = -1;
@@ -1280,16 +1282,16 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       }
       return -1;
     };
-    // The inner entry, zero-extended from 32 bits, reaches this operand.
-    auto isZeroExtendedEntry = [&](NdVar V, int From) {
+    auto isExtendedEntry = [&](NdVar V, int From) {
+      const auto Extension = ImageBased ? NdOp::INT_ZEXT : NdOp::INT_SEXT;
       for (int Hop = 0; Hop < limits::kMaxQuasiCopyDepth; ++Hop) {
         const int D = definingOp(V, From);
         if (D < 0)
           return false;
         if (D == JmpLoadIdx)
-          return true;
+          return ImageBased || Hop != 0;
         const LowOp &O = Ops[D];
-        if (O.Opcode != NdOp::INT_ZEXT || O.NumInputs < 1)
+        if (O.Opcode != Extension || O.NumInputs < 1)
           return false;
         V = O.Inputs[0];
         From = D - 1;
@@ -1301,17 +1303,27 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
                         : -1;
     if (Sum >= 0 && Ops[Sum].Opcode == NdOp::INT_ADD &&
         Ops[Sum].NumInputs >= 2) {
-      for (int Which = 0; Which < 2 && !PEImageRVA; ++Which) {
-        if (!isZeroExtendedEntry(Ops[Sum].Inputs[Which], Sum - 1))
+      for (int Which = 0; Which < 2 && !PEAnchor; ++Which) {
+        if (!isExtendedEntry(Ops[Sum].Inputs[Which], Sum - 1))
           continue;
-        const uint64_t BaseReg =
-            traceToRegister(Ops, Sum - 1, Ops[Sum].Inputs[1 - Which]);
+        const JumpTableValueOccurrence AnchorUse{
+            Ops[Sum].Inputs[1 - Which], Ops[Sum].Addr, Ops[Sum].Seq, false};
+        if (DirectBases) {
+          bool Complete = false;
+          const auto Address = queryConstantAddressAtUse(
+              Img, AnchorUse, CandidateEvidenceBudget, Complete, &AddressScope);
+          if (!Complete) {
+            Info.IncompleteGuardDomain = true;
+            return false;
+          }
+          PEAnchor = Address;
+          continue;
+        }
+        const uint64_t BaseReg = traceToRegister(Ops, Sum - 1, AnchorUse.Value);
         if (BaseReg == InvalidVA)
           continue;
         const auto ImageBase = queryPEImageBaseAtUse(
-            Img,
-            {Ops[Sum].Inputs[1 - Which], Ops[Sum].Addr, Ops[Sum].Seq, false},
-            CandidateEvidenceBudget, &AddressScope);
+            Img, AnchorUse, CandidateEvidenceBudget, &AddressScope);
         if (!ImageBase) {
           Info.IncompleteGuardDomain = true;
           return false;
@@ -1324,10 +1336,13 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
               Img, Rec, BaseReg, Ops[Sum].Addr,
               [&](size_t Amount) { return consumeEvidence(Amount); },
               /*RequireMappedValue=*/true, /*AllowUnmappedCOFFImageBase=*/true);
-        PEImageRVA = Base && *Base == Img.Base;
+        if (Base && *Base == Img.Base)
+          PEAnchor = Img.Base;
       }
     }
   }
+  const bool PEImageRVA = PEAnchor && ImageBased;
+  const bool PECodeRelative = PEAnchor && DirectBases;
   // Decoded instructions must not overlap table storage: bytes a function
   // executes are not a compiler-emitted table.
   auto overlapsDecodedCode = [&](va_t Begin, uint64_t Size) {
@@ -1359,37 +1374,33 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
   // checks still have to prove both objects below; executable permissions
   // alone neither authenticate nor disqualify this encoding.
   const bool PEAbsoluteIndex = AbsoluteJmpBase && W2 == Img.getPointerSize();
-  const bool InlineIndex = PEImageRVA || PEAbsoluteIndex;
+  const bool InlineIndex = PEAnchor || PEAbsoluteIndex;
   if (IdxSeg->isWritable() || (Img.isCodeAddress(IdxTab) && !InlineIndex))
     return false;
-  // 5) The address table's signature: a run of loader-applied code-pointer
-  //    relocations (absolute) or PC-relative-to-code relocations (relative).
-  //    The bounded run length M is authenticated physical capacity, and every
-  //    idxtab byte must be < M — the constraint that distinguishes a genuine
-  //    two-level table from an unrelated pair of chained loads.
+  if (PECodeRelative &&
+      (!IdxSeg->isReadable() || !JmpSeg->isReadable() || JmpSeg->isWritable()))
+    return false;
+  // 5) Bound the address table by its validated PE offsets or by the run of
+  //    loader-applied absolute or relative relocations. Every selector must
+  //    name a slot in that run; neither run bounds the selector itself.
   uint64_t OwnerEntries = (*JmpOwnerEnd - JmpTab) / W2;
-  if (PEImageRVA && IdxTab > JmpTab)
+  if (PEAnchor && IdxTab > JmpTab)
     OwnerEntries = std::min<uint64_t>(OwnerEntries, (IdxTab - JmpTab) / W2);
-  bool Relative = false;
+  bool SignedRelative = PECodeRelative;
   // Decode one inner entry under the recovered encoding.
   auto decodeInner = [&](const uint8_t *Entry) -> std::optional<va_t> {
-    if (PEImageRVA)
-      return decodeTableEntry(Entry, W2, /*IsRelative=*/true,
-                              /*IsSigned=*/false, JmpTab,
-                              /*HasTargetBase=*/true, Img.Base, /*Scale=*/1,
-                              Img.getPointerSize(), archLittleEndian(Img.Arch));
     std::optional<va_t> Target = decodeTableEntry(
-        Entry, W2, Relative, Relative, JmpTab,
-        /*HasTargetBase=*/false, /*TargetBase=*/0,
+        Entry, W2, SignedRelative || PEImageRVA, SignedRelative, JmpTab,
+        PEAnchor.has_value(), PEAnchor.value_or(0),
         /*Scale=*/1, Img.getPointerSize(), archLittleEndian(Img.Arch));
-    if (Target && !Relative)
+    if (Target && !SignedRelative && !PEImageRVA)
       Target = canonicalizeAbsoluteTableCodeTarget(Img, *Target);
     return Target;
   };
   uint32_t M = 0;
   bool RelocationIdentityComplete = false;
-  // Validated inner targets of a PE RVA table, one per physical slot.
-  std::vector<va_t> RVAInnerTargets;
+  // Validated inner targets of a PE offset table, one per physical slot.
+  std::vector<va_t> PEInnerTargets;
   // The loader/ownership inventory one isValidTarget query may traverse.
   auto consumeTargetValidation = [&](size_t Count) {
     const size_t KnownEntryLookup =
@@ -1424,10 +1435,14 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
            consumeFactorProduct({Count, orderedLookupWork(Insns.size())}) &&
            consumeFactorProduct({Count, KnownEntryLookup, 2});
   };
-  if (PEImageRVA) {
-    // The RVA run ends at the first entry that is not a valid target in this
-    // function or whose bytes the function executes.  Each slot pays for its
-    // decode, overlap scan and target validation before performing them.
+  if (PEAnchor) {
+    if (PECodeRelative &&
+        (!consumeTargetValidation(1) ||
+         !Img.hasExecutableCodeOwnerAt(*PEAnchor, ExecutableCodeOwners)))
+      return false;
+    // A RIP-relative LEA can itself seed speculative decoding of the table.
+    // Check these bytes against the candidate graph after composing the two
+    // levels, when the exact storage and control edges are both known.
     while (M < OwnerEntries && M < limits::kMaxJumpTableEntries) {
       const va_t Slot = JmpTab + static_cast<uint64_t>(M) * W2;
       if (!consumeProducts({{1, Img.Segments.size() + 8},
@@ -1435,12 +1450,12 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
           !consumeTargetValidation(1))
         return false;
       const uint8_t *Entry = Img.readVA(Slot, W2);
-      if (!Entry || overlapsDecodedCode(Slot, W2))
+      if (!Entry || (PEImageRVA && overlapsDecodedCode(Slot, W2)))
         break;
       const std::optional<va_t> Target = decodeInner(Entry);
       if (!Target || !isValidTarget(Img, *Target, CurrentFuncEntry))
         break;
-      RVAInnerTargets.push_back(*Target);
+      PEInnerTargets.push_back(*Target);
       ++M;
     }
     RelocationIdentityComplete = true;
@@ -1466,7 +1481,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       const uint32_t RM = RelativeRun->Count;
       if (RM >= limits::kMinJumpTableEntries) {
         M = RM;
-        Relative = true;
+        SignedRelative = true;
         RelocationIdentityComplete = RelativeRun->Complete;
       }
     }
@@ -1482,7 +1497,8 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     Info.IncompleteGuardDomain = true;
     return false;
   }
-  // Only a relocation-backed inner table with a valid physical capacity is a
+  const bool Absolute = !SignedRelative && !PEImageRVA;
+  // Only an authenticated inner table with a valid physical capacity is a
   // distinguishing composite candidate.  Earlier resource failures may still
   // describe an ordinary callback table and must not suppress tail-call
   // recovery.  From here, however, incomplete bounded evidence must preserve
@@ -1631,7 +1647,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       return false;
   }
 
-  // The two chained physical tables, narrow outer LOAD and relocation-backed
+  // The two chained physical tables, narrow outer LOAD and authenticated
   // inner address table are a distinguishing composite shape.  From here a
   // failed outer-domain or occurrence certificate must not fall through to a
   // generic resolver that would publish only jmptab on the intermediate index.
@@ -1755,7 +1771,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       inferBoundsFromPreciseGuards(Rec, Info, CandidateEvidenceBudget,
                                    /*UseDefinedAlternativesAsRoots=*/false,
                                    /*CertifiedEdgeOverrides=*/nullptr,
-                                   /*AllowSparseDomain=*/PEImageRVA);
+                                   /*AllowSparseDomain=*/PEAnchor.has_value());
   const uint32_t OrdinaryGuardBound = Info.MaxEntries;
   bool GuardProven = OrdinaryGuardProven;
   uint32_t IdxCap = static_cast<uint32_t>(std::min<uint64_t>(
@@ -1889,10 +1905,10 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     Info.setBaseAddr(JmpTab);
     Info.EntrySize = W2;
     Info.PhysicalCapacity = M;
-    Info.RelocAbsolute = !Relative && !PEImageRVA;
+    Info.RelocAbsolute = Absolute;
     Info.ExplicitTargets = std::move(ProofTargets);
     Info.StorageRanges = {JumpTableStorageRange{JmpTab, W2, W2, M}};
-    if (!Relative && !PEImageRVA) {
+    if (Absolute) {
       Info.SuppressibleRelocationSlots.reserve(M);
       for (uint32_t Slot = 0; Slot < M; ++Slot)
         Info.SuppressibleRelocationSlots.push_back(
@@ -2267,7 +2283,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
                         {Scan, InnerSlotLookup + 3},
                         {1, 4}}))
     return false;
-  if (!Clamp.Present && !PEImageRVA) {
+  if (!Clamp.Present && !PEAnchor) {
     const size_t KnownEntryLookup =
         orderedLookupWork(knownFunctionEntryCount());
     const size_t RuntimeEntryLookup =
@@ -2326,11 +2342,11 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       if (Iidx >= Info.ExplicitTargets.size())
         return false;
       Target = Info.ExplicitTargets[Iidx];
-    } else if (PEImageRVA) {
+    } else if (PEAnchor) {
       // Every physical slot was decoded and validated by the capacity scan.
-      if (Iidx >= RVAInnerTargets.size())
+      if (Iidx >= PEInnerTargets.size())
         return false;
-      Target = RVAInnerTargets[Iidx];
+      Target = PEInnerTargets[Iidx];
     } else {
       const uint8_t *EP =
           Img.readVA(JmpTab + static_cast<uint64_t>(Iidx) * W2, W2);
@@ -2348,13 +2364,15 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
 
   if (Targets.size() != Scan)
     return false;
-  if (InlineIndex && (overlapsDecodedCode(IdxTab, uint64_t(Scan) * W1) ||
-                      overlapsDecodedCode(JmpTab, uint64_t(M) * W2)))
+  const bool OverlapsCode =
+      InlineIndex && (overlapsDecodedCode(IdxTab, uint64_t(Scan) * W1) ||
+                      overlapsDecodedCode(JmpTab, uint64_t(M) * W2));
+  if (OverlapsCode && !PECodeRelative)
     return false;
 
   const size_t StorageUpper = InnerSlotUpper + 1;
   const size_t SuppressibleUpper =
-      Clamp.Present && !Relative && !PEImageRVA ? InnerSlotUpper : 0;
+      Clamp.Present && Absolute ? InnerSlotUpper : 0;
   // Build all final dynamic metadata locally.  Three work units per retained
   // element cover vector storage, element construction, and future cleanup;
   // the fixed terms cover the vector objects.  One source traversal of the
@@ -2379,6 +2397,50 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     if (SuppressibleUpper)
       FinalSuppressibleSlots.push_back(JmpTab +
                                        static_cast<uint64_t>(InnerSlot) * W2);
+  }
+
+  if (PECodeRelative) {
+    const va_t IndexEnd = IdxTab + uint64_t(Scan) * W1;
+    const va_t TableEnd = JmpTab + uint64_t(M) * W2;
+    if (IdxTab < TableEnd && JmpTab < IndexEnd)
+      return false;
+    if (!consumeProducts({{Img.BaseRelocations.size(), 2},
+                          {Img.Relocations.size(), 2},
+                          {Img.ImportStorageSlots.size(), 2},
+                          {Img.ImportPtrSlots.size(), 2},
+                          {Img.DyldBindSlots.size(), 2},
+                          {Targets.size(), 4}}) ||
+        hasRelocationProvenanceIn(Img, IdxTab, IndexEnd) ||
+        hasRelocationProvenanceIn(Img, JmpTab, TableEnd))
+      return false;
+    auto overlapsTables = [&](va_t Start, va_t End) {
+      return (Start < IndexEnd && IdxTab < End) ||
+             (Start < TableEnd && JmpTab < End);
+    };
+    if (overlapsTables(*PEAnchor, *PEAnchor + 1))
+      return false;
+    for (va_t Target : Targets)
+      if (overlapsTables(Target, Target + 1))
+        return false;
+
+    if (OverlapsCode) {
+      // Only conditional address-taken roots owned by this reachable dispatch
+      // may disappear. An independent entry or a real edge still reaches code
+      // even when the same LEA also names that address as table storage.
+      bool Complete = false;
+      const auto Reachable = candidateReachableInstructions(
+          Rec, Targets, PersistentCFGRoots, FinalStorageRanges,
+          CandidateEvidenceBudget, &Complete);
+      if (!Complete || !consumeProduct(Reachable.size(), InsnLookup + 4)) {
+        Info.IncompleteGuardDomain = true;
+        return false;
+      }
+      if (!Reachable.count(Rec.Addr))
+        return false;
+      for (va_t Address : Reachable)
+        if (overlapsTables(Address, Address + Insns.at(Address).Size))
+          return false;
+    }
   }
 
   JumpTableLoadRole OuterRole;
@@ -2424,12 +2486,12 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
 
   Info.setBaseAddr(JmpTab);
   Info.EntrySize = W2;
-  Info.IsRelative = Relative || PEImageRVA;
-  Info.IsSigned = Relative;
-  Info.RelocAbsolute = Clamp.Present && !Relative && !PEImageRVA;
-  if (PEImageRVA) {
-    Info.setTargetBase(Img.Base);
-    Info.IsPEImageRelativeRVA = true;
+  Info.IsRelative = !Absolute;
+  Info.IsSigned = SignedRelative;
+  Info.RelocAbsolute = Clamp.Present && Absolute;
+  if (PEAnchor) {
+    Info.setTargetBase(*PEAnchor);
+    Info.IsPEImageRelativeRVA = PEImageRVA;
   }
   Info.IndexReg = SwitchSrc;
   Info.TwoLevelIndex = true;

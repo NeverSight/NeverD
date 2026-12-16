@@ -56,6 +56,91 @@ struct Fixture {
   va_t Branch = InvalidVA;
 };
 
+BinaryImage textImage(const std::vector<uint8_t> &Code, size_t FunctionEnd) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = ImageBase;
+  Image.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = Text.FileSz = Code.size();
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = Code;
+  Image.Segments.push_back(std::move(Text));
+  Section Sec;
+  Sec.Name = ".text";
+  Sec.VA = Entry;
+  Sec.Size = Code.size();
+  Sec.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Sections.push_back(std::move(Sec));
+  Image.Symbols.push_back(Symbol::makeFunc(Entry, FunctionEnd));
+  Image.Symbols.front().Name = "table_base_fixture";
+  Image.KnownCodeRanges.emplace_back(Entry, Entry + FunctionEnd);
+  return Image;
+}
+
+// Three separate RIP-relative LEAs: byte selectors, signed displacements,
+// and a code anchor in the middle of the cases. Both tables are among the
+// code, with the function's recorded end partway through the index bytes.
+Fixture signedTwoLevel(const std::string &Variant) {
+  Writer W;
+  W.put({0x85, 0xd2, 0x0f, 0x85}); // test edx, edx; jne default
+  const size_t Side = W.u32(0);
+  W.put({0x89, 0xc8, 0x83, 0xf8, 0x05}); // mov eax, ecx; cmp eax, 5
+  W.put({0x0f, 0x87});                   // ja default
+  const size_t Above = W.u32(0);
+  if (Variant == "signed-guard")
+    W.Code[Above - 1] = 0x8f; // jg does not exclude negative selectors
+  W.put({0x48, 0x8d, 0x0d});
+  const size_t IndexRef = W.u32(0);
+  W.put({0x48, 0x0f, 0xb6, 0x04, 0x01}); // movzx rax, byte [rcx+rax]
+  W.put({0x48, 0x8d, 0x0d});
+  const size_t TableRef = W.u32(0);
+  if (Variant == "unsigned")
+    W.put({0x8b, 0x04, 0x81}); // mov eax, [rcx+rax*4]
+  else
+    W.put({0x48, 0x63, 0x04, 0x81}); // movsxd rax, [rcx+rax*4]
+  W.put({0x48, 0x8d, 0x0d});
+  const size_t AnchorRef = W.u32(0);
+  W.put({0x48, 0x03, 0xc1}); // add rax, rcx
+  const va_t Branch = Entry + W.Code.size();
+  W.put({0xff, 0xe0}); // jmp rax
+  std::vector<va_t> Cases;
+  for (unsigned I = 0; I < 6; ++I) {
+    Cases.push_back(Entry + W.Code.size());
+    W.put({0xb8});
+    W.u32(10 + I);
+    W.put({0xc3, 0xcc, 0xcc, 0xcc, 0xcc});
+  }
+  const va_t Anchor = Cases[2];
+  W.branch(AnchorRef, Anchor - Entry);
+  const size_t Default = W.Code.size();
+  W.branch(Above, Default);
+  W.put({0x31, 0xc0, 0xc3});
+  // Slot zero begins with 1e (invalid in long mode). Its decode failure
+  // disappears only after the dispatch proves the bytes are table storage.
+  const size_t Table = W.Code.size();
+  W.branch(TableRef, Table);
+  for (auto It = Cases.rbegin(); It != Cases.rend(); ++It)
+    W.u32(static_cast<uint32_t>(*It - Anchor));
+  W.branch(Side, Variant == "edge" ? W.Code.size() : Default);
+  W.branch(IndexRef, W.Code.size());
+  W.put({5, 4, 3, 2, 1, 0});
+  if (Variant == "bad-index")
+    W.Code.back() = 6;
+  if (Variant == "repeated") {
+    W.Code[W.Code.size() - 2] = 2;
+    Cases[4] = Cases[3];
+  }
+  auto Image = textImage(W.Code, W.Code.size() - 1);
+  if (Variant == "relocated")
+    Image.DataPtrRelocSlots.insert(Entry + Table);
+  return {std::move(Image), std::move(Cases), Branch};
+}
+
 Fixture makeFixture(unsigned FillerBlocks, const std::string &Variant) {
   const std::string Kind =
       Variant.starts_with("composite-") ? Variant.substr(10) : Variant;
@@ -164,34 +249,13 @@ Fixture makeFixture(unsigned FillerBlocks, const std::string &Variant) {
             static_cast<uint32_t>(Entry + W.Code.size() - ImageBase));
     W.put({0, 1, 2, 3, 4, 5});
   }
-  BinaryImage Image;
-  Image.Arch = Arch::X64;
-  Image.Bits = Bitness::Bits64;
-  Image.Format = BinaryFormat::COFF;
-  Image.Base = ImageBase;
-  Image.Entry = Entry;
-  Segment Text;
-  Text.Name = ".text";
-  Text.VA = Entry;
-  Text.Size = Text.FileSz = W.Code.size();
-  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-  Text.Data = W.Code;
-  Image.Segments.push_back(std::move(Text));
-  Section Sec;
-  Sec.Name = ".text";
-  Sec.VA = Entry;
-  Sec.Size = W.Code.size();
-  Sec.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-  Image.Sections.push_back(std::move(Sec));
-  Image.Symbols.push_back(Symbol::makeFunc(Entry, FunctionEnd));
+  BinaryImage Image = textImage(W.Code, FunctionEnd);
   Image.Symbols.push_back(Symbol::makeFunc(Entry + Helper, HelperEnd - Helper));
-  Image.KnownCodeRanges.emplace_back(Entry, Entry + FunctionEnd);
   Image.KnownCodeRanges.emplace_back(Entry + Helper, Entry + HelperEnd);
   if (NestedCall) {
     Image.Symbols.push_back(Symbol::makeFunc(Entry + Leaf, LeafEnd - Leaf));
     Image.KnownCodeRanges.emplace_back(Entry + Leaf, Entry + LeafEnd);
   }
-  Image.Symbols.front().Name = "table_base_fixture";
   return {std::move(Image), std::move(Targets), Branch};
 }
 
@@ -254,6 +318,40 @@ TEST(COFFTableBase, KeepsOtherRelativeAnchors) {
     SCOPED_TRACE(Count);
     const auto F = makeFixture(Count, "otherbase");
     expectExact(F, recover(F));
+  }
+}
+
+TEST(COFFTableBase, SignedTwoLevelUsesCodeAnchorAndKeepsTablesOutOfCode) {
+  const auto F = signedTwoLevel("signed");
+  const auto Low = recover(F);
+  ASSERT_NO_FATAL_FAILURE(expectExact(F, Low));
+  const auto &Table = Low.JumpTables.front();
+  EXPECT_TRUE(Table.TwoLevelIndex);
+  EXPECT_TRUE(Table.IsRelative);
+  EXPECT_TRUE(Table.IsSigned);
+  EXPECT_FALSE(Table.IsPEImageRelativeRVA);
+  EXPECT_TRUE(Table.HasTargetBase);
+  EXPECT_EQ(Table.TargetBase, F.Targets[2]);
+  ASSERT_TRUE(Table.TwoLevelIndexRange);
+  EXPECT_EQ(Table.TwoLevelIndexRange->PhysicalSlotCount, 6u);
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Insn : Block.InstructionBoundaries)
+      EXPECT_FALSE(Table.ownsStorageAddress(Insn.Address));
+  for (va_t Address : Low.CodeRefTargets)
+    EXPECT_FALSE(Table.ownsStorageAddress(Address));
+  EXPECT_TRUE(Low.TruncatedPathAddresses.empty());
+  const auto Repeated = signedTwoLevel("repeated");
+  expectExact(Repeated, recover(Repeated));
+  EXPECT_TRUE(recover(F, size_t{0}).JumpTables.empty());
+}
+
+TEST(COFFTableBase, SignedTwoLevelRequiresExactTargetsAndDisjointCode) {
+  for (const std::string Variant :
+       {"unsigned", "bad-index", "signed-guard", "edge", "relocated"}) {
+    SCOPED_TRACE(Variant);
+    const auto Low = recover(signedTwoLevel(Variant));
+    EXPECT_TRUE(Low.JumpTables.empty());
+    EXPECT_FALSE(Low.DecodeFailureAddresses.empty());
   }
 }
 
@@ -399,15 +497,16 @@ class COFFTableBaseCLI : public NeverDLiftTest {};
 
 TEST_F(COFFTableBaseCLI, BothSourceRoutesUseTheSharedBaseProof) {
   for (const std::string Variant :
-       {"decoy", "composite", "composite-shared-return"}) {
+       {"decoy", "composite", "composite-shared-return", "signed"}) {
     SCOPED_TRACE(Variant);
-    const auto F = makeFixture(160, Variant);
+    const auto F = Variant == "signed" ? signedTwoLevel(Variant)
+                                       : makeFixture(160, Variant);
     const fs::path Input = tmpFile(Variant + ".exe");
     writePE(F, Input);
     auto Image = loadBinary(Input.string());
     ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
     Fixture Loaded{std::move(*Image), F.Targets, F.Branch};
-    expectExact(Loaded, recover(Loaded));
+    ASSERT_NO_FATAL_FAILURE(expectExact(Loaded, recover(Loaded)));
     for (bool LLVM : {false, true}) {
       const fs::path Output = tmpFile(Variant + (LLVM ? "-llvm.c" : "-high.c"));
       std::vector<std::string> Args{"decompile",   Input.string(), "--func",

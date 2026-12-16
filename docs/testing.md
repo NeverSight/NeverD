@@ -13651,6 +13651,13 @@ cannot publish partial tables; a non-image-base relative table remains valid.
 and freshness after definition/provenance/root changes. `COFFTableBaseCLI.*`
 writes a minimal linked PE, verifies its decoded targets and invokes HighC and
 LLVM-to-C through the CLI, without depending on a platform linker.
+`COFFTableBase.SignedTwoLevel*` puts the index bytes and signed offsets
+inside the function extent with the anchor between cases. It checks negative
+offsets, repeated selectors and the absence of table bytes from the final
+code. A zero-extended slot, an out-of-range index, a signed upper-bound
+check, a relocation or a real branch into the table prevents recovery.
+The CLI fixture also recompiles and runs both C views for all six selectors
+when the test compiler is available.
 `COFFNarrowGuard.*` checks RVA tables whose selector is extended to 64 bits
 before a narrower unsigned check, as an MSVC SEH termination handler reads
 `movsxd rcx, dword ptr [rax]; cmp ecx, 5; ja`. Sign-extended 8-, 16- and
