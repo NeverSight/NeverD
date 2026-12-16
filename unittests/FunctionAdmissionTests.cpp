@@ -324,6 +324,44 @@ TEST(FunctionAdmission, APaddingGuessThatIsATrapIsMorePadding) {
   }
 }
 
+TEST(FunctionAdmission, ALeaOfATableAfterItsRoutineTakesData) {
+  // `lea r10,[rip+table]; movdqa xmm0,[r10]; ret`, padding, then a constant
+  // table whose first byte decodes as no instruction, as hand-written
+  // assembly keeps one in its code section. The routine has no unwind record,
+  // so its range runs on to the next function, over the table. The address
+  // the `lea` takes is data the routine reads, no label of its code.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Next = Primary + 0x40;
+  std::vector<uint8_t> Code = {0x4c, 0x8d, 0x15, 0x19, 0,    0, 0, // lea
+                               0x66, 0x41, 0x0f, 0x6f, 0x02,       // movdqa
+                               0xc3};                              // ret
+  Code.resize(0x20, 0x90);
+  Code.insert(Code.end(), {0x06, 0x07, 0x0e, 0x16, 0x17, 0x1e, 0x1f, 0x27});
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3);
+  BinaryImage Img = makeCodeFixture(Primary, Code);
+  Img.Entry = Primary;
+  Img.Symbols.push_back(Symbol::makeFunc(Primary));
+  Img.Symbols.push_back(Symbol::makeFunc(Next));
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Error.empty()) << Result.Error;
+  const auto Audit =
+      llvm::find_if(Result.FunctionAudits, [&](const PipelineFunctionAudit &A) {
+        return A.Entry == Primary;
+      });
+  ASSERT_NE(Audit, Result.FunctionAudits.end());
+  EXPECT_EQ(Audit->Disposition, PipelineFunctionDisposition::Accepted);
+  EXPECT_TRUE(Audit->DecodeFailures.empty());
+  const auto Low = llvm::find_if(
+      Result.LowFuncs, [&](const LowFunc &F) { return F.Entry == Primary; });
+  ASSERT_NE(Low, Result.LowFuncs.end());
+  EXPECT_TRUE(Low->hasCompleteInstructionLift());
+  EXPECT_FALSE(llvm::is_contained(Low->CodeRefTargets, Primary + 0x20));
+}
+
 TEST(FunctionAdmission, UnwindlessEntriesStillRequireCompleteDecoding) {
   constexpr va_t Primary = 0x140001000;
   constexpr va_t Broken = Primary + 0x10;

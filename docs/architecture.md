@@ -16246,7 +16246,12 @@ the padding scan guessed (`scanDataFuncPointers`): MSVC enters a cold chunk
 only by a jump, so a stored pointer names a function, which no neighbour
 absorbs through its address-taken roots. A guessed entry that another function
 absorbed this way is audited as `AbsorbedFunctionChunk` rather than decompiled
-twice.
+twice. A relocation-free `lea` that takes the address of bytes in its
+function's range roots code there only when a straight-line decode from them
+meets a function terminator before a byte that decodes as no instruction
+(`CFGBuilder::codeRefDecodesAsCode`). Hand-written assembly keeps constant
+tables in its code section after the routine that reads them; such an address
+is data, and the function publishes it as no code address.
 
 In a linked x86 PE, the prologue scan's matches (`scanX86UnsymbolizedEntries`)
 and the starts the loader only guessed from padding are weak entries. A
