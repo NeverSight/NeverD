@@ -21,7 +21,8 @@ cannot load (`load_failed`) still opens as the file it is: `project_metadata`
 gives its name, `file_size`, `sha256` and the engine's reason as `load_error`,
 `read_file_bytes` reads it, the overview is that metadata, the queries that
 read no image (`solve_constraints`, `simplify_expression`, `optimize_llvm_ir`)
-answer as usual, and every other tool answers `not_loaded` with the reason.
+answer as usual. Only those available tools are listed; direct calls that
+require an image still answer `not_loaded` with the reason.
 Normal worker framing, request IDs and cancellation apply.
 
 The optional bounded analysis tools in the session catalog follow the

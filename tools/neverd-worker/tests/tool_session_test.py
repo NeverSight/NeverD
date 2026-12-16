@@ -109,7 +109,11 @@ def unloadable(executable, root, clients):
     client = Client(executable)
     clients.callback(client.close)
     listed = ok(client, "analysis_tools_open", {"path": str(path), "sha256": mock_identity(data)})
-    assert any(entry["name"] == "read_file_bytes" for entry in listed["tools"]), listed
+    # No image and no optional analysis ABI in this fixture. Direct calls
+    # below must still return the provider's specific errors.
+    assert {entry["name"] for entry in listed["tools"]} == {
+        "project_metadata", "inspect_binary_overview", "read_file_bytes"
+    }, listed
     metadata = json.loads(tool(client, "project_metadata"))
     assert metadata["path"] == "bad-input.dat" and metadata["file_size"] == str(len(data)), metadata
     assert metadata["load_error"] == "mock load failure", metadata

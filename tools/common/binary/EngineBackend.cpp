@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Backend.h"
+#include "Tools.h"
 #include "neverd-worker/Engine.h"
 
 #include <stdexcept>
@@ -23,8 +24,9 @@ EngineBackend::EngineBackend(std::unique_ptr<worker::Engine> Owned)
 
 EngineBackend::~EngineBackend() = default;
 
-bool EngineBackend::offersAnalysis(const AnalysisQuery &Query) const {
-  return worker::Engine::offersAnalysis(Query);
+bool EngineBackend::offers(const std::string &Operation) const {
+  const auto *Query = findAnalysisQuery(Operation);
+  return !Query || worker::Engine::offersAnalysis(*Query);
 }
 
 Json EngineBackend::query(const std::string &Operation, const Json &Payload,

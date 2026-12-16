@@ -304,6 +304,23 @@ void unloadableFile(const std::string &Binary) {
   require(Server.receive()["result"]["protocolVersion"] == "2025-11-25",
           "an unloadable file still starts a session");
   Server.send({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
+  Server.send(request(7, "tools/list"));
+  const auto Tools = Server.receive()["result"]["tools"];
+  std::vector<std::string> Names;
+  for (const auto &Tool : Tools)
+    Names.push_back(Tool.at("name").get<std::string>());
+  std::sort(Names.begin(), Names.end());
+  require(Names ==
+              std::vector<std::string>{"inspect_binary_overview",
+                                       "optimize_llvm_ir", "project_metadata",
+                                       "read_file_bytes", "simplify_expression",
+                                       "solve_constraints"},
+          "only tools that need no image are advertised");
+  Server.send(request(8, "resources/list"));
+  const auto Resources = Server.receive()["result"]["resources"];
+  require(Resources.size() == 1 &&
+              Resources[0]["uri"] == "neverd://project/metadata",
+          "there is no list of functions without an image");
   const auto Metadata = neverd::transport::parseJson(
       text(call(Server, 2, "project_metadata", Json::object())));
   const auto Refusal = Metadata.value("load_error", std::string());

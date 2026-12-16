@@ -344,11 +344,11 @@ AttachBackend::AttachBackend(const std::filesystem::path &Credentials,
 
 AttachBackend::~AttachBackend() { Session->close(); }
 
-bool AttachBackend::offersAnalysis(const AnalysisQuery &Query) const {
+bool AttachBackend::offers(const std::string &Operation) const {
   // An older broker has no such field. An explicit empty array, however,
   // means the remote worker does not offer any optional reads.
-  return OptionalReads.is_null() ||
-         std::find(OptionalReads.begin(), OptionalReads.end(), Query.Name) !=
+  return OptionalReads.is_null() || !findAnalysisQuery(Operation) ||
+         std::find(OptionalReads.begin(), OptionalReads.end(), Operation) !=
              OptionalReads.end();
 }
 

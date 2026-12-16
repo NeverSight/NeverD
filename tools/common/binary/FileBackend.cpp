@@ -115,6 +115,15 @@ FileBackend::FileBackend(std::unique_ptr<worker::Engine> Owned,
 
 FileBackend::~FileBackend() = default;
 
+bool FileBackend::offers(const std::string &Operation) const {
+  if (Operation == "metadata" || Operation == "file_bytes" ||
+      Operation == "binary_overview")
+    return true;
+  const auto *Query = findAnalysisQuery(Operation);
+  return Query && !Query->ReadsImage && Engine &&
+         worker::Engine::offersAnalysis(*Query);
+}
+
 Json FileBackend::query(const std::string &Operation, const Json &Payload,
                         const std::optional<std::string> &ExpectedRevision) {
   Json Response{{"protocol_major", 1},

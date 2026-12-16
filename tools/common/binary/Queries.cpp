@@ -169,12 +169,9 @@ Queries::Queries(Backend &Session, bool IncludeNavigation) : Session(Session) {
 
 Json Queries::listTools() const {
   Json Listed = Json::array();
-  for (const auto *Each : Tools) {
-    if (const auto *Query = findAnalysisQuery(Each->Operation);
-        Query && !Session.offersAnalysis(*Query))
-      continue;
-    Listed.push_back(Each->Listed);
-  }
+  for (const auto *Each : Tools)
+    if (Session.offers(Each->Operation))
+      Listed.push_back(Each->Listed);
   return {{"tools", std::move(Listed)}};
 }
 
@@ -189,10 +186,11 @@ Json Queries::invoke(const Json &Name, const Json &Arguments) {
 Json Queries::listResources() const {
   Json Resources = Json::array({{{"uri", "neverd://project/metadata"},
                                  {"name", "Project metadata"},
-                                 {"mimeType", "application/json"}},
-                                {{"uri", "neverd://project/functions"},
-                                 {"name", "Functions (first page)"},
                                  {"mimeType", "application/json"}}});
+  if (Session.offers("functions"))
+    Resources.push_back({{"uri", "neverd://project/functions"},
+                         {"name", "Functions (first page)"},
+                         {"mimeType", "application/json"}});
   if (Session.attached())
     Resources.push_back({{"uri", "neverd://gui/selection"},
                          {"name", "GUI selection"},
