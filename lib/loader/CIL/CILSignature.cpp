@@ -10,6 +10,7 @@
 
 #include "neverd/loader/CIL/CILSignature.h"
 
+#include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/loader/Limits.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -476,17 +477,32 @@ std::string typeName(const Metadata &M, const SigType &T) {
 }
 
 SigType underlyingType(const Metadata &M, const SigType &T) {
+  // Another assembly's enum is as its assembly defines it, where the
+  // caller gave that assembly: its underlying type is an assembly's own.
+  if (T.Kind == ElementType::ValueType && T.Type.Of == Table::TypeRef &&
+      M.Referenced)
+    if (const auto Defined = M.Referenced->resolve(M, T.Type.Row)) {
+      SigType There = T;
+      There.Type = RowRef{Table::TypeDef, Defined->TypeDef};
+      const SigType Underlying = underlyingType(*Defined->Assembly, There);
+      return Underlying.Kind == ElementType::ValueType ? T : Underlying;
+    }
   if (T.Kind != ElementType::ValueType || T.Type.Of != Table::TypeDef ||
       !T.Type.Row || T.Type.Row > M.rows(Table::TypeDef))
     return T;
-  // An enum extends System.Enum ...
+  // An enum extends System.Enum: the core library's, which an assembly
+  // references, or its own where it is the core library, which references
+  // no other assembly ...
   auto Base =
       M.decode(CodedIndex::TypeDefOrRef, M.cell(Table::TypeDef, T.Type.Row, 3));
   if (!Base) {
     llvm::consumeError(Base.takeError());
     return T;
   }
-  if (!*Base || Base->Of != Table::TypeRef ||
+  const bool CoreLibrary = M.rows(Table::AssemblyRef) == 0;
+  if (!*Base ||
+      (Base->Of != Table::TypeRef &&
+       !(Base->Of == Table::TypeDef && CoreLibrary)) ||
       rowTypeName(M, *Base) != "System.Enum")
     return T;
   // ... and holds one instance field, of its underlying type; its other

@@ -109,9 +109,10 @@ std::string typeName(const Metadata &M, const SigType &T);
 std::string rowTypeName(const Metadata &M, RowRef Row);
 
 /// The type a value of type \p T is on the evaluation stack as: an enum
-/// this assembly defines (II.14.3) its underlying integer type, the type of
-/// its one instance field; any other type itself. Another assembly's enum
-/// is itself: its underlying type is that assembly's to state.
+/// (II.14.3) its underlying integer type, the type of its one instance
+/// field; any other type itself. Another assembly's enum is that assembly's
+/// to state: its underlying type where \p M's caller gave the assembly
+/// (Metadata::Referenced), else the enum itself.
 SigType underlyingType(const Metadata &M, const SigType &T);
 
 } // namespace neverd::cil

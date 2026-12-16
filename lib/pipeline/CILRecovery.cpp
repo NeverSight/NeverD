@@ -31,6 +31,7 @@
 #include "neverd/loader/CIL/CILCode.h"
 #include "neverd/loader/CIL/CILMetadata.h"
 #include "neverd/loader/CIL/CILNames.h"
+#include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/loader/CIL/CILSignature.h"
 #include "neverd/loader/Limits.h"
 
@@ -550,11 +551,18 @@ BinaryImage imageOf(const Metadata &M, const Names &N,
 
 } // namespace
 
-llvm::Expected<CILRecoveryResult>
-recoverCILSource(llvm::ArrayRef<uint8_t> File) {
+llvm::Expected<CILRecoveryResult> recoverCILSource(
+    llvm::ArrayRef<uint8_t> File,
+    const std::vector<std::filesystem::path> &ReferenceDirectories) {
   auto M = cil::readMetadata(File);
   if (!M)
     return M.takeError();
+  // The assemblies its references name, where the caller gave them.
+  std::optional<cil::References> Referenced;
+  if (!ReferenceDirectories.empty()) {
+    Referenced.emplace(ReferenceDirectories);
+    M->Referenced = &*Referenced;
+  }
   // Each method's code, read once: the strings it loads go in the image,
   // and the types it tests take stand-ins.
   std::vector<std::optional<llvm::Expected<cil::MethodCode>>> Codes;

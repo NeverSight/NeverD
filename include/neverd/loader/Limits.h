@@ -265,6 +265,12 @@ inline constexpr uint32_t kMaxCILTableRows = 0xFFFFFF;
 inline constexpr unsigned kMaxCILSignatureDepth = 64;
 inline constexpr uint32_t kMaxCILSignatureParams = 0xFFFF;
 inline constexpr uint32_t kMaxCILLocals = 0xFFFF;
+// lib/loader/CIL/CILReferences.cpp
+/// The most referenced assemblies one decompilation reads, and the most
+/// forwarders (ExportedType rows naming another assembly) one type reference
+/// follows to the assembly that defines its type.
+inline constexpr unsigned kMaxCILReferencedAssemblies = 1024;
+inline constexpr unsigned kMaxCILTypeForwarders = 16;
 // lib/loader/CIL/CILCode.cpp
 /// The most instructions one method's code may hold, the most targets one
 /// switch may name, and the highest its stack may grow.

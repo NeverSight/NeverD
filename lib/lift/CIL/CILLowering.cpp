@@ -18,6 +18,7 @@
 #include "neverd/ir/NdTypes.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/CIL/CILNames.h"
+#include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/loader/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -804,9 +805,26 @@ llvm::Expected<SigType> Lowering::tokenType(const Instruction &I) const {
 llvm::Expected<Lowering::InstanceField>
 Lowering::instanceField(const Instruction &I) const {
   const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
-  if (Of == uint32_t(Table::MemberRef))
-    return fail(I.Offset, "a field of another assembly's type is not "
-                          "lowered yet");
+  if (Of == uint32_t(Table::MemberRef) && Row &&
+      Row <= M.rows(Table::MemberRef)) {
+    // Another assembly's field, at the offset its assembly lays it out at.
+    const ObjectLayouts::ResolvedField Resolved = Layouts.resolveField(Row);
+    if (!Resolved.Why.empty())
+      return fail(I.Offset, Resolved.Why + " (" + tokenName(M, I.Token) + ")");
+    auto Blob = M.blob(M.cell(Table::MemberRef, Row, 2));
+    if (!Blob)
+      return fail(I.Offset, llvm::toString(Blob.takeError()));
+    auto Type = parseFieldSig(*Blob);
+    if (!Type)
+      return fail(I.Offset, llvm::toString(Type.takeError()));
+    InstanceField Field;
+    Field.Type = underlyingType(M, *Type);
+    Field.Offset = Resolved.Offset;
+    if (!stackKind(Field.Type))
+      return fail(I.Offset, "a field of type " + typeName(M, *Type) +
+                                " is not lowered yet");
+    return std::move(Field);
+  }
   if (Of != uint32_t(Table::Field) || !Row || Row > M.rows(Table::Field))
     return fail(I.Offset,
                 "token 0x" + llvm::utohexstr(I.Token) + " names no field");
@@ -2717,6 +2735,106 @@ const ObjectLayout &ObjectLayouts::of(uint32_t TypeDef) const {
   return compute(TypeDef, 0);
 }
 
+const ObjectLayouts &ObjectLayouts::of(const Metadata &Other) const {
+  if (&Other == &M)
+    return *this;
+  std::unique_ptr<ObjectLayouts> &Layouts = Others[&Other];
+  if (!Layouts)
+    Layouts = std::make_unique<ObjectLayouts>(Other);
+  return *Layouts;
+}
+
+ObjectLayouts::ResolvedField ObjectLayouts::resolveField(uint32_t Row) const {
+  ResolvedField Field;
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent) {
+    Field.Why = llvm::toString(Parent.takeError());
+    return Field;
+  }
+  if (Parent->Of == Table::TypeSpec) {
+    Field.Why = "a field of a generic type's instance is not lowered yet";
+    return Field;
+  }
+  if (Parent->Of != Table::TypeRef || !M.Referenced) {
+    Field.Why = "a field of another assembly's type is not lowered yet";
+    return Field;
+  }
+  const auto Defined = M.Referenced->resolve(M, Parent->Row);
+  if (!Defined) {
+    Field.Why = "a field of another assembly's type, which the references "
+                "given do not define, is not lowered yet";
+    return Field;
+  }
+  const Metadata &A = *Defined->Assembly;
+  if (M.Referenced->isReferenceAssembly(A)) {
+    Field.Why = "a field of a reference assembly's type, which keeps no "
+                "private fields, is not lowered yet";
+    return Field;
+  }
+  // The field of that name and signature its type declares.
+  auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
+  auto Signature = M.blob(M.cell(Table::MemberRef, Row, 2));
+  if (!Name || !Signature) {
+    llvm::consumeError(Name.takeError());
+    llvm::consumeError(Signature.takeError());
+    Field.Why = "a field reference that does not read";
+    return Field;
+  }
+  auto Wanted = parseFieldSig(*Signature);
+  if (!Wanted) {
+    Field.Why = llvm::toString(Wanted.takeError());
+    return Field;
+  }
+  const auto [First, End] = A.ownedRange(Table::TypeDef, Defined->TypeDef, 4);
+  for (uint32_t F = First; F < End; ++F) {
+    auto Declared = A.string(A.cell(Table::Field, F, 1));
+    if (!Declared) {
+      llvm::consumeError(Declared.takeError());
+      continue;
+    }
+    if (*Declared != *Name)
+      continue;
+    auto Blob = A.blob(A.cell(Table::Field, F, 2));
+    auto Type =
+        Blob ? parseFieldSig(*Blob) : llvm::Expected<SigType>(Blob.takeError());
+    if (!Type) {
+      llvm::consumeError(Type.takeError());
+      continue;
+    }
+    // Its type in its own assembly is the reference's: an enum's
+    // underlying type, a built-in type itself.
+    if (stackKind(underlyingType(A, *Type)) !=
+            stackKind(underlyingType(M, *Wanted)) ||
+        declaredBytes(underlyingType(A, *Type)) !=
+            declaredBytes(underlyingType(M, *Wanted))) {
+      Field.Why = "a field whose type its assembly declares otherwise";
+      return Field;
+    }
+    const ObjectLayout &Layout = of(A).of(Defined->TypeDef);
+    if (!Layout.Why.empty()) {
+      Field.Why = "a field of " +
+                  rowTypeName(A, RowRef{Table::TypeDef, Defined->TypeDef}) +
+                  ", " + Layout.Why;
+      return Field;
+    }
+    if (const auto Unplaced = Layout.Unplaced.find(F);
+        Unplaced != Layout.Unplaced.end()) {
+      Field.Why = Unplaced->second;
+      return Field;
+    }
+    const auto Offset = Layout.Offsets.find(F);
+    if (Offset == Layout.Offsets.end()) {
+      Field.Why = "a static field as an instance one";
+      return Field;
+    }
+    Field.Offset = Offset->second;
+    return Field;
+  }
+  Field.Why = "a field its type's assembly does not declare";
+  return Field;
+}
+
 std::optional<bool> ObjectLayouts::isValueType(RowRef Row) const {
   if (Row.Of == Table::TypeDef && Row.Row &&
       Row.Row <= M.rows(Table::TypeDef)) {
@@ -2859,9 +2977,27 @@ const ObjectLayout &ObjectLayouts::compute(uint32_t TypeDef,
       Layout.Offsets = Inner.Offsets;
       Layout.Unplaced = Inner.Unplaced;
     } else if (Name != "System.Object") {
-      // Another assembly's class: its fields come first, in a size the C
-      // does not know.
-      Layout.Whole = false;
+      // Another assembly's class: its fields come first, in the size its
+      // assembly lays them out in, where the caller gave it and it is the
+      // assembly itself, not a reference assembly, whose types keep only
+      // their public members; else in a size the C does not know.
+      const auto Defined = M.Referenced && Base->Of == Table::TypeRef
+                               ? M.Referenced->resolve(M, Base->Row)
+                               : std::nullopt;
+      if (Defined && !M.Referenced->isReferenceAssembly(*Defined->Assembly)) {
+        const ObjectLayout &Inner =
+            of(*Defined->Assembly).compute(Defined->TypeDef, Depth + 1);
+        if (!Inner.Why.empty()) {
+          Layout.Why =
+              "whose base class " + Name + " has no layout: " + Inner.Why;
+          return Done();
+        }
+        Layout.Size = Inner.Size;
+        Layout.Align = Inner.Align;
+        Layout.Whole = Inner.Whole;
+      } else {
+        Layout.Whole = false;
+      }
     }
   }
   // A field after fields of a size the C does not know has no offset the C

@@ -23,6 +23,12 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("<assembly.dll>"));
 llvm::cl::opt<std::string> Output("o", llvm::cl::init("-"),
                                   llvm::cl::desc("C output path"));
+llvm::cl::list<std::string> ReferenceDirectories(
+    "reference",
+    llvm::cl::desc("A directory of the assemblies the input references, as "
+                   "Name.dll: they say what another assembly's enums and "
+                   "classes are (repeatable)"),
+    llvm::cl::value_desc("dir"));
 
 /// \p Text with the comment terminator it might hold broken.
 std::string commented(std::string Text) {
@@ -50,8 +56,10 @@ int main(int argc, char **argv) {
                  << ": larger than the assembly size neverd-cil reads\n";
     return 1;
   }
+  const std::vector<std::filesystem::path> Directories(
+      ReferenceDirectories.begin(), ReferenceDirectories.end());
   auto Result = neverd::recoverCILSource(
-      llvm::arrayRefFromStringRef((*Buffer)->getBuffer()));
+      llvm::arrayRefFromStringRef((*Buffer)->getBuffer()), Directories);
   if (!Result) {
     llvm::errs() << "neverd-cil: " << Input << ": "
                  << llvm::toString(Result.takeError()) << "\n";

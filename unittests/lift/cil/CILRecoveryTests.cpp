@@ -27,9 +27,12 @@
 
 namespace {
 
-std::vector<uint8_t> fixture() {
-  const auto Path = std::filesystem::path(__FILE__).parent_path() /
-                    "../../Inputs/cil/Methods.dll";
+std::filesystem::path inputs() {
+  return std::filesystem::path(__FILE__).parent_path() / "../../Inputs/cil";
+}
+
+std::vector<uint8_t> fixture(const char *Name = "Methods.dll") {
+  const auto Path = inputs() / Name;
   auto Buffer = llvm::MemoryBuffer::getFile(Path.string(), /*IsText=*/false,
                                             /*RequiresNullTerminator=*/false);
   if (!Buffer)
@@ -422,6 +425,69 @@ const char *const Expected = R"(0 -2147483648
 92 0
 )";
 
+/// What the runtime provides for references/Uses.dll's C, and the calls
+/// the test makes.
+const char *const UsesProgram = R"(
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+static jmp_buf Env;
+static const char *Thrown;
+static _Noreturn void raise(const char *Name) {
+  Thrown = Name;
+  longjmp(Env, 1);
+}
+_Noreturn void throw_NullReferenceException(void) {
+  raise("NullReferenceException");
+}
+void Animal__ctor(void *Self) { (void)Self; }
+void *Dog__new(void) {
+  void *O = calloc(1, 64);
+  if (!O)
+    raise("OutOfMemoryException");
+  Dog__ctor(O);
+  return O;
+}
+int main(void) {
+  if (!setjmp(Env)) { printf("0 %lld\n", (long long)(U__Up(255))); } else printf("0 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("1 %lld\n", (long long)(U__Up(1))); } else printf("1 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("2 %lld\n", (long long)(U__Widen(1099511627776ll))); } else printf("2 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("3 %lld\n", (long long)(U__Widen(-1))); } else printf("3 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("4 %lld\n", (long long)(U__Twice(-5))); } else printf("4 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("5 %lld\n", (long long)(U__Twice(7))); } else printf("5 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("6 %lld\n", (long long)(U__Fields(7))); } else printf("6 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("7 %lld\n", (long long)(U__Fields(300))); } else printf("7 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("8 %lld\n", (long long)(U__Legs(NULL))); } else printf("8 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("9 %lld\n", (long long)(U__Legs(Dog__new()))); } else printf("9 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("10 %lld\n", (long long)(U__Plain(4))); } else printf("10 x:%s\n", Thrown);
+  return 0;
+}
+)";
+
+/// What .NET 10 prints for the same calls.
+const char *const UsesExpected = R"(0 0
+1 2
+2 1099511627777
+3 0
+4 -10
+5 14
+6 35
+7 1244
+8 x:NullReferenceException
+9 0
+10 12
+)";
+
+/// The refusal of \p Method of \p Result, or none for a method it does not
+/// hold.
+std::optional<std::string> refusalOf(const neverd::CILRecoveryResult &Result,
+                                     llvm::StringRef Method) {
+  for (const auto &M : Result.Methods)
+    if (M.FullName == Method)
+      return M.Refusal;
+  return std::nullopt;
+}
+
 } // namespace
 
 TEST(CILRecovery, TheCComputesWhatTheRuntimeComputes) {
@@ -545,3 +611,69 @@ TEST(CILRecovery, AFileThatIsNoAssemblyFails) {
             std::string::npos);
 }
 
+TEST(CILRecovery, AnotherAssemblysTypesAreAsTheAssembliesItReferencesSay) {
+  // Uses.dll names its types in Facade, whose forwarders send them to Core:
+  // Core says an enum's underlying integer, a class's fields and their
+  // offsets, its private one included.
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result = neverd::recoverCILSource(Bytes, {inputs() / "references"});
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &M : Result->Methods) {
+    SCOPED_TRACE(M.FullName);
+    EXPECT_TRUE(M.Refusal.empty()) << M.Refusal;
+  }
+  const std::string &C = Result->Source;
+  EXPECT_NE(C.find("uint8_t U__Up(uint8_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("int64_t U__Widen(int64_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("int32_t U__Twice(int16_t a0)"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + UsesProgram, Level)) << P.Error << "\n" << C;
+    const auto Printed = P.run();
+    ASSERT_TRUE(Printed) << P.Error;
+    EXPECT_EQ(*Printed, UsesExpected);
+  }
+}
+
+TEST(CILRecovery, WithoutItsReferencesAnotherAssemblysTypesAreLeftOut) {
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result = neverd::recoverCILSource(Bytes);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const char *Method : {"U::Up", "U::Widen", "U::Twice"})
+    EXPECT_NE(
+        refusalOf(*Result, Method).value_or("").find("has no carrier yet"),
+        std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Fields", "U::Legs"})
+    EXPECT_NE(
+        refusalOf(*Result, Method)
+            .value_or("")
+            .find("a field of another assembly's type is not lowered yet"),
+        std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  EXPECT_EQ(refusalOf(*Result, "U::Plain"), std::string());
+}
+
+TEST(CILRecovery, AReferenceAssemblySaysEnumsButNotLayouts) {
+  // A reference assembly keeps an enum's underlying field, but not a
+  // class's private fields: the offsets it would give are not the class's.
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result =
+      neverd::recoverCILSource(Bytes, {inputs() / "references" / "ref"});
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const char *Method : {"U::Up", "U::Widen", "U::Twice", "U::Plain"})
+    EXPECT_EQ(refusalOf(*Result, Method), std::string()) << Method;
+  for (const char *Method : {"U::Fields", "U::Legs"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("a reference assembly's type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+}

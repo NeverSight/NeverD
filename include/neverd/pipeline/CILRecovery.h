@@ -21,6 +21,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -49,9 +50,12 @@ struct CILRecoveryResult {
 
 /// The C of the CLI assembly \p File holds. Fails for a file the metadata
 /// reader refuses; a method it cannot read or lower is left out of the C
-/// and named in the result.
-llvm::Expected<CILRecoveryResult>
-recoverCILSource(llvm::ArrayRef<uint8_t> File);
+/// and named in the result. The assemblies its references name are read
+/// from \p ReferenceDirectories, each as `Name.dll` from the first that has
+/// it: they say what another assembly's enum and class are.
+llvm::Expected<CILRecoveryResult> recoverCILSource(
+    llvm::ArrayRef<uint8_t> File,
+    const std::vector<std::filesystem::path> &ReferenceDirectories = {});
 
 } // namespace neverd
 

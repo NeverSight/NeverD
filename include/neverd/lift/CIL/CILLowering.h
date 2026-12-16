@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -168,6 +169,18 @@ class ObjectLayouts {
 public:
   explicit ObjectLayouts(const Metadata &M) : M(M) {}
   const ObjectLayout &of(uint32_t TypeDef) const;
+  /// The layouts of another assembly \p M's references gave
+  /// (Metadata::Referenced), made once.
+  const ObjectLayouts &of(const Metadata &Other) const;
+  /// The type, the offset and the layout facts of the instance field the
+  /// MemberRef \p Row names, of a class of another assembly: the field of
+  /// that name and signature its type declares, where the caller gave the
+  /// assembly; else why not.
+  struct ResolvedField {
+    uint32_t Offset = 0;
+    std::string Why;
+  };
+  ResolvedField resolveField(uint32_t Row) const;
   /// Whether the type \p Row names is a value type, as a signature of the
   /// assembly tags it (II.23.2.12: CLASS or VALUETYPE), or none when no
   /// signature does and the assembly does not define it.
@@ -178,6 +191,7 @@ private:
   const Metadata &M;
   mutable std::map<uint32_t, ObjectLayout> Layouts;
   mutable std::optional<std::map<std::pair<uint8_t, uint32_t>, bool>> Tagged;
+  mutable std::map<const Metadata *, std::unique_ptr<ObjectLayouts>> Others;
 };
 
 /// The LowIR of the method \p Code holds. \p Layouts gives the objects'

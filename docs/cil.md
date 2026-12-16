@@ -10,7 +10,14 @@ and HighC.
 ```sh
 cmake --build build-release --target neverd-cil
 build-release/bin/neverd-cil Library.dll -o Library.c
+build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
+    --reference /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.0 \
+    -o Library.c
 ```
+
+`--reference DIR` (repeatable) names a directory of the assemblies the
+input references, each as `Name.dll`: they say what another assembly's
+enums and classes are (see [References](#references)).
 
 ## Components
 
@@ -18,6 +25,7 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 |---|---|---|
 | Metadata reader | `lib/loader/CIL/CILMetadata.cpp` | Reads the CLI header, the metadata root and its streams, every table, the heaps and method bodies with their exception clauses |
 | Signatures | `lib/loader/CIL/CILSignature.cpp` | Reads method, field, local and type signatures, and an enum's underlying type |
+| References | `lib/loader/CIL/CILReferences.cpp` | Finds the type a reference names in the assemblies the caller gives, through their forwarders |
 | Code reader | `lib/loader/CIL/CILCode.cpp` | Decodes a method's CIL: each instruction with its operand, the stack height before it and its branch targets |
 | Names | `lib/loader/CIL/CILNames.cpp` | Names tokens, types and methods as C# spells them, and lists a method's CIL |
 | Lowering | `lib/lift/CIL/CILLowering.cpp` | Gives each stack position its kind and lowers one method to LowIR |
@@ -42,11 +50,12 @@ problem is and why. Their limits are in `neverd/loader/Limits.h`.
 - Shifts, bitwise operations, negation, comparisons and every branch,
   `switch` included.
 - Every conversion, unchecked and checked.
-- Arguments and locals, small integers and this assembly's enums included,
-  and their addresses (`ldarga`, `ldloca`), which a call can write through
+- Arguments and locals, small integers and enums included, and their
+  addresses (`ldarga`, `ldloca`), which a call can write through
   (`ref` and `out` arguments).
-- Static fields, and the instance fields of this assembly's classes
-  (`ldfld`, `stfld`, `ldflda`), volatile accesses included.
+- Static fields, and the instance fields of classes (`ldfld`, `stfld`,
+  `ldflda`), volatile accesses included: this assembly's, and another's
+  where the references say its layout.
 - Calls of this assembly's methods and of other assemblies' methods by their
   signatures; virtual calls; `newobj` of a class.
 - Type tests (`isinst`, `castclass`) and method addresses (`ldftn`), which
@@ -77,8 +86,9 @@ Types and values:
 
 - bool, char, int8 to int64 and their unsigned forms are `uint8_t`,
   `uint16_t` and the C integer of their width and sign. float32 and float64
-  are `float` and `double`. An enum this assembly defines is its underlying
-  integer. Object references are `void *`.
+  are `float` and `double`. An enum is its underlying integer: one of
+  another assembly where the references define it. Object references are
+  `void *`.
 - A native integer and a pointer are 64 bits, as on a 64-bit runtime.
 - An object reference is the address of the object's first field. A class
   of this assembly lays out its base class's fields, then its own in the
@@ -153,6 +163,32 @@ What the runtime provides is a function the C calls by name:
 Each method's `neverd.entry` comment gives the address the carrier gave it:
 its MethodDef row shifted left by 32.
 
+## References
+
+A type another assembly defines is that assembly's to describe: the input
+names it by a TypeRef, which says only its name and the assembly. With
+`--reference`, the assemblies the references name are read from those
+directories as `Name.dll`, in the order given, and each type is found where
+its assembly defines it, through the forwarders (ExportedType) an assembly
+such as `System.Runtime` lists for the types another one now holds. Then:
+
+- Another assembly's enum is its underlying integer, in a signature, a
+  local, a field or an array.
+- Another assembly's class lays out its fields as that assembly declares
+  them, its private ones included, and a class of the input derived from it
+  lays out its own after them; a field of another assembly's class
+  (`ldfld` of a MemberRef) is at the offset that layout gives it.
+
+An assembly is matched by its simple name alone: its version and public key
+are not checked, so the directories should hold the assemblies the input
+runs with. A reference assembly (one with `ReferenceAssemblyAttribute`, as
+the SDK's `packs/*.Ref` directories hold) keeps its types' public members
+only. Its enums are still read, but its classes' layouts are not: a field
+of one, and the fields of a class derived from one, are left out.
+
+Without `--reference`, another assembly's enum and the fields of its classes
+are left out, and so are the fields of a class derived from one.
+
 ## Methods left out
 
 A method the lowering cannot read is left out of the C. The rest of the
@@ -167,12 +203,12 @@ at the head of the unit, with its name, its token and the reason:
 
 These are not lowered yet; a method that uses one is left out and named:
 
-- Value types other than built-in ones and this assembly's enums: a struct
-  as a parameter, local, result, field or array element, and another
-  assembly's enum (its underlying type is that assembly's to state).
-- The fields of another assembly's class, and those of a class whose base
-  class another assembly defines (the C does not know where the base's
-  fields end), and a class with an explicit layout.
+- Value types other than built-in ones and enums: a struct as a parameter,
+  local, result, field or array element.
+- Without the references that define them: another assembly's enums, the
+  fields of its classes, and those of a class whose base class it defines
+  (the C does not know where the base's fields end). The fields of a
+  generic type's instance, and a class with an explicit layout.
 - Arrays of more than one dimension, and `ldelema` of a reference's
   element, which checks the array's exact type.
 - Generic methods, generic type parameters and generic method instances.

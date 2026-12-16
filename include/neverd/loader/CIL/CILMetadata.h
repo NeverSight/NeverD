@@ -77,6 +77,8 @@ struct MethodBody {
   std::vector<ExceptionClause> Clauses;
 };
 
+class References;
+
 /// An assembly's metadata. It views the bytes it was read from, which must
 /// outlive it.
 class Metadata {
@@ -86,6 +88,9 @@ public:
   std::string Version;
   uint32_t Flags = 0;
   uint32_t EntryPointToken = 0;
+  /// The assemblies its references name where the caller gave them, which
+  /// say what another assembly's types are (References); null otherwise.
+  const References *Referenced = nullptr;
 
   /// The rows of \p T.
   uint32_t rows(Table T) const { return Rows[size_t(T)]; }

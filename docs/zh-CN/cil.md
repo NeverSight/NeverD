@@ -7,7 +7,12 @@
 ```sh
 cmake --build build-release --target neverd-cil
 build-release/bin/neverd-cil Library.dll -o Library.c
+build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
+    --reference /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.0 \
+    -o Library.c
 ```
+
+`--reference DIR`（可重复）指定一个目录，其中以 `Name.dll` 的形式存放输入所引用的程序集：它们说明其他程序集的枚举和类是什么样的（见[引用](#引用)）。
 
 ## 组成部分
 
@@ -15,6 +20,7 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 |---|---|---|
 | 元数据读取器 | `lib/loader/CIL/CILMetadata.cpp` | 读取 CLI 头、元数据根及其各个流、全部表、各个堆，以及方法体和其中的异常子句 |
 | 签名 | `lib/loader/CIL/CILSignature.cpp` | 读取方法、字段、局部变量和类型的签名，以及枚举的底层类型 |
+| 引用 | `lib/loader/CIL/CILReferences.cpp` | 在调用者给出的程序集中，经由它们的转发项，找到引用所指的类型 |
 | 代码读取器 | `lib/loader/CIL/CILCode.cpp` | 解码方法的 CIL：每条指令的操作数、执行前的栈高度和跳转目标 |
 | 名字 | `lib/loader/CIL/CILNames.cpp` | 按 C# 的写法命名令牌、类型和方法，并列出方法的 CIL |
 | 降级 | `lib/lift/CIL/CILLowering.cpp` | 为每个栈位置确定其种类，并把一个方法降级为 LowIR |
@@ -33,8 +39,8 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 - int32、int64、native int、float32 和 float64 的整数与浮点运算：回绕运算、带检查的运算（`.ovf`）和除法。
 - 移位、按位运算、取负、比较和全部跳转，包括 `switch`。
 - 全部转换，包括不带检查和带检查的。
-- 参数和局部变量，包括小整数类型和本程序集定义的枚举，以及它们的地址（`ldarga`、`ldloca`）：被调用者可以经这个地址写入（C# 的 `ref` 和 `out` 参数）。
-- 静态字段，以及本程序集中类的实例字段（`ldfld`、`stfld`、`ldflda`），包括 volatile 访问。
+- 参数和局部变量，包括小整数类型和枚举，以及它们的地址（`ldarga`、`ldloca`）：被调用者可以经这个地址写入（C# 的 `ref` 和 `out` 参数）。
+- 静态字段，以及类的实例字段（`ldfld`、`stfld`、`ldflda`），包括 volatile 访问：本程序集的类，以及引用说明了其布局的其他程序集的类。
 - 按签名调用本程序集和其他程序集的方法；虚调用；对类使用 `newobj`。
 - 类型检测（`isinst`、`castclass`）和方法地址（`ldftn`，用于构造委托）。
 - 内建类型、枚举和引用的一维数组（`newarr`、`ldlen`、`ldelem`、`stelem`，以及元素不是引用时的 `ldelema`），以及经地址的读写（`ldind`、`stind`）。
@@ -50,7 +56,7 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 
 类型和值：
 
-- bool、char、int8 到 int64 及其无符号形式分别是 `uint8_t`、`uint16_t` 和相应宽度与符号的 C 整数。float32 和 float64 是 `float` 和 `double`。本程序集定义的枚举就是其底层整数。对象引用是 `void *`。
+- bool、char、int8 到 int64 及其无符号形式分别是 `uint8_t`、`uint16_t` 和相应宽度与符号的 C 整数。float32 和 float64 是 `float` 和 `double`。枚举就是其底层整数；其他程序集的枚举须由引用给出其定义。对象引用是 `void *`。
 - native int 和指针为 64 位，与 64 位运行时一致。
 - 对象引用是对象第一个字段的地址。本程序集的类先排布基类的字段，再按程序集声明的顺序排布自己的字段，每个字段按其自然对齐；运行时为对象保存的信息（包括其类型）位于这个地址之前。
 - 数组引用是其长度（一个 64 位整数）的地址，元素紧随其后，每个元素的宽度与其类型相同。
@@ -84,6 +90,17 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 
 每个方法的 `neverd.entry` 注释给出载体为它分配的地址：其 MethodDef 行号左移 32 位。
 
+## 引用
+
+其他程序集定义的类型由那个程序集描述：输入通过 TypeRef 指向它，TypeRef 只给出名字和所在的程序集。使用 `--reference` 时，引用所指的程序集按给出的顺序从这些目录中以 `Name.dll` 读取；每个类型都在定义它的程序集中查找，必要时经由转发项（ExportedType）——像 `System.Runtime` 这样的程序集会为已移到其他程序集的类型列出转发项。于是：
+
+- 其他程序集的枚举就是其底层整数，无论它出现在签名、局部变量、字段还是数组中。
+- 其他程序集的类按那个程序集声明的顺序排布字段（包括私有字段），输入中派生自它的类再在其后排布自己的字段；对其他程序集的类的字段（MemberRef 的 `ldfld`），取这个布局给出的偏移。
+
+程序集只按简单名称匹配，不检查版本和公钥，因此这些目录应存放输入运行时实际使用的程序集。引用程序集（带有 `ReferenceAssemblyAttribute`，例如 SDK 的 `packs/*.Ref` 目录中的程序集）只保留类型的公共成员：其中的枚举仍会读取，但不采用其中类的布局；这类类的字段，以及派生自这类类的类的字段，都会被略去。
+
+不使用 `--reference` 时，其他程序集的枚举、其他程序集中类的字段，以及派生自这些类的类的字段都会被略去。
+
 ## 被略去的方法
 
 降级无法读取的方法会从 C 中略去，程序集的其余部分照常反编译。`neverd-cil` 在输出单元的开头列出每个被略去的方法，包括其名字、令牌和原因：
@@ -96,8 +113,8 @@ build-release/bin/neverd-cil Library.dll -o Library.c
 
 以下内容尚未降级；用到它们的方法会被略去并注明原因：
 
-- 内建类型和本程序集枚举之外的值类型：作为参数、局部变量、返回值、字段或数组元素的结构体，以及其他程序集的枚举（其底层类型由那个程序集说明）。
-- 其他程序集中类的字段、基类由其他程序集定义的类的字段（C 不知道基类的字段在哪里结束），以及显式布局的类。
+- 内建类型和枚举之外的值类型：作为参数、局部变量、返回值、字段或数组元素的结构体。
+- 没有给出定义它们的引用时：其他程序集的枚举、其他程序集中类的字段，以及基类由其他程序集定义的类的字段（C 不知道基类的字段在哪里结束）。泛型类型实例的字段，以及显式布局的类。
 - 多维数组，以及引用元素的 `ldelema`（它要检查数组的确切类型）。
 - 泛型方法、泛型类型参数和泛型方法实例。
 - 异常处理：`try`、`catch`、`finally`、`fault` 和过滤器，以及 `leave` 和 `endfinally`。
