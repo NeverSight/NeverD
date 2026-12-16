@@ -6795,6 +6795,85 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(budget->Reserved, 0);
   }
+  void repeatedCompactionRecoversWithinASmallWindow() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ContextTokens = 18500;
+    profile.OutputTokens = 4096;
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "session", profile, "", budget);
+    loop.TransientRetryDelayMs = 5;
+    QString error;
+    int reads = 0;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read a batch", {},
+        [&](auto call) {
+          ++reads;
+          NphTools::succeed(call, {{"page", QString(24000, 'x')}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Reconcile the ledger", "");
+    int step = 0;
+    const auto busy = QJsonObject{{"error", QJsonObject{{"message", "busy"}}}};
+    for (int batch = 1; batch <= 3; ++batch) {
+      QVERIFY(server.waitForRequest(step));
+      const auto task = server.Requests[step];
+      QCOMPARE(task["max_output_tokens"].toInt(), profile.OutputTokens);
+      QVERIFY(!task["tools"].toArray().isEmpty());
+      auto reply = response({toolCall("inspect", QString::number(batch))});
+      reply["usage"] =
+          QJsonObject{{"input_tokens", 6500}, {"output_tokens", 150}};
+      server.respond(step++, reply);
+      QVERIFY(server.waitForRequest(step));
+      const auto original = server.Requests[step];
+      QCOMPARE(original["instructions"].toString(), compactionInstructions());
+      QCOMPARE(original["max_output_tokens"].toInt(), 1800);
+      if (batch == 3) {
+        server.respond(step++, busy, 503);
+        QVERIFY(server.waitForRequest(step));
+        QCOMPARE(server.Requests[step], original);
+        server.respond(step++, {{"status", "incomplete"},
+                                {"incomplete_details",
+                                 QJsonObject{{"reason", "max_output_tokens"}}},
+                                {"output", answer("discarded fragment")}});
+        QVERIFY(server.waitForRequest(step));
+        const auto retry = server.Requests[step];
+        QCOMPARE(retry["max_output_tokens"].toInt(), profile.OutputTokens);
+        QVERIFY(ContextUsage::estimate(retry) <= profile.compactionThreshold());
+        QVERIFY(ContextUsage::estimate(retry) <
+                ContextUsage::estimate(original));
+        const auto bytes = QJsonDocument(retry).toJson();
+        QVERIFY(bytes.contains("through batch 2"));
+        QVERIFY(!bytes.contains("discarded fragment"));
+        QVERIFY(bytes.contains("1800 tokens"));
+        server.respond(step++, response(answer(checkpoint("partial batch 3"))));
+        QVERIFY(server.waitForRequest(step));
+        const auto tail = server.Requests[step];
+        QCOMPARE(tail["max_output_tokens"].toInt(), profile.OutputTokens);
+        QVERIFY(QJsonDocument(tail).toJson().contains("partial batch 3"));
+      }
+      server.respond(
+          step++,
+          response(answer(checkpoint(QString("through batch %1").arg(batch)))));
+    }
+    QVERIFY(server.waitForRequest(step));
+    const auto resumed = server.Requests[step];
+    QVERIFY(QJsonDocument(resumed).toJson().contains("through batch 3"));
+    server.respond(step++, busy, 429);
+    QVERIFY(server.waitForRequest(step));
+    QCOMPARE(server.Requests[step], resumed);
+    server.respond(step++, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+    QCOMPARE(reads, 3);
+    QCOMPARE(loop.contextUsage()["compactions"].toInt(), 3);
+    QCOMPARE(budget->Reserved, 0);
+    QCOMPARE(budget->Steps, step);
+  }
   void summaryOutputLimitRecovery_data() {
     QTest::addColumn<QString>("reason");
     QTest::addColumn<bool>("succeeds");

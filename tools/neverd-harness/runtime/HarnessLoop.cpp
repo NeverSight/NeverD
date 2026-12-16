@@ -2006,7 +2006,21 @@ void HarnessLoop::compactNext() {
     return;
   }
   CompactEnd = CompactOffset + low;
-  sendCheckpoint(summaryProfile, system, input(low), {});
+  const auto segment = input(low);
+  // In a small window the one-eighth allowance can make a length retry
+  // use exactly the same output cap. A shorter segment still has to carry
+  // the entire preceding checkpoint. Use the ordinary summary allowance
+  // when the actual request fits with that much space reserved.
+  const int headroom =
+      std::min(Profile.OutputTokens, model_limits::kCompactOutputTokens);
+  if (CompactOutputLimited && headroom > summaryProfile.OutputTokens) {
+    auto expanded = summaryProfile;
+    expanded.OutputTokens = headroom;
+    if (ContextUsage::estimate(ProviderCodec::request(
+            expanded, system, segment, {})) <= expanded.compactionThreshold())
+      summaryProfile = expanded;
+  }
+  sendCheckpoint(summaryProfile, system, segment, {});
 }
 void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
                                  const QJsonArray &input,

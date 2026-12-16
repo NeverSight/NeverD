@@ -1367,10 +1367,13 @@ to meet this target or requests an extra turn just to shorten a valid reply.
 The runtime permits one correction per segment.
 A malformed checkpoint can be generated again. An idle timeout reduces the
 source segment. If the provider explicitly reports output exhaustion, the
-retry halves the source segment and uses available summary headroom within
-the profile's output limit and one eighth of its input allowance. Subsequent
-segments of this compaction keep that larger allowance because each includes
-the preceding checkpoint. A new compaction starts with the normal allowance.
+retry halves the source segment and uses available summary headroom.
+If the normal one-eighth share is below 4,096 tokens, the retry can reserve
+up to 4,096 when the shorter input still fits the compaction threshold.
+The configured output cap and remaining goal budget always apply. Later
+segments of the same compaction can use this headroom too, because each
+includes the preceding checkpoint. A new compaction starts with the normal
+allowance.
 Truncated data is discarded. For required or manually requested checkpoints,
 transient service errors use the model's backoff policy and at most two retries
 shared across all segments. Work resumes at the last accepted offset,
