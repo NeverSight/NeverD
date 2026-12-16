@@ -58,8 +58,8 @@ problem is and why. Their limits are in `neverd/loader/Limits.h`.
   where the references say its layout.
 - Calls of this assembly's methods and of other assemblies' methods by their
   signatures, those of a generic type's instance with its arguments in
-  place of the type's parameters; virtual calls; `newobj` of a class or of
-  a value type.
+  place of the type's parameters, and of a generic method's instance with
+  its own; virtual calls; `newobj` of a class or of a value type.
 - Value types (structs) of this assembly, of another where the references
   define them, and generic value types' instances (`Nullable<int>`): as
   locals, arguments, results, fields of classes and of other value types,
@@ -90,7 +90,9 @@ Names:
   is its element type's `Int32__newarr`; an array of arrays is
   `Int32_array__newarr`. A box is `Type__box` and an unbox `Type__unbox`.
 - A generic type's instance is named with its arguments:
-  `Nullable_Int32__get_HasValue`, `List_String__Add`.
+  `Nullable_Int32__get_HasValue`, `List_String__Add`; so is a generic
+  method's instance, a function of its own the C calls by name and does
+  not define (`L__Same_Int32`, `Array__Empty_String`).
 
 Types and values:
 
@@ -245,8 +247,9 @@ These are not lowered yet; a method that uses one is left out and named:
 - Static fields of a value type.
 - Arrays of more than one dimension, and `ldelema` of a reference's
   element, which checks the array's exact type.
-- Generic methods, the methods of generic types themselves (whose
-  parameters' types they do not know), and generic method instances.
+- Generic methods and the methods of generic types themselves, whose
+  parameters' types they do not know, and a virtual call of a generic
+  method's instance.
 - Exception handling: `try`, `catch`, `finally`, `fault` and filters, and
   `leave` and `endfinally`.
 - `box` and `unbox.any` of a reference type, `ldtoken`, `ldvirtftn`, `calli`,

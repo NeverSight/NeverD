@@ -238,6 +238,9 @@ void *Int32__isinst(void *O) {
 void *Pair__box(void *V) { return boxed(V, 16, "Pair"); }
 void *Pair__unbox(void *O) { return unboxed(O, "Pair"); }
 void *Pair__newarr(int64_t N) { return array(N, 16, "Pair[]"); }
+// L::Same's instance for int, which the C calls: a generic method's
+// instances are the runtime's, as the C leaves the method out.
+int32_t L__Same_Int32(int32_t X) { return X; }
 void Console__WriteLine(void *Text) {
   const uint16_t *Units = Text;
   size_t N = 0;
@@ -350,6 +353,7 @@ int main(void) {
   if (!setjmp(Env)) { printf("96 %lld\n", (long long)(L__Unboxed(L__BoxPair(9)))); } else printf("96 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("97 %lld\n", (long long)(L__Unboxed(NULL))); } else printf("97 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("98 %lld\n", (long long)(L__Unboxed(Counter__new()))); } else printf("98 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("99 %lld\n", (long long)(L__SameInt(21))); } else printf("99 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -455,6 +459,7 @@ const char *const Expected = R"(0 -2147483648
 96 -9
 97 x:NullReferenceException
 98 x:InvalidCastException
+99 42
 )";
 
 /// What the runtime provides for references/Uses.dll's C, and the calls
@@ -573,7 +578,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 78u);
+  ASSERT_EQ(Result->Methods.size(), 79u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
     // The runtime provides a delegate's methods.

@@ -329,6 +329,42 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
           Unique(identifier(Owner + "__" + memberName(Name) + "__nonvirtual"),
                  &*Sig));
   }
+  // Each generic method's instance the assembly names, a function of its
+  // own: the method's name and the instance's arguments.
+  for (uint32_t R = 1; R <= M.rows(Table::MethodSpec); ++R) {
+    auto Sig = cil::calleeSignature(M, 0x2B000000 | R);
+    if (!Sig) {
+      llvm::consumeError(Sig.takeError());
+      continue;
+    }
+    auto Method = M.decode(cil::CodedIndex::MethodDefOrRef,
+                           M.cell(Table::MethodSpec, R, 0));
+    auto Blob = M.blob(M.cell(Table::MethodSpec, R, 1));
+    if (!Method || !Blob) {
+      llvm::consumeError(Method.takeError());
+      llvm::consumeError(Blob.takeError());
+      continue;
+    }
+    auto Arguments = cil::parseInstantiation(*Blob);
+    if (!Arguments) {
+      llvm::consumeError(Arguments.takeError());
+      continue;
+    }
+    std::string Name;
+    if (Method->Of == Table::MethodDef) {
+      const auto Owner = cil::owningType(M, Table::MethodDef, Method->Row);
+      Name = (Owner ? shortTypeName(M, RowRef{Table::TypeDef, *Owner}) : "") +
+             "__" +
+             memberName(text(M, M.cell(Table::MethodDef, Method->Row, 3)));
+    } else {
+      Name = parentName(M, Method->Row) + "__" +
+             memberName(text(M, M.cell(Table::MemberRef, Method->Row, 1)));
+    }
+    for (const SigType &Arg : *Arguments)
+      Name += "_" + specName(M, Arg);
+    N.Functions.emplace(CILLayout::methodSpecAddress(R),
+                        Unique(identifier(Name), &*Sig));
+  }
   // The dispatch callvirt makes to each method a derived type may override.
   for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R) {
     constexpr uint32_t Virtual = 0x0040, Final = 0x0020;
@@ -444,6 +480,15 @@ signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
       if (text(M, M.cell(Table::MemberRef, R, 1)) == ".ctor")
         Add(CILLayout::newAddress(0x0A000000 | R), Allocation(*Sig));
     }
+  // A generic method's instance takes and gives its arguments.
+  for (uint32_t R = 1; R <= M.rows(Table::MethodSpec); ++R) {
+    auto Sig = cil::calleeSignature(M, 0x2B000000 | R);
+    if (!Sig) {
+      llvm::consumeError(Sig.takeError());
+      continue;
+    }
+    Add(CILLayout::methodSpecAddress(R), *Sig);
+  }
   // A type test takes the object and gives it back, or null (isinst).
   MethodSig Test;
   Test.Return.Kind = ElementType::Object;

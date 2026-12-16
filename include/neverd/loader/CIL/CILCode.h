@@ -107,7 +107,9 @@ struct MethodCode {
 /// MethodDef, a MemberRef or a MethodSpec's method; or a StandAloneSig for
 /// calli. A method of a generic type's instance (a MemberRef of a TypeSpec)
 /// takes and gives the instance's arguments where its signature names the
-/// type's parameters (!0, II.23.2.12).
+/// type's parameters (!0, II.23.2.12), and a generic method's instance (a
+/// MethodSpec) its own where the signature names the method's (!!0): such a
+/// signature is no generic method's.
 llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token);
 
 /// The code of MethodDef row \p Method.

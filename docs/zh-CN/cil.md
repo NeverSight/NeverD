@@ -41,7 +41,7 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 - 全部转换，包括不带检查和带检查的。
 - 参数和局部变量，包括小整数类型和枚举，以及它们的地址（`ldarga`、`ldloca`）：被调用者可以经这个地址写入（C# 的 `ref` 和 `out` 参数）。
 - 静态字段，以及类的实例字段（`ldfld`、`stfld`、`ldflda`），包括 volatile 访问：本程序集的类，以及引用说明了其布局的其他程序集的类。
-- 按签名调用本程序集和其他程序集的方法，泛型类型实例的方法以实例的类型实参代替类型参数；虚调用；对类或值类型使用 `newobj`。
+- 按签名调用本程序集和其他程序集的方法：泛型类型实例的方法以实例的类型实参代替类型参数，泛型方法的实例以其自身的实参代替；虚调用；对类或值类型使用 `newobj`。
 - 值类型（结构体）：本程序集的、由引用给出定义的其他程序集的，以及泛型值类型的实例（`Nullable<int>`）；可作局部变量、参数、返回值、类和其他值类型的字段、数组元素和栈上的值，并支持对它们或内建类型使用 `initobj`、`ldobj`、`stobj`、`cpobj` 和 `sizeof`。对值类型或内建类型使用 `box`、`unbox` 和 `unbox.any`。
 - 类型检测（`isinst`、`castclass`）和方法地址（`ldftn`，用于构造委托）。
 - 内建类型、枚举、值类型和引用的一维数组（`newarr`、`ldlen`、`ldelem`、`stelem`，以及元素不是引用时的 `ldelema`），以及经地址的读写（`ldind`、`stind`）。
@@ -54,7 +54,7 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 - 方法名为 `Type__Method`，不带命名空间。嵌套类型写在外层类型之后（`Outer_Inner`），泛型类型去掉元数（`List`），`.ctor` 和 `.cctor` 写作 `ctor` 和 `cctor`。第一个之后的重载会加上参数类型（`Console__WriteLine_int`），仍冲突时再加编号。
 - 静态字段名为 `Type__field`。`newobj` 用某个构造函数完成的分配写作 `Type__new`。
 - 虚调用的分派写作 `Type__Method__virtual`，类型检测写作 `Type__isinst` 和 `Type__castclass`，数组的分配以元素类型命名，如 `Int32__newarr`；数组的数组写作 `Int32_array__newarr`。装箱写作 `Type__box`，拆箱写作 `Type__unbox`。
-- 泛型类型的实例连同其类型实参一起命名：`Nullable_Int32__get_HasValue`、`List_String__Add`。
+- 泛型类型的实例连同其类型实参一起命名：`Nullable_Int32__get_HasValue`、`List_String__Add`；泛型方法的实例也是如此，它是一个独立的函数，C 按名字调用它但不定义它（`L__Same_Int32`、`Array__Empty_String`）。
 
 类型和值：
 
@@ -121,7 +121,7 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 - 没有给出定义它们的引用时：其他程序集的枚举和值类型、其他程序集中类的字段，以及基类由其他程序集定义的类的字段（C 不知道基类的字段在哪里结束）。引用程序集中的值类型。泛型类实例的字段，以及显式布局、指定对齐或大小的类和值类型。
 - 值类型的静态字段。
 - 多维数组，以及引用元素的 `ldelema`（它要检查数组的确切类型）。
-- 泛型方法、泛型类型自身的方法（它们不知道类型参数的具体类型）和泛型方法实例。
+- 泛型方法和泛型类型自身的方法（它们不知道类型参数的具体类型），以及对泛型方法实例的虚调用。
 - 异常处理：`try`、`catch`、`finally`、`fault` 和过滤器，以及 `leave` 和 `endfinally`。
 - 对引用类型使用 `box` 和 `unbox.any`、`ldtoken`、`ldvirtftn`、`calli`、`localloc`、`cpblk`、`initblk`、`ckfinite`、`break`，以及可变参数和类型化引用相关的指令。
 - 受约束的调用，以及可变参数和非托管调用约定。

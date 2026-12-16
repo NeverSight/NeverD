@@ -98,6 +98,12 @@ struct CILLayout {
   static va_t nonVirtualAddress(uint32_t MemberRef) {
     return NonVirtualBase + 16 * va_t(MemberRef);
   }
+  /// A generic method's instance, a MethodSpec row, at MethodSpecBase
+  /// plus 16 times its row: a function of its own for each instance.
+  static constexpr va_t MethodSpecBase = (va_t(1) << 56) + (va_t(1) << 48);
+  static va_t methodSpecAddress(uint32_t Row) {
+    return MethodSpecBase + 16 * va_t(Row);
+  }
   static va_t dispatchAddress(uint32_t Method) {
     return DispatchBase + 16 * va_t(Method);
   }

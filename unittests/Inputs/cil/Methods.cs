@@ -249,4 +249,7 @@ public static class L {
     }
   }
   public static T Same<T>(T x) => x;
+  // A call of a generic method's instance: a function of its own, which
+  // the C calls by its arguments' names.
+  public static int SameInt(int a) => Same(a) * 2;
 }

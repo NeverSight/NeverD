@@ -1979,9 +1979,11 @@ llvm::Error Lowering::call(const Instruction &I) {
     Address = CILLayout::methodAddress(Row);
   else if (Of == uint32_t(Table::MemberRef))
     Address = CILLayout::memberRefAddress(Row);
+  else if (Of == uint32_t(Table::MethodSpec) && !Virtual)
+    Address = CILLayout::methodSpecAddress(Row);
   else
-    return fail(I.Offset,
-                "a call of a generic method's instance is not lowered yet");
+    return fail(I.Offset, "a virtual call of a generic method's instance is "
+                          "not lowered yet");
   const size_t N = Carried->ParamTypes.size();
   if (Virtual && !Target->HasThis)
     return fail(I.Offset, "callvirt of a static method");
