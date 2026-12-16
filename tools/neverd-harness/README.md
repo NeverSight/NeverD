@@ -1374,7 +1374,8 @@ For completed `read_file_bytes` observations in the current task, the
 runtime also keeps a bounded list of original file offsets, source labels,
 evidence IDs and byte values. Hex bytes stay literal; a suffix of zero
 bytes is recorded as a repeat count. Only whole records fit, in receipt
-order, within half the soft checkpoint target by byte estimate. The list
+order, within half the soft checkpoint target by byte estimate. The raw
+format does not override the user's decoding rules or examples. The list
 is attached once to the final checkpoint, not repeatedly transcribed by
 the summarizer. It is omitted if it would prevent compaction. Installed
 observations survive reopening as historical data; a new user direction

@@ -1919,8 +1919,9 @@ void HarnessLoop::compactNext() {
     if (!FileReadFacts.isEmpty()) {
       auto state = QJsonDocument::fromJson(modelSummary.toUtf8()).object();
       auto evidence = state["evidence"].toArray();
-      evidence.append("Original file reads (verbatim hex; authoritative over "
-                      "derived values):\n" +
+      evidence.append("Original file reads (verbatim hex; storage format only. "
+                      "Interpret fields using the user's rules and examples, "
+                      "without implicit conversions):\n" +
                       QString::fromUtf8(FileReadFacts));
       state["evidence"] = evidence;
       CompactSummary = QString::fromUtf8(
