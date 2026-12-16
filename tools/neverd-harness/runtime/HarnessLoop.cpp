@@ -51,6 +51,9 @@ qsizetype replayLength(QStringView draft, QStringView reply,
              : 0;
 }
 
+constexpr auto kTaskInProgress =
+    "Task in progress; continue from the checkpoint.";
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -297,7 +300,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     : QObject(parent), Id(std::move(id)), Key(std::move(key)),
       Profile(std::move(profile)), Budget(std::move(budget)), Client(this),
       Tools(projectId, Id, this) {
-  Tools.Receipt = [this](QJsonObject receipt) {
+  Tools.Receipt = [this](QJsonObject receipt, plugin::ActionEffect effect) {
+    // A later read in the same batch must not hide a report or project write.
+    if (effect != plugin::ActionEffect::Read)
+      PendingToolSave = ToolSave::AfterBatch;
+    else if (PendingToolSave == ToolSave::None)
+      PendingToolSave = ToolSave::OnRetry;
     audit({{"kind", "tool_receipt"}, {"receipt", receipt}});
   };
   connect(&Client, &ModelClient::outputRateChanged, this,
@@ -1654,6 +1662,10 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   emit changed();
 }
 void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
+  // A disconnected analysis or summary must not roll back completed reads.
+  // The failed reply and any partial summary are not part of Current.
+  if (PendingToolSave == ToolSave::OnRetry && !saveToolProgress())
+    return;
   const bool summary = Usage.Compacting;
   auto &attempt = summary ? SummaryRetries : TransientRetries;
   // Only our exponential backoff is capped, not the provider's minimum.
@@ -2097,8 +2109,8 @@ void HarnessLoop::compactNext() {
     Usage.RetainedExchanges = RetainedExchangeStarts.size();
     Usage.SummaryRequests = CompactRequests;
     QString error;
-    if (!persist("Task in progress; continue from the checkpoint.",
-                 RecoveringOverflow ? QJsonArray{} : Current, error)) {
+    if (!persist(kTaskInProgress, RecoveringOverflow ? QJsonArray{} : Current,
+                 error)) {
       Checkpoint = oldCheckpoint;
       CheckpointPreview = oldPreview;
       PastGroups = oldGroups;
@@ -2313,6 +2325,8 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
     groups.append(group);
   }
   auto usage = Usage.toJson(Profile);
+  // Restoring a snapshot never resumes an in-flight summary request.
+  usage["compacting"] = false;
   if (!CheckpointPreview.isEmpty())
     usage["checkpointPreview"] = CheckpointPreview;
   QJsonObject result{{"version", 2},
@@ -2357,11 +2371,21 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
   snapshot["usage"] = usage.toJson(Profile);
   return snapshot;
 }
+bool HarnessLoop::saveToolProgress() {
+  QString error;
+  if (persist(kTaskInProgress, Current, error))
+    return true;
+  complete({}, tr("Unable to persist Harness context: %1").arg(error));
+  return false;
+}
 bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
                           QString &error) {
-  return SessionPath.isEmpty() ||
-         ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
-                                 error);
+  if (!SessionPath.isEmpty() &&
+      !ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
+                               error))
+    return false;
+  PendingToolSave = ToolSave::None;
+  return true;
 }
 void HarnessLoop::recordOperation(const ModelToolCall &call) {
   // Updating the checklist or retrying delivery is not a new observation.
@@ -2448,6 +2472,10 @@ void HarnessLoop::invokeNext() {
       deliverSubmission();
       return;
     }
+    // Only now are all native calls paired. Persist side effects before
+    // waiting for another model request, even if it never gets a response.
+    if (PendingToolSave == ToolSave::AfterBatch && !saveToolProgress())
+      return;
     QTimer::singleShot(0, this, &HarnessLoop::next);
     return;
   }

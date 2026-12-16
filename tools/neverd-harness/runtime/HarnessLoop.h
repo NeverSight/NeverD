@@ -124,6 +124,7 @@ private:
   void sendCheckpoint(ModelProfile profile, const QString &system,
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
+  bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error);
   QJsonObject contextSnapshot(const QString &answer,
                               const QJsonArray &items) const;
@@ -156,6 +157,8 @@ private:
   QList<ModelToolCall> Calls;
   QList<QJsonObject> Results;
   QSet<qsizetype> FinishedCalls;
+  enum class ToolSave { None, OnRetry, AfterBatch };
+  ToolSave PendingToolSave = ToolSave::None;
   qsizetype NextCall = 0;
   QSet<qsizetype> InFlightCalls;
   // Only the first unblocked call per object competes for a slot.

@@ -67,9 +67,9 @@ NphTools::NphTools(QString project, QString session, QObject *parent)
             if (!done)
               return;
             Operations.removeAll(QString::fromStdString(operation.Id));
-            auto receipt = object(tools::describeOperation(operation));
             if (Receipt)
-              Receipt(receipt);
+              Receipt(object(tools::describeOperation(operation)),
+                      operation.Tool.Action.Effect);
             if (operation.Result.Phase == plugin::ActionPhase::Succeeded)
               done(object(operation.Result.Data));
             else

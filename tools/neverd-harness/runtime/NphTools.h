@@ -45,7 +45,7 @@ public:
   void call(const ModelToolCall &call, Done done);
   void cancel();
   void close(std::function<void()> done);
-  std::function<void(QJsonObject)> Receipt;
+  std::function<void(QJsonObject, plugin::ActionEffect)> Receipt;
   static QJsonObject
   stringParameter(const QString &id, const QString &title,
                   int maxLength = plugin::limits::kMaxParameterCharacters);

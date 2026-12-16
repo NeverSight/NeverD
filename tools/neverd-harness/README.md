@@ -1459,6 +1459,16 @@ The audit includes summary requests, responses and before/after estimates.
 Reopening restores the checkpoint and usage calibration. The
 visible checkpoint survives a provider change, which resets usage calibration.
 
+For a saved session, a batch containing an artifact or project write saves
+its native calls and results together before the next model request. A
+read-only batch does not force a disk write on every step. If a model or
+summary request needs a network retry, Harness first saves any unsaved
+completed reads alongside the last accepted checkpoint. A failed save
+stops the turn. Reopening with the same profile and asking to continue
+can therefore reuse the receipts, including exact report paths. This
+does not restart the old process, replay tools or guarantee recovery of
+an effect if the process died before the batch finished.
+
 The composer ring shows **current context tokens / compaction threshold**, not
 cumulative billed usage. Hover for occupied tokens and the remaining distance
 to compression; click pins the popup. The threshold is 80% of the configured

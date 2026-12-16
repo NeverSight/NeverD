@@ -7234,6 +7234,125 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(budget->Reserved, 0);
   }
+  void reopenDuringToolBackoff_data() {
+    QTest::addColumn<bool>("artifact");
+    QTest::addColumn<bool>("summary");
+    QTest::newRow("artifact-before-network") << true << false;
+    QTest::newRow("read-before-retry") << false << false;
+    QTest::newRow("read-before-summary-retry") << false << true;
+  }
+  void reopenDuringToolBackoff() {
+    QFETCH(bool, artifact);
+    QFETCH(bool, summary);
+    using neverd::plugin::ActionEffect;
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ContextTokens = 18500;
+    profile.OutputTokens = 4096;
+    QString error;
+    {
+      HarnessLoop loop("project", "session", profile, "",
+                       std::make_shared<RunBudget>());
+      bool retrying = false;
+      loop.Audit = [&](const QJsonObject &event, QString &) {
+        if (event["kind"] ==
+            (summary ? "context_summary_retry" : "model_retry"))
+          retrying = true;
+        return true;
+      };
+      QVERIFY(loop.tools().add(
+          "record", "Record an item", {},
+          [](auto call) {
+            NphTools::succeed(call, {{"path", "reports/first.md"}});
+          },
+          error, artifact ? ActionEffect::Artifact : ActionEffect::Read));
+      QVERIFY(loop.tools().add(
+          "inspect", "Read a page", {},
+          [&](auto call) {
+            // The preceding action has returned but the batch is not paired.
+            QVERIFY(!QFile::exists(path));
+            NphTools::succeed(call,
+                              {{"page", QString(summary ? 24000 : 8, 'x')},
+                               {"cursor", "next-42"}});
+          },
+          error));
+      loop.start("Test", "Check the release", path);
+      QVERIFY(server.waitForRequest(0));
+      auto reply =
+          response({toolCall("record", "one"), toolCall("inspect", "two")});
+      reply["usage"] =
+          QJsonObject{{"input_tokens", 6500}, {"output_tokens", 150}};
+      server.respond(0, reply);
+      QVERIFY(server.waitForRequest(1));
+      QCOMPARE(server.Requests[1]["instructions"].toString() ==
+                   compactionInstructions(),
+               summary);
+      QCOMPARE(QFile::exists(path), artifact);
+      server.respond(1, {{"error", QJsonObject{{"message", "offline"}}}}, 503);
+      QTRY_VERIFY(retrying);
+      QJsonObject saved;
+      QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+      QVERIFY(!saved["usage"].toObject()["compacting"].toBool());
+      QCOMPARE(saved["usage"].toObject()["compactions"].toInt(), 0);
+      // Destroy during backoff, without the final save in complete().
+    }
+    // Leave room to inspect the native pairs before any further compaction.
+    profile.ContextTokens = 65536;
+    HarnessLoop next("project", "session", profile, "",
+                     std::make_shared<RunBudget>());
+    QSignalSpy done(&next, &HarnessLoop::finished);
+    next.start("Test", "Continue", path);
+    QVERIFY(server.waitForRequest(2));
+    const auto input = server.Requests[2]["input"].toArray();
+    QCOMPARE(input.size(), 6);
+    for (int i = 1; i <= 2; ++i) {
+      const auto call = input[i].toObject();
+      const auto receipt = input[i + 2].toObject();
+      QCOMPARE(call["type"].toString(), "function_call");
+      QCOMPARE(receipt["type"].toString(), "function_call_output");
+      QCOMPARE(receipt["call_id"], call["call_id"]);
+    }
+    const auto bytes = QJsonDocument(input).toJson();
+    QCOMPARE(bytes.count("reports/first.md"), 1);
+    QCOMPARE(bytes.count("next-42"), 1);
+    QVERIFY(bytes.contains("Check the release"));
+    QVERIFY(bytes.contains("Continue"));
+    QVERIFY(!bytes.contains("offline"));
+    server.respond(2, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+  }
+  void failedToolProgressSaveStopsBeforeNextRequest() {
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    HarnessLoop loop("project", "session", profile, "",
+                     std::make_shared<RunBudget>());
+    QString error;
+    QVERIFY(loop.tools().add(
+        "publish", "Publish a report", {},
+        [](auto call) { NphTools::succeed(call, {{"saved", true}}); }, error,
+        neverd::plugin::ActionEffect::ProjectWrite));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Publish", path);
+    QVERIFY(server.waitForRequest(0));
+    // Block the atomic save after loading the session, even as root.
+    QVERIFY(QDir().mkdir(path));
+    server.respond(0, response({toolCall("publish", "one")}));
+    QTRY_VERIFY(!done.isEmpty() || server.Requests.size() > 1);
+    QCOMPARE(server.Requests.size(), 1);
+    QCOMPARE(done.size(), 1);
+    QVERIFY(
+        done[0][1].toString().contains("Unable to persist Harness context"));
+    QVERIFY(QFileInfo(path).isDir());
+  }
   void repeatedCompactionRecoversWithinASmallWindow_data() {
     QTest::addColumn<bool>("reopen");
     QTest::addColumn<bool>("split");
