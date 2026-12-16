@@ -22,5 +22,16 @@ public static class U {
     return d.Legs + d.Barks + d.Id + (long)d.Kind;
   }
   public static int Legs(Animal x) => x.Legs;
+  // Another assembly's value types, a generic one's instance among them,
+  // laid out as that assembly declares them; their methods are its.
+  public static int Area(Size2 s) => s.W * s.H;
+  public static int AreaOf(int a) {
+    var s = new Size2 { W = a, H = 3 };
+    return Area(s);
+  }
+  public static int Pick(int a) {
+    var o = a > 0 ? new Opt<int>(a) : default;
+    return o.Or(-1) + (o.Has ? 100 : 0);
+  }
   public static int Plain(int a) => a * 3;
 }

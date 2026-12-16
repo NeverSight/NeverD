@@ -218,6 +218,26 @@ void check_array_store(void *A, void *O) {
   if (O && !(!strcmp(typeOf(A), "Square[]") && !strcmp(typeOf(O), "Square")))
     raise("ArrayTypeMismatchException");
 }
+static void *boxed(const void *Value, size_t Bytes, const char *Type) {
+  void *O = allocate(Type, Bytes);
+  memcpy(O, Value, Bytes);
+  return O;
+}
+static void *unboxed(void *O, const char *Type) {
+  if (!O)
+    raise("NullReferenceException");
+  if (strcmp(typeOf(O), Type))
+    raise("InvalidCastException");
+  return O;
+}
+void *Int32__box(void *V) { return boxed(V, 4, "Int32"); }
+void *Int32__unbox(void *O) { return unboxed(O, "Int32"); }
+void *Int32__isinst(void *O) {
+  return O && !strcmp(typeOf(O), "Int32") ? O : NULL;
+}
+void *Pair__box(void *V) { return boxed(V, 16, "Pair"); }
+void *Pair__unbox(void *O) { return unboxed(O, "Pair"); }
+void *Pair__newarr(int64_t N) { return array(N, 16, "Pair[]"); }
 void Console__WriteLine(void *Text) {
   const uint16_t *Units = Text;
   size_t N = 0;
@@ -324,6 +344,12 @@ int main(void) {
   if (!setjmp(Env)) { printf("90 %lld\n", (long long)(L__Swapped(300, 7))); } else printf("90 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("91 %lld\n", (long long)(L__RefCount(5))); } else printf("91 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("92 %lld\n", (long long)(L__RefCount(0))); } else printf("92 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("93 %lld\n", (long long)(L__Pairs(4))); } else printf("93 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("94 %lld\n", (long long)(L__Pairs(-2000000000))); } else printf("94 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("95 %lld\n", (long long)(L__Boxed(41))); } else printf("95 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("96 %lld\n", (long long)(L__Unboxed(L__BoxPair(9)))); } else printf("96 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("97 %lld\n", (long long)(L__Unboxed(NULL))); } else printf("97 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("98 %lld\n", (long long)(L__Unboxed(Counter__new()))); } else printf("98 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -423,6 +449,12 @@ const char *const Expected = R"(0 -2147483648
 90 7044
 91 15
 92 0
+93 16012
+94 -7999999999988
+95 42
+96 -9
+97 x:NullReferenceException
+98 x:InvalidCastException
 )";
 
 /// What the runtime provides for references/Uses.dll's C, and the calls
@@ -441,6 +473,13 @@ _Noreturn void throw_NullReferenceException(void) {
   raise("NullReferenceException");
 }
 void Animal__ctor(void *Self) { (void)Self; }
+void Opt_Int32__ctor(void *Self, int32_t Value) {
+  *(uint8_t *)Self = 1;
+  *(int32_t *)((char *)Self + 4) = Value;
+}
+int32_t Opt_Int32__Or(void *Self, int32_t Other) {
+  return *(uint8_t *)Self ? *(int32_t *)((char *)Self + 4) : Other;
+}
 void *Dog__new(void) {
   void *O = calloc(1, 64);
   if (!O)
@@ -460,6 +499,9 @@ int main(void) {
   if (!setjmp(Env)) { printf("8 %lld\n", (long long)(U__Legs(NULL))); } else printf("8 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("9 %lld\n", (long long)(U__Legs(Dog__new()))); } else printf("9 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("10 %lld\n", (long long)(U__Plain(4))); } else printf("10 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("11 %lld\n", (long long)(U__AreaOf(7))); } else printf("11 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("12 %lld\n", (long long)(U__Pick(5))); } else printf("12 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("13 %lld\n", (long long)(U__Pick(-5))); } else printf("13 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -476,6 +518,9 @@ const char *const UsesExpected = R"(0 0
 8 x:NullReferenceException
 9 0
 10 12
+11 21
+12 105
+13 -1
 )";
 
 /// The refusal of \p Method of \p Result, or none for a method it does not
@@ -514,7 +559,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 70u);
+  ASSERT_EQ(Result->Methods.size(), 78u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
     // The runtime provides a delegate's methods.
@@ -646,9 +691,10 @@ TEST(CILRecovery, WithoutItsReferencesAnotherAssemblysTypesAreLeftOut) {
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
   for (const char *Method : {"U::Up", "U::Widen", "U::Twice"})
-    EXPECT_NE(
-        refusalOf(*Result, Method).value_or("").find("has no carrier yet"),
-        std::string::npos)
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("another assembly's value type"),
+              std::string::npos)
         << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
   for (const char *Method : {"U::Fields", "U::Legs"})
     EXPECT_NE(
@@ -656,6 +702,12 @@ TEST(CILRecovery, WithoutItsReferencesAnotherAssemblysTypesAreLeftOut) {
             .value_or("")
             .find("a field of another assembly's type is not lowered yet"),
         std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Area", "U::AreaOf", "U::Pick"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("another assembly's value type"),
+              std::string::npos)
         << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
   EXPECT_EQ(refusalOf(*Result, "U::Plain"), std::string());
 }
@@ -674,6 +726,12 @@ TEST(CILRecovery, AReferenceAssemblySaysEnumsButNotLayouts) {
     EXPECT_NE(refusalOf(*Result, Method)
                   .value_or("")
                   .find("a reference assembly's type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Area", "U::AreaOf", "U::Pick"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("a reference assembly's value type"),
               std::string::npos)
         << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
 }

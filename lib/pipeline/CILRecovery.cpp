@@ -78,8 +78,12 @@ std::string text(const Metadata &M, uint32_t Index) {
   return S->str();
 }
 
+std::string specName(const Metadata &M, const SigType &T, unsigned Depth = 0);
+
 /// A type's name without its namespace or its generic arity (`List`1` is
-/// `List`), an enclosing type's first.
+/// `List`), an enclosing type's first; a generic type's instance adds its
+/// arguments (`List_String`), which tell one instance's members from
+/// another's.
 std::string shortTypeName(const Metadata &M, RowRef Row, unsigned Depth = 0) {
   if (Depth > limits::loader::kMaxCILSignatureDepth || !Row ||
       Row.Row > M.rows(Row.Of))
@@ -119,7 +123,7 @@ std::string shortTypeName(const Metadata &M, RowRef Row, unsigned Depth = 0) {
       return "?";
     }
     if (Spec->Kind == ElementType::GenericInst && !Spec->Args.empty())
-      return shortTypeName(M, Spec->Args.front().Type, Depth + 1);
+      return specName(M, *Spec, Depth + 1);
     return cil::typeName(M, *Spec);
   }
   default:
@@ -148,6 +152,17 @@ std::string parentName(const Metadata &M, uint32_t Row) {
   default:
     return shortTypeName(M, *Parent);
   }
+}
+
+/// The signature a call of MemberRef row \p Row makes (calleeSignature),
+/// or none for a field's.
+std::optional<MethodSig> memberRefSig(const Metadata &M, uint32_t Row) {
+  auto Sig = cil::calleeSignature(M, 0x0A000000 | Row);
+  if (!Sig) {
+    llvm::consumeError(Sig.takeError());
+    return std::nullopt;
+  }
+  return std::move(*Sig);
 }
 
 std::optional<MethodSig> methodSig(const Metadata &M, uint32_t Blob) {
@@ -193,8 +208,9 @@ struct Names {
 };
 
 /// A type's name as a stand-in spells it: a built-in type's as its System
-/// type's, an array's as its element's with `_array`.
-std::string specName(const Metadata &M, const SigType &T, unsigned Depth = 0) {
+/// type's, an array's as its element's with `_array`, a generic type's
+/// instance's with its arguments'.
+std::string specName(const Metadata &M, const SigType &T, unsigned Depth) {
   if (Depth > limits::loader::kMaxCILSignatureDepth)
     return "?";
   static const std::pair<ElementType, const char *> BuiltIn[] = {
@@ -218,8 +234,12 @@ std::string specName(const Metadata &M, const SigType &T, unsigned Depth = 0) {
   case ElementType::ValueType:
     return shortTypeName(M, T.Type, Depth + 1);
   case ElementType::GenericInst:
-    if (!T.Args.empty())
-      return shortTypeName(M, T.Args.front().Type, Depth + 1);
+    if (!T.Args.empty()) {
+      std::string Name = shortTypeName(M, T.Args.front().Type, Depth + 1);
+      for (size_t K = 1; K < T.Args.size(); ++K)
+        Name += "_" + specName(M, T.Args[K], Depth + 1);
+      return Name;
+    }
     break;
   default:
     break;
@@ -249,7 +269,8 @@ std::string testedTypeName(const Metadata &M, uint32_t Token) {
 }
 
 Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
-                   const std::set<uint32_t> &NewArrays) {
+                   const std::set<uint32_t> &NewArrays,
+                   const std::set<uint32_t> &Boxes) {
   Names N;
   llvm::StringSet<> Used;
   // Overloads share a name; each after the first adds its parameters'
@@ -323,6 +344,13 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
     N.Functions.emplace(
         CILLayout::newArrayAddress(Token),
         Unique(identifier(testedTypeName(M, Token) + "__newarr"), nullptr));
+  // The boxes the code makes of value types, and their unboxes.
+  for (uint32_t Token : Boxes)
+    for (bool Unbox : {false, true})
+      N.Functions.emplace(CILLayout::boxAddress(Token, Unbox),
+                          Unique(identifier(testedTypeName(M, Token) +
+                                            (Unbox ? "__unbox" : "__box")),
+                                 nullptr));
   // The type tests the code makes.
   for (uint32_t Token : TypeTests)
     for (bool Cast : {false, true})
@@ -371,7 +399,8 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
 /// Each method's and stand-in's signature, which a call to it binds by.
 std::map<va_t, SourceFunctionTypeHint>
 signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
-           const std::set<uint32_t> &NewArrays) {
+           const std::set<uint32_t> &NewArrays,
+           const std::set<uint32_t> &Boxes) {
   std::map<va_t, SourceFunctionTypeHint> Hints;
   const auto Add = [&](va_t Address, const MethodSig &Sig) {
     auto ABI = cil::carrierSignature(M, Sig);
@@ -401,7 +430,7 @@ signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
         Add(CILLayout::newAddress(0x06000000 | R), Allocation(*Sig));
     }
   for (uint32_t R = 1; R <= M.rows(Table::MemberRef); ++R)
-    if (const auto Sig = methodSig(M, M.cell(Table::MemberRef, R, 2))) {
+    if (const auto Sig = memberRefSig(M, R)) {
       Add(CILLayout::memberRefAddress(R), *Sig);
       if (text(M, M.cell(Table::MemberRef, R, 1)) == ".ctor")
         Add(CILLayout::newAddress(0x0A000000 | R), Allocation(*Sig));
@@ -413,6 +442,18 @@ signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
   for (uint32_t Token : TypeTests)
     for (bool Cast : {false, true})
       Add(CILLayout::typeTestAddress(Token, Cast), Test);
+  // A box takes the address of the value and gives the object; an unbox
+  // takes the object and gives the address of its value.
+  MethodSig Box;
+  Box.Return.Kind = ElementType::Object;
+  Box.Params.emplace_back().Kind = ElementType::Object;
+  MethodSig Unbox;
+  Unbox.Return.Kind = ElementType::Object;
+  Unbox.Params.emplace_back().Kind = ElementType::Object;
+  for (uint32_t Token : Boxes) {
+    Add(CILLayout::boxAddress(Token, false), Box);
+    Add(CILLayout::boxAddress(Token, true), Unbox);
+  }
   // An array's allocation takes its length as a native integer.
   MethodSig NewArray;
   NewArray.Return.Kind = ElementType::Object;
@@ -567,7 +608,7 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
   // and the types it tests take stand-ins.
   std::vector<std::optional<llvm::Expected<cil::MethodCode>>> Codes;
   std::vector<uint32_t> Strings;
-  std::set<uint32_t> TypeTests, NewArrays;
+  std::set<uint32_t> TypeTests, NewArrays, Boxes;
   const uint32_t Methods = M->rows(Table::MethodDef);
   Codes.reserve(Methods);
   for (uint32_t R = 1; R <= Methods; ++R) {
@@ -587,10 +628,14 @@ llvm::Expected<CILRecoveryResult> recoverCILSource(
           TypeTests.insert(I.Token);
         if (I.Code == 0x8D)
           NewArrays.insert(I.Token);
+        if ((I.Code == 0x8C || I.Code == 0x79 || I.Code == 0xA5) &&
+            (Of == uint32_t(Table::TypeDef) || Of == uint32_t(Table::TypeRef) ||
+             Of == uint32_t(Table::TypeSpec)))
+          Boxes.insert(I.Token);
       }
   }
-  const Names N = nameAssembly(*M, TypeTests, NewArrays);
-  const auto Hints = signatures(*M, TypeTests, NewArrays);
+  const Names N = nameAssembly(*M, TypeTests, NewArrays, Boxes);
+  const auto Hints = signatures(*M, TypeTests, NewArrays, Boxes);
   const cil::ObjectLayouts Layouts(*M);
   llvm::sort(Strings);
   Strings.erase(std::unique(Strings.begin(), Strings.end()), Strings.end());

@@ -14,4 +14,17 @@ namespace Shared {
   public class Outer {
     public enum Inner : short { Down = -5, Up = 7 }
   }
+  public struct Size2 {
+    public int W;
+    public int H;
+  }
+  public struct Opt<T> {
+    public bool Has;
+    public T Value;
+    public Opt(T value) {
+      Has = true;
+      Value = value;
+    }
+    public T Or(T other) => Has ? Value : other;
+  }
 }

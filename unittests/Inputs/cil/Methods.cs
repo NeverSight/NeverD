@@ -28,6 +28,18 @@ public sealed class Square : Shape {
 
 public delegate int Op(int a);
 
+// A value type: its values are copied, as locals, arguments, results,
+// fields and array elements.
+public struct Pair {
+  public int A;
+  public long B;
+  public Pair(int a, long b) {
+    A = a;
+    B = b;
+  }
+  public long Sum() => A + B;
+}
+
 public static class L {
   static int counter;
   static byte small;
@@ -207,6 +219,26 @@ public static class L {
       AddThree(ref s);
     return s;
   }
+
+  // Values of a value type, each a copy of the one it is made from.
+  public static Pair MakePair(int a) => new Pair(a, a * 3L);
+  public static long PairSum(Pair p) => p.Sum();
+  public static long Pairs(int a) {
+    var p = MakePair(a);
+    var q = p;
+    q.A = 7;
+    var arr = new Pair[2];
+    arr[1] = q;
+    arr[0].B = 5;
+    return PairSum(p) * 1000 + arr[1].A + arr[0].B;
+  }
+  // A box holds a copy; an unbox of the box gives it back.
+  public static int Boxed(int a) {
+    object o = a;
+    return o is int i ? i + 1 : -1;
+  }
+  public static long Unboxed(object o) => ((Pair)o).B;
+  public static object BoxPair(int a) => new Pair(a, -a);
 
   // What the lowering leaves out, and says why.
   public static int Guarded(int a) {

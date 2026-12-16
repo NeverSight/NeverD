@@ -77,6 +77,15 @@ struct CILLayout {
   /// its length (8 bytes) and then its elements.
   static constexpr va_t NewArrayBase = (va_t(1) << 56) + (va_t(1) << 51);
   static constexpr uint64_t ArrayLengthBytes = 8;
+  /// The box of a value type's value at BoxBase plus the type token's table
+  /// shifted by 40 and 32 times its row, and its unbox 16 bytes on: the
+  /// runtime's object holding a copy of the value at the address it is
+  /// given, and the address of the value an object holds.
+  static constexpr va_t BoxBase = (va_t(1) << 56) + (va_t(1) << 50);
+  static va_t boxAddress(uint32_t TypeToken, bool Unbox) {
+    return BoxBase + (va_t(TypeToken >> 24) << 40) +
+           32 * va_t(TypeToken & 0xFFFFFF) + (Unbox ? 16 : 0);
+  }
   static va_t newArrayAddress(uint32_t TypeToken) {
     return NewArrayBase + (va_t(TypeToken >> 24) << 40) +
            16 * va_t(TypeToken & 0xFFFFFF);
@@ -125,8 +134,9 @@ bool helperFromCLibrary(CILHelper H);
 
 /// The value kinds of the evaluation stack (III.1.1), as the carrier keeps
 /// them: 32- and 64-bit integers, native integers and pointers, the two
-/// floating widths, and object references.
-enum class StackKind : uint8_t { I4, I8, I, F4, F8, Ref };
+/// floating widths, object references, and a value type's value, which the
+/// carrier keeps in the method's frame and the stack holds the address of.
+enum class StackKind : uint8_t { I4, I8, I, F4, F8, Ref, Value };
 
 /// The kind a value of type \p T takes on the stack, or none for one the
 /// lowering does not carry yet (a value type, a generic parameter).
@@ -163,6 +173,34 @@ struct ObjectLayout {
   std::string Why;
 };
 
+/// The carrier's layout of a value type (II.13): its instance fields in
+/// their order, each at the next offset its alignment divides, and the
+/// whole rounded up to the largest alignment, one byte at least. A generic
+/// value type's instance lays out its arguments' types where its fields
+/// name its parameters.
+struct ValueLayout {
+  /// The type as C# names it.
+  std::string Name;
+  uint32_t Size = 1;
+  uint32_t Align = 1;
+  struct Field {
+    uint32_t Offset = 0;
+    /// A field of a built-in type or a reference, as a type no assembly's
+    /// tables name (System.Object for any reference).
+    SigType Scalar;
+    /// A field of a value type: that type's layout.
+    const ValueLayout *Value = nullptr;
+  };
+  /// Each instance field by its name.
+  std::map<std::string, Field> Fields;
+  /// Why the C has no layout of the type, or empty.
+  std::string Why;
+};
+
+/// Whether \p T is a value type the layouts read (ValueLayout): a value
+/// type or a generic value type's instance, which an enum is not.
+bool isValueTypeSignature(const SigType &T);
+
 /// The layouts of an assembly's classes, each computed once, and what its
 /// signatures say of other assemblies' types.
 class ObjectLayouts {
@@ -185,9 +223,21 @@ public:
   /// assembly tags it (II.23.2.12: CLASS or VALUETYPE), or none when no
   /// signature does and the assembly does not define it.
   std::optional<bool> isValueType(RowRef Row) const;
+  /// The layout of the value type \p T, a type of this assembly's
+  /// signatures, computed once.
+  const ValueLayout &valueLayout(const SigType &T) const;
 
 private:
   const ObjectLayout &compute(uint32_t TypeDef, unsigned Depth) const;
+  /// The layout of value type \p T of assembly \p A, whose generic
+  /// parameters \p Arguments stand for (each a layout, or a scalar).
+  const ValueLayout &
+  valueLayout(const Metadata &A, const SigType &T,
+              const std::vector<ValueLayout::Field> &Arguments,
+              unsigned Depth) const;
+  /// The layouts made, by the name of each type with its arguments; a
+  /// layout's address stays as long as the layouts do.
+  mutable std::map<std::string, std::unique_ptr<ValueLayout>> Values;
   const Metadata &M;
   mutable std::map<uint32_t, ObjectLayout> Layouts;
   mutable std::optional<std::map<std::pair<uint8_t, uint32_t>, bool>> Tagged;

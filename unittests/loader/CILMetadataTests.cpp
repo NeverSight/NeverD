@@ -69,15 +69,15 @@ TEST(CILMetadata, ReadsTheTablesHeapsAndBodiesOfAnAssembly) {
   ASSERT_TRUE(bool(M)) << llvm::toString(M.takeError());
   EXPECT_EQ(M->Version, "v4.0.30319");
   EXPECT_EQ(M->EntryPointToken, 0u);
-  EXPECT_EQ(M->rows(Table::TypeDef), 9u);
-  EXPECT_EQ(M->rows(Table::MethodDef), 70u);
-  EXPECT_EQ(M->rows(Table::Field), 13u);
+  EXPECT_EQ(M->rows(Table::TypeDef), 10u);
+  EXPECT_EQ(M->rows(Table::MethodDef), 78u);
+  EXPECT_EQ(M->rows(Table::Field), 15u);
   EXPECT_EQ(M->rows(Table::MemberRef), 9u);
   // The types in declaration order, then the class the compiler adds to
   // keep L's delegate.
-  const char *Types[] = {"<Module>", "Mode",   "Counter", "Holder",
-                         "Shape",    "Square", "Op",      "L"};
-  for (uint32_t R = 1; R <= 8; ++R)
+  const char *Types[] = {"<Module>", "Mode", "Counter", "Holder", "Shape",
+                         "Square",   "Op",   "Pair",    "L"};
+  for (uint32_t R = 1; R <= 9; ++R)
     EXPECT_EQ(rowTypeName(*M, RowRef{Table::TypeDef, R}), Types[R - 1]);
   EXPECT_EQ(tokenName(*M, 0x0A000008), "System.Console::WriteLine");
   EXPECT_EQ(tokenName(*M, 0x0A000007), "System.Object::.ctor");
@@ -176,7 +176,7 @@ TEST(CILMetadata, MalformedAssembliesFailWithWhereAndWhy) {
       continue;
     }
     EXPECT_GT(Size, Metadata + 0x100);
-    EXPECT_EQ(Cut->rows(Table::MethodDef), 70u);
+    EXPECT_EQ(Cut->rows(Table::MethodDef), 78u);
   }
   EXPECT_TRUE(failure(Bytes).empty());
 }

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <functional>
 
 namespace neverd::cil {
 namespace {
@@ -120,7 +121,46 @@ llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token) {
     return Blob.takeError();
   if (!Blob->empty() && (*Blob)[0] == 0x06)
     return Fail("is a field, not a method");
-  return parseMethodSig(*Blob);
+  auto Sig = parseMethodSig(*Blob);
+  if (!Sig || Of != Table::MemberRef)
+    return Sig;
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent)
+    return Parent.takeError();
+  if (Parent->Of != Table::TypeSpec || !*Parent)
+    return Sig;
+  auto Spec = M.blob(M.cell(Table::TypeSpec, Parent->Row, 0));
+  if (!Spec)
+    return Spec.takeError();
+  auto Type = parseTypeSpec(*Spec);
+  if (!Type)
+    return Type.takeError();
+  if (Type->Kind != ElementType::GenericInst || Type->Args.empty())
+    return Sig;
+  const llvm::ArrayRef<SigType> Arguments =
+      llvm::ArrayRef(Type->Args).drop_front();
+  std::function<bool(SigType &, unsigned)> Substitute = [&](SigType &T,
+                                                            unsigned Depth) {
+    if (Depth > limits::loader::kMaxCILSignatureDepth)
+      return false;
+    if (T.Kind == ElementType::Var) {
+      if (T.Number >= Arguments.size())
+        return false;
+      T = Arguments[T.Number];
+      return true;
+    }
+    for (SigType &Arg : T.Args)
+      if (!Substitute(Arg, Depth + 1))
+        return false;
+    return true;
+  };
+  bool Whole = Substitute(Sig->Return, 0);
+  for (SigType &P : Sig->Params)
+    Whole = Whole && Substitute(P, 0);
+  if (!Whole)
+    return Fail("names a parameter its type's instance does not give");
+  return Sig;
 }
 
 llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {

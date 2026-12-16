@@ -57,14 +57,22 @@ problem is and why. Their limits are in `neverd/loader/Limits.h`.
   `ldflda`), volatile accesses included: this assembly's, and another's
   where the references say its layout.
 - Calls of this assembly's methods and of other assemblies' methods by their
-  signatures; virtual calls; `newobj` of a class.
+  signatures, those of a generic type's instance with its arguments in
+  place of the type's parameters; virtual calls; `newobj` of a class or of
+  a value type.
+- Value types (structs) of this assembly, of another where the references
+  define them, and generic value types' instances (`Nullable<int>`): as
+  locals, arguments, results, fields of classes and of other value types,
+  array elements and values on the stack, and `initobj`, `ldobj`, `stobj`,
+  `cpobj` and `sizeof` of one or of a built-in type. `box`, `unbox` and
+  `unbox.any` of a value type or a built-in one.
 - Type tests (`isinst`, `castclass`) and method addresses (`ldftn`), which
   make delegates.
-- One-dimensional arrays of built-in types, enums and references
-  (`newarr`, `ldlen`, `ldelem`, `stelem`, and `ldelema` of an element that
-  is not a reference), and loads and stores through an address (`ldind`,
-  `stind`).
-- `ldstr`, `ldnull`, `throw`, `sizeof` of a built-in type, `dup`, `pop`.
+- One-dimensional arrays of built-in types, enums, value types and
+  references (`newarr`, `ldlen`, `ldelem`, `stelem`, and `ldelema` of an
+  element that is not a reference), and loads and stores through an address
+  (`ldind`, `stind`).
+- `ldstr`, `ldnull`, `throw`, `dup`, `pop`.
 
 ## How the C reads
 
@@ -80,7 +88,9 @@ Names:
 - The dispatch of a virtual call is `Type__Method__virtual`, the type tests
   are `Type__isinst` and `Type__castclass`, and the allocation of an array
   is its element type's `Int32__newarr`; an array of arrays is
-  `Int32_array__newarr`.
+  `Int32_array__newarr`. A box is `Type__box` and an unbox `Type__unbox`.
+- A generic type's instance is named with its arguments:
+  `Nullable_Int32__get_HasValue`, `List_String__Add`.
 
 Types and values:
 
@@ -98,6 +108,17 @@ Types and values:
   its elements follow, each as wide as its type.
 - A method's parameters are `a0`, `a1`, and so on, after `this` for an
   instance method.
+- A value type's value lives in the method's frame: each local of one has
+  its slot, and so does each instruction that makes one (a load, a call's
+  result, `newobj`, `dup`), as wide as the type. A value type's fields lie
+  in their order, each at the next offset its alignment divides; a generic
+  value type's instance lays out its arguments' types where its fields
+  name its parameters. A value type's argument is passed as the address of
+  the caller's copy of the value (`void *`), which the callee reads and
+  writes as its own; a value type's result is written to the caller's
+  storage, whose address comes first, before `this` (`void
+  Vt__Make(void *result, int32_t a0)`). `newobj` of a value type zeroes its
+  slot and calls the constructor with its address as `this`.
 - A local or an argument whose address the method takes lives in the
   method's frame for the whole call, where the address points; the others
   are C locals. The address is a C pointer, so a callee writes through it as
@@ -150,6 +171,11 @@ What the runtime provides is a function the C calls by name:
   when it is null or `isinst` holds, and raises InvalidCastException
   otherwise.
 - `Element__newarr(length)` allocates an array of zeroed elements.
+- `Type__box(address)` makes an object holding a copy of the value at the
+  address. `Type__unbox(object)` gives the address of the value the object
+  holds, after raising NullReferenceException for null and
+  InvalidCastException for an object not of the type; `unbox.any` copies
+  that value.
 - A delegate is `Delegate__new(object, method)` with the address `ldftn`
   gives, which is the C function's; calling it is
   `Delegate__Invoke__virtual`.
@@ -173,7 +199,8 @@ its assembly defines it, through the forwarders (ExportedType) an assembly
 such as `System.Runtime` lists for the types another one now holds. Then:
 
 - Another assembly's enum is its underlying integer, in a signature, a
-  local, a field or an array.
+  local, a field or an array, and its value type is laid out as that
+  assembly declares it.
 - Another assembly's class lays out its fields as that assembly declares
   them, its private ones included, and a class of the input derived from it
   lays out its own after them; a field of another assembly's class
@@ -203,22 +230,24 @@ at the head of the unit, with its name, its token and the reason:
 
 These are not lowered yet; a method that uses one is left out and named:
 
-- Value types other than built-in ones and enums: a struct as a parameter,
-  local, result, field or array element.
-- Without the references that define them: another assembly's enums, the
-  fields of its classes, and those of a class whose base class it defines
-  (the C does not know where the base's fields end). The fields of a
-  generic type's instance, and a class with an explicit layout.
+- Without the references that define them: another assembly's enums and
+  value types, the fields of its classes, and those of a class whose base
+  class it defines (the C does not know where the base's fields end). A
+  reference assembly's value types. The fields of a generic class's
+  instance, and a class or value type with an explicit layout, packing or
+  size.
+- Static fields of a value type.
 - Arrays of more than one dimension, and `ldelema` of a reference's
   element, which checks the array's exact type.
-- Generic methods, generic type parameters and generic method instances.
+- Generic methods, the methods of generic types themselves (whose
+  parameters' types they do not know), and generic method instances.
 - Exception handling: `try`, `catch`, `finally`, `fault` and filters, and
   `leave` and `endfinally`.
-- Boxing (`box`, `unbox`, `unbox.any`), `ldtoken`, `ldvirtftn`, `calli`,
+- `box` and `unbox.any` of a reference type, `ldtoken`, `ldvirtftn`, `calli`,
   `localloc`, `cpblk`, `initblk`, `ckfinite`, `break` and the vararg and
   typed-reference instructions.
-- A call of another assembly's instance method as itself (a base call),
-  and vararg and unmanaged calling conventions.
+- A call of another assembly's class's instance method as itself (a base
+  call), a constrained call, and vararg and unmanaged calling conventions.
 - A native integer of an assembly that runs only in a 32-bit process
   (`32BITREQUIRED`): such a method is left out rather than computed with 64
   bits.

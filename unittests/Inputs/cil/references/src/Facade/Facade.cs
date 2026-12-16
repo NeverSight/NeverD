@@ -9,4 +9,6 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(Shared.Far))]
 [assembly: TypeForwardedTo(typeof(Shared.Animal))]
 [assembly: TypeForwardedTo(typeof(Shared.Outer))]
+[assembly: TypeForwardedTo(typeof(Shared.Size2))]
+[assembly: TypeForwardedTo(typeof(Shared.Opt<>))]
 #endif
