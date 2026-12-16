@@ -1333,7 +1333,13 @@ TEST(X86NativeStateAudit, FarReturnsBindCleanupEncodingWithoutOpaqueProof) {
                        : std::vector<uint8_t>{0x48, 0xca, uint8_t(Value),
                                               uint8_t(Value >> 8)};
     const auto Ops = lift(Bytes, LowUndefinedCoverage::Missing);
-    ASSERT_EQ(Ops.size(), 4u);
+    ASSERT_EQ(Ops.size(), 5u);
+    ASSERT_EQ(Ops[2].Opcode, NdOp::LOAD);
+    EXPECT_EQ(Ops[2].Output.Size, 2u);
+    ASSERT_EQ(Ops[3].Opcode, NdOp::INT_ZEXT);
+    EXPECT_EQ(Ops[3].Inputs[0], Ops[2].Output);
+    EXPECT_EQ(Ops[3].Output.Size, 8u);
+    EXPECT_EQ(Ops.back().Inputs[2], Ops[3].Output);
     EXPECT_EQ(Ops.back().Inputs[0], NdVar::cst(uint64_t(Intrinsic::Retf), 2));
     const auto Decode = [&] {
       DecodedInsn I{};
