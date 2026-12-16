@@ -961,6 +961,65 @@ private slots:
     QVERIFY2(!sent.contains("host folder"), sent.constData());
   }
 
+  // NeverD's own worker on the Python bytecode NEVERD_HARNESS_TEST_PYTHON
+  // names, which it loads as no image: the first look names its readers, and
+  // its code objects read with what each operand stands for.
+  void nativeWorkerReadsPythonBytecode() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    const auto bytecode = qEnvironmentVariable("NEVERD_HARNESS_TEST_PYTHON");
+    if (worker.isEmpty() || bytecode.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_PYTHON "
+            "to read Python bytecode with NeverD.");
+    Server server;
+    QTemporaryDir directory;
+    QVERIFY(QFile::copy(bytecode, directory.filePath("crack.pyc")));
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Python", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY2(ProjectStore::addObject(
+                 *project,
+                 ProjectStore::fingerprint(directory.filePath("crack.pyc")),
+                 error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "What does it check?",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &row : server.Requests[request]["input"].toArray())
+        if (row.toObject()["type"] == "function_call_output" &&
+            row.toObject()["call_id"] == callId)
+          return row.toObject()["output"].toString();
+      return QString();
+    };
+    QVERIFY(!advertises(server.Requests[0], "read_python_code"));
+    server.respond(
+        0, response({toolCall("inspect_binary_overview", "overview", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 120000);
+    auto said = output(1, "overview");
+    QVERIFY2(said.contains("Python bytecode") &&
+                 said.contains("read_python_code"),
+             qPrintable(said));
+    QVERIFY(advertises(server.Requests[1], "read_python_code"));
+    QVERIFY(advertises(server.Requests[1], "list_python_code"));
+    server.respond(
+        1, response({toolCall("read_python_code", "code", {{"limit", 2048}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 120000);
+    said = output(2, "code");
+    // Instructions say what they load and store.
+    QVERIFY2(said.contains("STORE_NAME") && said.contains("(KEY)") &&
+                 said.contains("constants:") && !said.contains("\"error\""),
+             qPrintable(said.left(1500)));
+    runtime.cancel();
+  }
+
   // NeverD's own worker on a WebAssembly module, which it loads as no image:
   // once its session says so, the model reads the module's C and where its
   // data lies.
@@ -1005,25 +1064,35 @@ private slots:
           return row.toObject()["output"].toString();
       return QString();
     };
-    // Until its session opened, nothing says the object is a module.
+    // Until its session opened, nothing says the object is a module. The
+    // first look names the tools that read it, and so does an image tool
+    // the model reaches for.
     QVERIFY(!advertises(server.Requests[0], "read_wasm_source"));
-    server.respond(
-        0, response({toolCall("inspect_binary_overview", "overview", {})}));
+    server.respond(0, response({toolCall("read_disassembly", "listing",
+                                         {{"address", "0x0"}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 120000);
-    auto said = output(1, "overview");
-    QVERIFY2(said.contains("WebAssembly"), qPrintable(said));
-    QVERIFY(advertises(server.Requests[1], "read_wasm_source"));
-    server.respond(1, response({toolCall("read_wasm_source", "source", {})}));
+    auto said = output(1, "listing");
+    QVERIFY2(said.contains("not_loaded") && said.contains("list_wasm_module") &&
+                 said.contains("read_wasm_source"),
+             qPrintable(said));
+    server.respond(
+        1, response({toolCall("inspect_binary_overview", "overview", {})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 120000);
-    said = output(2, "source");
+    said = output(2, "overview");
+    QVERIFY2(said.contains("WebAssembly") && said.contains("read_wasm_source"),
+             qPrintable(said));
+    QVERIFY(advertises(server.Requests[2], "read_wasm_source"));
+    server.respond(2, response({toolCall("read_wasm_source", "source", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 120000);
+    said = output(3, "source");
     QVERIFY2(said.contains("int32_t add(int32_t a0, int32_t a1)") &&
                  !said.contains("\"error\""),
              qPrintable(said.left(800)));
-    QVERIFY(advertises(server.Requests[2], "list_wasm_module"));
-    server.respond(2, response({toolCall("list_wasm_module", "data",
+    QVERIFY(advertises(server.Requests[3], "list_wasm_module"));
+    server.respond(3, response({toolCall("list_wasm_module", "data",
                                          {{"part", "data"}})}));
-    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 120000);
-    said = output(3, "data");
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 5, 120000);
+    said = output(4, "data");
     // The address the C reads "key" at, and its bytes.
     QVERIFY2(said.contains("0x400") && said.contains("6b6579") &&
                  !said.contains("\"error\""),

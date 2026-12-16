@@ -1100,6 +1100,67 @@ Json fixtureInstructions(neverd_va_t address, int count, bool flow, bool stack,
   }
   return result;
 }
+// The object inspector names a ".pyc" input Python; it reads no other.
+const char *neverd_object_inspector_json_v1(const char *path, const char *,
+                                            neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".pyc"))
+    return copy(Json{{"schema_version", 1}, {"status", "error"}}.dump());
+  return copy(
+      Json{{"schema_version", 1},
+           {"status", "ok"},
+           {"summary", {{"file_kind", "bytecode"}, {"format", "python"}}}}
+          .dump());
+}
+
+// A Python input: a module whose source the engine reconstructs, and a
+// function it reads as instructions only.
+const char *neverd_python_recover_json_v1(const char *path, const char *, int,
+                                          neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".pyc"))
+    return copy(
+        Json{{"status", "unsupported"}, {"functions", Json::array()}}.dump());
+  const Json module{{"id", 0},
+                    {"name", "<module>"},
+                    {"qualified_name", "<module>"},
+                    {"first_line", 1},
+                    {"status", "reconstructed_source"},
+                    {"source", "KEY = [19, 55]\ndef check(s):\n    pass\n"},
+                    {"diagnostics", Json::array()}};
+  const Json check{
+      {"id", 1},
+      {"name", "check"},
+      {"qualified_name", "check"},
+      {"first_line", 2},
+      {"status", "disassembly_only"},
+      {"instructions",
+       Json::array({{{"pc", 0}, {"opcode", "RESUME"}, {"operand", 0}},
+                    {{"pc", 2},
+                     {"opcode", "LOAD_GLOBAL"},
+                     {"operand", 1},
+                     {"argument", "KEY"},
+                     {"original_line", 3}},
+                    {{"pc", 12},
+                     {"opcode", "LOAD_CONST"},
+                     {"operand", 1},
+                     {"argument", "constants[1]"},
+                     {"original_line", 3}},
+                    {{"pc", 14},
+                     {"opcode", "POP_JUMP_IF_FALSE"},
+                     {"operand", 3},
+                     {"target", 22},
+                     {"original_line", 3}}})},
+      {"constants", Json::array({nullptr, "b'uU|:' ... (cut)"})},
+      {"names", Json::array({"KEY"})},
+      {"locals", Json::array({"s"})},
+      {"diagnostics",
+       Json::array({{{"offset", 40}, {"message", "unproved"}}})}};
+  return copy(Json{{"schema", "language-recovery-v1"},
+                   {"status", "disassembly_only"},
+                   {"diagnostics", Json::array()},
+                   {"functions", Json::array({module, check})}}
+                  .dump());
+}
+
 // A WebAssembly module: add, whose C is three lines, wide, which the C
 // leaves out, and two bytes placed at 0x400.
 const char *neverd_wasm_recover_json_v1(const char *path, const char *options,

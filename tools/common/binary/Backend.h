@@ -95,11 +95,31 @@ class FileBackend final : public Backend {
   };
   std::map<std::string, WasmSource> WasmSources;
   std::vector<std::string> WasmSourceOrder;
+  /// A Python bytecode input, which the engine reads code object by code
+  /// object; its rendering, once read.
+  bool Python = false;
+  struct PythonCode {
+    struct Function {
+      std::string Id, Name, Status;
+      Json FirstLine;
+      std::size_t Instructions = 0, Begin = 0, End = 0;
+    };
+    std::vector<std::string> Lines;
+    std::vector<Function> Functions;
+    std::string Status;
+    Json Diagnostics;
+  };
+  std::optional<PythonCode> PythonRead;
 
   const Json &wasmContents();
   const WasmSource &wasmSource(const std::string &Function);
   Json wasmSourcePage(const Json &Payload);
   Json wasmModulePage(const Json &Payload);
+  const PythonCode &pythonCode();
+  Json pythonCodePage(const Json &Payload);
+  Json pythonListPage(const Json &Payload);
+  /// The tools that read this file instead of an image.
+  std::vector<std::string> readers() const;
 
 public:
   /// \p Refusal is the engine's reason; a missing or unreadable file throws

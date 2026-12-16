@@ -81,7 +81,10 @@ first request, and `assume_arm_modes` once NeverD named a function of a
 32-bit ARM object it could not decode for want of a mode. Once an object's
 session says it is a WebAssembly module the native loader does not read,
 `list_wasm_module` and `read_wasm_source` are available too: its functions and
-data segments, and the C NeverD recovers from them. Instructions and mapped bytes are what a doubtful decompilation is
+data segments, and the C NeverD recovers from them. Python bytecode likewise
+offers `list_python_code` and `read_python_code`. The first look at such an
+object (`inspect_binary_overview`) names these readers, and so does the
+refusal of an image tool. Instructions and mapped bytes are what a doubtful decompilation is
 checked against, and a model that does not know of the solver searches a
 constraint system by brute force instead, so a conversation never has to
 discover them first. An explicitly

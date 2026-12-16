@@ -322,8 +322,13 @@ void AnalysisSession::start(const QString &executable,
                   done({{"error", "ND returned an invalid tool catalog."}});
                   return;
                 }
-                if (Mode == Transport::Worker && !attached)
+                if (Mode == Transport::Worker && !attached) {
                   LoadError = result["load_error"].toString().trimmed();
+                  for (const auto &reader : result["readers"].toArray())
+                    if (supportsReadOnlyIn(result["tools"].toArray(),
+                                           reader.toString()))
+                      Readers.append(reader.toString());
+                }
                 for (const auto &tool : result["tools"].toArray()) {
                   const auto name = tool.toObject().value("name").toString();
                   if (!attached ||
@@ -381,7 +386,11 @@ void AnalysisSession::start(const QString &executable,
       [path = object.Path] { return ProjectStore::fingerprint(path); }));
 }
 bool AnalysisSession::supportsReadOnly(const QString &tool) const {
-  for (const auto &value : Tools) {
+  return supportsReadOnlyIn(Tools, tool);
+}
+bool AnalysisSession::supportsReadOnlyIn(const QJsonArray &tools,
+                                         const QString &tool) {
+  for (const auto &value : tools) {
     const auto definition = value.toObject();
     if (definition["name"] == tool &&
         definition["annotations"].toObject()["readOnlyHint"].toBool())
@@ -399,9 +408,14 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
     if (!LoadError.isEmpty()) {
       const auto *query = binary_tools::findAnalysisQuery(tool.toStdString());
       if (!query || query->ReadsImage) {
+        // The readers this session offers for the file it could not load.
+        const QString readers =
+            Readers.isEmpty()
+                ? QString("Use read_file_bytes with a file offset.")
+                : "Read it with " + Readers.join(", ") +
+                      ", and its bytes with read_file_bytes by file offset.";
         done({{"error_code", "not_loaded"},
-              {"error", LoadError + ". No image to read. Use read_file_bytes "
-                                    "with a file offset."},
+              {"error", LoadError + ". No image to read. " + readers},
               {"tool", tool}});
         return 0;
       }

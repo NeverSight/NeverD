@@ -158,6 +158,24 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
+      tool("list_python_code", PythonListOperation,
+           "List this Python bytecode input's code objects (the module, "
+           "each function, class body and comprehension) by name and id, "
+           "with how far NeverD reads each: reconstructed_source or "
+           "disassembly_only.",
+           page({{"filter", Filter}})),
+      tool("read_python_code", PythonCodeOperation,
+           "Read this Python bytecode input, or one code object of it by "
+           "name or id: its source where NeverD reconstructs it, else its "
+           "instructions, each operand with what it stands for (constant, "
+           "name, local, comparison) and the constants listed after. "
+           "Continue at next_offset.",
+           {{"function", Node},
+            {"offset", integer(0, std::numeric_limits<int>::max())},
+            {"limit",
+             integer(1, ::neverd::limits::binary_tools::
+                            kToolsCatalogReadPythonCodeLimitIntegerMaximum)},
+            {"format", CodeFormat}}),
       tool(
           "list_wasm_module", WasmModuleOperation,
           "List this WebAssembly module's functions (part functions, "
@@ -1096,6 +1114,29 @@ compactResult(const std::string &Operation, const Json &Arguments,
                           truthy(member(Arguments, "exact")),
                           member(Arguments, "format") == "json", Numbers),
             false};
+  if (Operation == PythonListOperation) {
+    copy(Payload, Out, {"status"});
+    return {encode(table(Payload, std::move(Out),
+                         {"id", "name", "first_line", "status", "instructions"},
+                         [](const Json &Item) {
+                           return Ordered::array(
+                               {column(Item, "id"), column(Item, "name"),
+                                column(Item, "first_line"),
+                                column(Item, "status"),
+                                column(Item, "instructions")});
+                         })),
+            false};
+  }
+  if (Operation == PythonCodeOperation) {
+    copy(Payload, Out,
+         {"function", "status", "offset", "total_lines", "next_offset",
+          "complete", "diagnostics"});
+    const auto &Body = member(Payload, "text");
+    return {code(std::move(Out),
+                 Body.is_string() ? Body.get<std::string>() : "",
+                 member(Arguments, "format") == "json"),
+            false};
+  }
   if (Operation == WasmModuleOperation) {
     copy(Payload, Out, {"part"});
     if (member(Payload, "part") == "data")

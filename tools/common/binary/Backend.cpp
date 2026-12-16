@@ -346,7 +346,8 @@ AttachBackend::~AttachBackend() { Session->close(); }
 
 bool AttachBackend::offers(const std::string &Operation) const {
   // A workbench opens images, never a WebAssembly module's C.
-  if (Operation == WasmSourceOperation || Operation == WasmModuleOperation)
+  if (Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
+      Operation == PythonCodeOperation || Operation == PythonListOperation)
     return false;
   // An older broker has no such field. An explicit empty array, however,
   // means the remote worker does not offer any optional reads.

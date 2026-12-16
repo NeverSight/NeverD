@@ -139,7 +139,11 @@ WebAssembly module, whose metadata says `format: WebAssembly`, also lists
 `list_wasm_module` (its functions or its data segments, each segment's
 memory address and file offset) and `read_wasm_source`, the C NeverD
 recovers from the whole module or from one function by name
-([WebAssembly decompilation](../../docs/wasm.md)).
+([WebAssembly decompilation](../../docs/wasm.md)). Python bytecode, which the
+object inspector names `python`, lists `list_python_code` (its code objects by
+name and id, with how far NeverD reads each) and `read_python_code`, each code
+object's reconstructed source or its instructions with what every operand
+stands for and its constants ([Python recovery](../../docs/python-recovery.md)).
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

@@ -110,6 +110,13 @@ inline constexpr std::size_t kToolsWasmLeftOutMaxItems = 32;
 /// a row shows itself.
 inline constexpr int kToolsCatalogListWasmModuleLimitDefault = 100;
 inline constexpr std::size_t kToolsWasmInlineDataBytes = 64;
+/// Lines of a Python input's code one read_python_code page shows, and rows
+/// of one list_python_code page.
+inline constexpr int kToolsCatalogReadPythonCodeLimitDefault = 400;
+inline constexpr int kToolsCatalogReadPythonCodeLimitIntegerMaximum = 2048;
+inline constexpr int kToolsCatalogListPythonCodeLimitDefault = 100;
+/// Diagnostics the first page of a Python input's code shows.
+inline constexpr std::size_t kToolsPythonDiagnosticsMaxItems = 16;
 inline constexpr int DefaultOverviewRows = 12;
 inline constexpr std::int64_t MaxFunctionSize = 0x7fff'ffff'ffff'ffff;
 

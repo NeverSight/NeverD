@@ -751,6 +751,52 @@ MCP_TEST(AWasmModuleReadsAsItsCPageByPage) {
               Listed.dump());
 }
 
+MCP_TEST(PythonBytecodeReadsAsItsCodeObjects) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"status", "disassembly_only"},
+                        {"total", 1},
+                        {"offset", 0},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"items", Json::array({{{"id", "1"},
+                                                {"name", "check"},
+                                                {"first_line", 2},
+                                                {"status", "disassembly_only"},
+                                                {"instructions", 4}}})}}}};
+  const auto Listed =
+      Json::parse(text(call(Service, "list_python_code", Json::object())));
+  require(Session.Calls.back().Operation == "python_code_list",
+          "the listing the reader asked for");
+  require(Listed.at("status") == "disassembly_only" &&
+              Listed.at("rows").at(0) ==
+                  Json::array({"1", "check", 2, "disassembly_only", 4}),
+          "each code object by id, name, line and how far it reads: " +
+              Listed.dump());
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"function", "check"},
+                        {"offset", 0},
+                        {"total_lines", 2},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"text", "# check, code object 1\n     2     3  "
+                                 "LOAD_GLOBAL 1 (KEY)\n"}}}};
+  const auto [Header, Body] =
+      code(call(Service, "read_python_code", {{"function", "check"}}));
+  require(Session.Calls.back().Operation == "python_code" &&
+              Session.Calls.back().Payload.at("function") == "check",
+          "the code object the reader asked for");
+  require(Header.at("function") == "check" && Header.at("complete") == true &&
+              Body.find("LOAD_GLOBAL 1 (KEY)") != std::string::npos,
+          "its instructions with what they load: " + Body);
+}
+
 MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
   FakeBackend Session;
   Server Service(Session);

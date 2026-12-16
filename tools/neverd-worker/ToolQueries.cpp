@@ -68,8 +68,12 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     auto Catalog = Queries->listTools();
     // A model can already have requested an image tool in the batch that
     // opened this file. Let the client explain its absence without calling it.
-    if (!Backend->attached() && Metadata.contains("load_error"))
+    if (!Backend->attached() && Metadata.contains("load_error")) {
       Catalog["load_error"] = std::move(Metadata["load_error"]);
+      // And name the tools that read such a file instead.
+      if (Metadata.contains("readers"))
+        Catalog["readers"] = std::move(Metadata["readers"]);
+    }
     return Catalog;
   }
   if (!Queries)

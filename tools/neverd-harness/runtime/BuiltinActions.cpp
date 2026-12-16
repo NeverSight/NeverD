@@ -687,7 +687,8 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
         name == "read_bytes" || name == "search" ||
         name == "solve_constraints" ||
         name == binary_tools::arm_modes::AssumeOperation ||
-        name == "read_wasm_source" || name == "list_wasm_module";
+        name == "read_wasm_source" || name == "list_wasm_module" ||
+        name == "read_python_code" || name == "list_python_code";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
@@ -1178,11 +1179,15 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
       continue;
     // Discovery shares the normal object connection. An unopened object can
     // still advertise these tools once its analysis connection is established,
-    // but not a WebAssembly module's: only its open session says whether the
-    // object is one.
+    // but not the readers of a WebAssembly module or Python bytecode: only
+    // its open session says whether the object is one.
     if (!engine || !engine->ready()) {
-      if (tools.contains("read_wasm_source") ||
-          tools.contains("list_wasm_module"))
+      static const QStringList fileReaders{
+          "read_wasm_source", "list_wasm_module", "read_python_code",
+          "list_python_code"};
+      if (std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
+            return fileReaders.contains(tool);
+          }))
         continue;
       return true;
     }
