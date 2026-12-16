@@ -12,7 +12,10 @@
 #ifndef NEVERD_IR_MED_X86_SEHCALLSTACKRANGES_H
 #define NEVERD_IR_MED_X86_SEHCALLSTACKRANGES_H
 
+#include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+
+#include "llvm/ADT/ArrayRef.h"
 
 #include <cstddef>
 #include <map>
@@ -22,10 +25,14 @@ struct BinaryImage;
 struct LowFunc;
 
 namespace x86_seh {
+/// Ranges of the CALL stack pointers in \p Stacks that a handler's resumed SP
+/// reaches, from every SP its protected scope can fault with. \p Allocations
+/// bound those below a dynamic allocation, such as a probed one in the scope.
 std::map<const MedOp *, EntryStackOffsetRange> sourceHandlerCallStackRanges(
     const MedFunc &Func, const LowFunc &Source, const BinaryImage &Image,
     const std::map<const MedOp *, MedVar> &Stacks,
-    const std::map<int, MedVar> &BlockEntries, size_t &Remaining);
+    const std::map<int, MedVar> &BlockEntries,
+    llvm::ArrayRef<ProvenStackOffsetRange> Allocations, size_t &Remaining);
 } // namespace x86_seh
 } // namespace neverd
 

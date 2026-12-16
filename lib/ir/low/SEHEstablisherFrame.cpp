@@ -68,6 +68,179 @@ bool chargeOperation(const LowOp &Op, size_t &WorkRemaining) {
   return true;
 }
 
+/// The constants one path through LowIR gives whole register and temporary
+/// views of at most 8 bytes, to decide a conditional branch on that path. A
+/// write it cannot evaluate drops every fact it overlaps. A call or an
+/// intrinsic, which can change registers it does not name, drops them all,
+/// and an instruction-local guard's effects only drop facts.
+class LowPathConstants {
+public:
+  std::optional<uint64_t> value(const NdVar &V) const {
+    if (!V.Size || V.Size > 8)
+      return std::nullopt;
+    if (V.isConst())
+      return V.Offset & mask(V.Size);
+    for (const auto &[Known, Value] : Facts)
+      if (Known.Space == V.Space && Known.Offset <= V.Offset &&
+          V.Size <= Known.Size &&
+          V.Offset - Known.Offset <= uint64_t(Known.Size - V.Size))
+        return (Value >> (8 * (V.Offset - Known.Offset))) & mask(V.Size);
+    return std::nullopt;
+  }
+
+  void step(const LowOp &Op, bool Guarded) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC) {
+      Facts.clear();
+      return;
+    }
+    if ((!Op.Output.isReg() && !Op.Output.isTemp()) || !Op.Output.Size)
+      return;
+    const std::optional<uint64_t> Result =
+        Guarded ? std::nullopt : evaluate(Op);
+    llvm::erase_if(Facts, [&](const auto &Fact) {
+      const NdVar &Known = Fact.first;
+      return Known.Space == Op.Output.Space &&
+             Known.Offset < Op.Output.Offset + Op.Output.Size &&
+             Op.Output.Offset < Known.Offset + Known.Size;
+    });
+    if (Result)
+      Facts.emplace_back(Op.Output, *Result);
+  }
+
+  /// Keep only the facts \p Other shares. Returns whether any was dropped.
+  bool meet(const LowPathConstants &Other) {
+    const size_t Before = Facts.size();
+    llvm::erase_if(Facts, [&](const auto &Fact) {
+      return !llvm::is_contained(Other.Facts, Fact);
+    });
+    return Facts.size() != Before;
+  }
+
+private:
+  static uint64_t mask(uint16_t Size) {
+    return Size >= 8 ? ~uint64_t(0) : (uint64_t(1) << (8 * Size)) - 1;
+  }
+
+  std::optional<uint64_t> evaluate(const LowOp &Op) const {
+    const uint16_t Size = Op.Output.Size;
+    if (Size > 8 || !Op.NumInputs || Op.NumInputs > 2)
+      return std::nullopt;
+    const std::optional<uint64_t> A = value(Op.Inputs[0]);
+    const std::optional<uint64_t> B =
+        Op.NumInputs == 2 ? value(Op.Inputs[1]) : std::nullopt;
+    if (!A || (Op.NumInputs == 2 && !B))
+      return std::nullopt;
+    const bool SameWidth =
+        Op.NumInputs == 1 || Op.Inputs[0].Size == Op.Inputs[1].Size;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+      if (Op.NumInputs == 1 && Op.Inputs[0].Size == Size)
+        return *A;
+      break;
+    case NdOp::INT_ZEXT:
+      if (Op.NumInputs == 1 && Op.Inputs[0].Size <= Size)
+        return *A;
+      break;
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+      if (Op.NumInputs != 2 || !SameWidth || Op.Inputs[0].Size != Size)
+        break;
+      switch (Op.Opcode) {
+      case NdOp::INT_AND:
+        return *A & *B;
+      case NdOp::INT_OR:
+        return *A | *B;
+      case NdOp::INT_XOR:
+        return *A ^ *B;
+      case NdOp::INT_ADD:
+        return (*A + *B) & mask(Size);
+      default:
+        return (*A - *B) & mask(Size);
+      }
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+      if (Op.NumInputs == 2 && SameWidth && Size == 1)
+        return uint64_t((*A == *B) == (Op.Opcode == NdOp::INT_EQUAL));
+      break;
+    case NdOp::BOOL_NOT:
+      if (Op.NumInputs == 1 && Size == 1)
+        return uint64_t(*A == 0);
+      break;
+    case NdOp::BOOL_AND:
+    case NdOp::BOOL_OR:
+    case NdOp::BOOL_XOR:
+      if (Op.NumInputs != 2 || Size != 1)
+        break;
+      if (Op.Opcode == NdOp::BOOL_AND)
+        return uint64_t(*A && *B);
+      if (Op.Opcode == NdOp::BOOL_OR)
+        return uint64_t(*A || *B);
+      return uint64_t((*A != 0) != (*B != 0));
+    default:
+      break;
+    }
+    return std::nullopt;
+  }
+
+  std::vector<std::pair<NdVar, uint64_t>> Facts;
+};
+
+/// Run \p Block on \p Facts and return the successors it can reach: the one
+/// its final guest conditional branch selects when \p Facts decide that
+/// branch, and otherwise every successor.
+std::vector<int> decidedLowSuccessors(const LowFunc &Low, const LowBlock &Block,
+                                      LowPathConstants &Facts) {
+  const auto &Boundaries = Block.InstructionBoundaries;
+  for (const LowInstructionBoundary &Boundary : Boundaries) {
+    const bool Guarded = hasLowInstructionControlFlag(
+        Boundary.ControlFlags, LowInstructionControlFlag::InstructionGuard);
+    for (uint64_t I = Boundary.FirstOp;
+         I < Boundary.FirstOp + Boundary.OpCount && I < Block.Ops.size(); ++I)
+      Facts.step(Block.Ops[I], Guarded);
+  }
+  // Without instruction boundaries no fact survives the block.
+  if (Boundaries.empty())
+    for (const LowOp &Op : Block.Ops)
+      Facts.step(Op, /*Guarded=*/true);
+  if (Boundaries.empty() || Block.Succs.size() != 2)
+    return Block.Succs;
+  const LowInstructionBoundary &Last = Boundaries.back();
+  if (Last.Control != LowInstructionControl::Branch ||
+      !hasLowInstructionControlFlag(Last.ControlFlags,
+                                    LowInstructionControlFlag::Conditional) ||
+      hasLowInstructionControlFlag(Last.ControlFlags,
+                                   LowInstructionControlFlag::Indirect) ||
+      hasLowInstructionControlFlag(
+          Last.ControlFlags, LowInstructionControlFlag::InstructionGuard) ||
+      Last.DelaySlot || !Last.OpCount ||
+      Last.FirstOp + Last.OpCount != Block.Ops.size())
+    return Block.Succs;
+  const LowOp &Branch = Block.Ops.back();
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+      !Branch.Inputs[0].isConst())
+    return Block.Succs;
+  const va_t Target = Branch.Inputs[0].Offset;
+  const std::optional<uint64_t> Taken = Facts.value(Branch.Inputs[1]);
+  const int First = Block.Succs[0], Second = Block.Succs[1];
+  if (!Taken || Target == Block.EndAddr || First < 0 || Second < 0 ||
+      static_cast<size_t>(First) >= Low.Blocks.size() ||
+      static_cast<size_t>(Second) >= Low.Blocks.size())
+    return Block.Succs;
+  const va_t FirstStart = Low.Blocks[First].StartAddr;
+  const va_t SecondStart = Low.Blocks[Second].StartAddr;
+  const va_t Want = *Taken ? Target : Block.EndAddr;
+  const va_t Other = *Taken ? Block.EndAddr : Target;
+  if (FirstStart == Want && SecondStart == Other)
+    return {First};
+  if (SecondStart == Want && FirstStart == Other)
+    return {Second};
+  return Block.Succs;
+}
+
 /// The blocks that hold the prologue the unwind codes describe, in address
 /// order: the entry block and, while a block ends before \p PrologueEnd, the
 /// block its fall-through enters. A shrink-wrapped function tests an argument
@@ -750,19 +923,20 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   // They still require a separate range proof before frame loads can be
   // projected. Keep actual handler SP reads unsupported when the fault can
   // leave more than one SP, including a return before restoring the frame.
+  // A branch that constants of the handler's own path decide reaches only
+  // its selected successor: a handler that clears a pointer and then tests
+  // it never runs the ordinary path's stack argument stores.
   auto HandlerRestoresSPBeforeReading = [&]() -> std::optional<bool> {
     if (!Charge(N))
       return std::nullopt;
-    std::vector<bool> Seen(N, false);
+    std::vector<std::optional<LowPathConstants>> Entry(N);
+    Entry[HandlerId].emplace();
     std::vector<int> Pending{HandlerId};
     while (!Pending.empty()) {
       if (!Charge())
         return std::nullopt;
       const int B = Pending.back();
       Pending.pop_back();
-      if (Seen[B])
-        continue;
-      Seen[B] = true;
       bool Restored = false;
       for (const LowOp &Op : Low.Blocks[B].Ops) {
         if (!Charge(Op.NumInputs + 1))
@@ -777,9 +951,19 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
           break;
         }
       }
-      if (!Restored)
-        Pending.insert(Pending.end(), Low.Blocks[B].Succs.begin(),
-                       Low.Blocks[B].Succs.end());
+      if (Restored)
+        continue;
+      LowPathConstants Facts = *Entry[B];
+      for (int S : decidedLowSuccessors(Low, Low.Blocks[B], Facts)) {
+        if (S < 0 || static_cast<size_t>(S) >= N || !Charge())
+          return std::nullopt;
+        // A block runs again only when fewer facts reach it.
+        if (!Entry[S])
+          Entry[S] = Facts;
+        else if (!Entry[S]->meet(Facts))
+          continue;
+        Pending.push_back(S);
+      }
     }
     return true;
   };

@@ -34,6 +34,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEdge.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -1097,11 +1098,20 @@ static bool checkSourceCallReturnReads(
     const auto Begin = End ? CallSlotBegin(*End) : std::nullopt;
     return !Begin || (*Begin < LastRead && End->Max > FirstRead);
   };
+  // Probed allocations bound the CALLs below them, and the SPs a handler of
+  // their protected scope resumes with.
+  std::optional<std::vector<ProvenStackOffsetRange>> Probed;
+  const auto ProbedAllocations =
+      [&]() -> llvm::ArrayRef<ProvenStackOffsetRange> {
+    if (!Probed)
+      Probed = x64_stack_probe::probedStackAllocations(Func, *FreshSource,
+                                                       Image, Remaining);
+    return *Probed;
+  };
   if (FreshSource && llvm::any_of(CallEnds, [&](const auto &Entry) {
         return MayReachRead(Entry.second);
       })) {
-    const auto Allocations = x64_stack_probe::probedStackAllocations(
-        Func, *FreshSource, Image, Remaining);
+    const auto Allocations = ProbedAllocations();
     if (!Remaining)
       return Exhausted();
     if (!Allocations.empty()) {
@@ -1133,8 +1143,13 @@ static bool checkSourceCallReturnReads(
   }
   if (FreshSource &&
       llvm::any_of(CallEnds, [](const auto &Entry) { return !Entry.second; })) {
-    const auto HandlerBounds = x86_seh::sourceHandlerCallStackRanges(
-        Func, *FreshSource, Image, StackPointers, BlockEntries, Remaining);
+    const auto Allocations = ProbedAllocations();
+    const auto HandlerBounds =
+        Remaining
+            ? x86_seh::sourceHandlerCallStackRanges(Func, *FreshSource, Image,
+                                                    StackPointers, BlockEntries,
+                                                    Allocations, Remaining)
+            : std::map<const MedOp *, EntryStackOffsetRange>{};
     if (!Remaining)
       return Exhausted();
     for (auto &[Call, End] : CallEnds)

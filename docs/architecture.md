@@ -1447,13 +1447,17 @@ to a subsequent `sub rsp` in the same original block of RAX or a whole-register
 copy of it, made before or after the call, which the probe preserves. It
 invalidates the fact on writes to those registers, other calls and exceptional
 entries, and composes only query-local stack ranges; ranges after one probed
-allocation seed the next. A helper name alone, a changed body, or a path
+allocation seed the next. A block a scope guards keeps the fact: its
+exceptional edges leave at a call, so a path that leaves at the probe never
+reaches the subtraction. A helper name alone, a changed body, or a path
 bypassing the probe supplies no bound. This does not model exception resumption
 or alternate address-translation contracts. See the [Intel address rules](https://edc.intel.com/content/www/us/en/design/platforms/core-processor-series-3-datasheet-volume-1-of-2/001/linear-address-masking-lam/).
 Where a CALL's stack position has no range, an upper bound still keeps its
 return slot below every byte above it; a probed allocation only lowers that
-bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`).
-The proof's work budget
+bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`). A source
+`__except` handler's SP, which a protected `_alloca` makes vary, takes the
+range of every SP its scope can fault with, including those below a probed
+allocation (`sourceHandlerCallStackRanges`). The proof's work budget
 (`sourceCallReturnReadWork`) adds a share for each MedIR operation and PHI to
 the shared part, as its linear passes visit each one: a function of a hundred
 thousand vector operations otherwise spends the shared part before any proof.
@@ -25634,6 +25638,16 @@ DarwinFiles keeps Pselect timespec/mask import and signal-state refusal in Darwi
 `proveLowSEHEstablisherFrame` owns the decoded Windows x64 parent-frame proof shared by LowIR and SSA. It checks normalized unwind actions, complete instruction/CFG provenance and every reaching protected prefix under a bounded query. SSA additionally checks converted ABI effects. A certified handler entry supplies only its fixed SP coordinate; it restores no saved memory facts. Ordinary catch-return analysis keeps its original entry domain, while a separate local-unwind address inventory visits declared activation roots without carrying register values across exceptional edges. Runtime identity, exact continuation uses and whole-module exclusivity remain independent publication requirements.
 
 Each whole-function frame query validates its immutable CFG once and indexes protected blocks by handler. Budgets charge visited work. SEH finally callbacks retain a separate invocation stack, so an overlapping finally entry cannot establish an except body's parent SP. An SEH scope guards the instructions that start inside its range. clang-cl ends a range one byte past its last call's return address, so the instruction there is checked; an epilogue later in that block, which no scope guards, is not checked. The CFG builder ends a block after an instruction that holds such a bound, and the native SEH lowering of printed C takes a block every instruction of which starts inside a range (`emitNativeSEH`); native output, which rebuilds the table, still needs each bound at a block's edge.
+
+A source projection lets a frame-register function move SP inside a guard, as
+an `_alloca` in `__try` does, when the handler never explicitly reads the SP it
+resumes with before restoring it: faults before and after the move resume with
+different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). A conditional
+branch that constants of the handler's own path decide reaches only its
+selected successor (`LowPathConstants`), so a handler that clears a pointer and
+joins the ordinary path's test of it skips the outgoing argument stores that
+path makes. The resumed SP stays unknown in MedIR, and C prints that unknown on
+the handler's arm, which the test keeps from running.
 
 `med/X86/SEHFrame` rechecks converted SP effects and projects protected sources
 by their native operation addresses. CFG compaction and entry splitting change

@@ -60,7 +60,10 @@ ProbedSubtractions probedSubtractions(const MedFunc &Func,
   for (const LowBlock &Block : Source.Blocks) {
     if (!Charge(1 + Block.Ops.size() + Block.InstructionBoundaries.size()))
       return {};
-    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+    // A guarded block's exceptional edges leave it at a call, so a path that
+    // leaves at the probe never reaches the subtraction, and none enters the
+    // block between the two. The bound after a normal return still holds.
+    if (!Block.ExceptionalPreds.empty())
       continue;
     if (auto Error = validateLowInstructionBoundaries(
             Block, LowInstructionBoundaryRequirement::Required)) {
