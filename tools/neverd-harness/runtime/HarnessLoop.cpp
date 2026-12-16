@@ -243,6 +243,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   };
   connect(&Client, &ModelClient::outputRateChanged, this,
           &HarnessLoop::changed);
+  connect(&Client, &ModelClient::awaitingOutputChanged, this,
+          &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
     if (!Usage.Compacting && !OutputSchema)
       appendText(text);
@@ -270,6 +272,37 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     const bool firstChatReply = std::exchange(AllowTextContinuation, false);
     if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
       return;
+    // An explicit input rejection is not an output cutoff. Only the first,
+    // untouched chat request may be retried, and only after a smaller
+    // checkpoint is committed. Neither follow-up may dispatch tools.
+    if (turn.ContextExceeded && (firstChatReply || RecoveringOverflow)) {
+      if (firstChatReply && PendingSteers.isEmpty() && StreamedText.isEmpty() &&
+          turn.Output.isEmpty() && turn.Calls.isEmpty() &&
+          !PastGroups.isEmpty()) {
+        RecoveringOverflow = true;
+        VisibleTools = {};
+        History = history(Checkpoint, PastGroups, Current);
+        beginCompaction(false);
+      } else {
+        rejectInput();
+      }
+      return;
+    }
+    if (RecoveringOverflow &&
+        (!turn.Error.isEmpty() || !turn.TextOnly || !turn.Calls.isEmpty())) {
+      if (turn.OutputLimited && turn.TextOnly)
+        finishModelFailure(turn.Text, {}, true);
+      else
+        complete({},
+                 turn.Error.isEmpty()
+                     ? tr("The model did not return a text reply.")
+                     : turn.Error,
+                 true);
+      return;
+    }
+    PublicReply = (firstChatReply || RecoveringOverflow ||
+                   !ContinuationPrefix.isEmpty()) &&
+                  turn.TextOnly && turn.Calls.isEmpty() && turn.Error.isEmpty();
     if (!turn.Error.isEmpty()) {
       if (turn.Transient &&
           TransientRetries < model_limits::kTransientRetries) {
@@ -403,6 +436,22 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
 }
 
+void HarnessLoop::rejectInput(const QString &reason) {
+  // Keep the rejected question in the transcript, not in future model
+  // inputs. The composer can restore it unless the user is already typing.
+  if (PendingSteers.isEmpty() && StreamedText.isEmpty())
+    RejectedPrompt = Prompt;
+  Current = {};
+  Usage.reset(ProviderCodec::request(Profile, requestInstructions(),
+                                     history(Checkpoint, PastGroups, {}),
+                                     VisibleTools));
+  complete({},
+           reason.isEmpty()
+               ? tr("The input exceeds the model's context window. Shorten the "
+                    "message or start a new conversation.")
+               : reason,
+           true);
+}
 void HarnessLoop::appendText(const QString &text) {
   const auto offset = StreamedText.size();
   StreamedText += text;
@@ -420,6 +469,52 @@ void HarnessLoop::appendText(const QString &text) {
                      : StreamedText);
 }
 
+QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
+  QJsonArray input{
+      ProviderCodec::message("user", Prompt),
+      ProviderCodec::message("assistant", ContinuationPrefix),
+      ProviderCodec::message(
+          "user", "Continue exactly where the text stopped. Return only the "
+                  "missing text, without repeating the opening or calling "
+                  "tools. Finish concisely in this reply.")};
+  // Rebuild recent public pairs only. Reusing native items here could
+  // expose reasoning, an attached file, or a partial tool exchange.
+  auto available = (Profile.ContextTokens - Profile.OutputTokens -
+                    ContextUsage::estimate(ProviderCodec::request(
+                        Profile, instructions, input, {}))) *
+                   model_limits::kEstimatedBytesPerToken;
+  QJsonArray recent;
+  for (qsizetype i = PastGroups.size(); i > 0; --i) {
+    const auto group = PastGroups[i - 1].toObject();
+    if (!group["plainChat"].toBool())
+      break;
+    const auto prompt = group["prompt"].toString();
+    const bool requestOnly = group["requestOnly"].toBool();
+    QJsonArray pair{ProviderCodec::message(
+        "user", requestOnly ? historicalRequest(prompt) : prompt)};
+    if (!requestOnly)
+      pair.append(
+          ProviderCodec::message("assistant", group["answer"].toString()));
+    const auto bytes =
+        QJsonDocument(pair).toJson(QJsonDocument::Compact).size();
+    if (bytes > available)
+      break;
+    available -= bytes;
+    for (qsizetype j = pair.size(); j > 0; --j)
+      recent.prepend(pair[j - 1]);
+  }
+  // An earlier constraint can outlive its original turn. Only include a
+  // checkpoint made entirely from public chat, never a mixed handoff.
+  if (!CheckpointPreview.isEmpty()) {
+    const auto summary = history(Checkpoint, {}, {});
+    if (QJsonDocument(summary).toJson(QJsonDocument::Compact).size() <=
+        available)
+      recent.prepend(summary.first());
+  }
+  for (const auto &item : input)
+    recent.append(item);
+  return recent;
+}
 bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   // This request can only supply prose. Do not send its errors or unsolicited
   // calls into the ordinary retry, argument repair or dispatch paths.
@@ -1180,7 +1275,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
     return;
   }
   QString error;
-  if (!Tools.activate(error)) {
+  PlainChat = AllowTextContinuation || CompactOnly;
+  if (!CompactOnly && !Tools.activate(error)) {
     complete({}, error);
     return;
   }
@@ -1203,6 +1299,10 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         return;
       }
       Checkpoint = previous["checkpoint"].toString();
+      if (PlainChat && previous["plainCheckpoint"].toBool())
+        CheckpointPreview = QJsonDocument::fromJson(Checkpoint.toUtf8())
+                                .object()["objective"]
+                                .toString();
       if (previous["profile"] != Profile.identity())
         Usage.Measured = false;
     }
@@ -1229,6 +1329,17 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         PastGroups.append(migrated);
       }
     }
+  }
+  if (CompactOnly) {
+    if (PastGroups.isEmpty()) {
+      complete({}, tr("There is no earlier conversation to compact."));
+      return;
+    }
+    History = history(Checkpoint, PastGroups, {});
+    Usage.prepare(
+        ProviderCodec::request(Profile, requestInstructions(), History, {}));
+    beginCompaction(false);
+    return;
   }
   Current = {ProviderCodec::message("user", Prompt)};
   next();
@@ -1284,6 +1395,25 @@ bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
   Budget->Reserved += RequestReservation;
   return true;
 }
+QVariantMap HarnessLoop::contextUsage() const {
+  auto value = Usage.toJson(Profile).toVariantMap();
+  if (PlainChat) {
+    const auto &totals = Budget->Turn;
+    if (Client.awaitingOutput())
+      value["awaitingOutput"] = true;
+    if (!CheckpointPreview.isEmpty())
+      value["checkpointPreview"] = CheckpointPreview;
+    if (totals.Summaries && !totals.SummaryIncomplete) {
+      value["summaryInput"] = totals.SummaryInput;
+      value["summaryOutput"] = totals.SummaryOutput;
+    }
+    if (totals.Output && !totals.ReasoningIncomplete) {
+      value["reasoningTokens"] = totals.Reasoning;
+      value["otherOutputTokens"] = totals.Output - totals.Reasoning;
+    }
+  }
+  return value;
+}
 void HarnessLoop::settleRequest(const ModelTurn &turn) {
   if (RequestReservation == 0)
     return;
@@ -1291,6 +1421,23 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   measured.observe(Profile.Protocol, turn.Usage, {});
   Budget->Reserved -= RequestReservation;
   auto &totals = Budget->Turn;
+  if (PlainChat && Usage.Compacting) {
+    ++totals.Summaries;
+    totals.SummaryIncomplete |= !measured.Measured;
+    totals.SummaryInput += measured.Input;
+    totals.SummaryOutput += measured.Output;
+  }
+  if (PlainChat && (!measured.Measured || measured.Output)) {
+    const auto details = Profile.Protocol == ModelProtocol::ChatCompletions
+                             ? "completion_tokens_details"
+                             : "output_tokens_details";
+    const auto reasoning =
+        turn.Usage[details].toObject()["reasoning_tokens"].toInteger(-1);
+    if (measured.Measured && reasoning >= 0 && reasoning <= measured.Output)
+      totals.Reasoning += reasoning;
+    else
+      totals.ReasoningIncomplete = true;
+  }
   if (measured.CacheReported)
     totals.Cached = totals.Cached.value_or(0) + measured.Cached;
   else if (!measured.Measured || measured.Input > 0)
@@ -1327,15 +1474,11 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
-  if (!ContinuationPrefix.isEmpty()) {
-    const QJsonArray input{
-        ProviderCodec::message("user", Prompt),
-        ProviderCodec::message("assistant", ContinuationPrefix),
-        ProviderCodec::message(
-            "user", "Continue exactly where the text stopped. Return only the "
-                    "missing text, without repeating the opening or calling "
-                    "tools. Finish concisely in this reply.")};
+  if (!ContinuationPrefix.isEmpty() || RecoveringOverflow) {
     const auto instructions = requestInstructions();
+    const auto input = RecoveringOverflow
+                           ? history(Checkpoint, PastGroups, Current)
+                           : continuationInput(instructions);
     const auto request =
         ProviderCodec::request(Profile, instructions, input, {});
     if (ContextUsage::estimate(request) >
@@ -1343,7 +1486,7 @@ void HarnessLoop::next() {
       finishModelFailure({}, {}, true);
       return;
     }
-    MatchingPrefix = true;
+    MatchingPrefix = !ContinuationPrefix.isEmpty();
     sendTurn(instructions, input, {}, request);
     return;
   }
@@ -1371,6 +1514,12 @@ void HarnessLoop::next() {
           allowance * model_limits::kReplayHistoryPercent / 100 &&
       ExchangeStarts.size() > 1 && Candidate.Receipt.isEmpty() &&
       PendingReview.Reason.isEmpty() && Budget->TokenLimit == 0;
+  if (AllowTextContinuation && capacity &&
+      ContextUsage::estimate(ProviderCodec::request(Profile, instructions,
+                                                    Current, {})) > allowance) {
+    rejectInput();
+    return;
+  }
   if (capacity || replay) {
     // Keep the rejected draft and its error together for one correction.
     // Only defer proactive compaction with a measured baseline and enough
@@ -1389,6 +1538,10 @@ void HarnessLoop::next() {
       return;
     }
     if (Usage.Tokens > allowance) {
+      if (AllowTextContinuation) {
+        rejectInput();
+        return;
+      }
       complete({},
                "The current question, instructions and tool schemas exceed "
                "the context window. There is no older context to summarize.");
@@ -1405,7 +1558,8 @@ void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
   // The turn after a cut-off reply has to fit. A configured reasoning effort
   // drops to low for that one request, as it does for a checkpoint.
   if ((RequestedShorterReply || !ContinuationPrefix.isEmpty()) &&
-      !requestProfile.ReasoningEffort.isEmpty())
+      (PlainChat ? requestProfile.supportsLowEffort()
+                 : !requestProfile.ReasoningEffort.isEmpty()))
     requestProfile.ReasoningEffort = "low";
   if (!reserveRequest(requestProfile, estimate))
     return;
@@ -1415,8 +1569,9 @@ void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
       ProviderCodec::request(requestProfile, instructions, input, tools);
   if (!audit({{"kind", "model_request"},
               {"profile", Profile.toJson()},
-              {"phase",
-               ContinuationPrefix.isEmpty() ? "analysis" : "continue_text"},
+              {"phase", RecoveringOverflow             ? "after_input_overflow"
+                        : ContinuationPrefix.isEmpty() ? "analysis"
+                                                       : "continue_text"},
               {"request", request}}))
     return;
   Activity = tr("Thinking · step %1").arg(Steps);
@@ -1458,11 +1613,20 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   CompactOffset = CompactEnd = 0;
   RetainedGroups = {};
   RetainedExchangeStarts.clear();
-  RetainedCurrent = {ProviderCodec::message("user", Prompt)};
+  RetainedCurrent = CompactOnly
+                        ? QJsonArray{}
+                        : QJsonArray{ProviderCodec::message("user", Prompt)};
+  // A manual request or provider rejection may arrive long before our
+  // estimated threshold. Aim to halve this history, not the entire window.
+  const bool shrink = CompactOnly || RecoveringOverflow;
+  if (shrink)
+    Usage.Before = CompactBeforeEstimate;
   const qint64 basis = forReplay ? CompactBeforeEstimate
                                  : Profile.ContextTokens - Profile.OutputTokens;
-  const qint64 target = basis * model_limits::kCompactTargetPercent / 100 -
-                        Profile.compactionOutputTokens();
+  const qint64 target =
+      (shrink ? std::min(basis, CompactBeforeEstimate) : basis) *
+          model_limits::kCompactTargetPercent / 100 -
+      (shrink ? 0 : Profile.compactionOutputTokens());
   const qint64 nativeBudget =
       PastGroups.isEmpty()
           ? target
@@ -1482,7 +1646,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   };
   // A cached system prompt alone says nothing about reuse of the transcript.
   // Only fork a live history when most of the last input was a cache hit.
-  const bool cachedHistory = Usage.Measured && FirstInput >= 0 &&
+  const bool cachedHistory = !shrink && Usage.Measured && FirstInput >= 0 &&
                              Usage.Cached > FirstInput &&
                              Usage.Cached > Usage.Input - Usage.Cached;
   // Moving the checkpoint to the front makes every retained exchange cold.
@@ -1531,12 +1695,14 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     if (prompt.isEmpty())
       continue;
     auto candidate = requests;
-    candidate.prepend(
-        QJsonObject{{"prompt", prompt},
-                    {"answer", ""},
-                    {"requestOnly", true},
-                    {"items", QJsonArray{ProviderCodec::message(
-                                  "user", historicalRequest(prompt))}}});
+    QJsonObject request{{"prompt", prompt},
+                        {"answer", ""},
+                        {"requestOnly", true},
+                        {"items", QJsonArray{ProviderCodec::message(
+                                      "user", historicalRequest(prompt))}}};
+    if (PastGroups[i - 1].toObject()["plainChat"].toBool())
+      request["plainChat"] = true;
+    candidate.prepend(request);
     for (const auto &group : RetainedGroups)
       candidate.append(group);
     if (retainedCost(candidate, RetainedCurrent) > target)
@@ -1551,7 +1717,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   CompactSource = compactionTranscript(Profile.Protocol, older);
   CompactRequests = 0;
   if (!audit({{"kind", "context_compaction_started"},
-              {"trigger", forReplay ? "history_cost" : "capacity"},
+              {"trigger", CompactOnly          ? "manual"
+                          : RecoveringOverflow ? "input_overflow"
+                          : forReplay          ? "history_cost"
+                                               : "capacity"},
               {"replayedInput", ReplayInput},
               {"uncachedReplayInput", UncachedReplayInput},
               {"beforeTokens", Usage.Before},
@@ -1605,10 +1774,13 @@ void HarnessLoop::compactNext() {
         keepHistory("no_savings");
         return;
       }
-      complete(
-          {},
+      const auto reason = tr(
           "Context summary did not free enough space. Original context "
           "was retained; increase the context window or narrow the request.");
+      if (RecoveringOverflow)
+        rejectInput(reason);
+      else
+        complete({}, reason);
       return;
     }
     if (!audit({{"kind", "context_compacted"},
@@ -1620,10 +1792,21 @@ void HarnessLoop::compactNext() {
     // Prepare the new state, then atomically save it before continuing. No
     // partially generated checkpoint is ever installed.
     const auto oldCheckpoint = Checkpoint;
+    const auto oldPreview = CheckpointPreview;
     const auto oldGroups = PastGroups;
     const auto oldCurrent = Current;
     const auto oldUsage = Usage;
     Checkpoint = CompactSummary;
+    CheckpointPreview.clear();
+    if (PlainChat && ExchangeStarts.isEmpty() &&
+        (oldCheckpoint.isEmpty() || !oldPreview.isEmpty()) &&
+        std::all_of(oldGroups.constBegin(), oldGroups.constEnd(),
+                    [](const auto &entry) {
+                      return entry.toObject()["plainChat"].toBool();
+                    }))
+      CheckpointPreview = QJsonDocument::fromJson(Checkpoint.toUtf8())
+                              .object()["objective"]
+                              .toString();
     PastGroups = RetainedGroups;
     Current = RetainedCurrent;
     Usage.Compacting = false;
@@ -1639,9 +1822,10 @@ void HarnessLoop::compactNext() {
     Usage.RetainedExchanges = RetainedExchangeStarts.size();
     Usage.SummaryRequests = CompactRequests;
     QString error;
-    if (!persist("Task in progress; continue from the checkpoint.", Current,
-                 error)) {
+    if (!persist("Task in progress; continue from the checkpoint.",
+                 RecoveringOverflow ? QJsonArray{} : Current, error)) {
       Checkpoint = oldCheckpoint;
+      CheckpointPreview = oldPreview;
       PastGroups = oldGroups;
       Current = oldCurrent;
       Usage = oldUsage;
@@ -1658,12 +1842,17 @@ void HarnessLoop::compactNext() {
                    .arg(Usage.Before)
                    .arg(Usage.After);
     emit changed();
+    if (CompactOnly) {
+      complete(Activity);
+      return;
+    }
     QTimer::singleShot(0, this, &HarnessLoop::next);
     return;
   }
   ModelProfile summaryProfile = Profile;
   // An independent transcript has no cached analysis prefix to preserve.
-  if (!summaryProfile.ReasoningEffort.isEmpty())
+  if (PlainChat ? summaryProfile.supportsLowEffort()
+                : !summaryProfile.ReasoningEffort.isEmpty())
     summaryProfile.ReasoningEffort = "low";
   summaryProfile.OutputTokens =
       Profile.compactionOutputTokens(CompactOutputLimited);
@@ -1704,8 +1893,13 @@ void HarnessLoop::compactNext() {
       keepHistory("insufficient_space");
       return;
     }
-    complete({}, tr("The question and checkpoint leave no space for context "
-                    "summarization. Original context was retained."));
+    const auto reason =
+        tr("The question and checkpoint leave no space for context "
+           "summarization. Original context was retained.");
+    if (RecoveringOverflow)
+      rejectInput(reason);
+    else
+      complete({}, reason);
     return;
   }
   CompactEnd = CompactOffset + low;
@@ -1773,9 +1967,13 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
         QTimer::singleShot(0, this, &HarnessLoop::compactNext);
       return;
     }
-    finishModelFailure(
-        {}, tr("Context compaction failed; original context retained. %1")
-                .arg(error));
+    const auto reason =
+        tr("Context compaction failed; original context retained. %1")
+            .arg(error);
+    if (RecoveringOverflow)
+      rejectInput(reason);
+    else
+      finishModelFailure({}, reason);
     return;
   }
   CompactRetryReason.clear();
@@ -1786,13 +1984,23 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
 QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
                                          const QJsonArray &items) const {
   auto groups = PastGroups;
-  groups.append(
-      QJsonObject{{"prompt", Prompt}, {"answer", answer}, {"items", items}});
-  return {{"version", 2},
-          {"profile", Profile.identity()},
-          {"checkpoint", Checkpoint},
-          {"usage", Usage.toJson(Profile)},
-          {"groups", groups}};
+  if (!items.isEmpty()) {
+    QJsonObject group{{"prompt", Prompt}, {"answer", answer}, {"items", items}};
+    if (PublicReply)
+      group["plainChat"] = true;
+    groups.append(group);
+  }
+  auto usage = Usage.toJson(Profile);
+  if (!CheckpointPreview.isEmpty())
+    usage["checkpointPreview"] = CheckpointPreview;
+  QJsonObject result{{"version", 2},
+                     {"profile", Profile.identity()},
+                     {"checkpoint", Checkpoint},
+                     {"usage", usage},
+                     {"groups", groups}};
+  if (!CheckpointPreview.isEmpty())
+    result["plainCheckpoint"] = true;
+  return result;
 }
 QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
   if (!Running || Current.isEmpty())
@@ -2031,7 +2239,8 @@ void HarnessLoop::invokeNext() {
   }
 }
 bool HarnessLoop::steer(const QString &inputId, const QString &text) {
-  if (Cancelling || Completing || (!Running && !Status.isEmpty()))
+  if (CompactOnly || Cancelling || Completing ||
+      (!Running && !Status.isEmpty()))
     return false;
   PendingSteers.append({inputId, text});
   emit changed();
@@ -2048,6 +2257,7 @@ bool HarnessLoop::applySteering() {
     RequestedArgumentCorrection = false;
     RequestedShorterReply = false;
     AllowTextContinuation = false;
+    RecoveringOverflow = PublicReply = false;
     ContinuationPrefix.clear();
     MatchingPrefix = false;
     PendingSubmissionRepair = DeferredForRepair = false;
@@ -2104,6 +2314,9 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted) {
   // Current is initialized only after the saved context has been validated.
   // A failed load must never overwrite that file. Failed/cancelled turns keep
   // their question and visible diagnosis, without unmatched native tool calls.
+  Usage.Compacting = false;
+  if (!error.isEmpty() || Cancelling)
+    PublicReply = false;
   if (!SessionPath.isEmpty() && !Current.isEmpty()) {
     const QString summary =
         error.isEmpty() ? text : text + "\nUnfinished task: " + error;
@@ -2120,7 +2333,6 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted) {
     }
     if (!error.isEmpty())
       items.append(ProviderCodec::message("assistant", summary));
-    Usage.Compacting = false;
     QString storageError;
     if (!persist(summary, items, storageError)) {
       interrupted = false;

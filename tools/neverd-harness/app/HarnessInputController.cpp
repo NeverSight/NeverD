@@ -46,6 +46,8 @@ bool HarnessController::submitRequest(const QString &objectId,
   value["draft"] = "";
   value["context"] = QJsonArray{};
   if (mode == "steer" && running()) {
+    if (Runtimes[activeSession()]->compactOnly())
+      return false;
     if (Runtimes[activeSession()]->selectedObjectId() != objectId) {
       emit operationError(tr("The running analysis keeps its object scope. "
                              "Queue messages for another object for the next "

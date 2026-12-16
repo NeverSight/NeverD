@@ -57,6 +57,17 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
   connect(
       &Runtime, &ResearchRuntime::finished, this,
       [this](QString text, const QString &error, bool cancelled) {
+        if (Runtime.compactOnly()) {
+          if (!cancelled && !error.isEmpty())
+            emit operationError(error);
+          else if (!cancelled)
+            emit compacted(text);
+          emit runChanged();
+          emit finished();
+          if (!queuePaused())
+            QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+          return;
+        }
         auto messages = Conversation["messages"].toArray();
         for (qsizetype i = 0; i < messages.size(); ++i) {
           auto message = messages[i].toObject();
@@ -66,6 +77,9 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
           }
         }
         Conversation["messages"] = messages;
+        if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
+            draftContext().isEmpty() && pendingInputs().isEmpty())
+          Conversation["draft"] = Runtime.rejectedPrompt();
         if ((cancelled || !error.isEmpty() ||
              !Runtime.reviewError().isEmpty()) &&
             (Runtime.resultStatus() != "interrupted" ||
@@ -198,10 +212,15 @@ QString SideChat::answer(const QString &messageId) const {
   }
   return {};
 }
+bool SideChat::compact(const ModelProfile &profile, const QString &key,
+                       QString &error) {
+  return Runtime.compact(ProjectValue, profile, key, Id, true, error);
+}
 bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
                     QJsonArray sharedMemory, QString &error,
                     const QString &mode) {
-  if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer"))
+  if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer") ||
+      (mode == "steer" && running() && Runtime.compactOnly()))
     return false;
   const auto input = ConversationInput::capture(
       draft(), {}, Conversation["context"].toArray());

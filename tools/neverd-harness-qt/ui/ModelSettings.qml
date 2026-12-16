@@ -7,7 +7,15 @@ Dialog {
     id: dialog
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
-    property var efforts: ["", "low", "medium", "high", "max"]
+    property var capabilities: ({})
+    readonly property var efforts: [""].concat(capabilities.effort?.supported_levels || ["low", "medium", "high", "max"])
+    readonly property var effortLabels: ({"": qsTr("Server default"), low: qsTr("Low"), medium: qsTr("Medium"),
+                                          high: qsTr("High"), max: qsTr("Maximum")})
+    function applyCapabilities(caps) {
+        const selected = efforts[effort.currentIndex] || ""
+        capabilities = caps || {}
+        effort.currentIndex = Math.max(0, efforts.indexOf(selected))
+    }
     property var baseline: ({})
     property int lookupId: 0
     property int listId: 0
@@ -34,7 +42,7 @@ Dialog {
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
             maxDepth: Number(depth.text), anthropicVersion: version.text,
             completionTokenField: tokenField.currentIndex === 0 ? "max_completion_tokens" : "max_tokens",
-            reasoningEffort: efforts[effort.currentIndex]}
+            capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
     }
     function serverSettings() {
         return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(),
@@ -49,6 +57,7 @@ Dialog {
         picker.models = []
     }
     function serverChanged() {
+        applyCapabilities({})
         invalidateModels()
         invalidateLimit()
     }
@@ -104,6 +113,7 @@ Dialog {
         agents.text = text(baseline.maxAgents); depth.text = text(baseline.maxDepth)
         version.text = text(baseline.anthropicVersion)
         tokenField.currentIndex = baseline.completionTokenField === "max_tokens" ? 1 : 0
+        capabilities = baseline.capabilities || {}
         effort.currentIndex = Math.max(0, efforts.indexOf(baseline.reasoningEffort || ""))
         mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
         followLimit.checked = !!baseline.followModelContext || !modelName.text
@@ -132,10 +142,11 @@ Dialog {
                 picker.show(modelName.text.trim())
             }
         }
-        function onModelContextResolved(requestId, tokens, error) {
+        function onModelContextResolved(requestId, tokens, error, caps) {
             if (requestId !== dialog.lookupId || !dialog.checkingLimit || !dialog.visible) return
             dialog.checkingLimit = false
             if (tokens > 0) {
+                dialog.applyCapabilities(caps)
                 dialog.setLimit(tokens)
             } else {
                 followLimit.checked = false
@@ -162,6 +173,7 @@ Dialog {
             Field {
                 id: endpoint; Layout.fillWidth: true
                 onTextEdited: {
+                    dialog.applyCapabilities({})
                     dialog.invalidateModels()
                     // A key typed for the previous address needs an explicit new choice.
                     if (secret.text) dialog.useManualLimit()
@@ -204,6 +216,7 @@ Dialog {
                     leftPadding: openPicker.visible && mirrored ? openPicker.width + 4 : 10
                     placeholderText: qsTr("Model ID used by the server")
                     onTextEdited: {
+                        dialog.applyCapabilities({})
                         if (dialog.fetchingModels) dialog.invalidateModels()
                         dialog.listError = ""
                         dialog.invalidateLimit()
@@ -229,8 +242,9 @@ Dialog {
                 ModelPicker {
                     id: picker
                     parent: modelRow
-                    onSelected: (modelId, tokens) => {
+                    onSelected: (modelId, tokens, caps) => {
                         modelName.text = modelId
+                        dialog.applyCapabilities(caps)
                         dialog.invalidateLimit()
                         if (followLimit.checked && tokens > 0) dialog.setLimit(tokens)
                         else dialog.checkLimit()
@@ -297,10 +311,17 @@ Dialog {
                 }
                 Field {
                     id: outputSize
+                    objectName: "modelOutputLimit"
                     Accessible.name: outputLabel.text
                     Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
                     validator: IntValidator { bottom: 1 }
                 }
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: !!dialog.capabilities.max_output_tokens
+                text: qsTr("Chat output: %1 · Server maximum: %2").arg(Math.min(Number(outputSize.text), dialog.capabilities.max_output_tokens || 0)).arg(dialog.capabilities.max_output_tokens || 0)
+                color: Theme.secondary; font.pointSize: Theme.smallPointSize; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
             Label {
                 textFormat: Text.PlainText
@@ -320,7 +341,13 @@ Dialog {
                 Label { textFormat: Text.PlainText; text: qsTr("Maximum subtask depth"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Label { textFormat: Text.PlainText; text: qsTr("Reasoning effort"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
-                ChoiceField { id: effort; model: [qsTr("Server default"), qsTr("Low"), qsTr("Medium"), qsTr("High"), qsTr("Maximum")]; Layout.fillWidth: true }
+                ChoiceField {
+                    id: effort
+                    model: dialog.efforts.map(key => key === "" && dialog.capabilities.effort?.default_level
+                        ? dialog.effortLabels[""] + " · " + dialog.effortLabels[dialog.capabilities.effort.default_level]
+                        : dialog.effortLabels[key])
+                    Layout.fillWidth: true
+                }
                 Label { textFormat: Text.PlainText; text: qsTr("Anthropic API version"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Label { textFormat: Text.PlainText; text: qsTr("Chat output field"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Field {

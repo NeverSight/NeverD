@@ -170,6 +170,7 @@ HARNESS_ACTION(void, requestModelList,
                (requestId, settings, key, clearKey))
 HARNESS_ACTION(void, cancelModelList, (), ())
 HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
+HARNESS_ACTION(bool, compactSession, (bool side), (side))
 // The controller's verbatim flag is reserved for headless prompts.
 HARNESS_ACTION(bool, submitRequest,
                (const QString &objectId, const QString &mode),

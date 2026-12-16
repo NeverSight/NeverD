@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUuid>
@@ -65,6 +66,39 @@ QUrl ModelProfile::modelsEndpoint() const {
   auto url = endpoint();
   url.setPath(url.path().chopped(endpointSuffix(Protocol).size()) + "/models");
   return url;
+}
+
+QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
+  QJsonObject result;
+  const auto limit = entry["max_output_tokens"].toInt();
+  if (limit > 0)
+    result["max_output_tokens"] = limit;
+  const auto effort = entry["effort"].toObject();
+  QJsonArray levels;
+  for (const auto &level : effort["supported_levels"].toArray()) {
+    if ((level == "low" || level == "medium" || level == "high" ||
+         level == "max") &&
+        !levels.contains(level))
+      levels.append(level);
+  }
+  if (!levels.isEmpty()) {
+    QJsonObject options{{"supported_levels", levels}};
+    if (levels.contains(effort["default_level"]))
+      options["default_level"] = effort["default_level"];
+    result["effort"] = options;
+  }
+  return result;
+}
+
+int ModelProfile::chatOutputLimit() const {
+  return std::min(OutputTokens,
+                  Capabilities["max_output_tokens"].toInt(OutputTokens));
+}
+
+bool ModelProfile::supportsLowEffort() const {
+  const auto levels =
+      Capabilities["effort"].toObject()["supported_levels"].toArray();
+  return levels.isEmpty() ? !ReasoningEffort.isEmpty() : levels.contains("low");
 }
 
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
@@ -188,19 +222,22 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
 }
 
 QJsonObject ModelProfile::toJson() const {
-  return {{"protocol", protocolName()},
-          {"url", BaseUrl},
-          {"model", Model},
-          {"credentialId", CredentialId},
-          {"contextTokens", ContextTokens},
-          {"followModelContext", FollowModelContext},
-          {"outputTokens", OutputTokens},
-          {"timeoutSeconds", TimeoutSeconds},
-          {"maxAgents", MaxAgents},
-          {"maxDepth", MaxDepth},
-          {"anthropicVersion", AnthropicVersion},
-          {"completionTokenField", CompletionTokenField},
-          {"reasoningEffort", ReasoningEffort}};
+  QJsonObject result{{"protocol", protocolName()},
+                     {"url", BaseUrl},
+                     {"model", Model},
+                     {"credentialId", CredentialId},
+                     {"contextTokens", ContextTokens},
+                     {"followModelContext", FollowModelContext},
+                     {"outputTokens", OutputTokens},
+                     {"timeoutSeconds", TimeoutSeconds},
+                     {"maxAgents", MaxAgents},
+                     {"maxDepth", MaxDepth},
+                     {"anthropicVersion", AnthropicVersion},
+                     {"completionTokenField", CompletionTokenField},
+                     {"reasoningEffort", ReasoningEffort}};
+  if (!Capabilities.isEmpty())
+    result["capabilities"] = Capabilities;
+  return result;
 }
 
 std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
@@ -238,6 +275,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   result.CompletionTokenField =
       value.value("completionTokenField").toString(result.CompletionTokenField);
   result.ReasoningEffort = value.value("reasoningEffort").toString();
+  result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))
       return true;

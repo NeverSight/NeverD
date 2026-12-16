@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>Unterhaltung exportieren · Zwischenablage oder [Datei]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Unterhaltung komprimieren</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>Frühere Nachrichten vom Modell zusammenfassen lassen? Das verbraucht Tokens. Die ursprüngliche Unterhaltung bleibt erhalten.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Komprimierungen: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Beibehalten: %1 Runden, %2 frühere Anfragen</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Denk-Tokens: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Zusammenfassung: %1 ein / %2 aus</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Sonstige Ausgabe: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analyserevision %3 · %4</translation>
         <source>Save</source>
         <translation>Speichern</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Chat-Ausgabe: %1 · Servermaximum: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Überprüfung unterbrochen. Teilergebnisse gespeichert.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>Die Zusammenfassung hat nicht genug Platz geschaffen. Der ursprüngliche Kontext bleibt erhalten. Vergrößern Sie das Kontextfenster oder grenzen Sie die Anfrage ein.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>Die Eingabe überschreitet das Kontextfenster des Modells. Kürzen Sie die Nachricht oder starten Sie eine neue Unterhaltung.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>Keine früheren Nachrichten zum Komprimieren vorhanden.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>Das Modell hat keine Textantwort geliefert.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Model response exceeds the configured size limit.</source>
         <translation>Die Modellantwort überschreitet die konfigurierte Größenbegrenzung.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>Der Server ist verbunden, hat aber nicht innerhalb von %1 Sekunden mit der Antwort begonnen.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Subtask</source>
         <translation>Unteraufgabe</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Nur reine Textunterhaltungen ohne laufende Aufgabe können komprimiert werden.</translation>
     </message>
 </context>
 <context>

@@ -36,8 +36,12 @@ public:
                     const QJsonObject &body);
   void cancel();
   bool running() const { return !Reply.isNull(); }
+  bool awaitingOutput() const {
+    return running() && Streaming && Received && Codec->progressEvents() == 0;
+  }
   double liveTps() const { return LiveTps; }
 signals:
+  void awaitingOutputChanged();
   void outputRateChanged();
   void textDelta(const QString &text);
   void finished(const neverd::harness::ModelTurn &turn);

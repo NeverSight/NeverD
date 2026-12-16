@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>대화 내보내기 · 클립보드 또는 [파일]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>대화 압축</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>모델로 이전 메시지를 요약할까요? 토큰을 사용하며 원본 대화는 그대로 유지됩니다.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>압축 횟수: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>보존: 대화 %1회, 이전 요청 %2개</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>추론 토큰: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>요약: 입력 %1 / 출력 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>기타 출력: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analysis revision %3 · %4</source>
         <source>Save</source>
         <translation>저장</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>채팅 출력 한도: %1 · 서버 한도: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notes, scripts and reports appear here.</source>
         <source>Review interrupted. Partial results saved.</source>
         <translation>검토가 중단되었습니다. 일부 결과를 저장했습니다.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>요약으로 충분한 공간을 확보하지 못해 기존 컨텍스트를 유지했습니다. 컨텍스트 창을 늘리거나 요청 범위를 줄이세요.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>입력이 모델의 컨텍스트 창을 초과했습니다. 메시지를 줄이거나 새 대화를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>압축할 이전 대화가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>모델이 텍스트 응답을 반환하지 않았습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notes, scripts and reports appear here.</source>
         <source>Model response exceeds the configured size limit.</source>
         <translation>모델 응답이 설정된 크기 한도를 초과합니다.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>서버에 연결했지만 %1초 이내에 응답이 시작되지 않았습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>하위 작업</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>진행 중인 작업이 없는 텍스트 대화만 압축할 수 있습니다.</translation>
     </message>
 </context>
 <context>

@@ -31,6 +31,7 @@ struct ModelTurn {
   bool Cancelled = false;
   bool TimedOut = false;
   bool OutputLimited = false;
+  bool ContextExceeded = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
@@ -45,6 +46,7 @@ struct ModelTurn {
 class ProviderCodec {
 public:
   explicit ProviderCodec(ModelProtocol protocol);
+  static bool contextExceeded(const QJsonObject &error);
   static QJsonObject request(const ModelProfile &profile, const QString &system,
                              const QJsonArray &history,
                              const QJsonArray &tools);

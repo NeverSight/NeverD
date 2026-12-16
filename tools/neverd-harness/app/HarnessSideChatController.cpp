@@ -69,6 +69,11 @@ void HarnessController::connectSideChat(SideChat *chat,
   });
   connect(chat, &SideChat::operationError, this,
           &HarnessController::operationError);
+  connect(chat, &SideChat::compacted, this,
+          [this, chat](const QString &result) {
+            if (sideChat() == chat)
+              emit notice(result);
+          });
   connect(chat, &SideChat::titleChanged, this, [this, session] {
     if (session == activeSession())
       emit sideChatsChanged();

@@ -6311,6 +6311,28 @@ private slots:
     QCOMPARE(saved["usage"].toObject()["compactions"].toInt(), 0);
     QCOMPARE(server.Requests.size(), cancel ? 1 : 2);
   }
+  void contextErrorRequiresAnExplicitRejectionBeforeOutput() {
+    const QJsonObject error{{"type", "error"},
+                            {"code", "context_length_exceeded"},
+                            {"message", "Too long"}};
+    const auto ignore = [](const QString &) {};
+    ProviderCodec rejected(ModelProtocol::Responses);
+    QVERIFY(!rejected.feed(sseEvent(error), ignore));
+    const auto result = rejected.finish(true, {});
+    QVERIFY(result.ContextExceeded);
+    QVERIFY(!result.OutputLimited);
+    ProviderCodec interrupted(ModelProtocol::Responses);
+    QVERIFY(interrupted.feed(
+        sseEvent({{"type", "response.output_text.delta"}, {"delta", "Draft"}}),
+        ignore));
+    QVERIFY(!interrupted.feed(sseEvent(error), ignore));
+    QVERIFY(!interrupted.finish(true, {}).ContextExceeded);
+    QVERIFY(!ProviderCodec::contextExceeded(
+        {{"message", "context_length_exceeded"}}));
+    QVERIFY(
+        ProviderCodec::contextExceeded({{"type", "context_window_exceeded"}}));
+  }
+
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");
     QTest::newRow("thinking-deltas-extend-the-investigation") << true;
@@ -6326,6 +6348,7 @@ private slots:
     profile.BaseUrl = server.url().replace("/responses", "/v1/messages");
     profile.TimeoutSeconds = 1;
     bool finished = false;
+    QSignalSpy waiting(&client, &ModelClient::awaitingOutputChanged);
     ModelTurn result;
     connect(&client, &ModelClient::finished, this, [&](const ModelTurn &turn) {
       result = turn;
@@ -6365,6 +6388,9 @@ private slots:
                     {"delta", QJsonObject{{"stop_reason", "end_turn"}}}}) +
           sseEvent({{"type", "message_stop"}}));
       socket->disconnectFromHost();
+    } else {
+      QVERIFY(finished); // Heartbeats were still arriving at the deadline.
+      QVERIFY(!waiting.isEmpty());
     }
     QTRY_VERIFY(finished);
     QCOMPARE(result.TimedOut, !progress);

@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>Esporta conversazione · appunti o [file]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Compatta conversazione</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>Riassumere i messaggi precedenti con il modello? Verranno consumati token. La conversazione originale resterà intatta.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Compattazioni: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Conservati: %1 turni, %2 richieste precedenti</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Token di ragionamento: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Riepilogo: %1 in ingresso / %2 in uscita</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Altro output: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Save</source>
         <translation>Salva</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Uscita chat: %1 · Massimo del server: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Verifica interrotta. Risultati parziali salvati.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>Il riepilogo non ha liberato spazio sufficiente. Il contesto originale è stato mantenuto. Amplia la finestra di contesto o limita la richiesta.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>Il testo supera la finestra di contesto del modello. Abbrevia il messaggio o avvia una nuova conversazione.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>Nessun messaggio precedente da compattare.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>Il modello non ha restituito una risposta testuale.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Model response exceeds the configured size limit.</source>
         <translation>La risposta del modello supera il limite di dimensione configurato.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>Connessione al server riuscita, ma nessuna risposta entro %1 secondi.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Subtask</source>
         <translation>Sottoattività</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Si possono compattare solo conversazioni di testo senza attività in corso.</translation>
     </message>
 </context>
 <context>

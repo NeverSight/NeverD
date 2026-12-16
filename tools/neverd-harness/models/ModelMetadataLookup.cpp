@@ -45,24 +45,25 @@ QJsonArray entriesIn(const QJsonDocument &doc) {
                                 : root["models"].toArray();
 }
 
-int windowFor(const QByteArray &bytes, const QString &model, bool detail) {
+QJsonObject metadataFor(const QByteArray &bytes, const QString &model,
+                        bool detail) {
   const auto doc = QJsonDocument::fromJson(bytes);
   const auto root = doc.object();
   if (root.contains("error") && !root["error"].isNull())
-    return 0;
+    return {};
   if (detail) {
     const auto entry = root["data"].isObject() ? root["data"].toObject() : root;
     if (entry.contains("id") && entry["id"] != model)
-      return 0;
-    return advertisedWindow(entry);
+      return {};
+    return entry;
   }
   const auto entries = entriesIn(doc);
   for (const auto &candidate : entries) {
     const auto entry = candidate.toObject();
     if (entry["id"] == model)
-      return advertisedWindow(entry);
+      return entry;
   }
-  return 0;
+  return {};
 }
 } // namespace
 
@@ -132,8 +133,11 @@ void ModelMetadataLookup::readPage(const QByteArray &bytes) {
         ModelIds.contains(id))
       continue;
     ModelIds.insert(id);
-    Models.append(
-        QJsonObject{{"id", id}, {"contextTokens", advertisedWindow(entry)}});
+    QJsonObject model{{"id", id}, {"contextTokens", advertisedWindow(entry)}};
+    const auto caps = ModelProfile::capabilities(entry);
+    if (!caps.isEmpty())
+      model["capabilities"] = caps;
+    Models.append(model);
   }
   // Messages paginates by ID. Only the cursor comes from the response.
   // All pages stay on the original server and share the deadline and byte
@@ -186,14 +190,16 @@ void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
         fail(status == 200 ? 0 : status);
       return;
     }
-    const int tokens = ok ? windowFor(reply->readAll(), Model, detail) : 0;
+    const auto metadata =
+        ok ? metadataFor(reply->readAll(), Model, detail) : QJsonObject{};
+    const int tokens = advertisedWindow(metadata);
     // Do not follow redirects or retry authorization and rate-limit errors.
     if (!tokens && allowFallback && (ok || status == 404 || status == 405)) {
       fetch(!detail, false);
       return;
     }
     Deadline.stop();
-    emit resolved(tokens);
+    emit resolved(tokens, ModelProfile::capabilities(metadata));
   });
 }
 } // namespace neverd::harness

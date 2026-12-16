@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>匯出對話 · 複製到剪貼簿或指定檔名</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>壓縮對話</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>要讓模型摘要先前的訊息嗎？這會消耗 token，並完整保留原始對話。</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>壓縮次數：%1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>保留 %1 輪對話、%2 筆較早的要求</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推理 token：%1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>摘要：輸入 %1 / 輸出 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>其他輸出：%1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analysis revision %3 · %4</source>
         <source>Save</source>
         <translation>儲存</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>對話輸出上限：%1 · 伺服器上限：%2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notes, scripts and reports appear here.</source>
         <source>Review interrupted. Partial results saved.</source>
         <translation>複核已中斷，已儲存部分結果。</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>摘要未能釋放足夠空間，已保留原始上下文。請加大上下文視窗或縮小要求範圍。</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>輸入超過模型的上下文視窗。請縮短訊息或開啟新對話。</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>沒有可壓縮的歷史對話。</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>模型未傳回文字回覆。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notes, scripts and reports appear here.</source>
         <source>Model response exceeds the configured size limit.</source>
         <translation>模型回應超過設定的大小上限。</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>已連線至伺服器，但在 %1 秒內未收到回覆內容。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>子工作</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>只能壓縮閒置的純文字對話。</translation>
     </message>
 </context>
 <context>

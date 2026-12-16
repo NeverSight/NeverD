@@ -369,10 +369,20 @@ commands or requests to the model.
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
-  conversation as Markdown or saves it to a file.
+  conversation as Markdown or saves it to a file. **`/compact`** asks for
+  confirmation before spending model tokens on a summary of earlier messages.
+  It works in an idle text conversation, without project objects, a workbench
+  attachment, queued messages or an active goal. It never sends the command
+  as a question, adds a chat bubble or deletes messages. A cancelled, invalid
+  or non-reducing summary leaves the prior context in place.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
+
+Drag the divider between the project list and the conversation left or
+right to resize the list. The standalone window saves its width on release.
+Opening a side chat or narrowing the window can temporarily limit it.
+Double-click the divider to restore automatic sizing.
 
 Controls use the bundled Noto families at a minimum of 14 logical pixels.
 Chat text is a step larger. Mixed Chinese and Latin text uses the bundled CJK
@@ -1188,8 +1198,11 @@ limit in the list when available and otherwise starts the usual lookup.
 
 The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
-Heartbeat events do not extend it. A non-streaming successful response
-extends the timeout as its body arrives.
+Before the first meaningful event the timeout bounds the initial wait;
+the context popup indicates a connected stream waiting for the model.
+After generation begins each real delta starts a new idle interval.
+Heartbeat events do not extend either deadline. A non-streaming successful
+response extends the timeout as non-whitespace body data arrives.
 **Follow model context limit** starts enabled for a new model configuration.
 Existing configurations keep their manual limit until you opt in. The settings
 page looks up the selected model on the configured server. It displays the
@@ -1215,8 +1228,14 @@ confirmed number. A new limit applies to subsequent runs. Running tasks retain
 their original budgets.
 
 Optional reasoning effort maps to Responses `reasoning.effort`, Chat
-`reasoning_effort`, or Messages `output_config.effort`. Empty leaves the server
-default unchanged.
+`reasoning_effort`, or Messages `output_config.effort`. When the model catalog
+reports `effort.supported_levels` and `effort.default_level`, the picker shows
+the supported choices and labels the server default. Ordinary chat reserves
+the smaller of the configured output allowance and the advertised
+`max_output_tokens`; discovering a large maximum never raises the user's cap.
+An empty effort leaves normal replies at the server default. Text recovery
+and independent chat summaries request low effort only if the service lists
+it, or, for older servers, when an effort was configured.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -1330,7 +1349,11 @@ to compression; click pins the popup. The threshold is 80% of the configured
 context window after reserving output tokens. Provider measurements calibrate
 local estimates; estimated counts are labelled. Compression resets the current
 occupancy; it does not reset cumulative goal usage. Main and side conversations
-have separate rings.
+have separate rings. The popup shows the most recent before/after counts,
+retained turns and earlier requests. For text chat it also previews the
+checkpoint objective and shows current-run summary input/output and reasoning
+tokens when reported. These are subsets, not additional charges to add to
+the input/output totals. No summary is scheduled just because a chat is idle.
 
 ### Progress and token usage
 
@@ -1383,14 +1406,25 @@ The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
 
+An explicit provider context error (`context_length_exceeded` or
+`context_window_exceeded`) differs from an output limit. If the first
+plain chat request is rejected before producing a reply, Harness can
+summarize previous turns even below the local threshold. It resends the
+question once, without tools, only after the estimated input shrinks.
+Repeated rejection, no earlier turns or insufficient savings stop recovery.
+The rejected question stays in the transcript, not in future model inputs;
+an empty composer with no queued inputs gets the question back for editing.
+An arbitrary HTTP 400, authentication error or timeout is not a context error.
+
 When the provider reports an output limit, Harness allows one recovery
 request without increasing the configured limit. For an ordinary main or
 side chat with no project objects, workbench attachment or attached context,
 if the first reply contains only public prose and no tool calls, Harness
 asks for just the missing text. A context summary before the reply does
-not consume this opportunity. This request has no tools and carries only
-the current question, the visible opening and a temporary instruction in
-its message history. A successful continuation becomes one assistant
+not consume this opportunity. This request has no tools. It includes recent
+completed public chat pairs and a text-only checkpoint when they fit, the current question, the visible
+opening and a temporary instruction. It does not copy native reasoning,
+tool calls or old unclassified turns. A successful continuation becomes one assistant
 message, including in saved history and Markdown exports. Both requests
 count toward usage. Stop cancels the continuation.
 

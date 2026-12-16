@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>会話をエクスポート · クリップボードまたは [ファイル]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>会話を圧縮</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>モデルで以前のメッセージを要約しますか？ トークンを消費します。元の会話はそのまま残ります。</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>圧縮回数：%1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>保持：%1 ターン、以前のリクエスト %2 件</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推論トークン：%1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>要約：入力 %1 / 出力 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>その他の出力：%1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analysis revision %3 · %4</source>
         <source>Save</source>
         <translation>保存</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>チャット出力上限：%1 · サーバー上限：%2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notes, scripts and reports appear here.</source>
         <source>Review interrupted. Partial results saved.</source>
         <translation>確認を中断しました。途中までの結果を保存しました。</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>要約しても十分な空きができなかったため、元のコンテキストを保持しました。コンテキストウィンドウを広げるか、リクエストの範囲を絞ってください。</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>入力がモデルのコンテキストウィンドウを超えています。メッセージを短くするか、新しい会話を始めてください。</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>圧縮できる過去の会話がありません。</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>モデルからテキストの応答がありませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notes, scripts and reports appear here.</source>
         <source>Model response exceeds the configured size limit.</source>
         <translation>モデルの応答が設定されたサイズ上限を超えています。</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>サーバーに接続しましたが、%1 秒以内に応答が始まりませんでした。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>サブタスク</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>圧縮できるのは処理中でないテキストのみの会話です。</translation>
     </message>
 </context>
 <context>

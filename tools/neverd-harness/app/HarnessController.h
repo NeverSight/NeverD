@@ -167,6 +167,7 @@ public:
                         const QString &key, bool clearKey);
   void cancelModelList();
   bool sendRequest(const QString &objectId);
+  bool compactSession(bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
   }
@@ -211,7 +212,8 @@ signals:
   void memoryChanged();
   void credentialChanged();
   void modelSettingsSaved();
-  void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelContextResolved(int requestId, int tokens, const QString &error,
+                            const QJsonObject &capabilities = {});
   void modelListResolved(int requestId, const QJsonArray &models,
                          const QString &error);
   void busyChanged();
@@ -377,6 +379,7 @@ private:
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;
+  QJsonObject StartupCapabilities;
   QHash<SessionKey, ResearchRuntime *> Runtimes;
   std::shared_ptr<const AnswerSchema> HeadlessOutputSchema;
   bool UseAnalysisRole = true;

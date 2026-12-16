@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import NeverD.Harness
 
 TextArea {
@@ -12,6 +13,11 @@ TextArea {
         run: fileName => composer.exportRequested(fileName)
     })
     readonly property bool editingExportPath: commandMenu.query === exportCommand.key
+    readonly property var compactCommand: ({
+        key: "compact", icon: "archive", label: qsTr("Compact conversation"),
+        run: () => compactDialog.open()
+    })
+    property var contextUsage: ({})
     property ChatTranscript transcript: null
     property string conversationKey: ""
     property bool insertingPrompt: false
@@ -31,8 +37,45 @@ TextArea {
     }
     signal submitRequested()
     signal exportRequested(string fileName)
-    onConversationKeyChanged: history.close()
-    onVisibleChanged: if (!visible) history.close()
+    signal compactRequested()
+    onConversationKeyChanged: { history.close(); compactDialog.close() }
+    onVisibleChanged: if (!visible) { history.close(); compactDialog.close() }
+
+    Dialog {
+        id: compactDialog
+        objectName: "compactConversationDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent ? parent.width - 48 : 460)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onAccepted: composer.compactRequested()
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                textFormat: Text.PlainText
+                text: qsTr("Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: Theme.text
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: composer.contextUsage.tokens !== undefined
+                text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
+                color: Theme.secondary
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton { text: qsTranslate("Main", "Cancel"); onClicked: compactDialog.reject() }
+                ActionButton { text: composer.compactCommand.label; primary: true; onClicked: compactDialog.accept() }
+            }
+        }
+    }
 
     function searchPrompts(query = "") {
         if (!transcript || !enabled || inputMethodComposing) return

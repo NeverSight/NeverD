@@ -14,6 +14,7 @@
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFutureWatcher>
@@ -53,7 +54,14 @@ QVariantMap HarnessController::contextUsage() const {
       saved["profile"] != Profile.identity() ||
       !usage.restore(saved["usage"].toObject()))
     return {};
-  return usage.toJson(Profile).toVariantMap();
+  auto active = Profile;
+  if (project->Objects.isEmpty() && WorkbenchAttachment.isEmpty())
+    active.OutputTokens = Profile.chatOutputLimit();
+  auto result = usage.toJson(active).toVariantMap();
+  if (saved["plainCheckpoint"].toBool())
+    result["checkpointPreview"] =
+        saved["usage"].toObject()["checkpointPreview"].toString();
+  return result;
 }
 bool HarnessController::updateModelSettings(const QVariantMap &settings,
                                             const QString &key, bool clearKey,
@@ -305,7 +313,8 @@ void HarnessController::requestModelContext(int requestId,
     }
     if (!StartupContextExpiry.hasExpired()) {
       StartupContextExpiry = QDeadlineTimer();
-      emit modelContextResolved(requestId, StartupContextTokens, {});
+      emit modelContextResolved(requestId, StartupContextTokens, {},
+                                StartupCapabilities);
       return;
     }
   }
@@ -331,13 +340,15 @@ void HarnessController::startModelContext(int requestId,
   ContextLookup = lookup;
   ContextRequestId = requestId;
   connect(lookup, &ModelMetadataLookup::resolved, this,
-          [this, lookup, refresh = requestId == 0](int tokens) {
+          [this, lookup, refresh = requestId == 0](int tokens,
+                                                   const QJsonObject &caps) {
             lookup->deleteLater();
             ContextLookup = nullptr;
             if (ContextRequestId)
-              emit modelContextResolved(ContextRequestId, tokens, {});
+              emit modelContextResolved(ContextRequestId, tokens, {}, caps);
             else {
               StartupContextTokens = tokens;
+              StartupCapabilities = caps;
               StartupContextExpiry.setRemainingTime(
                   model_limits::kStartupContextReuseMs);
             }
@@ -345,13 +356,15 @@ void HarnessController::startModelContext(int requestId,
               return;
             // Keep the last confirmed value if the server cannot be reached.
             if (tokens <= Profile.OutputTokens ||
-                tokens == Profile.ContextTokens)
+                (tokens == Profile.ContextTokens &&
+                 caps == Profile.Capabilities))
               return;
-            const auto previous = Profile.ContextTokens;
+            const auto previous = Profile;
             Profile.ContextTokens = tokens;
+            Profile.Capabilities = caps;
             QString error;
             if (!saveSettings(error)) {
-              Profile.ContextTokens = previous;
+              Profile = previous;
               emit operationError(error);
               return;
             }
@@ -433,6 +446,67 @@ QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
 }
 bool HarnessController::sendRequest(const QString &objectId) {
   return submitRequest(objectId, "queue");
+}
+bool HarnessController::compactSession(bool side) {
+  const auto session = activeSession();
+  const auto *project = findProject(session.ProjectId);
+  auto *chat = side ? sideChat() : nullptr;
+  auto *runtime = Runtimes.value(session);
+  const bool unavailable =
+      side ? !chat || chat->running() || chat->reviewPending() ||
+                 !chat->pendingInputs().isEmpty()
+           : (runtime && (runtime->running() || runtime->reviewPending())) ||
+                 Goals.value(session).Status == "active" ||
+                 !pendingInputs().isEmpty();
+  if (!project || !project->Objects.isEmpty() ||
+      !WorkbenchAttachment.isEmpty() ||
+      WritingProjects.contains(session.ProjectId) || busy() || unavailable) {
+    emit operationError(QCoreApplication::translate(
+        "neverd::harness::ResearchRuntime",
+        "Compaction requires an idle text conversation."));
+    return false;
+  }
+  QString key, error;
+  if (!Profile.validate(error) || !readModelKey(key, error)) {
+    emit operationError(error);
+    return false;
+  }
+  foregroundStarted();
+  if (chat) {
+    if (chat->compact(Profile, key, error))
+      return true;
+  } else {
+    // No synthetic user turn or assistant placeholder: only context.json
+    // changes. Keep the normal busy/cancel and input queue plumbing.
+    if (!runtime) {
+      runtime = new ResearchRuntime(this);
+      Runtimes.insert(session, runtime);
+    }
+    runtime->disconnect(this);
+    connect(runtime, &ResearchRuntime::changed, this, [this, session] {
+      if (session == activeSession())
+        emit runChanged();
+    });
+    connect(runtime, &ResearchRuntime::finished, this,
+            [this, session](const QString &result, const QString &issue,
+                            bool cancelled) {
+              if (!cancelled && !issue.isEmpty())
+                emit operationError(issue);
+              else if (!cancelled && session == activeSession())
+                emit notice(result);
+              emit workspaceChanged();
+              scheduleMemory();
+              QTimer::singleShot(
+                  0, this, [this, session] { dispatchQueuedInput(session); });
+            });
+    if (runtime->compact(*project, Profile, key, session.Id, false, error)) {
+      emit workspaceChanged();
+      return true;
+    }
+  }
+  emit operationError(error);
+  scheduleMemory();
+  return false;
 }
 bool HarnessController::beginRequest(const SessionKey &session,
                                      const QString &prompt,
@@ -549,6 +623,11 @@ bool HarnessController::beginRequest(const SessionKey &session,
               }
             }
             current["messages"] = pendingMessages;
+            if (!runtime->rejectedPrompt().isEmpty() &&
+                current["draft"].toString().isEmpty() &&
+                current["context"].toArray().isEmpty() &&
+                current["pendingInputs"].toArray().isEmpty())
+              current["draft"] = runtime->rejectedPrompt();
             commitConversation(session, current);
             QString display = text;
             if (!error.isEmpty()) {

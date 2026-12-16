@@ -339,8 +339,9 @@ void WorkspaceClient::notify() {
     else if (type == "notice")
       emit notice(text);
     else if (type == "model_context_resolved")
-      emit modelContextResolved(event.value("requestId").toInt(),
-                                event.value("tokens").toInt(), text);
+      emit modelContextResolved(
+          event.value("requestId").toInt(), event.value("tokens").toInt(), text,
+          event.value("capabilities").toObject().toVariantMap());
     else if (type == "model_list_resolved")
       emit modelListResolved(event.value("requestId").toInt(),
                              event.value("models").toArray().toVariantList(),

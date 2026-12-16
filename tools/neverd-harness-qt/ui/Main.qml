@@ -194,7 +194,11 @@ ApplicationWindow {
         spacing: 0
         enabled: !startupError
         ProjectSidebar {
-            Layout.preferredWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+            id: projectSidebar
+            objectName: "projectSidebar"
+            Layout.preferredWidth: splitter.sidebarWidth
+            Layout.minimumWidth: splitter.sidebarWidth
+            Layout.maximumWidth: splitter.sidebarWidth
             Layout.fillHeight: true
             backend: controller
             windowActive: window.active
@@ -217,7 +221,63 @@ ApplicationWindow {
                 window.popupAt(unavailableMenu, origin)
             }
         }
-        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.softLine }
+        Rectangle {
+            id: splitter
+            Layout.fillHeight: true
+            Layout.preferredWidth: 1
+            z: 1
+            color: grip.pressed || grip.containsMouse ? Theme.accent : Theme.softLine
+            // The saved preference survives temporary constraints, e.g. a
+            // narrower window or a docked side chat.
+            readonly property int automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+            readonly property int maxWidth: Math.min(Theme.sidebarMaximumWidth,
+                shell.width - width - Theme.conversationMinimumWidth - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
+            readonly property int sidebarWidth: bounded(grip.dragWidth || appearance.preferences.sidebarWidth || automaticWidth)
+            function bounded(value) {
+                return Math.max(Theme.sidebarMinimumWidth, Math.min(maxWidth, Math.round(value)))
+            }
+            function save(value) {
+                const error = appearance.save(Object.assign({}, appearance.preferences, {sidebarWidth: value}))
+                if (error) {
+                    window.noticeText = error
+                    noticeTimer.restart()
+                }
+            }
+            // Keep the hairline, but give the pointer a wider target on both
+            // sides. Track in shell coordinates so moving the grip never
+            // feeds its own displacement back into the drag.
+            MouseArea {
+                id: grip
+                objectName: "projectSidebarResize"
+                anchors.centerIn: parent
+                width: 9
+                height: parent.height
+                cursorShape: Qt.SplitHCursor
+                hoverEnabled: true
+                preventStealing: true
+                property real pressX
+                property int pressWidth
+                property int dragWidth: 0
+                onPressed: mouse => {
+                    pressX = mapToItem(shell, mouse.x, mouse.y).x
+                    pressWidth = projectSidebar.width
+                }
+                onPositionChanged: mouse => {
+                    if (!pressed) return
+                    const dx = mapToItem(shell, mouse.x, mouse.y).x - pressX
+                    dragWidth = splitter.bounded(pressWidth + (projectSidebar.x < splitter.x ? dx : -dx))
+                }
+                onReleased: {
+                    if (dragWidth && dragWidth !== pressWidth) splitter.save(dragWidth)
+                    dragWidth = 0
+                }
+                onCanceled: dragWidth = 0
+                onDoubleClicked: {
+                    dragWidth = 0
+                    splitter.save(0)
+                }
+            }
+        }
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true

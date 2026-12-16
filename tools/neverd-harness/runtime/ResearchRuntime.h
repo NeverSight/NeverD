@@ -29,6 +29,7 @@ using RequestObjectImport = std::function<void(
 
 struct ResearchRunOptions {
   QString SessionId;
+  bool CompactOnly = false;
   bool SideConversation = false;
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
@@ -47,6 +48,13 @@ class ResearchRuntime final : public QObject {
   Q_OBJECT
 public:
   explicit ResearchRuntime(QObject *parent = nullptr);
+  bool compact(const Project &project, const ModelProfile &profile,
+               const QString &key, const QString &session, bool side,
+               QString &error);
+  bool compactOnly() const { return Root && Root->CompactOnly; }
+  QString rejectedPrompt() const {
+    return Root ? Root->RejectedPrompt : QString{};
+  }
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,

@@ -28,6 +28,16 @@ bool textResponseItem(const QJsonObject &item) {
 
 ProviderCodec::ProviderCodec(ModelProtocol protocol) : Protocol(protocol) {}
 
+bool ProviderCodec::contextExceeded(const QJsonObject &error) {
+  // Length stops and arbitrary invalid-request errors are not input overflows.
+  for (const auto *key : {"code", "type"}) {
+    const auto code = error[key].toString().toLower();
+    if (code == "context_length_exceeded" || code == "context_window_exceeded")
+      return true;
+  }
+  return false;
+}
+
 QJsonObject ProviderCodec::message(const QString &role, const QString &text) {
   return {{"role", role}, {"content", text}};
 }
@@ -170,6 +180,7 @@ bool ProviderCodec::event(const QByteArray &data,
   const auto obj = document.object();
   const QString type = obj["type"].toString();
   if (obj.contains("error")) {
+    Final = obj;
     Error =
         obj["error"].toObject()["message"].toString("Model returned an error.");
     return false;
@@ -208,8 +219,10 @@ bool ProviderCodec::event(const QByteArray &data,
       Error = Final["error"].toObject()["message"].toString(
           "Model response incomplete (" + reason +
           "); no tool calls were executed.");
-    } else if (type == "error")
+    } else if (type == "error") {
+      Final["error"] = obj;
       Error = obj["message"].toString("Model stream error.");
+    }
   } else if (Protocol == ModelProtocol::ChatCompletions) {
     if (obj["usage"].isObject())
       Usage = obj["usage"].toObject();
@@ -307,6 +320,8 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Error.isEmpty()) {
     ModelTurn r;
     r.Error = Error;
+    r.ContextExceeded = !NonTextOutput && !ProgressEvents &&
+                        contextExceeded(Final["error"].toObject());
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
@@ -378,6 +393,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   ModelTurn result;
   result.Usage = object["usage"].toObject();
   if (object.contains("error") && !object["error"].isNull()) {
+    result.ContextExceeded = contextExceeded(object["error"].toObject());
     result.Error =
         object["error"].toObject()["message"].toString("Model request failed.");
     return result;

@@ -38,6 +38,9 @@ QtObject {
     readonly property int topBarHeight: Math.max(54, rowHeight + 14)
     readonly property int sidebarWidth: 268
     readonly property int sidebarNarrowWidth: 232
+    readonly property int sidebarMinimumWidth: 200
+    readonly property int sidebarMaximumWidth: 520
+    readonly property int conversationMinimumWidth: 360
     readonly property int readingWidth: 800
     readonly property int dialogPadding: 24
     // The side list and the panel take the window's fill and the

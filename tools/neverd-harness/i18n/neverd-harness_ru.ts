@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>Экспорт диалога · буфер обмена или [файл]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Сжать беседу</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>Создать сводку предыдущих сообщений с помощью модели? На это потребуются токены. Исходная беседа останется без изменений.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Сжатий: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Сохранено реплик: %1, предыдущих запросов: %2</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Токены рассуждения: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Сводка: вход %1 / выход %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Другой вывод: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analysis revision %3 · %4</source>
         <source>Save</source>
         <translation>Сохранить</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Вывод чата: %1 · Максимум сервера: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notes, scripts and reports appear here.</source>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Проверка прервана. Промежуточные результаты сохранены.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>Сводка не освободила достаточно места. Исходный контекст сохранён. Увеличьте окно контекста или сузьте запрос.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>Ввод превышает окно контекста модели. Сократите сообщение или начните новую беседу.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>Нет предыдущих сообщений для сжатия.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>Модель не вернула текстовый ответ.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notes, scripts and reports appear here.</source>
         <source>Model response exceeds the configured size limit.</source>
         <translation>Ответ модели превышает заданный лимит размера.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>Соединение с сервером установлено, но ответ не начался в течение %1 с.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>Подзадача</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Сжать можно только текстовую беседу без активных задач.</translation>
     </message>
 </context>
 <context>

@@ -33,6 +33,9 @@ struct RunBudget {
   // All loops in one reply share these counters. A goal can span replies.
   struct {
     qint64 Input = 0, Output = 0, ModelMs = 0;
+    qint64 SummaryInput = 0, SummaryOutput = 0, Reasoning = 0;
+    int Summaries = 0;
+    bool ReasoningIncomplete = false, SummaryIncomplete = false;
     std::optional<qint64> Cached;
     bool Estimated = false, Incomplete = false, CacheIncomplete = false;
   } Turn;
@@ -54,13 +57,13 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
-  QVariantMap contextUsage() const {
-    return Usage.toJson(Profile).toVariantMap();
-  }
+  QVariantMap contextUsage() const;
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
+  bool CompactOnly = false;
+  QString RejectedPrompt;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
@@ -95,6 +98,8 @@ signals:
 private:
   void next();
   void appendText(const QString &text);
+  void rejectInput(const QString &reason = {});
+  QJsonArray continuationInput(const QString &instructions) const;
   bool acceptContinuation(ModelTurn &turn);
   void sendTurn(const QString &instructions, const QJsonArray &input,
                 const QJsonArray &tools, const QJsonObject &estimate);
@@ -131,6 +136,7 @@ private:
   QString StreamedText;
   QString ContinuationPrefix;
   bool MatchingPrefix = false;
+  bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
@@ -141,7 +147,7 @@ private:
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;
-  QString Checkpoint, CompactSource, CompactSummary;
+  QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;

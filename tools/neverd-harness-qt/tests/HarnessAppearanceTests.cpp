@@ -675,7 +675,11 @@ ChatComposer {
     QCOMPARE(sends.count(), 4);
   }
 
-  void exportCommandsUseTheFocusedConversation() {
+  void projectSidebarCanBeResized() { checkMainWindow(true); }
+  void exportCommandsUseTheFocusedConversation() { checkMainWindow(false); }
+
+private:
+  void checkMainWindow(bool resize) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QCOMPARE(useEnglish(appearance), QString{});
@@ -709,6 +713,62 @@ ChatComposer {
     window->resize(1280, 760);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
+    if (resize) {
+      auto *grip = window->findChild<QQuickItem *>("projectSidebarResize");
+      auto *sidebar = window->findChild<QQuickItem *>("projectSidebar");
+      QVERIFY(grip && sidebar);
+      const auto center = [grip] {
+        return grip->mapToScene(grip->boundingRect().center()).toPoint();
+      };
+      const auto drag = [&](int dx) {
+        const auto start = center() + QPoint(3, 0);
+        QTest::mousePress(window, Qt::LeftButton, {}, start);
+        QTest::mouseMove(window, start + QPoint(dx / 2, 0));
+        QCoreApplication::processEvents();
+        QTest::mouseMove(window, start + QPoint(dx, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(dx, 0));
+      };
+      const auto original = sidebar->width();
+      drag(90);
+      QTRY_COMPARE(sidebar->width(), original + 90);
+      drag(-40);
+      QTRY_COMPARE(sidebar->width(), original + 50);
+      HarnessAppearance reloaded(directory.path(), QFont("Sans Serif", 11));
+      QCOMPARE(reloaded.preferences()["sidebarWidth"].toInt(), original + 50);
+      drag(500);
+      QTRY_VERIFY(sidebar->width() > original + 50);
+      const auto wide = sidebar->width();
+      window->resize(1100, 760);
+      QTRY_VERIFY(sidebar->width() < wide);
+      window->resize(1280, 760);
+      QTRY_COMPARE(sidebar->width(), wide);
+      drag(-480);
+      QTRY_VERIFY(sidebar->width() < original);
+      QVERIFY(sidebar->width() >= 200);
+      QTest::mouseDClick(window, Qt::LeftButton, {}, center());
+      QTRY_COMPARE(sidebar->width(), original);
+      QCOMPARE(appearance.preferences()["sidebarWidth"].toInt(), 0);
+      return;
+    }
+    for (const auto *name : {"requestComposer", "sideChatComposer"}) {
+      auto *editor = window->findChild<QQuickItem *>(name);
+      QVERIFY(editor);
+      auto *dialog = editor->findChild<QObject *>("compactConversationDialog");
+      QVERIFY(dialog);
+      editor->forceActiveFocus();
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      QSignalSpy compacts(editor, SIGNAL(compactRequested()));
+      editor->setProperty("text", "/compact");
+      QVERIFY(!editor->property("canSubmit").toBool());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(dialog->property("opened").toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!dialog->property("visible").toBool());
+      QCOMPARE(sends.size(), 0);
+      QCOMPARE(compacts.size(), 0);
+      QVERIFY(editor->property("text").toString().isEmpty());
+    }
     const auto run = [&](const char *name, const QString &argument) {
       auto *editor = window->findChild<QQuickItem *>(name);
       QVERIFY(editor);
@@ -777,6 +837,7 @@ ChatComposer {
     QVERIFY(workspace.prepareClose());
   }
 
+private slots:
   void streamingReplyKeepsSelectionAndCopyControl() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -1326,7 +1387,8 @@ ApplicationWindow {
         "function requestModelList(id, settings, key, clear) { listTicket = id "
         "}\n"
         "function cancelModelList() { listTicket = 0 }\n"
-        "signal modelContextResolved(int id, int tokens, string error)\n"
+        "signal modelContextResolved(int id, int tokens, string error, var "
+        "caps)\n"
         "function requestModelContext(id, settings, key, clear) { ticket = id "
         "}\n"
         "function cancelModelContext() {}\n"
@@ -1353,7 +1415,8 @@ ApplicationWindow {
     const auto deliver = [&](int ticket, int limit) {
       return QMetaObject::invokeMethod(backend.get(), "modelContextResolved",
                                        Q_ARG(int, ticket), Q_ARG(int, limit),
-                                       Q_ARG(QString, QString{}));
+                                       Q_ARG(QString, QString{}),
+                                       Q_ARG(QVariant, QVariant{}));
     };
     QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
     QTRY_VERIFY(backend->property("ticket").toInt() > 0);
@@ -1376,7 +1439,9 @@ ApplicationWindow {
     clickFetch();
     QTRY_VERIFY(backend->property("listTicket").toInt() > 0);
     value("backend.modelListResolved(backend.listTicket, "
-          "[{id:'sample'}, {id:'family/second', contextTokens:200000}], '')");
+          "[{id:'sample'}, {id:'family/second', contextTokens:200000, "
+          "capabilities:{max_output_tokens:4096,effort:{supported_levels:"
+          "['low','high'],default_level:'high'}}}], '')");
     auto *filter = page->findChild<QQuickItem *>("modelFilter");
     QVERIFY(filter);
     QTRY_VERIFY(filter->hasActiveFocus());
@@ -1385,6 +1450,8 @@ ApplicationWindow {
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_COMPARE(value("values().model").toString(), "family/second");
     QCOMPARE(value("values().contextTokens").toInt(), 200000);
+    QCOMPARE(value("values().capabilities.max_output_tokens").toInt(), 4096);
+    QCOMPARE(value("efforts.join(',')").toString(), ",low,high");
     QCOMPARE(backend->property("ticket").toInt(), first);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "invalidateLimit"));
     QVERIFY(QMetaObject::invokeMethod(page.get(), "checkLimit"));

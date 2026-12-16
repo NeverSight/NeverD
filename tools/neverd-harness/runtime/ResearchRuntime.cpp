@@ -139,6 +139,18 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
   }
   return true;
 }
+bool ResearchRuntime::compact(const Project &project,
+                              const ModelProfile &profile, const QString &key,
+                              const QString &session, bool side,
+                              QString &error) {
+  ResearchRunOptions options;
+  options.SessionId = session;
+  options.SideConversation = side;
+  options.UserPrompt = QStringLiteral("");
+  options.CompactOnly = true;
+  options.UseMemory = options.UseAnalysisRole = false;
+  return start(project, profile, key, {}, {}, {}, {}, error, options);
+}
 bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                             QString key, QString mcp, const QString &prompt,
                             const QString &objectId, QJsonArray sharedMemory,
@@ -149,6 +161,17 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   if (!profile.validate(error))
     return false;
+  // Attached context, goals, structured tasks and child loops have separate
+  // contracts. Only a plain chat can use the text-only recovery paths.
+  const bool plainChat = project.Objects.isEmpty() && objectId.isEmpty() &&
+                         options.GuiAttachment.isEmpty() &&
+                         !options.UserPrompt.isNull() &&
+                         options.UserPrompt == prompt &&
+                         options.Goal.isEmpty() && !options.OutputSchema;
+  if (options.CompactOnly && !plainChat) {
+    error = tr("Compaction requires an idle text conversation.");
+    return false;
+  }
   ContextDirectory = ProjectStore::sessionDirectory(project, options.SessionId);
   if (ContextDirectory.isEmpty()) {
     error = "Invalid analysis conversation identity.";
@@ -182,6 +205,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   ProjectValue = project;
   Profile = profile;
+  if (plainChat)
+    Profile.OutputTokens = profile.chatOutputLimit();
   Key = std::move(key);
   McpPath = std::move(mcp);
   WorkerPath = std::move(options.WorkerPath);
@@ -215,13 +240,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->OutputSchema = std::move(options.OutputSchema);
-  // Only a plain conversation input is eligible. Attached context changes
-  // the prompt; goals, structured tasks and child loops have their own
-  // contracts.
-  Root->AllowTextContinuation =
-      project.Objects.isEmpty() && objectId.isEmpty() &&
-      GuiAttachment.isEmpty() && !options.UserPrompt.isNull() &&
-      options.UserPrompt == prompt && Goal.isEmpty() && !Root->OutputSchema;
+  Root->CompactOnly = options.CompactOnly;
+  Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
   // are ARM and which Thumb. The user can assert that only if the answer
   // says it, so an answer that does not is asked for it, once.
@@ -249,6 +269,12 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                          {"incomplete", totals.Incomplete}};
             if (totals.Cached)
               TurnUsage["cached"] = *totals.Cached;
+            if (totals.Summaries && !totals.SummaryIncomplete) {
+              TurnUsage["summaryInput"] = totals.SummaryInput;
+              TurnUsage["summaryOutput"] = totals.SummaryOutput;
+            }
+            if (totals.Reasoning && !totals.ReasoningIncomplete)
+              TurnUsage["reasoningTokens"] = totals.Reasoning;
             Running = false;
             Key.clear();
             AuditFile.close();

@@ -140,9 +140,11 @@ HarnessWorkspace::HarnessWorkspace(
                    {"text", error}});
       });
   connect(&Controller, &HarnessController::modelContextResolved, this,
-          [this](int requestId, int tokens, const QString &error) {
+          [this](int requestId, int tokens, const QString &error,
+                 const QJsonObject &caps) {
             postEvent({{"type", "model_context_resolved"},
                        {"requestId", requestId},
+                       {"capabilities", caps},
                        {"tokens", tokens},
                        {"text", error}});
           });

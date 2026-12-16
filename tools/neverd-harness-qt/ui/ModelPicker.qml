@@ -10,7 +10,7 @@ Popup {
         const query = filter.text.trim().toLowerCase()
         return query ? models.filter(model => model.id.toLowerCase().includes(query)) : models
     }
-    signal selected(string modelId, int contextTokens)
+    signal selected(string modelId, int contextTokens, var capabilities)
 
     function show(current) {
         filter.clear()
@@ -22,7 +22,7 @@ Popup {
         if (index < 0 || index >= matches.length) return
         const item = matches[index]
         close()
-        selected(item.id, item.contextTokens || 0)
+        selected(item.id, item.contextTokens || 0, item.capabilities || {})
     }
 
     width: parent.width

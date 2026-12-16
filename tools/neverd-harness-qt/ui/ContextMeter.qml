@@ -56,7 +56,7 @@ ToolButton {
     Popup {
         id: details
         parent: Overlay.overlay
-        width: 236
+        width: 296
         height: contentItem.implicitHeight + topPadding + bottomPadding
         // mapToItem is not reactive; place the card each time it opens.
         onAboutToShow: {
@@ -88,12 +88,41 @@ ToolButton {
                 color: Theme.secondary; font.pointSize: Theme.smallPointSize
             }
             RunBudgetLabel { run: meter.usage.run || null; Layout.fillWidth: true }
-            Label {
+            component Detail: Label {
                 textFormat: Text.PlainText
-                visible: (meter.usage.compactions || 0) > 0
                 Layout.fillWidth: true
-                text: qsTr("Compactions: %1").arg(meter.usage.compactions || 0)
+                wrapMode: Text.Wrap
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
+            }
+            Detail {
+                visible: !!meter.usage.awaitingOutput
+                text: qsTranslate("ExecutionView", "Waiting for the model…")
+            }
+            Detail {
+                visible: meter.usage.reasoningTokens !== undefined || meter.usage.output > 0
+                text: meter.usage.reasoningTokens === undefined
+                      ? qsTr("Reasoning tokens: %1").arg("—")
+                      : qsTr("Reasoning tokens: %1").arg(meter.number(meter.usage.reasoningTokens))
+                        + " · " + qsTr("Other output: %1").arg(meter.number(meter.usage.otherOutputTokens))
+            }
+            Detail {
+                visible: meter.usage.summaryInput !== undefined
+                text: qsTr("Summary: %1 in / %2 out").arg(meter.number(meter.usage.summaryInput)).arg(meter.number(meter.usage.summaryOutput))
+            }
+            Detail {
+                visible: (meter.usage.compactions || 0) > 0
+                text: qsTr("Compactions: %1").arg(meter.usage.compactions || 0)
+                      + " · " + meter.number(meter.usage.before) + " → ≈" + meter.number(meter.usage.after)
+            }
+            Detail {
+                visible: (meter.usage.compactions || 0) > 0
+                text: qsTr("Kept: %1 turns, %2 earlier requests").arg(meter.usage.retainedTurns || 0).arg(meter.usage.preservedRequests || 0)
+            }
+            Detail {
+                visible: !!meter.usage.checkpointPreview
+                text: meter.usage.checkpointPreview || ""
+                maximumLineCount: 3
+                elide: Text.ElideRight
             }
         }
     }

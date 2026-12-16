@@ -25,9 +25,11 @@ ColumnLayout {
         codeSize.select(0)
     }
     function values() {
-        return {language: languagePicker.currentValue, theme: themePicker.currentValue,
-                interfacePx: interfaceSize.pixels, conversationPx: conversationSize.pixels,
-                codePx: codeSize.pixels}
+        return Object.assign({}, appearance.preferences, {
+            language: languagePicker.currentValue, theme: themePicker.currentValue,
+            interfacePx: interfaceSize.pixels, conversationPx: conversationSize.pixels,
+            codePx: codeSize.pixels
+        })
     }
     readonly property var inherited: [
         {id: "workbench", name: qsTr("Follow NeverD")},

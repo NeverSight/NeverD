@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>Exportar conversación · portapapeles o [archivo]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Compactar conversación</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>¿Resumir los mensajes anteriores con el modelo? Se consumirán tokens. La conversación original se conservará intacta.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Compactaciones: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Se conservan %1 turnos y %2 solicitudes anteriores</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Tokens de razonamiento: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Resumen: %1 de entrada / %2 de salida</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Otra salida: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Revisión del análisis %3 · %4</translation>
         <source>Save</source>
         <translation>Guardar</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Salida del chat: %1 · Máximo del servidor: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Revisión interrumpida. Se han guardado los resultados parciales.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>El resumen no liberó suficiente espacio. Se conservó el contexto original. Amplíe la ventana de contexto o reduzca el alcance de la solicitud.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>La entrada supera la ventana de contexto del modelo. Acorte el mensaje o inicie otra conversación.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>No hay mensajes anteriores que compactar.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>El modelo no devolvió una respuesta de texto.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Model response exceeds the configured size limit.</source>
         <translation>La respuesta del modelo supera el límite de tamaño configurado.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>El servidor se conectó, pero no empezó a responder en %1 segundos.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Subtask</source>
         <translation>Subtarea</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Solo se pueden compactar conversaciones de texto sin tareas en curso.</translation>
     </message>
 </context>
 <context>

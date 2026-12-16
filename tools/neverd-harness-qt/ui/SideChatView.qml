@@ -124,7 +124,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
-                        composer.exportCommand,
+                        composer.exportCommand, composer.compactCommand,
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
@@ -142,6 +142,8 @@ ColumnLayout {
                         if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
                     }
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
+                    contextUsage: view.chat ? view.chat.contextUsage : ({})
+                    onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }

@@ -119,6 +119,14 @@
         <source>Export conversation · clipboard or [file]</source>
         <translation>تصدير المحادثة · الحافظة أو [ملف]</translation>
     </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>ضغط المحادثة</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>هل تريد تلخيص الرسائل السابقة باستخدام النموذج؟ سيستهلك ذلك رموزًا وستبقى المحادثة الأصلية كما هي.</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -251,6 +259,22 @@
     <message>
         <source>Compactions: %1</source>
         <translation>مرات الضغط: %1</translation>
+    </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>المحفوظ: %1 من الجولات و%2 من الطلبات السابقة</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>رموز الاستدلال: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>الملخص: %1 إدخال / %2 إخراج</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>مخرجات أخرى: %1</translation>
     </message>
 </context>
 <context>
@@ -1324,6 +1348,10 @@ Analysis revision %3 · %4</source>
         <source>Save</source>
         <translation>حفظ</translation>
     </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>إخراج المحادثة: %1 · حد الخادم: %2</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2290,6 +2318,22 @@ Notes, scripts and reports appear here.</source>
         <source>Review interrupted. Partial results saved.</source>
         <translation>توقفت المراجعة. حُفظت النتائج الجزئية.</translation>
     </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>لم يوفر الملخص مساحة كافية. تم الاحتفاظ بالسياق الأصلي. وسّع نافذة السياق أو قلّل نطاق الطلب.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>يتجاوز الإدخال نافذة سياق النموذج. اختصر الرسالة أو ابدأ محادثة جديدة.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>لا توجد رسائل سابقة لضغطها.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -2483,6 +2527,10 @@ Notes, scripts and reports appear here.</source>
         <source>Model response exceeds the configured size limit.</source>
         <translation>تتجاوز استجابة النموذج حد الحجم المُكوَّن.</translation>
     </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>تم الاتصال بالخادم لكنه لم يبدأ بالرد خلال %1 ثانية.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -2666,6 +2714,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>مهمة فرعية</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>يتطلب الضغط محادثة نصية بلا مهام جارية.</translation>
     </message>
 </context>
 <context>

@@ -42,6 +42,8 @@ const QVariantMap DefaultPreferences{{"language", "workbench"},
                                      {"codePx", 0}};
 
 bool validPreferences(const QJsonObject &values) {
+  if (values.contains("sidebarWidth") && values["sidebarWidth"].toInt(-1) < 0)
+    return false;
   const auto language = values["language"].toString();
   if (language != "workbench" && language != "system" &&
       !interfaceLanguages().contains(language))
@@ -196,9 +198,13 @@ QString HarnessAppearance::save(const QVariantMap &values) {
       !file.commit())
     return tr("Could not save appearance settings: %1").arg(file.errorString());
   const auto previous = Language;
+  const bool fontsChanged =
+      values["interfacePx"] != Preferences["interfacePx"] ||
+      values["conversationPx"] != Preferences["conversationPx"] ||
+      values["codePx"] != Preferences["codePx"];
   Preferences = object.toVariantMap();
   refresh();
-  if (previous == Language)
+  if (previous == Language && fontsChanged)
     updateFonts();
   emit preferencesChanged();
   return {};

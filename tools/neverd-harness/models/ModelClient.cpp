@@ -80,11 +80,13 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
     emit outputRateChanged();
   });
   Timer.setSingleShot(true);
-  // The timeout measures silence, not the whole answer: every chunk of a
-  // streamed reply starts it again, so long answers and reasoning finish.
+  // Measure model progress, not connection liveness. SSE comments and
+  // keep-alive events must not hide a stalled response.
   connect(&Timer, &QTimer::timeout, this, [this] {
     TimedOut = true;
-    Failure = tr("The model sent nothing for %1 seconds.")
+    Failure = (awaitingOutput() ? tr("The server connected but did not start "
+                                     "replying within %1 seconds.")
+                                : tr("The model sent nothing for %1 seconds."))
                   .arg(Timer.interval() / 1000);
     if (Reply)
       Reply->abort();
@@ -116,6 +118,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Body.clear();
   Failure.clear();
   Received = 0;
+  Streaming = false;
   Cancelled = false;
   TimedOut = false;
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
@@ -146,6 +149,9 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
+      turn.ContextExceeded =
+          (status == 400 || status == 413 || status == 422) &&
+          ProviderCodec::contextExceeded(error);
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
@@ -171,9 +177,8 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
 void ModelClient::read() {
   if (!Reply)
     return;
+  const bool waiting = awaitingOutput();
   const auto bytes = Reply->isOpen() ? Reply->readAll() : QByteArray{};
-  if (!bytes.isEmpty() && Timer.isActive())
-    Timer.start();
   Received += bytes.size();
   if (Received > model_limits::kMaxResponseBytes) {
     Failure = tr("Model response exceeds the configured size limit.");
@@ -194,8 +199,12 @@ void ModelClient::read() {
       if (Reply->isRunning())
         Reply->abort();
     } else {
+      // Until the first real event the original deadline bounds queue
+      // time. After that each model delta starts a new idle interval.
       if (Timer.isActive() && previous != Codec->progressEvents())
         Timer.start();
+      if (Timer.isActive() && waiting != awaitingOutput())
+        emit awaitingOutputChanged();
       if (!RateTimer.isActive() && Codec->streamedBytes() > Latest.Bytes) {
         Previous.Ms = Latest.Ms = RequestClock.elapsed();
         RateTimer.start();
@@ -203,7 +212,8 @@ void ModelClient::read() {
     }
   } else {
     Body += bytes;
-    if (Timer.isActive() && !bytes.isEmpty() && status >= 200 && status < 300)
+    if (Timer.isActive() && !bytes.trimmed().isEmpty() && status >= 200 &&
+        status < 300)
       Timer.start();
   }
 }

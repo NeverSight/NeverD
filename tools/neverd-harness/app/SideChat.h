@@ -29,6 +29,7 @@ public:
             const QString &mode = "queue");
   bool startNext(const ModelProfile &profile, QString key, QString mcp,
                  QJsonArray sharedMemory, QString &error);
+  bool compact(const ModelProfile &profile, const QString &key, QString &error);
   QString projectId() const { return ProjectValue.Id; }
   QVariantList pendingInputs() const {
     return Conversation["pendingInputs"].toArray().toVariantList();
@@ -66,6 +67,7 @@ signals:
   void titleChanged();
   void runChanged();
   void operationError(const QString &error);
+  void compacted(const QString &message);
   void finished();
   void nextInputRequested();
   void artifactsChanged();
