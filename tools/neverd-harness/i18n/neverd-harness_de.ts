@@ -80,6 +80,21 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Fragen in diesem Chat suchen</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Noch keine Fragen</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     Esc  Close</source>
+        <translation>Eingabe  Zum Entwurf hinzufügen     Esc  Schließen</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
     <message>
         <source>Cache unavailable</source>
@@ -170,6 +185,14 @@
     <message>
         <source>Partially completed</source>
         <translation>Teilweise abgeschlossen</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>Zum Entwurf hinzufügen</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>Zur neuesten Nachricht</translation>
     </message>
 </context>
 <context>

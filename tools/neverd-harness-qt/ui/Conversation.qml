@@ -140,6 +140,10 @@ Surface {
         }
         ChatTranscript {
             id: messageList
+            readingInset: parent.anchors.leftMargin
+            Layout.leftMargin: -readingInset
+            Layout.rightMargin: -readingInset
+            onReuseRequested: prompt => composer.insertPrompt(prompt)
             backend: conversation.backend
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
             Layout.fillWidth: true
@@ -207,11 +211,15 @@ Surface {
                         id: composer
                         objectName: "requestComposer"
                         commandAnchor: composerBox
+                        transcript: messageList
+                        conversationKey: scope.sessionKey()
                         commands: [
                             {key: "new", icon: "plus", label: qsTranslate("ProjectSidebar", "New conversation"),
                              run: () => conversation.backend.createSession(conversation.backend.activeId)},
                             {key: "model", icon: "options", label: qsTranslate("ModelSettings", "Model and analysis settings"),
                              run: () => conversation.modelSettingsRequested()},
+                            {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
+                             acceptsText: true, run: query => composer.searchPrompts(query)},
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
                              acceptsText: !conversation.backend.running, run: value => conversation.goalRequested(value)},
                             {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),
@@ -250,7 +258,7 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && !editingExportPath && text.endsWith("@")) {
+                            if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }

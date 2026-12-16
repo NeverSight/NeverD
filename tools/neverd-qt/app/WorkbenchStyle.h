@@ -7,6 +7,9 @@ class QPushButton;
 
 namespace neverd::gui {
 
+/// Inset the paint and focus outline without shrinking the button.
+QRect iconButtonFaceRect(const QRect &target);
+
 /// The same magnifier leads the command center and list filters.
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
                      const QColor &ink);

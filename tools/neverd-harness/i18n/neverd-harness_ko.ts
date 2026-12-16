@@ -80,6 +80,21 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>이 채팅에서 내가 한 질문 검색</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>이전 질문 없음</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     Esc  Close</source>
+        <translation>Enter  초안에 추가     Esc  닫기</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
     <message>
         <source>Cache unavailable</source>
@@ -170,6 +185,14 @@
     <message>
         <source>Partially completed</source>
         <translation>일부 완료</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>초안에 추가</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>최신 메시지로 이동</translation>
     </message>
 </context>
 <context>

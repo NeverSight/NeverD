@@ -279,7 +279,7 @@ Popup {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    spacing: 3
+                    spacing: 0
                     WindowControl { kind: "minimize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                     WindowControl { kind: "maximize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                     WindowControl { kind: "close"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }

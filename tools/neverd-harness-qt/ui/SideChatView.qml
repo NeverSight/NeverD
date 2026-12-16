@@ -61,6 +61,8 @@ ColumnLayout {
         }
     }
     ChatTranscript {
+        id: messageList
+        onReuseRequested: prompt => composer.insertPrompt(prompt)
         backend: view.backend
         sideContext: true
         Layout.fillWidth: true; Layout.fillHeight: true
@@ -115,12 +117,16 @@ ColumnLayout {
                     id: composer
                     objectName: "sideChatComposer"
                     commandAnchor: composerBox
+                    transcript: messageList
+                    conversationKey: view.chat ? view.chat.id : ""
                     commands: [
                         {key: "new", icon: "plus", label: qsTr("New side chat from the main conversation"),
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
                         composer.exportCommand,
+                        {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
+                         acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
                          run: () => chooser.popup.open()}
                     ].concat(view.chat && view.chat.running ? [
@@ -133,7 +139,7 @@ ColumnLayout {
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
                         if (view.chat) view.chat.setDraft(text)
-                        if (activeFocus && !editingExportPath && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
+                        if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
                     }
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     onSubmitRequested: view.backend.sendSideRequest()

@@ -317,16 +317,32 @@ The window is two columns. The side list takes the window's fill: the
 application's name on the strip that moves the window, the two ways to begin,
 the projects with their objects and conversations, and settings at its foot.
 The main view sits under a strip with the project name and conversation title,
-its commands and the window's controls. The right pane is a card in the
-conversation's ground and starts hidden. Project rows have separate disclosure
-arrows and folder icons. A shaded row marks the current conversation.
+its commands and the window's controls. The highlight around a tool or
+window icon stays compact on hover and keyboard focus. The full button
+remains clickable, including the space around the highlight. Tooltips use
+the workbench's hint colors and have a border only in high contrast.
+The right pane is a card in the conversation's ground and starts hidden. Project
+rows have separate disclosure arrows and folder icons. A shaded row marks
+the current conversation.
 
 Messages share a reading column up to 800 logical pixels wide. Questions sit
 in a bubble on the trailing edge and replies use the full column. Hover or
 focus a message to see its time and actions. The input grows from two lines
 to eight and groups the current scope and model beside the send button.
 The copy button above a code block copies only that block. The message's
-copy button preserves the original Markdown.
+copy button preserves the original Markdown. Inline code and recognized code
+fences use the current theme's code colors. A mouse wheel scrolls in steps
+scaled to the conversation font and system settings. Precision gestures keep
+their pixel distances. Scroll up to pause following a reply, then scroll to
+the end or choose **Jump to latest** to resume.
+
+Press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
+questions in this conversation. Type words in any order. **↑/↓** moves
+between matches; **Enter**, **Tab** or a click appends the original text
+to the draft for editing. **Esc** cancels. The **Add to draft** action under
+a question does the same without searching. Neither path sends anything
+or restores old attachments. Pending messages, goals and inherited turns
+are excluded.
 
 In a project's empty composer, type **/** to see local commands. Filter by
 command name or translated label. Use **↑/↓** to move, **Tab** to complete,
@@ -334,12 +350,14 @@ command name or translated label. Use **↑/↓** to move, **Tab** to complete,
 Editing the command reopens the list. These are desktop actions, not shell
 commands or requests to the model.
 
-- **Main chat:** `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
+- **Main chat:** `/history` searches previous questions (optionally followed by
+  search words). Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
   `/progress`, `/research`, `/evidence`, `/review`, `/memory`, `/settings`.
   When idle, `/goal Organize the notes` prefills the goal editor for review;
   it does not start work.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
-  context picker and `/history` opens the side conversation list.
+  context picker, `/history` opens the side conversation list and `/prompts`
+  searches just this side chat's questions.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
   conversation as Markdown or saves it to a file.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
@@ -406,7 +424,9 @@ verification. Use a disposable data directory for testing.
 The desktop installation supplies and enables the **NeverD Harness** native GUI
 plugin on first use. Its enabled setting is managed in
 **Plugins → Plugin manager…**. The **Ask Harness** button sits above the
-command line in the bottom-right corner. A card explains it on first use.
+command line in the bottom-right corner. Its speech bubble and label share one
+surface. Keyboard focus and high-contrast modes retain a visible outline.
+A card explains it on first use.
 Click the button, choose **Plugins → NeverD Harness → Open NeverD Harness**
 or press **Ctrl+Alt+I** (**⌘⌥I** on macOS) to open the conversation; the
 shortcut also brings the keyboard back to an open conversation. The

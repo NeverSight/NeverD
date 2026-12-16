@@ -100,3 +100,16 @@ transcript checks to "The Harness window" in the desktop profile. The
 glyphs are Microsoft Codicons 0.0.36; see THIRD_PARTY_NOTICES.md. The Qt
 implementation is local, informed by the public command pickers in Codex
 and Grok Build and the Markdown view in VS Code.
+
+The next pass added prompt recall, wheel and trackpad checks, selection
+during streamed Markdown and smaller caption ink. The workbench launcher
+shares the Microsoft comment Codicon with the Harness and no longer puts
+two button faces around it. Check both regular and high-contrast states.
+
+The Harness title strip review separated the painted button face from
+the pointer target. Check the toolbar and both sets of caption controls
+using the local implementation and the existing Microsoft glyphs.
+
+The subsequent Widgets review carried that geometry across the main frame,
+dialogs and docks. Check both toolkit implementations of tooltips against
+the same workbench colors, including the outline in both contrast themes.

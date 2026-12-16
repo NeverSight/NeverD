@@ -80,6 +80,21 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Поиск по моим вопросам в этом чате</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Предыдущих вопросов нет</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     Esc  Close</source>
+        <translation>Enter  Добавить в черновик     Esc  Закрыть</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
     <message>
         <source>Cache unavailable</source>
@@ -170,6 +185,14 @@
     <message>
         <source>Partially completed</source>
         <translation>Частично завершено</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>Добавить в черновик</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>К последнему сообщению</translation>
     </message>
 </context>
 <context>

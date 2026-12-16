@@ -80,6 +80,21 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>البحث في أسئلتي في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>لا توجد أسئلة سابقة</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     Esc  Close</source>
+        <translation>Enter  إضافة إلى المسودة     Esc  إغلاق</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
     <message>
         <source>Cache unavailable</source>
@@ -170,6 +185,14 @@
     <message>
         <source>Partially completed</source>
         <translation>اكتمل جزئيًا</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>إضافة إلى المسودة</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>الانتقال إلى أحدث رسالة</translation>
     </message>
 </context>
 <context>

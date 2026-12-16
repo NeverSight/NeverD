@@ -14,6 +14,9 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHash>
+#include <QRegularExpression>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextTable>
@@ -24,6 +27,94 @@ namespace {
 constexpr int kCodeFrameProperty = QTextFormat::UserProperty;
 constexpr int kCodeSpacerProperty = QTextFormat::UserProperty + 1;
 constexpr int kCodeLanguageProperty = QTextFormat::UserProperty + 2;
+
+// Highlight only explicit, recognized fences. Share the editor's word
+// lists, not its Widgets theme or its assumptions about a whole source file.
+const QSet<QString> *keywordsFor(const QString &language) {
+  static const auto words = [] {
+    QHash<QString, QSet<QString>> result;
+#define NEVERD_TYPE_SOURCE_KEYWORD(Language, Word)                             \
+  result[Language].insert(Word);
+#define NEVERD_TYPE_SOURCE_BUILTIN(Language, Word)                             \
+  result[Language].insert(Word);
+#include "TypeSourceVocabulary.def"
+#define NEVERD_C_CONTROL(Word) result["c"].insert(Word);
+#define NEVERD_C_KEYWORD(Word) result["c"].insert(Word);
+#define NEVERD_C_TYPE(Word) result["c"].insert(Word);
+#define NEVERD_GO_CONTROL(Word) result["go"].insert(Word);
+#define NEVERD_GO_KEYWORD(Word) result["go"].insert(Word);
+#define NEVERD_RUST_CONTROL(Word) result["rust"].insert(Word);
+#define NEVERD_RUST_KEYWORD(Word) result["rust"].insert(Word);
+#include "CodeVocabulary.def"
+    result["cpp"].unite(result["c"]);
+    result["cpp"].unite({"auto", "namespace", "using", "template", "nullptr",
+                         "public", "private", "new", "delete", "constexpr"});
+    result["python"].unite({"from", "for", "while", "with", "as", "try",
+                            "except", "finally", "raise", "elif", "yield",
+                            "async", "await", "break", "continue"});
+    result["json"] = {"true", "false", "null"};
+    result["javascript"].unite(result["json"]);
+    result["javascript"].unite({"for", "while", "import", "from", "export",
+                                "default", "async", "await", "new"});
+    result["sh"] = {"if",   "then",  "else", "fi",   "for",    "in",      "do",
+                    "done", "while", "case", "esac", "export", "function"};
+    return result;
+  }();
+  const auto it = words.constFind(language);
+  return it == words.cend() ? nullptr : &it.value();
+}
+
+QString fenceLanguage(const QString &label) {
+  static const QHash<QString, QString> aliases{
+      {"py", "python"},     {"python3", "python"}, {"c++", "cpp"},
+      {"js", "javascript"}, {"ts", "javascript"},  {"typescript", "javascript"},
+      {"rs", "rust"},       {"shell", "sh"},       {"bash", "sh"},
+      {"zsh", "sh"}};
+  const auto name = label.section(' ', 0, 0).toLower();
+  return aliases.value(name, name);
+}
+
+void colorCode(const QTextBlock &block, const QString &language,
+               const QVariantMap &syntax) {
+  const auto *keywords = keywordsFor(language);
+  if (!keywords)
+    return;
+  const auto comment = language == "python" || language == "sh" ? "#"
+                       : language == "lua"                      ? "--"
+                                                                : "//";
+  // Consume quoted strings before looking for comment markers. An
+  // unfinished string at the end of a streamed line is still a string.
+  static const QRegularExpression token(QStringLiteral(
+      R"re("(?:[^"\\]|\\.)*+"?|'(?:[^'\\]|\\.)*+'?|//|--|#|\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|\b[A-Za-z_]\w*)re"));
+  const auto line = block.text();
+  auto matches = token.globalMatch(line);
+  QTextCursor cursor(block);
+  while (matches.hasNext()) {
+    const auto match = matches.next();
+    const auto word = match.capturedView();
+    const bool rest = language != "json" && word == QLatin1String(comment);
+    QString role;
+    if (rest)
+      role = "comment";
+    else if (word.startsWith('"') || word.startsWith('\''))
+      role = "string";
+    else if (word.front().isDigit())
+      role = "number";
+    else if (keywords->contains(word.toString()))
+      role = "keyword";
+    else
+      continue;
+    QTextCharFormat format;
+    format.setForeground(syntax.value(role).value<QColor>());
+    cursor.setPosition(block.position() + match.capturedStart());
+    cursor.setPosition(block.position() +
+                           (rest ? line.size() : match.capturedEnd()),
+                       QTextCursor::KeepAnchor);
+    cursor.mergeCharFormat(format);
+    if (rest)
+      break;
+  }
+}
 } // namespace
 MarkdownDocument::MarkdownDocument(QObject *parent) : QObject(parent) {
   Document.setUndoRedoEnabled(false);
@@ -42,7 +133,8 @@ void MarkdownDocument::setDocument(QQuickTextDocument *document) {
 }
 void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
                               QColor code, QColor link, QColor border,
-                              const QFont &font, qreal codePointSize) {
+                              const QFont &font, qreal codePointSize,
+                              const QVariantMap &syntax) {
   Document.setDefaultFont(font);
   Source = source;
   CodeBlocks.clear();
@@ -153,10 +245,16 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     const int heading = format.headingLevel();
     const auto *table = cursor.currentTable();
     const bool tableHeader = table && table->cellAt(cursor).row() == 0;
+    // Qt can leave the headings left aligned even for a right-aligned
+    // numeric column. Follow the alignment parsed for its body.
+    if (tableHeader && table->rows() > 1) {
+      const auto body = table->cellAt(1, table->cellAt(cursor).column());
+      format.setAlignment(body.firstCursorPosition().blockFormat().alignment());
+    }
     const bool compact = heading > 0 || table;
-    format.setLineHeight(fenced    ? 118
-                         : compact ? 116
-                                   : 126,
+    format.setLineHeight(fenced    ? 124
+                         : compact ? 120
+                                   : 134,
                          QTextBlockFormat::ProportionalHeight);
     if (!markdown) {
       // Plain text is code or a file: its lines follow one another as in an
@@ -218,9 +316,11 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
           character.setFontPointSize(font.pointSizeF() * 0.94);
         if (character.fontWeight() < QFont::Medium)
           character.setFontWeight(QFont::Medium);
-        if (markdown && !fenced)
+        if (markdown && !fenced) {
           character.setBackground(code);
-        else
+          if (!character.isAnchor() && !syntax.isEmpty())
+            character.setForeground(syntax.value("inlineCode").value<QColor>());
+        } else
           character.clearBackground();
       } else {
         character.setFontFamilies(font.families());
@@ -238,6 +338,14 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
                          QTextCursor::KeepAnchor);
       cursor.setCharFormat(character);
     }
+    // Merging foreground ranges splits fragments. Do this only after the
+    // fragment walk, without changing the text, selection or copy ranges.
+    if (fenced && !syntax.isEmpty())
+      colorCode(
+          block,
+          fenceLanguage(cursor.currentFrame()->frameFormat().stringProperty(
+              kCodeLanguageProperty)),
+          syntax);
   }
   const auto styleTables = [&](auto &&self, QTextFrame *frame) -> void {
     for (auto *child : frame->childFrames()) {
@@ -248,16 +356,13 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         format.setBorder(0.5);
         format.setBorderBrush(border);
         format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-        format.setCellPadding(6);
+        format.setCellPadding(7);
+        format.setHeaderRowCount(1);
         format.setCellSpacing(0);
         format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
         table->setFormat(format);
-        for (int column = 0; column < table->columns(); ++column) {
-          auto cell = table->cellAt(0, column);
-          auto cellFormat = cell.format();
-          cellFormat.setBackground(code);
-          cell.setFormat(cellFormat);
-        }
+        // Quick paints cell backgrounds inside the padding, leaving
+        // disconnected strips. Use the header weight and one clean grid.
       }
       self(self, child);
     }

@@ -48,6 +48,45 @@ private slots:
                     body, 15);
     QCOMPARE(text.find("plain").charFormat().fontPointSize(), 15.0);
   }
+  void replyColorsPreserveTextThroughStreaming() {
+    MarkdownDocument document;
+    const QFont font = QGuiApplication::font();
+    const QVariantMap colors{{"inlineCode", QColor(Qt::cyan)},
+                             {"keyword", QColor(Qt::blue)},
+                             {"string", QColor(Qt::yellow)},
+                             {"number", QColor(Qt::magenta)},
+                             {"comment", QColor(Qt::green)}};
+    const QString code =
+        "for note in [42, \"#example\"]:  # notes\n    print(note)";
+    const QString partial = "Open `notes/`.\n\n```py\n" + code;
+    const auto &text = document.textDocument();
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    document.render(partial, true, Qt::white, Qt::black, Qt::red, Qt::gray,
+                    font, 13, colors);
+    QCOMPARE(ink("notes/"), QColor(Qt::cyan));
+    QCOMPARE(ink("for"), QColor(Qt::blue));
+    QCOMPARE(ink("42"), QColor(Qt::magenta));
+    QCOMPARE(ink("example"), QColor(Qt::yellow));
+    QCOMPARE(ink("# notes"), QColor(Qt::green));
+    const QString source =
+        partial + "\n```\n\n```text\nreturn 19\n```\n\n[More](notes.md)";
+    document.render(source, true, Qt::white, Qt::black, Qt::red, Qt::gray, font,
+                    13, colors);
+    QCOMPARE(ink("42"), QColor(Qt::magenta));
+    QCOMPARE(ink("19"), QColor(Qt::white));
+    QCOMPARE(ink("More"), QColor(Qt::red));
+    document.copyCodeAt(text.find("example").selectionStart());
+    QCOMPARE(QGuiApplication::clipboard()->text(), code);
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), source);
+    document.render(code, false, Qt::white, Qt::black, Qt::red, Qt::gray, font,
+                    13, colors);
+    QCOMPARE(ink("42"), QColor(Qt::white));
+    QCOMPARE(text.toPlainText(), code);
+  }
+
   void richStructureAndCopy() {
     MarkdownDocument document;
     const QString source =
@@ -112,11 +151,13 @@ private slots:
   void tableAfterCodeHasOneHeaderLine() {
     MarkdownDocument document;
     document.render(
-        "```txt\nNote\n```\n\n| Name | Value |\n| --- | --- |\n| A | B |", true,
+        "```txt\nNote\n```\n\n| Name | Value |\n| --- | ---: |\n| A | B |", true,
         Qt::white, Qt::black, Qt::cyan, Qt::gray);
     const auto &text = document.textDocument();
     const auto *table = text.find("Name").currentTable();
     QVERIFY(table);
+    QCOMPARE(table->format().headerRowCount(), 1);
+    QVERIFY(text.find("Value").blockFormat().alignment() & Qt::AlignRight);
     QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), "Name");
     QCOMPARE(table->cellAt(0, 1).firstCursorPosition().block().text(), "Value");
     QCOMPARE(text.find("Name").charFormat().fontWeight(),

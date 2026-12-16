@@ -25,15 +25,19 @@ TextEdit {
     font.hintingPreference: Font.PreferNoHinting
     textFormat: TextEdit.RichText
     Accessible.role: Accessible.StaticText
+    // Geometry changes continuously during a stream or resize. Keep copy
+    // controls alive (including their focus and confirmation timers).
+    property var panelData: []
     function layoutPanels() {
         if (!ready) return
-        panels.model = renderer.codePanels()
+        panelData = renderer.codePanels()
         quoteBars.model = renderer.quoteBars()
     }
     function refresh() {
         const first = selectionStart
         const last = selectionEnd
-        renderer.render(source, markdown, Theme.text, Theme.code, Theme.link, Theme.border, view.font, codePointSize)
+        renderer.render(source, markdown, Theme.text, Theme.code, Theme.link, Theme.border,
+                        view.font, codePointSize, Theme.replySyntax)
         Qt.callLater(view.layoutPanels)
         if (last > first) select(Math.min(first, length), Math.min(last, length))
     }
@@ -70,10 +74,11 @@ TextEdit {
         }
     }
     Repeater {
-        id: panels
+        model: view.panelData.length
         delegate: Item {
             id: panel
-            required property var modelData
+            required property int index
+            readonly property var modelData: view.panelData[index]
             x: modelData.bounds.x
             y: modelData.bounds.y + 3
             width: modelData.bounds.width
@@ -86,7 +91,11 @@ TextEdit {
                 border.width: 1
                 border.color: Theme.softLine
             }
+            // Software Shapes can escape an empty ancestor clip as a
+            // code header scrolls out of view. Isolate just its two small
+            // glyphs, not the message or the scrolling surface.
             Icon {
+                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 y: (panel.modelData.headerHeight - height) / 2
@@ -119,10 +128,13 @@ TextEdit {
     // Only the button sits above the editor so dragging over code still
     // selects text and the normal context menu remains available.
     Repeater {
-        model: panels.model
+        model: view.panelData.length
         delegate: ActionButton {
             id: copyCode
-            required property var modelData
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+            objectName: "copyCodeButton"
+            required property int index
+            readonly property var modelData: view.panelData[index]
             x: view.LayoutMirroring.enabled ? 6 : view.width - width - 6
             y: modelData.bounds.y + 3 + (modelData.headerHeight - height) / 2
             width: 30

@@ -12,11 +12,42 @@ TextArea {
         run: fileName => composer.exportRequested(fileName)
     })
     readonly property bool editingExportPath: commandMenu.query === exportCommand.key
-    readonly property bool canSubmit: enabled && !inputMethodComposing && !commandMenu.local && text.trim().length > 0
+    property ChatTranscript transcript: null
+    property string conversationKey: ""
+    property bool insertingPrompt: false
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible
+                                      && !commandMenu.local && text.trim().length > 0
+    textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
-    ContextMenu.menu: EditMenu { editor: composer }
+    PromptHistory { id: history; editor: composer }
+    ContextMenu.menu: EditMenu {
+        editor: composer
+        ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTranslate("PromptHistory", "Search prompts in this chat")
+            onTriggered: composer.searchPrompts()
+        }
+    }
     signal submitRequested()
     signal exportRequested(string fileName)
+    onConversationKeyChanged: history.close()
+    onVisibleChanged: if (!visible) history.close()
+
+    function searchPrompts(query = "") {
+        if (!transcript || !enabled || inputMethodComposing) return
+        history.showPrompts(transcript.promptHistory(), query)
+    }
+    function insertPrompt(prompt) {
+        // Insert once for Undo. Never replace a draft or replay a previous
+        // turn's context, even when the old question ends with an @.
+        forceActiveFocus()
+        insertingPrompt = true
+        insert(length, (length && !text.endsWith("\n") ? "\n" : "") + prompt)
+        cursorPosition = length
+        insertingPrompt = false
+        if (commandMenu.local) commandMenu.dismissed = true
+    }
 
     // Leave a steady mark in the padding beside an empty prompt. Once there
     // is text, Qt positions the delegate and the desktop sets its blink rate.
@@ -48,8 +79,18 @@ TextArea {
     }
 
     Keys.onPressed: event => {
-        if (inputMethodComposing || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+        if (inputMethodComposing) return
+        if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
+            searchPrompts()
+            event.accepted = true
             return
+        }
+        if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) return
+        if (event.key === Qt.Key_Up && length === 0 && transcript && transcript.count) {
+            searchPrompts()
+            event.accepted = true
+            return
+        }
         if (commandMenu.handleKey(event)) {
             event.accepted = true
             return

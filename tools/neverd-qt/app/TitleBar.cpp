@@ -178,11 +178,10 @@ protected:
   }
 };
 
-// The caption Codicon has the same ten-pixel ink box as the other controls.
-// Keep the original 16-unit grid; tint only the cached SVG's alpha mask so
-// idle, inactive and hovered captions follow the window, not a file action.
+// Fit the 16-unit caption Codicon to the other controls' stroke weight.
+// Tint the cached SVG's alpha mask to follow the window's state.
 void paintClose(QPainter &painter, QPoint origin, const QColor &glyph) {
-  constexpr int side = 16;
+  constexpr int side = ::neverd::limits::gui_config::kTitleBarCloseIconSize;
   constexpr int inset =
       (side - ::neverd::limits::gui_config::kTitleBarGlyphSize) / 2;
   QPixmap mask =
@@ -229,22 +228,30 @@ void paintSnappedGlyph(QPainter &painter, QPoint origin, const QColor &glyph,
 }
 } // namespace
 
+void TitleBar::paintWindowControlFace(QPainter &painter,
+                                      const QAbstractButton &button,
+                                      bool close) {
+  if (!button.isDown() && !button.underMouse())
+    return;
+  DeviceBox face;
+  face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  if (button.isDown())
+    face.fill = chrome(close ? "WindowClosePressed" : "WindowControlPressed");
+  else
+    face.fill = chrome(close ? "WindowCloseHover" : "WindowControlHover");
+  if (!close && Theme::instance().highContrast())
+    face.border = chrome("ToolBarHoverBorder");
+  else
+    face.borderWidth = 0;
+  paintDeviceBox(painter, iconButtonFaceRect(button.rect()), face);
+}
+
 void TitleBar::paintWindowControl(QPainter &painter,
                                   const QAbstractButton &button,
                                   const QWidget &window,
                                   WindowControl control) {
   const bool close = control == WindowControl::Close;
-  // The fill reaches every device pixel of the button at any scale.
-  if (button.isDown())
-    paintDeviceBox(
-        painter, button.rect(),
-        DeviceBox{chrome(close ? "WindowClosePressed" : "WindowControlPressed"),
-                  QColor(), 0});
-  else if (button.underMouse())
-    paintDeviceBox(
-        painter, button.rect(),
-        DeviceBox{chrome(close ? "WindowCloseHover" : "WindowControlHover"),
-                  QColor(), 0});
+  paintWindowControlFace(painter, button, close);
   const QColor glyph = close && (button.underMouse() || button.isDown())
                            ? chrome("WindowCloseText")
                            : titleText(window);

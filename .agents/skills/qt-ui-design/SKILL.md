@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.37"
+  version: "1.40"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Use caption Codicons and quiet Harness icons. Keep slash commands in the editor and check reply typography, reflow and per-block copying across themes."
+  changelog: "Match compact caption and tool highlights in Widgets and Quick. Use borderless tooltips except in high contrast."
 ---
 # Qt UI Design
 
@@ -198,6 +198,7 @@ Every desktop and web interface must support multiple input methods. Do not desi
 - **Full keyboard navigability is required.** Tab order must follow the visual reading order (top-left to bottom-right for LTR). Always render a visible focus indicator — in QML, drive it from `activeFocus` (for example a `Rectangle` border or scale bound to `activeFocus`) or use the style-specific focus visuals on `Control`. On the web, do not remove the focus ring without a styled replacement.
 - **No keyboard traps.** Users navigating by keyboard must always be able to exit any modal, popover, or overlay using Escape or a keyboard-accessible close control.
 - **Every interactive element** must be reachable by pointer, keyboard, and — where Qt's accessibility APIs expose it — screen reader. This is a requirement, not a recommendation.
+- **Separate hit area from paint.** Center an icon, its hover or press fill and keyboard focus ring together inside the original button. Test the unpainted margin too. A tooltip is a hint, not a second window: use a distinct surface and reserve its outline for high contrast. Check a translated label beside the window edge.
 - **Hover states are an enhancement, not the primary disclosure mechanism.** Any information shown on hover must also be accessible without a pointer (e.g. a visible label, a dedicated info button, or keyboard-triggered tooltip).
 - **Touch and pointer coexist.** On touch devices that also support a stylus or pointer, do not remove touch targets when a pointer is detected.
 ### 1.4 Semantic colour

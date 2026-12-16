@@ -27,6 +27,7 @@
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtTest>
 #include <memory>
 
@@ -130,6 +131,53 @@ private slots:
     root->setProperty("messages", messages);
     QTRY_COMPARE(root->property("count").toInt(), 2 * turns + 2);
     QTRY_VERIFY(settledAtEnd());
+
+    // New content must not take a reader away from an earlier turn. The
+    // return button lives in the viewport, not in the scrolling delegate.
+    auto *latest = list->findChild<QQuickItem *>("jumpToLatest");
+    QVERIFY(latest);
+    QVERIFY(!latest->isVisible());
+    // A wheel notch can carry a tiny pixel hint as well. Do not scroll
+    // twice, lose fractions of a notch or accelerate a precision gesture.
+    const auto scroll = [&](int angle, int pixels,
+                            Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+      const QPoint point(250, 156);
+      QWheelEvent event(point, window.mapToGlobal(point), {0, pixels},
+                        {0, angle}, Qt::NoButton, Qt::NoModifier, phase, false);
+      QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto y = [&] { return list->property("contentY").toReal(); };
+    const qreal end = y();
+    scroll(120, 3);
+    // The step is immediate, even on desktops configured for one line.
+    QVERIFY(end - y() > 20);
+    const qreal notch = end - y();
+    QVERIFY(notch < list->height());
+    QVERIFY(!list->property("followTail").toBool());
+    QTRY_VERIFY(latest->isVisible());
+    for (int i = 0; i < 4; ++i)
+      scroll(30, 0);
+    QVERIFY(qAbs(end - y() - 2 * notch) < 1);
+    const qreal beforeGesture = y();
+    scroll(120, 18, Qt::ScrollUpdate);
+    QCOMPARE(y(), beforeGesture - 18);
+    scroll(0, -18, Qt::ScrollEnd);
+    QCOMPARE(y(), beforeGesture);
+    scroll(-240, 0);
+    QTRY_VERIFY(settledAtEnd());
+    QVERIFY(list->property("followTail").toBool());
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    scroll(-120, 0);
+    scroll(120, 0);
+    QTRY_VERIFY(latest->isVisible());
+    messages += turn(turns + 1);
+    root->setProperty("messages", messages);
+    QTRY_VERIFY(list->property("atYBeginning").toBool());
+    const auto center = latest->mapToScene(latest->boundingRect().center());
+    QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
+    QTRY_VERIFY(settledAtEnd());
+    QVERIFY(list->property("followTail").toBool());
+    QVERIFY(!latest->isVisible());
   }
 
   // The usage line asks how wide it may be, to put the cache figure on a
@@ -671,6 +719,244 @@ ChatComposer {
     QVERIFY(workspace.prepareClose());
   }
 
+  void streamingReplyKeepsSelectionAndCopyControl() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/MarkdownView.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(520, 400);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *edit = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(edit);
+    edit->setParentItem(window.contentItem());
+    edit->setWidth(500);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    edit->setProperty("streaming", true);
+    const QString start = "Summary\n\n```python\nprint(42)";
+    edit->setProperty("source", start);
+    auto *renderer = edit->findChild<MarkdownDocument *>();
+    QVERIFY(renderer);
+    // Repeater delegates have a visual parent, not an owning QObject
+    // relationship to the TextEdit.
+    const auto copy = [&]() -> QQuickItem * {
+      for (auto *item : edit->childItems())
+        if (item->objectName() == "copyCodeButton")
+          return item;
+      return nullptr;
+    };
+    QTRY_VERIFY(copy());
+    QPointer<QQuickItem> button(copy());
+    QVERIFY(QMetaObject::invokeMethod(edit, "select", Q_ARG(int, 0),
+                                      Q_ARG(int, 7)));
+    edit->setWidth(280);
+    edit->setProperty("source", start + "\n```\n\nA last paragraph.");
+    QTRY_VERIFY(
+        renderer->textDocument().toPlainText().contains("last paragraph"));
+    QCOMPARE(edit->property("selectedText").toString(), "Summary");
+    QVERIFY(button && copy() == button);
+    QTRY_VERIFY(button->x() < edit->width());
+    edit->setProperty("streaming", false);
+    edit->setProperty("source", "No longer code");
+    QTRY_VERIFY(!copy());
+  }
+
+  void toolTipFollowsContrastWithoutAWindowFrame() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ThemedToolTip.qml")));
+    std::unique_ptr<QObject> tip(component.create());
+    QVERIFY2(tip, qPrintable(component.errorString()));
+    QQmlExpression border(qmlContext(tip.get()), tip.get(),
+                          "background.border.width");
+    auto preferences = appearance.preferences();
+    for (auto *name : {"dark", "hc-dark", "light", "hc-light"}) {
+      preferences["theme"] = name;
+      QVERIFY(appearance.save(preferences).isEmpty());
+      QCOMPARE(border.evaluate().toInt(), appearance.highContrast() ? 1 : 0);
+      QVERIFY2(!border.hasError(), qPrintable(border.error().toString()));
+      const auto *face = tip->property("background").value<QQuickItem *>();
+      QVERIFY(face);
+      QCOMPARE(face->property("color").value<QColor>(),
+               appearance.chromeColor("ToolTipBase", appearance.themeMode()));
+    }
+  }
+
+  void compactFacesKeepTheWindowAndProjectTargets() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/WindowControl.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+Row {
+  WindowControl {
+    height: 54
+    kind: "minimize"
+    frame: ({buttonWidth: 46, titleHeight: 35, shadowMargin: 10, maximized: false})
+    appWindow: ({active: true})
+  }
+  ActionButton { glyph: "folder"; width: 34; height: 34 }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("CaptionTest.qml")));
+    QQuickWindow window;
+    window.resize(150, 90);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *row = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(row && row->childItems().size() == 2);
+    row->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *caption = row->childItems().first();
+    auto *tool = row->childItems().last();
+    QCOMPARE(caption->implicitWidth(), 46);
+    QCOMPARE(caption->implicitHeight(), 35);
+    QCOMPARE(caption->size(), QSizeF(46, 54));
+    auto *content = caption->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content && !content->childItems().isEmpty());
+    const auto *glyph = content->childItems().first();
+    for (auto kind : {"minimize", "maximize", "close"}) {
+      caption->setProperty("kind", kind);
+      QCOMPARE(glyph->property("name").toString(), QString(kind));
+      QCOMPARE(glyph->size(), QSizeF(14, 14));
+    }
+
+    // A pointer outside the painted face still reaches the original button.
+    for (auto *button : {caption, tool}) {
+      // The offscreen platform does not always advertise hover support.
+      button->setProperty("hoverEnabled", true);
+      auto *face = button->property("background").value<QQuickItem *>();
+      QVERIFY(face);
+      const auto edge = button->mapToScene({2, 2}).toPoint();
+      QTest::mouseMove(&window, edge);
+      QTRY_VERIFY(button->property("hovered").toBool());
+      QCOMPARE(face->size(), QSizeF(24, 24));
+      QCOMPARE(face->mapToItem(button, face->boundingRect().center()),
+               button->boundingRect().center());
+      auto *body = button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(body && !body->childItems().isEmpty());
+      const auto *icon = body->childItems().first();
+      QCOMPARE(icon->mapToItem(button, icon->boundingRect().center()),
+               button->boundingRect().center());
+      QTest::mousePress(&window, Qt::LeftButton, {}, edge);
+      QVERIFY(button->property("down").toBool());
+      QCOMPARE(face->size(), QSizeF(24, 24));
+      QTest::mouseRelease(&window, Qt::LeftButton, {}, {120, 70});
+    }
+    // A text command still needs its whole row.
+    tool->setWidth(110);
+    tool->setProperty("text", "Open folder");
+    auto *face = tool->property("background").value<QQuickItem *>();
+    QTRY_COMPARE(face->size(), tool->size());
+  }
+
+  void promptHistoryAddsTextOnlyAndKeepsTheDraft() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+Item {
+    ChatTranscript {
+        id: thread
+        width: 360; height: 310
+        messages: [
+            {id:"1", role:"user", text:"Alpha\nbeta @"},
+            {id:"2", role:"user", text:"旅行 Notes"},
+            {id:"3", role:"assistant", text:"Never a suggestion"},
+            {id:"4", role:"user", text:"Parent", inherited:true},
+            {id:"5", role:"user", text:"Objective", goalId:"g"},
+            {id:"6", role:"user", text:"Pending", status:"pending"},
+            {id:"7", role:"user", text:"Alpha\nbeta @"}
+        ]
+    }
+    ChatComposer {
+        id: input
+        objectName: "draft"
+        width: 360; height: 80; y: 330
+        transcript: thread
+        conversationKey: "one"
+        commands: [{key:"history", label:"Prompts", icon:"clock",
+                    acceptsText:true, run: query => input.searchPrompts(query)}]
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("RecallTest.qml")));
+    QQuickWindow window;
+    window.resize(360, 410);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    qobject_cast<QQuickItem *>(root.get())->setParentItem(window.contentItem());
+    auto *editor = root->findChild<QQuickItem *>("draft");
+    QVERIFY(editor);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    editor->forceActiveFocus();
+    auto *history = editor->findChild<QObject *>("promptHistory");
+    QVERIFY(history);
+    const auto visible = [&] { return history->property("visible").toBool(); };
+    const auto draft = [&] { return editor->property("text").toString(); };
+    const auto key = [&](Qt::Key k) { QTest::keyClick(&window, k); };
+    QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    key(Qt::Key_Up);
+    QTRY_VERIFY(visible());
+    QTRY_COMPARE(history->property("matchCount").toInt(), 2);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(draft(), "Alpha\nbeta @");
+    QTRY_VERIFY(editor->hasActiveFocus());
+    key(Qt::Key_Up);
+    QVERIFY(!visible()); // Non-empty: the normal cursor navigation still works.
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    QTRY_VERIFY(visible());
+    QTRY_VERIFY(window.activeFocusItem() != editor);
+    auto *search = window.activeFocusItem();
+    QVERIFY(search);
+    search->setProperty("text", "missing");
+    QTRY_COMPARE(history->property("matchCount").toInt(), 0);
+    key(Qt::Key_Return);
+    QVERIFY(visible());
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QCOMPARE(draft(), "Alpha\nbeta @");
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    QTRY_VERIFY(visible());
+    key(Qt::Key_Down);
+    key(Qt::Key_Tab);
+    QTRY_COMPARE(draft(), "Alpha\nbeta @\n旅行 Notes");
+    editor->setProperty("text", "/history notes 旅");
+    key(Qt::Key_Return);
+    QTRY_VERIFY(visible());
+    QTRY_COMPARE(history->property("matchCount").toInt(), 1);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(draft(), "旅行 Notes");
+    editor->setProperty("text", "");
+    key(Qt::Key_Up);
+    QTRY_VERIFY(visible());
+    editor->setProperty("conversationKey", "two");
+    QTRY_VERIFY(!visible());
+    QCOMPARE(sends.count(), 0);
+  }
+
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -836,7 +1122,7 @@ ApplicationWindow {
         width: host.width
         height: host.height
         appWindow: host
-        frame: ({buttonWidth: 42, titleHeight: 36, maximized: false})
+        frame: ({buttonWidth: 42, titleHeight: 36, shadowMargin: 10, maximized: false})
         backend: QtObject {
             property bool sharing: false
             property bool useMemory: true

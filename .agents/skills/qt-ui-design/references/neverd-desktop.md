@@ -338,6 +338,11 @@ judge each change in the real window.
   round docks or views. A combo box's list drops below it and reads as a menu
   (`combobox-popup: 0`, and the styled item delegate `WorkbenchStyle` gives
   every combo box so the style sheet's item rules apply).
+- Use `ToolTipBase` and `ToolTipText` for a hint, not a menu's frame or a
+  floating window's edge. Keep a small corner radius and draw a one-pixel
+  `Border` only in high contrast. In Widgets let `PE_PanelTipLabel` paint
+  the fill over transparent corners. In Quick use `ThemedToolTip`; keep the
+  caption hint inside the shadow margin, including longer translations.
 - Keep a menu icon close to its label: NeverD's 16-pixel icon column uses
   about 8 logical pixels of separation, with text aligned across icon,
   checkable and plain items. The icon identifies the command. Switching it
@@ -411,9 +416,13 @@ judge each change in the real window.
   frame, dialogs and floating title bars. Do not recolor tab close glyphs.
   In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
   cross at least 4.5:1 against either fill. In high contrast, distinguish the
-  full target and keep the cross at least 7:1. Verify pointer leave restores
-  the idle drawing at integer and fractional scales. Preserve the full
-  46 × 35 hit area. The bar dims while the window is inactive.
+  face and keep the cross at least 7:1. The 46 × 35 target stays clickable;
+  center a 24 × 24 highlight with a 5-pixel radius and the 14-pixel Close
+  Codicon inside it. Use the same inset for small icon-only tools, not for
+  split buttons, labelled commands or tab scrollers. A floating caption
+  draws its face once, without a toolbar fill under it. Check hover, press,
+  keyboard focus and leave at integer and fractional scales. The bar dims
+  while the window is inactive.
   Dialogs take a title bar of their own, with the title in the middle and only
   the buttons their window flags ask for (`WindowFrame::frameDialogs`). Draw
   the bar's glyphs and the Wayland shadow from `ChromeColors.def` roles
@@ -1849,19 +1858,20 @@ the workbench.
   Agent's button follows the workbench's size, would meet a view already
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
-- Give a floating entry point the shape people already read as one: an
-  accent button with a mark and a short label ("Ask Agent"), at the
-  workbench's bottom-right corner, as Office places its Copilot button. A
-  48-pixel gray ball with a glyph was too quiet to find. Let it dock at the
-  side as its mark alone, and offer dock, reset and hide in its context menu,
-  with a menu action and a shortcut that keep working while it is hidden.
-- Keep the window's one accent while the entry's panel is open: the entry
-  is a checkable button, checked exactly while the panel shows, drawn as a
-  pressed toggle in the button gray, and the panel's Send keeps the accent.
-  The high contrast themes fill buttons with the window, so there the
-  button gray matched the closed accent button (Dark High Contrast: both
-  black, outlined alike); there the pressed toggle takes
-  `ToolButtonChecked`, the workbench's checked tool button fill.
+- The workbench's **Ask Harness** launcher has one surface. In the
+  everyday themes use a restrained, opaque tint from the menu and link
+  roles. Do not trace a floating-window border around the button or put a
+  second blue disc behind the glyph. Use the same 16-unit Microsoft
+  `comment` as the standalone chat, 8 pixels before the label. Keep a
+  44-pixel or taller target even when the face is slimmer. The docked form
+  keeps just the glyph; a progress arc and unread dot must still fit.
+- Hover and press change the fill, not the geometry. The open button is a
+  checked toggle; let the panel keep the accent. Preserve the keyboard
+  focus ring for Tab, not automatic window activation. In high contrast
+  keep an explicit edge and the
+  `ToolButtonChecked` face. Check normal, hover, open, Tab, dock, reset,
+  hide and shortcut access. Inspect the actual mixed Chinese/Latin label
+  at desktop and Retina scale.
 - Let a floating entry button take focus by Tab only (`Qt::TabFocus`). A
   click that moved focus onto it made the panel record the button as the
   view to return to, so Escape left the keyboard on the button instead of
@@ -1977,21 +1987,46 @@ the workbench.
 ### The Harness window
 
 - Use Microsoft `chrome-close` on the caption in Widgets and Quick, not two
-  intersecting pen strokes. Keep the 16-unit canvas centered inside the full
-  hit area. Use `close` on compact Quick tabs and chips. Leave hover rose and
+  intersecting pen strokes. Keep the 16-unit source grid. In Quick size
+  all four caption glyphs, including restore, to 14 logical pixels. Center
+  them inside the original hit area on both the main and settings windows.
+  Use `close` on compact Quick tabs and chips. Leave hover rose and
   resting ink to the caption roles. Do not color every Harness action like a
   workbench command. Use one quiet foreground and a clear selection, with a
   focus outline in high contrast. Name each upstream SVG in `ui/Codicons.js`
   and ship its CC BY notice with standalone packages.
+- Center the glyph, hover, press and keyboard ring together. In Quick,
+  inset the **background**, not the target. At the default size the title
+  layout stretches a 46 × 35 caption button to 46 × 54; painting that whole
+  area flooded the corner. Share a 24 × 24 face with a 5 px radius between
+  caption controls and icon tools, including Project files (34 × 34 target).
+  Center a lone icon in its layout cell, not just vertically. Keep the
+  labelled Goal wide enough for its text. Don't shrink list rows, chips,
+  Send or Jump to latest. Verify a press in the unpainted margin, contrast
+  outlines, the settings page, a larger UI font and mirrored layout.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus. Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
+- Prompt recall searches **this chat** only. Take a snapshot on opening,
+  newest first, without duplicates, goals, inherited or pending turns.
+  Keep lookup separate from navigation between side conversations. Insert
+  plain text in one edit, without resending, replaying attachments or
+  replacing a draft. Check Escape, IME and a change of conversation.
+- Test scroll input over the answer and wide gutters. A notched wheel can
+  carry a tiny pixel hint. Scale its angle once by desktop lines and body
+  metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
+  scrolling up owns the position until reaching the end or choosing the
+  return arrow. Test this while the next chunk arrives.
 - Keep replies in one selectable document. Scale headings from conversation
   type; leave code size independent. Reflow quote rules and code panels with
   the document. Check adjacent fenced languages, partial streams, table
-  cells, original Markdown copy and per-block copy. No network-loaded art
+  cells, original Markdown copy and per-block copy. Color recognized fences
+  and inline code using the workbench's token roles. Leave unrecognized
+  languages plain. Keep selection and copy controls alive through reflow.
+  Quick insets cell backgrounds inside padding: use header weight and column
+  alignment instead of a strip behind every heading. No network-loaded art
   or HTML in the transcript. Exercise all four theme roles and RTL.
 
 The standalone Agent window was first shaped as the workbench is: a title

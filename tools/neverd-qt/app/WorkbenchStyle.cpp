@@ -457,6 +457,16 @@ DeviceBox pushButtonFace(const QPushButton &button) {
   return face;
 }
 
+/// An icon can use the small centered face when it fits with space to
+/// spare. Leave labels, split menus and large artwork their full width.
+bool compactIconTool(const QToolButton &button) {
+  constexpr int side = ::neverd::limits::gui_config::kIconButtonFaceSize;
+  const QSize icon = button.iconSize();
+  return button.toolButtonStyle() == Qt::ToolButtonIconOnly &&
+         button.popupMode() != QToolButton::MenuButtonPopup &&
+         !button.icon().isNull() && icon.width() < side && icon.height() < side;
+}
+
 /// A tool button's face, flat until the pointer is over it: the hover gray
 /// then, the selection color while it is pressed or on, and an outline of the
 /// focus color while it has focus.  A toggle whose glyph shows its state, as
@@ -464,7 +474,8 @@ DeviceBox pushButtonFace(const QPushButton &button) {
 /// cannot act keeps the faint plate of a control that cannot act
 /// (disabledFace) in place of its fill.  A tab bar's scroll arrows are square
 /// and fill with the bar.
-DeviceBox toolButtonFace(const QToolButton &button) {
+DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
+  namespace config = ::neverd::limits::gui_config;
   const auto option =
       paintedOption<QToolButton, QStyleOptionToolButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -481,7 +492,13 @@ DeviceBox toolButtonFace(const QToolButton &button) {
       face.border = chrome("ToolBarHoverBorder");
     return face;
   }
-  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleToolButtonRadius;
+  const bool compact = compactIconTool(button);
+  if (compact) {
+    bounds = iconButtonFaceRect(bounds);
+    face.radius = config::kIconButtonFaceRadius;
+  } else {
+    face.radius = config::kWorkbenchStyleToolButtonRadius;
+  }
   const bool glyph = button.property("glyphToggle").toBool();
   if (glyph && hover)
     face.fill = chrome("ToolBarHover");
@@ -501,6 +518,8 @@ DeviceBox toolButtonFace(const QToolButton &button) {
   } else if (hover) {
     face.border = chrome("ToolBarHoverBorder");
   }
+  if (compact && (!face.border.isValid() || face.border.alpha() == 0))
+    face.borderWidth = 0;
   return face;
 }
 
@@ -511,7 +530,7 @@ DeviceBox toolButtonFace(const QToolButton &button) {
 /// transparent border of the same width, and the colors are the rules' that
 /// came before.  Qt would draw the box across device pixels at a fractional
 /// scale (DevicePixels).  None: the widget's own rule paints it, if any.
-std::optional<DeviceBox> faceOf(const QWidget &widget) {
+std::optional<DeviceBox> faceOf(const QWidget &widget, QRect &bounds) {
   namespace config = ::neverd::limits::gui_config;
   if (isField(widget))
     return fieldFace(widget);
@@ -521,10 +540,12 @@ std::optional<DeviceBox> faceOf(const QWidget &widget) {
     return pushButtonFace(*button);
   }
   if (const auto *button = qobject_cast<const QToolButton *>(&widget)) {
-    // A line edit's clear button paints only its glyph.
-    if (button->inherits("QLineEditIconButton"))
+    // A line edit's clear button paints only its glyph. Dock captions
+    // paint their own window-control face, not an extra toolbar highlight.
+    if (button->inherits("QLineEditIconButton") ||
+        button->property("windowControl").toBool())
       return std::nullopt;
-    return toolButtonFace(*button);
+    return toolButtonFace(*button, bounds);
   }
   if (qobject_cast<const QAbstractItemView *>(&widget) &&
       inside<QComboBox>(widget))
@@ -697,6 +718,15 @@ private:
 };
 } // namespace
 
+QRect iconButtonFaceRect(const QRect &target) {
+  constexpr int side = ::neverd::limits::gui_config::kIconButtonFaceSize;
+  const QSize size = QSize(side, side).boundedTo(target.size());
+  // Round a half-pixel up, just like the title-bar glyph.
+  return QRect(target.left() + (target.width() - size.width() + 1) / 2,
+               target.top() + (target.height() - size.height() + 1) / 2,
+               size.width(), size.height());
+}
+
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
                      const QColor &ink) {
   painter.save();
@@ -818,11 +848,17 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
         return;
       }
       break;
-    case PE_PanelTipLabel:
-      // The style sheet fills a tooltip.
-      paintDeviceBox(*painter, option->rect,
-                     DeviceBox{QColor(), chrome("MenuSeparator")});
+    case PE_PanelTipLabel: {
+      DeviceBox tip;
+      tip.fill = chrome("ToolTipBase");
+      tip.radius = config::kIconButtonFaceRadius;
+      if (Theme::instance().highContrast())
+        tip.border = chrome("Border");
+      else
+        tip.borderWidth = 0;
+      paintDeviceBox(*painter, option->rect, tip);
       return;
+    }
     case PE_PanelStatusBar:
       paintDeviceBox(*painter, option->rect,
                      DeviceBox{chrome("StatusBar"), chrome("StatusBarBorder"),
@@ -854,6 +890,10 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
   // As in Fusion, focus that the pointer gave draws none.
   if (element == PE_FrameFocusRect && option) {
     if (!(option->state & State_KeyboardFocusChange))
+      return;
+    // toolButtonFace already outlines the painted face, not the hit area.
+    if (const auto *tool = qobject_cast<const QToolButton *>(widget);
+        tool && compactIconTool(*tool))
       return;
     // QTreeView can paint the entire row's outline with only a style object.
     const QObject *owner = widget ? widget : option->styleObject;
@@ -1348,6 +1388,8 @@ void WorkbenchStyle::polish(QWidget *widget) {
   if (widget->isWindow() && (widget->windowType() == Qt::Popup ||
                              widget->windowType() == Qt::ToolTip))
     widget->setWindowFlag(Qt::NoDropShadowWindowHint);
+  if (widget->isWindow() && widget->windowType() == Qt::ToolTip)
+    widget->setAttribute(Qt::WA_TranslucentBackground);
   // Let the field edge repaint on enter and leave without tracking moves.
   if (qobject_cast<QLineEdit *>(widget) ||
       qobject_cast<QAbstractSpinBox *>(widget))
@@ -1484,9 +1526,10 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
     // Before the widget paints what lies on its box.
     if (watched->isWidgetType()) {
       auto *widget = static_cast<QWidget *>(watched);
-      if (const std::optional<DeviceBox> face = faceOf(*widget)) {
+      QRect bounds = widget->rect();
+      if (const auto face = faceOf(*widget, bounds)) {
         QPainter painter(widget);
-        paintDeviceBox(painter, widget->rect(), *face);
+        paintDeviceBox(painter, bounds, *face);
       }
     }
     break;

@@ -30,6 +30,9 @@ QtObject {
     readonly property int spaceSmall: 8
     readonly property int spaceMedium: 16
     readonly property int spaceLarge: 24
+    // The hover and focus face is smaller than a desktop pointer target.
+    readonly property int iconFaceSize: iconSize + 2 * spaceTiny
+    readonly property int iconFaceRadius: 5
     // The strip that carries the window's title and controls, the side list,
     // and the column a conversation is read in.
     readonly property int topBarHeight: Math.max(54, rowHeight + 14)
@@ -50,6 +53,16 @@ QtObject {
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : tint(text, 0.06)
     readonly property color code: graphite ? Qt.lighter(content, 1.38) : chrome("Window")
+    // Code uses the workbench token roles. Bring the quieter colors a
+    // little closer to the reading text on the panel, especially in HC.
+    function token(role) {
+        return Qt.tint(appearance.themeColor(role, mode),
+                       tint(text, highContrast ? 0.34 : light ? 0.17 : 0.13))
+    }
+    readonly property var replySyntax: ({
+        inlineCode: token("CodeConstant"), keyword: token("CodeKeyword"),
+        number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment")
+    })
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color composer: graphite ? Qt.lighter(content, 1.46) : chrome("Base")
     readonly property color inputLine: highContrast ? inputBorder : tint(text, 0.17)
@@ -92,6 +105,7 @@ QtObject {
     readonly property color buttonText: chrome("ButtonText")
     readonly property color controlDisabled: chrome("ControlDisabled")
     readonly property color toolHover: chrome("ToolBarHover")
+    readonly property color iconHover: highContrast ? toolHover : tint(text, 0.08)
     readonly property color checkBox: chrome("CheckboxBackground")
     readonly property color checkBoxBorder: chrome("CheckboxBorder")
     readonly property color checkBoxChecked: chrome("CheckboxChecked")
@@ -105,9 +119,11 @@ QtObject {
     readonly property color scrollbarActive: chrome("ScrollbarSliderActive")
     readonly property color titleText: chrome("TitleBarText")
     readonly property color titleInactiveText: chrome("TitleBarInactiveText")
-    readonly property color controlHover: chrome("WindowControlHover")
-    readonly property color controlPressed: chrome("WindowControlPressed")
-    readonly property color closeHover: chrome("WindowCloseHover")
+    // Keep neutral caption controls as quiet as the adjacent project
+    // tools. Preserve the distinct caption roles in both contrast themes.
+    readonly property color controlHover: highContrast ? chrome("WindowControlHover") : iconHover
+    readonly property color controlPressed: highContrast ? chrome("WindowControlPressed") : toolHover
+    readonly property color closeHover: tint(chrome("WindowCloseHover"), highContrast ? 1 : 0.72)
     readonly property color closePressed: chrome("WindowClosePressed")
     readonly property color closeText: chrome("WindowCloseText")
     readonly property color windowEdge: chrome("WindowEdge")

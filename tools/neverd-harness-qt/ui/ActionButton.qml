@@ -14,7 +14,7 @@ ToolButton {
     property string hint: text
     property bool primary: false
     property bool quiet: false
-    // A glyph in a disc, for the button that sends.
+    // A glyph in a disc, for Send and Jump to latest.
     property bool round: false
     property bool chip: false
     property int elideMode: Text.ElideRight
@@ -26,6 +26,14 @@ ToolButton {
                                       : checked ? Theme.rowSelectedText
                                       : push ? Theme.buttonText : Theme.text
     readonly property bool labelled: text.length > 0
+    // Inset the background, not the hit target. A captioned tool such as
+    // Goal can opt in without cutting into its translated label.
+    property bool compactFace: glyph.length > 0 && !labelled && !primary && !round && !chip
+    leftInset: compactFace && !labelled ? Math.max(0, (width - Theme.iconFaceSize) / 2) : 0
+    rightInset: leftInset
+    topInset: compactFace ? Math.max(0, (height - Math.max(Theme.iconFaceSize,
+                                                          implicitContentHeight + 2)) / 2) : 0
+    bottomInset: topInset
     implicitHeight: push && !round ? Theme.controlHeight : Theme.rowHeight
     // A glyph alone sits in a square; a push button is never narrower than
     // a short word and its padding.
@@ -52,7 +60,7 @@ ToolButton {
                  : control.hovered ? Theme.text : Theme.secondary
             Layout.preferredWidth: Theme.iconSize
             Layout.preferredHeight: Theme.iconSize
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: Qt.AlignCenter
         }
         Text {
             visible: control.text.length > 0
@@ -66,7 +74,8 @@ ToolButton {
         }
     }
     background: Rectangle {
-        radius: control.round || control.chip ? height / 2 : control.push ? Theme.controlRadius : Theme.toolRadius
+        radius: control.round || control.chip ? height / 2 : control.push ? Theme.controlRadius
+              : control.compactFace ? Theme.iconFaceRadius : Theme.toolRadius
         color: control.neutralSend ? (!control.enabled ? Theme.rowSelected
                                       : control.hovered || control.down ? Theme.secondary : Theme.text)
              : control.primary ? (!control.enabled ? Theme.primaryDisabled
@@ -76,9 +85,7 @@ ToolButton {
              : control.checked ? Theme.rowSelected
              : !control.enabled ? "transparent"
              : control.down ? Theme.toolHover
-             // A row answers the pointer as a list does, a glyph alone as a
-             // tool bar's button.
-             : control.hovered ? (control.labelled ? Theme.hover : Theme.toolHover)
+             : control.hovered ? (control.compactFace ? Theme.iconHover : Theme.hover)
              : control.chip ? Theme.chip : "transparent"
         Behavior on color { ColorAnimation { duration: 110 } }
         // Keyboard focus rings any face; high contrast also outlines push

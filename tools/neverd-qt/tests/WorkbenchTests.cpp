@@ -1693,11 +1693,12 @@ private slots:
         QVERIFY(bar);
         auto *close = bar->findChild<QAbstractButton *>("closeButton");
         QVERIFY(close && close->isVisible());
-        const auto background = [&] {
+        const auto background = [&](QPoint point) {
           const QImage painted = bar->grab().toImage();
-          return painted.pixelColor(close->mapTo(bar, QPoint(1, 1)) *
+          return painted.pixelColor(close->mapTo(bar, point) *
                                     painted.devicePixelRatio());
         };
+        const QPoint face(close->width() / 2 - 9, close->height() / 2);
         QVERIFY(activateTestWindow(bench.window.get()));
         const auto movePointer = [&](QPoint position) {
 #ifdef Q_OS_MACOS
@@ -1716,11 +1717,12 @@ private slots:
         QVERIFY(movePointer(
             close->mapTo(bench.window.get(), close->rect().center())));
         QTRY_VERIFY(close->underMouse());
-        QCOMPARE(background(),
+        QCOMPARE(background(face),
                  theme.chrome(QStringLiteral("WindowCloseHover")));
+        QCOMPARE(background({1, 1}), theme.chrome(QStringLiteral("TitleBar")));
         QVERIFY(movePointer(bench.window->rect().center()));
         QTRY_VERIFY(!close->underMouse() && !close->isDown());
-        QCOMPARE(background(), theme.chrome(QStringLiteral("TitleBar")));
+        QCOMPARE(background(face), theme.chrome(QStringLiteral("TitleBar")));
       }
     }
     if (nativePointerUnavailable)

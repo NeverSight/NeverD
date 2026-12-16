@@ -36,6 +36,9 @@ public:
   QWidget *clickedCommandCenter() const { return clicked_; }
 
   enum class WindowControl { Minimize, Maximize, Close };
+  /// The docking control has its own glyph but the same neutral face.
+  static void paintWindowControlFace(QPainter &painter,
+                                     const QAbstractButton &button, bool close);
   /// Shared window-control drawing for workbench, dialogs and floating panes.
   static void paintWindowControl(QPainter &painter,
                                  const QAbstractButton &button,

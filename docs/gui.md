@@ -1442,6 +1442,9 @@ macOS, to do what the system setting for title bar double clicks asks). The
 title bar dims while the window is inactive, and full screen hides its icon
 and window buttons. The Close button stays neutral until you move the
 pointer over it. It then takes a rose tint, distinct from the other controls.
+Window buttons and small toolbar icons highlight just around the icon.
+The surrounding space still accepts clicks. Tooltips have a soft background
+in Light+ and Dark+ and an outline in both high contrast themes.
 Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole

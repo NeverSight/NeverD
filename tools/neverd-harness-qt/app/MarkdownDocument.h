@@ -26,7 +26,8 @@ public:
   void setDocument(QQuickTextDocument *document);
   Q_INVOKABLE void render(const QString &source, bool markdown, QColor text,
                           QColor code, QColor link, QColor border,
-                          const QFont &font = QFont(), qreal codePointSize = 0);
+                          const QFont &font = QFont(), qreal codePointSize = 0,
+                          const QVariantMap &syntax = {});
   Q_INVOKABLE void copySource() const;
   Q_INVOKABLE QVariantList codePanels() const;
   Q_INVOKABLE QVariantList quoteBars() const;

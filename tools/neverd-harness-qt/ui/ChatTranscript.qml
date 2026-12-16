@@ -6,12 +6,32 @@ import NeverD.Harness
 ListView {
     id: messageList
     property var messages: []
+    // Keep the reading measure while accepting wheel input in both
+    // gutters. This also moves the desktop scrollbar off the last column.
+    property real readingInset: 0
     property bool compact: false
     property bool allowQuote: false
     property var backend: null
     property bool sideContext: false
     signal linkRequested(string link)
     signal quoteRequested(string messageId)
+    signal reuseRequested(string prompt)
+    function isPrompt(entry) {
+        return entry.role === "user" && !entry.inherited && !entry.goalId
+               && entry.status !== "pending" && entry.text.trim().length > 0
+    }
+    // Take a snapshot only on opening the picker, not on every stream update.
+    function promptHistory() {
+        const result = [], seen = new Set()
+        const items = messages
+        for (let i = items.length - 1; i >= 0; --i) {
+            const entry = items[i]
+            if (!isPrompt(entry) || seen.has(entry.text)) continue
+            seen.add(entry.text)
+            result.push({text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
+        }
+        return result
+    }
     ListModel { id: messageModel }
     function refreshMessages() {
         const items = messages
@@ -51,13 +71,69 @@ ListView {
             if (messageList.followTail && !messageList.atYEnd) messageList.positionViewAtEnd()
         }
     }
+    // Mouse wheels can send a tiny pixel hint alongside an angle. A
+    // trackpad, on the other hand, already includes system acceleration
+    // and momentum. Apply exactly one delta, even for partial notches.
+    FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
+    WheelHandler {
+        id: readingWheel
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        acceptedModifiers: Qt.NoModifier
+        onWheel: event => {
+            const pixels = event.pixelDelta.y
+            const angle = event.angleDelta.y
+            const precise = pixels && (!angle || event.phase !== Qt.NoScrollPhase
+                                        || event.device.type === PointerDevice.TouchPad)
+            // Two lines of prose per system scroll line, with overlap on
+            // short panes. Angle deltas are eighths of a degree (15°/step).
+            const step = Math.min(messageList.height * 0.75,
+                                  2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
+            const dy = precise ? pixels : angle / 120 * step
+            if (!dy) return
+            event.accepted = true
+            messageList.cancelFlick()
+            const top = messageList.originY
+            const end = top + Math.max(0, messageList.contentHeight - messageList.height)
+            messageList.followTail = false
+            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY - dy))
+            messageList.followTail = messageList.atYEnd
+        }
+    }
     onMovementStarted: followTail = false
     onMovementEnded: followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
     onWidthChanged: if (followTail) followTimer.restart()
     model: messageModel
-    ScrollBar.vertical: ThemedScrollBar {}
+    ScrollBar.vertical: ThemedScrollBar {
+        active: readingWheel.active || pressed || hovered || messageList.moving
+        onPressedChanged: messageList.followTail = !pressed && messageList.atYEnd
+    }
+    ActionButton {
+        id: latest
+        objectName: "jumpToLatest"
+        parent: messageList
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.spaceSmall
+        z: 2
+        visible: !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
+        glyph: "latest"
+        round: true
+        hint: qsTr("Jump to latest")
+        onClicked: {
+            messageList.cancelFlick()
+            messageList.followTail = true
+            messageList.positionViewAtEnd()
+            followTimer.restart()
+        }
+        background: Rectangle {
+            radius: height / 2
+            color: latest.hovered || latest.down ? Theme.toolHover : Theme.menu
+            border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder : Theme.borderStrong
+        }
+    }
     delegate: Item {
         id: messageRow
         required property var entry
@@ -81,7 +157,8 @@ ListView {
         HoverHandler { id: messageHover }
         ColumnLayout {
             id: messageColumn
-            width: parent.width
+            x: messageList.readingInset
+            width: Math.max(0, parent.width - 2 * messageList.readingInset)
             spacing: Theme.spaceTiny
             Label {
                 textFormat: Text.PlainText
@@ -95,12 +172,12 @@ ListView {
             }
             Rectangle {
                 id: bubble
-                TextMetrics { id: userMetrics; text: messageRow.entry.text; font: messageText.font }
+                TextMetrics { id: userMetrics; text: messageRow.fromUser ? messageRow.entry.text : ""; font: messageText.font }
                 // The person's words are as wide as they are, within four
                 // fifths of the column; an answer takes the column.
                 Layout.preferredWidth: messageRow.fromUser
-                    ? Math.min(messageRow.width * 0.8, Math.max(64, Math.ceil(userMetrics.advanceWidth) + 2 * Theme.spaceMedium + 2))
-                    : messageRow.width
+                    ? Math.min(messageColumn.width * 0.8, Math.max(64, Math.ceil(userMetrics.advanceWidth) + 2 * Theme.spaceMedium + 2))
+                    : messageColumn.width
                 Layout.alignment: messageRow.fromUser ? Qt.AlignRight : Qt.AlignLeft
                 implicitHeight: bubbleContent.implicitHeight + (messageRow.fromUser ? 22 : 0)
                 radius: messageRow.fromUser ? Math.min(Theme.largeRadius, height / 2) : 0
@@ -157,6 +234,7 @@ ListView {
                 spacing: 2
                 readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
+                                              || reuseButton.hovered || reuseButton.activeFocus
                 ColumnLayout {
                     id: summary
                     visible: messageRow.statusText.length > 0 || !!stats.usage
@@ -192,6 +270,16 @@ ListView {
                     implicitHeight: 28
                     onClicked: { messageText.copyMessage(); copyTimer.restart() }
                     Timer { id: copyTimer; interval: 1500 }
+                }
+                ActionButton {
+                    id: reuseButton
+                    objectName: "reusePrompt"
+                    visible: messageList.isPrompt(messageRow.entry)
+                    glyph: "reuse"
+                    hint: qsTr("Add to draft")
+                    opacity: parent.shown ? 1 : 0
+                    implicitHeight: 28
+                    onClicked: messageList.reuseRequested(messageRow.entry.text)
                 }
                 ActionButton {
                     id: quoteButton

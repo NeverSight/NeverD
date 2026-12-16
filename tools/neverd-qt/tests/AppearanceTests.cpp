@@ -218,12 +218,104 @@ private slots:
     }
     {
       QPainter painter(&expected);
-      painter.drawPixmap(qRound((button.width() - 16) / 2.0),
-                         qRound((button.height() - 16) / 2.0),
-                         close.pixmap(QSize(16, 16), scale));
+      constexpr int side = kTitleBarCloseIconSize;
+      QCOMPARE(side, 14);
+      painter.drawPixmap(qRound((button.width() - side) / 2.0),
+                         qRound((button.height() - side) / 2.0),
+                         close.pixmap(QSize(side, side), scale));
     }
     QCOMPARE(rendered.convertToFormat(QImage::Format_Alpha8),
              expected.convertToFormat(QImage::Format_Alpha8));
+  }
+
+  void compactWindowAndToolFaces_data() { addControlThemes(); }
+  void compactWindowAndToolFaces() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    QWidget window;
+    window.resize(420, 100);
+    TitleBar bar(window);
+    bar.resize(window.width(), bar.sizeHint().height());
+    QToolButton tool(&window);
+    tool.setGeometry(10, 48, 34, 34);
+    tool.setFocusPolicy(Qt::NoFocus);
+    tool.setIcon(icon("folder"));
+    tool.setIconSize(QSize(16, 16));
+    window.show();
+    QCoreApplication::processEvents();
+    auto *close = bar.findChild<QAbstractButton *>("closeButton");
+    QVERIFY(close && close->isVisible());
+    QCOMPARE(close->size(), QSize(46, 35));
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    for (auto *button : {static_cast<QAbstractButton *>(&tool), close}) {
+      button->setAttribute(Qt::WA_UnderMouse, false);
+      const QImage idle = button->grab().toImage();
+      button->setAttribute(Qt::WA_UnderMouse);
+      const QImage hover = button->grab().toImage();
+      button->setDown(true);
+      const QImage down = button->grab().toImage();
+      button->setDown(false);
+      if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        const auto prefix = captures + '/' + QTest::currentDataTag();
+        QVERIFY(window.grab().save(
+            prefix + (button == close ? "-close.png" : "-tool.png")));
+      }
+      button->setAttribute(Qt::WA_UnderMouse, false);
+      // The margin belongs to the button but stays unpainted.
+      const int margin = (button->width() - 24) / 2;
+      const auto pixel = [&](const QImage &image, int x) {
+        return image.pixelColor(QPoint(x, button->height() / 2) *
+                                image.devicePixelRatio());
+      };
+      const QPoint edge(margin - 2, button->height() / 2);
+      for (const auto *painted : {&hover, &down})
+        QCOMPARE(pixel(*painted, margin - 2), pixel(idle, margin - 2));
+      if (button == close || !theme.highContrast())
+        QVERIFY(pixel(hover, margin + 2) != pixel(idle, margin + 2));
+      QCOMPARE(button->grab().toImage(), idle);
+      QSignalSpy clicks(button, &QAbstractButton::clicked);
+      QTest::mouseClick(button, Qt::LeftButton, {}, edge);
+      QCOMPARE(clicks.size(), 1);
+    }
+  }
+
+  void toolTipsOnlyOutlineInHighContrast_data() { addControlThemes(); }
+  void toolTipsOnlyOutlineInHighContrast() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    QWidget anchor;
+    anchor.show();
+    QCoreApplication::processEvents();
+    QToolTip::showText(anchor.mapToGlobal(QPoint(40, 40)),
+                       QStringLiteral("Close"), &anchor);
+    const auto hide = qScopeGuard([] { QToolTip::hideText(); });
+    QWidget *tip = nullptr;
+    for (auto *widget : QApplication::topLevelWidgets())
+      if (widget->windowType() == Qt::ToolTip && widget->isVisible())
+        tip = widget;
+    QVERIFY(tip);
+    const QImage image = tip->grab().toImage();
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QDir().mkpath(captures);
+      QVERIFY(
+          image.save(captures + '/' + QTest::currentDataTag() + "-tip.png"));
+    }
+    QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
+    QCOMPARE(image.pixelColor(image.width() / 2, 0),
+             theme.chrome(theme.highContrast() ? "Border" : "ToolTipBase"));
+    QVERIFY(
+        contrast(theme.chrome("ToolTipText"), theme.chrome("ToolTipBase")) >=
+        (theme.highContrast() ? 7.0 : 4.5));
   }
 
   void closeButtonKeepsTheGlyphClearWithoutAHotFill() {

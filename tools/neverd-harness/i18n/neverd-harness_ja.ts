@@ -80,6 +80,21 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>このチャットでの質問を検索</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>まだ質問がありません</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     Esc  Close</source>
+        <translation>Enter  下書きに追加     Esc  閉じる</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
     <message>
         <source>Cache unavailable</source>
@@ -170,6 +185,14 @@
     <message>
         <source>Partially completed</source>
         <translation>一部完了</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>下書きに追加</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>最新のメッセージに移動</translation>
     </message>
 </context>
 <context>

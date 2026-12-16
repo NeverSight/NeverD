@@ -260,12 +260,13 @@ ApplicationWindow {
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        spacing: 3
+                        spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
                         ActionButton {
                             visible: titleActions.inProject
                             text: window.width >= 1000 ? qsTr("Goal") : ""
                             glyph: "bookmark"
+                            compactFace: true
                             hint: qsTr("Set a persistent goal…")
                             checked: backend.goal.status === "active"
                             onClicked: goalEditor.open()
@@ -313,7 +314,7 @@ ApplicationWindow {
                             visible: !!backend.activeId
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: Theme.iconSize
-                            Layout.rightMargin: Theme.spaceTiny
+                            Layout.rightMargin: Theme.spaceSmall
                             color: Theme.softLine
                         }
                         WindowControl { kind: "minimize"; frame: windowFrame; appWindow: window; Layout.fillHeight: true }

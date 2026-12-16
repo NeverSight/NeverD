@@ -297,6 +297,8 @@ inline constexpr int kTitleBarIconSize = 16;
 inline constexpr int kTitleBarButtonWidth = 46;
 /// The window controls draw their glyphs in a square of this side.
 inline constexpr int kTitleBarGlyphSize = 10;
+/// The chrome-close Codicon includes padding around its ten-pixel ink box.
+inline constexpr int kTitleBarCloseIconSize = 14;
 inline constexpr int kTitleBarCenterHeight = 22;
 /// The command center takes this share of the bar's width.
 inline constexpr int kTitleBarCenterWidthPercent = 38;
@@ -374,6 +376,9 @@ inline constexpr int kWorkbenchStyleDialogSpacing = 8;
 /// circle, half of its box.
 inline constexpr qreal kWorkbenchStyleControlRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleToolButtonRadius = 3.0;
+/// Icon-only commands and window buttons share a face, not a hit target.
+inline constexpr int kIconButtonFaceSize = 24;
+inline constexpr qreal kIconButtonFaceRadius = 5.0;
 inline constexpr qreal kWorkbenchStyleCheckBoxRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleGroupBoxRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleCardRadius = 6.0;
