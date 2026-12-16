@@ -205,6 +205,21 @@ MCP_TEST(AClientMayAskForFilesByName) {
     Text += text(call(Service, "inspect_binary", {{"view", "headers"}}));
     return Text;
   };
+  for (const bool Asked : {false, true}) {
+    FakeBackend Session;
+    Server Service(Session);
+    Json Capabilities = Json::object();
+    if (Asked)
+      Capabilities["experimental"] = {{"neverd", {{"nameFiles", true}}}};
+    const auto Answer = Service.handle(request(
+        "initialize", {{"protocolVersion", std::string(ProtocolVersion)},
+                       {"capabilities", std::move(Capabilities)},
+                       {"clientInfo", {{"name", "test"}, {"version", "1"}}}}));
+    const bool Said =
+        member(member(member(Answer["capabilities"], "experimental"), "neverd"),
+               "nameFiles") == true;
+    require(Said == Asked, "the server says back that it names files");
+  }
   const auto Located = Read(false);
   require(Located.find(Folder + "/sample.exe") != std::string::npos,
           "a client that does not ask reads the input's location");

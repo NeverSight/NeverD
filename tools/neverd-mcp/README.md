@@ -111,8 +111,9 @@ branch without proved targets. An absent field means coverage is unknown.
 host keeps the input and the debug files read with it. A client whose model is
 not given the host's file system declares the experimental client capability
 `{"neverd": {"nameFiles": true}}` in `initialize`. Those answers then carry
-file names only. What the image itself records, such as the PDB path in its
-debug directory, is unchanged.
+file names only, and the server says so with the same capability in its
+`initialize` result. What the image itself records, such as the PDB path in
+its debug directory, is unchanged.
 
 A 32-bit ARM image may not record whether a function is ARM or Thumb code.
 Reads there fail with `instruction_mode_unknown`, and the message says who can
