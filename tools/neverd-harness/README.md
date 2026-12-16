@@ -76,9 +76,12 @@ unavailable view carries its own error.
 
 Project and object conversations start with common analysis and delivery tools.
 The native worker makes `inspect_binary_overview`, `search`,
-`read_disassembly` and `read_bytes` available from the first request.
-Instructions and mapped bytes are what a doubtful decompilation is checked
-against, so a conversation never has to discover them first. An explicitly
+`read_disassembly`, `read_bytes` and `solve_constraints` available from the
+first request, and `assume_arm_modes` once the session of a 32-bit ARM object
+is open. Instructions and mapped bytes are what a doubtful decompilation is
+checked against, and a model that does not know of the solver searches a
+constraint system by brute force instead, so a conversation never has to
+discover them first. An explicitly
 requested capability can also load its tool with the first request.
 `tool_search` searches additional tools by name or specialty. A complete
 alias such as `stack frame` takes priority over incidental word matches.
