@@ -554,6 +554,67 @@ private slots:
              relocated);
   }
 
+  void relocatedObjectBringsItsNeverDProject() {
+    QTemporaryDir workspace;
+    QString error;
+    auto project =
+        ProjectStore::create(workspace.filePath("project"), "project", error);
+    QVERIFY(project);
+    QFile source(workspace.filePath("firmware.bin"));
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    source.write("arm image");
+    source.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(source.fileName()), error));
+    const auto original = project->Objects[0];
+    // What the modes sheet saved, and a writer lock of the old place.
+    const QDir old(workspace.filePath("firmware.bin.neverd"));
+    QVERIFY(old.mkpath("local"));
+    const QByteArray load =
+        "{\"arm_function_modes\":{\"0x1874\":\"arm\"},\"loader\":\"auto\"}";
+    const auto write = [](const QString &path, const QByteArray &bytes) {
+      QFile file(path);
+      return file.open(QIODevice::WriteOnly) &&
+             file.write(bytes) == bytes.size();
+    };
+    QVERIFY(write(old.filePath("load.json"), load));
+    QVERIFY(write(old.filePath("renames.json"), "{}"));
+    QVERIFY(write(old.filePath("local/writer.lock"), "held"));
+    QVERIFY(QDir(workspace.path()).mkpath("moved"));
+    const auto relocated = workspace.filePath("moved/firmware.bin");
+    QVERIFY(QFile::rename(source.fileName(), relocated));
+    HarnessController controller(workspace.filePath("global"));
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.openProject(project->Directory));
+    QSignalSpy notices(&controller, &HarnessController::notice);
+    controller.relocateObject(project->Id, original.Id, relocated);
+    QTRY_VERIFY(!controller.busy());
+    QCOMPARE(notices.size(), 1);
+    QVERIFY(notices.first().first().toString().contains("NeverD project"));
+    const QDir brought(relocated + ".neverd");
+    QFile carriedLoad(brought.filePath("load.json"));
+    QVERIFY(carriedLoad.open(QIODevice::ReadOnly));
+    QCOMPARE(carriedLoad.readAll(), load);
+    QVERIFY(brought.exists("renames.json"));
+    QVERIFY(!brought.exists("local/writer.lock"));
+    QVERIFY(brought.exists(".gitignore"));
+    // A file with a project of its own keeps it.
+    QStringList carried;
+    const auto other = workspace.filePath("other.bin");
+    QVERIFY(QDir(workspace.path()).mkpath("other.bin.neverd"));
+    QVERIFY(write(other + ".neverd/load.json", "{}"));
+    QVERIFY(ProjectStore::carryNeverDProject(relocated, other, carried, error));
+    QVERIFY(carried.isEmpty());
+    QFile own(other + ".neverd/load.json");
+    QVERIFY(own.open(QIODevice::ReadOnly));
+    QCOMPARE(own.readAll(), QByteArray("{}"));
+    QVERIFY(ProjectStore::carryNeverDProject(workspace.filePath("nothing.bin"),
+                                             workspace.filePath("new.bin"),
+                                             carried, error));
+    QVERIFY(carried.isEmpty() &&
+            !QFileInfo::exists(workspace.filePath("new.bin.neverd")));
+  }
+
   void emptyExistingConfigurationIsNotReset() {
     QTemporaryDir workspace;
     QString error;

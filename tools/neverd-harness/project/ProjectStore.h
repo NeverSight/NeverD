@@ -1,4 +1,5 @@
-//===- ProjectStore.h - Harness project persistence ---------------*- C++ -*-===//
+//===- ProjectStore.h - Harness project persistence ---------------*- C++
+//-*-===//
 //
 // NeverD Decompiler
 //
@@ -73,6 +74,15 @@ public:
                         QString &error);
   static bool relocateObject(Project &project, const QString &objectId,
                              const FingerprintResult &input, QString &error);
+  /// Brings the shared files of the NeverD project beside \p from (what a
+  /// repository holds of it: load options and asserted function modes,
+  /// names, comments, types) to the project folder beside \p to, so that a
+  /// relocated file keeps them. Each user's own files (undo history, the
+  /// writer lock) stay. Nothing is brought when \p to has a project folder
+  /// already, which is then that file's own. \p carried lists the files
+  /// brought; false with \p error when one could not be written.
+  static bool carryNeverDProject(const QString &from, const QString &to,
+                                 QStringList &carried, QString &error);
   static bool readJson(const QString &path, QJsonObject &value, QString &error,
                        bool optional = false);
   static bool writeJson(const QString &path, const QJsonObject &value,

@@ -2191,6 +2191,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>This conversation is no longer available.</source>
         <translation>Cette conversation n’est plus disponible.</translation>
     </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>Le fichier a été relocalisé, mais ses fichiers de projet NeverD sont restés à l’ancien emplacement : %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>Fichier relocalisé. La mémoire, les conversations et les fichiers de projet NeverD de l’objet sont conservés.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>

@@ -992,8 +992,12 @@ another OS. Right-click an object and choose **Relocate file…** to select its 
 location. A background SHA-256 check must match the original object; a different
 binary/version is refused. A successful rebind preserves the object ID, memory,
 conversations and evidence references, retires cached analysis processes, and
-updates side chats. Rebinding is refused while that project is analyzing or
-applying changes, including if work starts while the file is being hashed.
+updates side chats. The shared files of the NeverD project beside the old
+location (load options and asserted ARM/Thumb modes, names, comments, types)
+come along when the new location has no project of its own; each user's own
+files (undo history, the writer lock) stay. Rebinding is refused while that
+project is analyzing or applying changes, including if work starts while the
+file is being hashed.
 
 A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
 NeverD refuses to decode such a function instead of guessing. A tool answers

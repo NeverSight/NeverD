@@ -2191,6 +2191,14 @@ Notes, scripts and reports appear here.</source>
         <source>This conversation is no longer available.</source>
         <translation>لم تعد هذه المحادثة متاحة.</translation>
     </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>أُعيد تحديد موقع الملف، لكن ملفات مشروع NeverD الخاصة به بقيت بجوار الموقع القديم: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>أُعيد تحديد موقع الملف. يُحتفَظ بذاكرة الكائن ومحادثاته وملفات مشروع NeverD الخاصة به.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>

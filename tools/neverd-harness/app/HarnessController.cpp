@@ -1191,11 +1191,25 @@ void HarnessController::relocateObject(const QString &projectId,
                                  "try again."));
           return;
         }
+        const auto *bound = findObject(*target, objectId);
+        if (!bound)
+          return;
+        const auto previous = bound->Path;
         QString error;
         if (!ProjectStore::relocateObject(*target, objectId, result, error)) {
           emit operationError(error);
           return;
         }
+        // The asserted function modes and the user's names live in the
+        // NeverD project beside the file, which a move may leave behind.
+        QStringList carried;
+        QString carryError;
+        if (!ProjectStore::carryNeverDProject(previous, result.Path, carried,
+                                              carryError))
+          emit operationError(
+              tr("The file was relocated, but its NeverD project files "
+                 "stayed beside the old location: %1")
+                  .arg(carryError));
         for (const auto &id : SessionIndexes.value(projectId).Ids)
           if (auto *runtime = Runtimes.value({projectId, id}))
             runtime->retireEngines();
@@ -1211,9 +1225,12 @@ void HarnessController::relocateObject(const QString &projectId,
           emit operationError(error);
         emit workspaceChanged();
         emit objectChanged();
-        emit notice(
-            tr("File relocated. The object's memory and conversations are "
-               "kept."));
+        emit notice(carried.isEmpty()
+                        ? tr("File relocated. The object's memory and "
+                             "conversations are kept.")
+                        : tr("File relocated. The object's memory, "
+                             "conversations and NeverD project files are "
+                             "kept."));
       });
   watcher->setFuture(
       QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));

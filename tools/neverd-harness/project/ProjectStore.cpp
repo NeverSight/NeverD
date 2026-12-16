@@ -1,4 +1,5 @@
-//===- ProjectStore.cpp - Harness project persistence -----------------------===//
+//===- ProjectStore.cpp - Harness project persistence
+//-----------------------===//
 //
 // NeverD Decompiler
 //
@@ -15,6 +16,8 @@
 #include "EvidenceStore.h"
 #include "MemoryStore.h"
 #include "platform/AppPaths.h"
+
+#include "neverd/support/ProjectFiles.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -75,7 +78,8 @@ QString ProjectStore::stateDirectory(const QString &directory) {
   const QDir root(directory);
   const auto current = root.filePath(".nd-harness");
   const auto legacy = root.filePath(".nd-agent");
-  return !QFileInfo::exists(current) && QFileInfo::exists(legacy) ? legacy : current;
+  return !QFileInfo::exists(current) && QFileInfo::exists(legacy) ? legacy
+                                                                  : current;
 }
 
 QString ProjectStore::stateDirectory(const Project &project) {
@@ -179,7 +183,8 @@ std::optional<Project> ProjectStore::open(const QString &directory,
                                           QString &error) {
   const QString root = QFileInfo(localPath(directory)).absoluteFilePath();
   QJsonObject value;
-  if (!readJson(QDir(stateDirectory(root)).filePath("project.json"), value, error))
+  if (!readJson(QDir(stateDirectory(root)).filePath("project.json"), value,
+                error))
     return std::nullopt;
   if (value.value("version").toInt(-1) != kStorageVersion ||
       !validId(value.value("id")) ||
@@ -316,6 +321,56 @@ bool ProjectStore::relocateObject(Project &project, const QString &objectId,
   }
   error = Text::tr("The analysis object no longer exists.");
   return false;
+}
+
+bool ProjectStore::carryNeverDProject(const QString &from, const QString &to,
+                                      QStringList &carried, QString &error) {
+  namespace files = neverd::project_files;
+  namespace fs = std::filesystem;
+  const auto source = QFileInfo(from).filesystemAbsoluteFilePath();
+  const auto target = QFileInfo(to).filesystemAbsoluteFilePath();
+  if (source == target)
+    return true;
+  std::error_code status;
+  // exists() answers a missing path without an error; is_directory() would
+  // report one.
+  const bool kept = fs::exists(files::folder(source), status) &&
+                    fs::is_directory(files::folder(source), status);
+  // A project folder beside the new location is that file's own.
+  const bool owned = !status && fs::exists(files::folder(target), status);
+  if (status) {
+    error = QString::fromStdString(status.message());
+    return false;
+  }
+  if (!kept || owned)
+    return true;
+  QList<const files::Description *> present;
+  for (const auto &file : files::Files) {
+    std::error_code absent;
+    if (file.Shared &&
+        fs::is_regular_file(files::path(source, file.Id), absent))
+      present.append(&file);
+  }
+  if (present.isEmpty())
+    return true;
+  if (const auto prepared = files::prepare(target)) {
+    error = QString::fromStdString(prepared.message());
+    return false;
+  }
+  for (const auto *file : present) {
+    const auto destination = files::path(target, file->Id);
+    fs::create_directories(destination.parent_path(), status);
+    if (!status)
+      fs::copy_file(files::path(source, file->Id), destination,
+                    fs::copy_options::none, status);
+    if (status) {
+      error = QString::fromUtf8(file->Path.data(), file->Path.size()) + ": " +
+              QString::fromStdString(status.message());
+      return false;
+    }
+    carried.append(QString::fromUtf8(file->Path.data(), file->Path.size()));
+  }
+  return true;
 }
 
 bool SessionIndex::save(const Project &project, QString &error) const {

@@ -2191,6 +2191,14 @@ Notes, scripts and reports appear here.</source>
         <source>This conversation is no longer available.</source>
         <translation>이 대화는 더 이상 사용할 수 없습니다.</translation>
     </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>파일 위치를 다시 지정했지만 NeverD 프로젝트 파일은 이전 위치에 남아 있습니다: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>파일 위치를 다시 지정했습니다. 대상의 메모리, 대화, NeverD 프로젝트 파일은 유지됩니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
