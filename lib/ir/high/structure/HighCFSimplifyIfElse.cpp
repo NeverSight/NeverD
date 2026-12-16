@@ -6127,6 +6127,14 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
           const ExprPtr Outer =
               outerCondFromSiblings(Body, static_cast<size_t>(I), Stmt.Cond);
           for (size_t J = 0; J < Stmt.Body.size();) {
+            // A jump onto a test reaches it without the outer test's proof,
+            // and a flattened test would lose its label: the tests from
+            // there on stay.
+            const HighStmt &At = Stmt.Body[J];
+            if (isFunctionJumpTarget(At.Addr, Body) ||
+                (At.Kind == StmtKind::While &&
+                 isFunctionJumpTarget(At.LoopHeaderAddr, Body)))
+              break;
             auto Rest = peelInnerAgainstOuter(Stmt, Outer, J);
             if (!Rest) {
               NestedChanged |=

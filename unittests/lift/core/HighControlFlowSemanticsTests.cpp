@@ -2888,6 +2888,78 @@ TEST(HighControlFlowSemantics, ABlockAfterAThrowKeepsItsJoinValue) {
   EXPECT_TRUE(Zero) << "the continuation's own `v = 0` was dropped";
 }
 
+TEST(HighControlFlowSemantics, AnImpliedTestAJumpEntersKeepsItsLabel) {
+  // A CIL field store after a conditional value, each null test of the
+  // object raising its exception and a checked operation in each arm:
+  //   if (o == 0) throw; if (!d) goto other;
+  //   if (o == 0) throw; if (e) throw; v = 2; goto join;
+  //   other: if (o == 0) throw; if (f) throw; v = 3; goto join;
+  //   join: if (o == 0) throw; *o = v; return;
+  // The last test of o holds wherever the first one did, but jumps enter it:
+  // dropping it as implied would leave them without its label.
+  const auto Null = [] {
+    return HighExpr::makeBinop(NdOp::INT_EQUAL, local(0),
+                               HighExpr::makeConst(0, 8));
+  };
+  const auto Test = [&](va_t Address, ExprPtr Cond, va_t Target) {
+    HighStmt S = conditional(Address, Target);
+    S.Cond = std::move(Cond);
+    return S;
+  };
+  const auto Raise = [](va_t Address) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.Addr = Address;
+    S.CallExpr = HighExpr::makeCall("raise", 0x5000, {});
+    S.CallExpr->Type = NdType::makeVoid();
+    S.CallExpr->DoesNotReturn = true;
+    return S;
+  };
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.Addr = 0x1604;
+  Store.StoreAddr = local(0);
+  Store.StoreVal = local(2);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.Addr = 0x1608;
+  HighFunc F;
+  F.Body = {Test(0x1000, Null(), 0x1700),
+            Test(0x1004, HighExpr::makeUnary(NdOp::BOOL_NOT, local(3)), 0x1400),
+            Test(0x1008, Null(), 0x1710),
+            Test(0x100C, local(4), 0x1720),
+            assign(0x1010, 2, 2),
+            jump(0x1014, 0x1600),
+            Test(0x1400, Null(), 0x1730),
+            Test(0x1404, local(5), 0x1740),
+            assign(0x1408, 2, 3),
+            jump(0x140C, 0x1600),
+            Test(0x1600, Null(), 0x1750),
+            Store,
+            Return,
+            Raise(0x1700),
+            Raise(0x1710),
+            Raise(0x1720),
+            Raise(0x1730),
+            Raise(0x1740),
+            Raise(0x1750)};
+  structureIfElse(F, 10);
+  std::set<va_t> Starts, Targets;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Goto)
+      Targets.insert(S.GotoTarget);
+    else if (S.Addr && S.Addr != InvalidVA)
+      Starts.insert(S.Addr);
+  });
+  std::string Text;
+  for (const auto &S : F.Body)
+    Text += S.str() + "\n";
+  for (va_t Target : Targets)
+    EXPECT_TRUE(Starts.count(Target))
+        << "a jump to 0x" << std::hex << Target << " lost its label\n"
+        << Text;
+}
+
 TEST(HighControlFlowSemantics, TargetReturnIsNotAnEarlyFallthroughReturn) {
   HighFunc F;
   auto Nested = conditional(0x1004, 0x1040);
