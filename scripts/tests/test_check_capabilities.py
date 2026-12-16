@@ -3802,6 +3802,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                             "auto",
                             "download-symbols",
                             "dwarf",
+                            "ida-database",
                             "json",
                             "load-base",
                             "load-entry",
