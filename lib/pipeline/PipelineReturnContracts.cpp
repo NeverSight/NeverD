@@ -297,8 +297,9 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
-  if (Op.IsTailCall && !Op.DoesNotReturn &&
-      isX86LinuxBoundVoidHelper(Image, Op))
+  // HighC can consume the call-info list before return recovery. A
+  // validated signature on the operation survives in either projection.
+  if (!Op.DoesNotReturn && isX86LinuxBoundVoidHelper(Image, Op))
     return true;
   return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
          !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&

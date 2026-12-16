@@ -8292,6 +8292,74 @@ TEST(X86LinuxKernelSource, SavedArithmeticFlagsKeepTheMachineBits) {
   });
 }
 
+TEST(X86LinuxKernelSource, RegisterSetupCrossesScalarPortWrites) {
+  // OUT reads the accumulator (and DX for a variable port), but the
+  // following call still reads the full EDX prepared before the write.
+  for (const auto &Out :
+       std::vector<std::vector<uint8_t>>{{0xe6, 0x21}, {0x66, 0xef}, {0xef}}) {
+    std::vector<uint8_t> Code{0xba, 0x34, 0x12, 0, 0, 0xb8, 7, 0, 0, 0};
+    Code.insert(Code.end(), Out.begin(), Out.end());
+    Code.insert(Code.end(), {0xb8, 9, 0, 0, 0, 0xe8, 1, 0, 0, 0, 0xc3});
+    const auto Size = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0xc3}); // add eax,edx; ret
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Size;
+    I.addSymbol("consume", Entry + Size, 3, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      EXPECT_EQ(F.CallInfos.front().Args.size(), 2u) << C.str();
+      EXPECT_TRUE(C.contains("__out")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, SpinRestoreConsumesSavedFlagsWithoutReturningThem) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Tail : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(Tail);
+      // The first helper returns flags. Copy them to the second argument
+      // before reloading the lock address. The restore returns nothing.
+      const bool Wide = A == Arch::X64;
+      const uint8_t Lock = Wide ? 0xbf : 0xb8;
+      std::vector<uint8_t> Code{0x55};
+      if (Wide)
+        Code.push_back(0x48);
+      Code.insert(Code.end(), {0x89, 0xe5, Lock, 1, 0, 0, 0, 0xe8,
+                               uint8_t((Wide ? 15 : 14) - Tail), 0, 0, 0});
+      if (Wide)
+        Code.push_back(0x48);
+      Code.insert(Code.end(),
+                  {0x89, uint8_t(Wide ? 0xc6 : 0xc2), Lock, 1, 0, 0, 0});
+      if (Tail)
+        Code.insert(Code.end(), {0x5d, 0xe9, 6, 0, 0, 0});
+      else
+        Code.insert(Code.end(), {0xe8, 8, 0, 0, 0, 0x5d, 0xc3});
+      const auto Size = Code.size();
+      // The save helper uses the lock pointer and returns the flags word.
+      Code.insert(Code.end(),
+                  {0xc6, uint8_t(Wide ? 7 : 0), 1, 0x9c, 0x58, 0xc3, 0xc3});
+      auto I = image(A, BinaryFormat::ELF, std::move(Code));
+      I.Symbols.front().Size = Size;
+      I.addSymbol("_raw_spin_lock_irqsave", Entry + Size, 6, true).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("_raw_spin_unlock_irqrestore", Entry + Size + 6, 1, true)
+          .Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+        if (!F.CallInfos.empty()) {
+          ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+          EXPECT_EQ(F.CallInfos.back().Args.size(), 2u) << C.str();
+        }
+        EXPECT_EQ(C.count("_raw_spin_lock_irqsave("), 2u) << C.str();
+        EXPECT_TRUE(C.contains("void _raw_spin_unlock_irqrestore(")) << C.str();
+        EXPECT_TRUE(C.contains("    _raw_spin_unlock_irqrestore(")) << C.str();
+        EXPECT_TRUE(C.contains("void virtualization_test(")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RegisterSetupCrossesLockedMemoryUpdate) {
   // lea eax,[eax+32]; lock or byte ptr [edx],128; call consume; ret
   auto I = image(Arch::X86, BinaryFormat::ELF,

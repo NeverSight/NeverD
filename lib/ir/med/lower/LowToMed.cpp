@@ -2648,24 +2648,28 @@ MedFunc LowToMedConverter::convertFunction(
           (!UserPrototypeCallees ||
            !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
         const auto Target = MOp.Inputs[0].ConstVal;
+        const auto LinkedVoid = [&](const X86LinuxCall &ABI) {
+          if (!SourceReturnProjectionEnabled || !Image || ABI.Result ||
+              ABI.Preserved ||
+              (TailCall && ABI.Transfer != X86LinuxCall::Stack::None) ||
+              (SourceEntryTypeHints && SourceEntryTypeHints->contains(Target)))
+            return false;
+          const auto *S = Image->findSymbolAt(Target);
+          return S && x86LinuxVoidParameters(S->Name, TheArch) ==
+                          ABI.Arguments.Parameters.size();
+        };
         if (MOp.IntegerCallSignature) {
           // An earlier integer carrier plan specifies only the inputs.
           // A matching linked C declaration still owns the void result
           // when the caller was selected without the definition.
-          if (SourceReturnProjectionEnabled && Image && !TailCall &&
-              MOp.Opcode == NdOp::CALL && MOp.Output.Size &&
-              (!SourceEntryTypeHints ||
-               !SourceEntryTypeHints->contains(Target))) {
+          if (MOp.Opcode == NdOp::CALL && MOp.Output.Size) {
             const auto It = LinuxCalls->Direct.find(Target);
-            if (It != LinuxCalls->Direct.end() && !It->second.Result &&
-                !It->second.Preserved &&
-                It->second.Arguments == *MOp.IntegerCallSignature)
-              if (const auto *S = Image->findSymbolAt(Target);
-                  S && x86LinuxVoidParameters(S->Name, TheArch) ==
-                           MOp.IntegerCallSignature->Parameters.size()) {
-                MOp.Output = MedVar{};
-                MOp.Output.Id = -1;
-              }
+            if (It != LinuxCalls->Direct.end() &&
+                It->second.Arguments == *MOp.IntegerCallSignature &&
+                LinkedVoid(It->second)) {
+              MOp.Output = MedVar{};
+              MOp.Output.Id = -1;
+            }
           }
         } else if (MOp.Opcode == NdOp::CALL) {
           const auto BindKernel = [&](const X86LinuxCall &ABI) {
@@ -2691,12 +2695,13 @@ MedFunc LowToMedConverter::convertFunction(
                    Parent->second.UserStore == X86LinuxCall::Store::Checked &&
                    Parent->second.Arguments == Callee.Arguments;
           };
-          // Sibling jumps to linked nullary C helpers have the same
+          // Sibling jumps to linked void or nullary C helpers have the same
           // declaration. Do not apply ordinary call rules to assembly
           // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
               It != LinuxCalls->Direct.end() &&
               (!TailCall || StoreContinuation(It->second) ||
+               LinkedVoid(It->second) ||
                (Image && It->second.Arguments.Parameters.empty() &&
                 isX86LinuxNullaryHelper(*Image, Target,
                                         It->second.Result.has_value())))) {

@@ -18439,6 +18439,12 @@ the selected get/set member back to the same parameter field carried in
 EDX before binding the buffer in EAX and the parameter in EDX. Do not
 assume an offset for the enclosing attribute or replace the indirect call.
 
+Scalar x86 OUT reads a port and a value without modifying the integer
+registers. On i386, keep register arguments across it, but do not move
+the I/O or extend the outgoing stack scan. The linked Linux
+`_raw_spin_unlock_irqrestore` takes a lock pointer and a word of saved
+flags and returns void, whether or not its body was selected.
+
 For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
 patch record, absolute memory operand, slot, initializer, save/restore
 sequence and native target together. A callee-save call with the i386

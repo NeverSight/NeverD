@@ -86,7 +86,10 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
       Name == "__bpf_spin_unlock_irqrestore" ||
       Name == "__native_queued_spin_unlock")
     return 1;
-  if (Name == "pt_buffer_reset_offsets" || Name == "sock_diag_save_cookie")
+  // kernel/locking/spinlock.c: restore consumes the lock pointer and
+  // saved unsigned long, even if the definition is not selected.
+  if (Name == "pt_buffer_reset_offsets" || Name == "sock_diag_save_cookie" ||
+      Name == "_raw_spin_unlock_irqrestore")
     return 2;
   if (TheArch == Arch::X86) {
     if (Name == "ce4100_reset" || Name == "cs5530a_warm_reset")
@@ -1302,13 +1305,14 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   if (Op.NumInputs == 1)
     return Params.empty() &&
            isX86LinuxNullaryHelper(Image, Target, /*ReturnsWord=*/false);
-  if (Op.IsTailCall || (Params.size() != 1 && Params.size() != 2) ||
+  if ((Params.size() != 1 && Params.size() != 2) ||
       Op.NumInputs != 1 + Params.size() ||
       (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
       !isLinuxKernelTypeImage(Image))
     return false;
   const auto Name = helperName(Image, Target);
-  if (x86LinuxVoidParameters(Name, Image.Arch) != Params.size())
+  if (x86LinuxVoidParameters(Name, Image.Arch) != Params.size() ||
+      (Op.IsTailCall && i386StackTransfer(Name) != X86LinuxCall::Stack::None))
     return false;
   const auto Word = Image.getPointerSize();
   const bool Wide = Image.Arch == Arch::X64;
