@@ -4638,6 +4638,27 @@ named the file gives: a PDB loaded after a MAP replaces the MAP's names. User
 names, comments and edits are kept, and the session is left as it was when the
 input changed or a file fails to load.
 
+## IDA databases
+
+`loader/IDA/IDADatabase` reads an IDA 9 database (`.i64`, header version 910)
+without IDA: the records of its ID0 B-tree in key order, from pages of
+prefix-compressed keys, and from them the names of addresses, regular and
+repeatable comments, the ranges of the functions and segments, and the MD5 and
+SHA-256 of the input file the database describes. Another header version, a
+packed (compressed) database, or a tree whose pages, entries or keys do not fit
+where they are fails clearly. A record of a known kind that does not unpack is
+reported with the reason, and its list is marked partial.
+`neverd_ida_database_json` pages through what a database states, one kind at a
+time, without a session. `neverd_ida_import_json` gives a session's image the
+database's function names, or all of its names, and its comments, and only
+once the database's SHA-256 of its input is the loaded file's. A name the
+image's name check refuses, or one at an address the image does not map, is
+listed with the reason and not applied. A database most of whose functions lie
+where the image maps nothing, such as a rebased one, is refused. A dry run
+reports the same without changing the session. The import is saved with the
+image's names and annotations, or, when the options ask, held for the session
+alone.
+
 ## Local types boundary
 
 `lib/types` (NeverDTypes) owns a program's named types as a reader sees and

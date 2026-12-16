@@ -324,47 +324,53 @@ int neverd_rename_func(neverd_session_t Sess, const char *OldName,
   return -1;
 }
 
+namespace neverd::sdk {
+int renameAddress(Session &S, neverd_session_t Sess, va_t Addr,
+                  llvm::StringRef Name, bool Persist) {
+  S.clearError();
+  if (!S.Loaded) {
+    S.setError("no binary loaded");
+    return -1;
+  }
+  (void)neverd_func_count(Sess);
+  if (const auto Problem = nameProblem(S, Addr, Name)) {
+    S.setError(*Problem);
+    return -1;
+  }
+  if (!S.Img.readVA(Addr, 1)) {
+    S.setError(vaHex(Addr) + " is not in the image");
+    return -1;
+  }
+  const auto PreviousRenames = S.Renames;
+  const auto PreviousOriginals = S.OriginalNames;
+  if (Name.empty()) {
+    S.Renames.erase(Addr);
+  } else {
+    // What the address was called before the user named it.
+    if (!S.OriginalNames.count(Addr))
+      if (const Symbol *Sym = S.Img.findSymbolAt(Addr); Sym && !Sym->IsFunc)
+        S.OriginalNames[Addr] = Sym->Name;
+    S.Renames[Addr] = Name.str();
+  }
+  S.forgetEmittedSources();
+  // A function entry takes the name in the function list too.
+  S.refreshFunctionNames();
+  if (Persist && neverd_renames_save(Sess) != 0) {
+    S.Renames = PreviousRenames;
+    S.OriginalNames = PreviousOriginals;
+    S.refreshFunctionNames();
+    return -1;
+  }
+  return 0;
+}
+} // namespace neverd::sdk
+
 int neverd_rename_addr(neverd_session_t Sess, neverd_va_t Addr,
                        const char *Name) {
   auto *S = toSession(Sess);
   if (!S)
     return -1;
-  S->clearError();
-  if (!S->Loaded) {
-    S->setError("no binary loaded");
-    return -1;
-  }
-  const llvm::StringRef NewName = Name ? Name : "";
-  (void)neverd_func_count(Sess);
-  if (const auto Problem = nameProblem(*S, Addr, NewName)) {
-    S->setError(*Problem);
-    return -1;
-  }
-  if (!S->Img.readVA(Addr, 1)) {
-    S->setError(vaHex(Addr) + " is not in the image");
-    return -1;
-  }
-  const auto PreviousRenames = S->Renames;
-  const auto PreviousOriginals = S->OriginalNames;
-  if (NewName.empty()) {
-    S->Renames.erase(Addr);
-  } else {
-    // What the address was called before the user named it.
-    if (!S->OriginalNames.count(Addr))
-      if (const Symbol *Sym = S->Img.findSymbolAt(Addr); Sym && !Sym->IsFunc)
-        S->OriginalNames[Addr] = Sym->Name;
-    S->Renames[Addr] = NewName.str();
-  }
-  S->forgetEmittedSources();
-  // A function entry takes the name in the function list too.
-  S->refreshFunctionNames();
-  if (neverd_renames_save(Sess) != 0) {
-    S->Renames = PreviousRenames;
-    S->OriginalNames = PreviousOriginals;
-    S->refreshFunctionNames();
-    return -1;
-  }
-  return 0;
+  return renameAddress(*S, Sess, Addr, Name ? Name : "", /*Persist=*/true);
 }
 
 const char *neverd_renames_json(neverd_session_t Sess) {

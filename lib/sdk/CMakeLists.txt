@@ -32,6 +32,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIFast.cpp
     capi/ResourceHandles.cpp
     capi/NeverDCAPICxxClasses.cpp
+    capi/NeverDCAPIIDADatabase.cpp
     capi/NeverDCAPIObjC.cpp
     capi/NeverDCAPISwift.cpp
     capi/BytecodeOperands.cpp

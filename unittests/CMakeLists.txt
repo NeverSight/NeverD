@@ -592,6 +592,7 @@ if(TARGET neverd_shared)
     SearchCAPITests.cpp
     CallArgumentsCAPITests.cpp
     CxxClassesCAPITests.cpp
+    IDADatabaseCAPITests.cpp
     LINK_LIBS neverd_shared LLVMSupport
   )
   target_include_directories(NeverDSearchCAPITests PRIVATE
