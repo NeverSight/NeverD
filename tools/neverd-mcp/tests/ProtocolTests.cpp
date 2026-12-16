@@ -1291,6 +1291,52 @@ MCP_TEST(IdleAnalysisRunsWhileNoRequestWaits) {
           "the ping is answered");
 }
 
+MCP_TEST(AnAnsweredIdMayBeSentAgain) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  // The second ping, with the first one's id, is read while the first answer
+  // is being written: the answer is out, so the id is free.
+  std::mutex Lock;
+  std::condition_variable Changed;
+  bool Answered = false, SecondRead = false;
+  std::string Output;
+  const auto Status = serve(
+      Service, Session,
+      [&, Calls = 0](char *Into, std::size_t Size) mutable -> std::size_t {
+        std::unique_lock Guard(Lock);
+        const auto Call = Calls++;
+        if (Call == 2) {
+          SecondRead = true;
+          Changed.notify_all();
+          return 0;
+        }
+        if (Call == 1)
+          Changed.wait(Guard, [&] { return Answered; });
+        const auto Ping = line(request("ping", nullptr, 7));
+        std::copy_n(Ping.data(), std::min(Size, Ping.size()), Into);
+        return Ping.size();
+      },
+      [&](std::string_view Text) {
+        std::unique_lock Guard(Lock);
+        Output += Text;
+        if (!Answered) {
+          Answered = true;
+          Changed.notify_all();
+          // Return once the reader has taken the second ping.
+          Changed.wait_for(Guard, std::chrono::seconds(5),
+                           [&] { return SecondRead; });
+        }
+        return true;
+      });
+  require(Status == 0, "serve ends with its input");
+  const auto Second = transport::parseJson(Output.substr(
+      Output.find('\n') + 1,
+      Output.find('\n', Output.find('\n') + 1) - Output.find('\n') - 1));
+  require(Second["id"] == 7 && Second.contains("result"),
+          "the id is answered again: " + Output);
+}
+
 MCP_TEST(ACancelledRequestIsNotAnswered) {
   // The first call holds the executor until the cancellation is read.
   struct Blocking final : Backend {
