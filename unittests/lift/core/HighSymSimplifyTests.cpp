@@ -42,6 +42,7 @@ namespace neverd {
 bool simplifyAllExprs(std::vector<HighStmt> &);
 void zeroUndemandedUnknownBytes(HighFunc &, Arch);
 void eliminateUnusedValues(HighFunc &);
+ExprPtr projectHighIntegerBits(const ExprPtr &, uint64_t);
 } // namespace neverd
 
 namespace {
@@ -3762,6 +3763,49 @@ TEST(HighExprSimplify, SharedObservableSeedsDoNotSpendBudgetPerRoot) {
     for (const auto &Stmt : F.Body)
       EXPECT_EQ(Stmt.Val, Shared);
   }
+}
+
+TEST(HighExprSimplify, ADefinitionKeepsTheNumberItWrites) {
+  // Go's `bitSize = 64` is read only as the shift count `bitSize & 63`.
+  // Projecting the number by what its readers read would print 0, though
+  // it reads nothing and the program wrote 64. A view of the number is
+  // taken, which leaves the number the definition writes.
+  for (const bool Viewed : {false, true}) {
+    SCOPED_TRACE(Viewed);
+    ExprPtr Value = HighExpr::makeConst(64, Viewed ? 8 : 4);
+    if (Viewed) {
+      Value =
+          HighExpr::makeBinop(NdOp::SUBBYTES, Value, HighExpr::makeConst(0, 4));
+      Value->Type = NdType::makeInt(4, false);
+    }
+    auto Count = HighExpr::makeVar(tempOfSize(1, 4));
+    HighFunc F;
+    F.ReturnType = NdType::makeInt(4, false);
+    F.Body = {assignValue(Count, Value),
+              returnValue(HighExpr::makeBinop(NdOp::INT_AND, Count,
+                                              HighExpr::makeConst(0x3F, 4)))};
+    zeroUndemandedUnknownBytes(F, Arch::X64);
+    ASSERT_EQ(F.Body.front().Val->Kind, ExprKind::Const)
+        << F.Body.front().str();
+    EXPECT_EQ(F.Body.front().Val->ConstVal, 64U);
+    EXPECT_EQ(F.Body.front().Val->Type->Size, 4U);
+  }
+}
+
+TEST(HighExprSimplify, AnAndOfABitsNoOneReadsIsZero) {
+  // `(x & 0xFF00) | flag` read as its low byte: the AND's bits are all above
+  // it, so the AND is zero, not `0 & 0`.
+  auto X = HighExpr::makeVar(tempOfSize(1, 4));
+  auto Flag = HighExpr::makeVar(tempOfSize(2, 4));
+  auto High =
+      HighExpr::makeBinop(NdOp::INT_AND, X, HighExpr::makeConst(0xFF00, 4));
+  auto Word = HighExpr::makeBinop(NdOp::INT_OR, High, Flag);
+  const auto Projected = projectHighIntegerBits(Word, 0xFF);
+  ASSERT_EQ(Projected->Kind, ExprKind::BinOp) << Projected->str();
+  ASSERT_EQ(Projected->Operands.size(), 2U);
+  EXPECT_EQ(Projected->Operands[0]->Kind, ExprKind::Const) << Projected->str();
+  EXPECT_EQ(Projected->Operands[0]->ConstVal, 0U);
+  EXPECT_EQ(Projected->Operands[1], Flag);
 }
 
 TEST(HighExprSimplify, VoidReturnDiscardsOnlyUnobservedResultBits) {

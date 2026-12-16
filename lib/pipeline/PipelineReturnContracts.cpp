@@ -297,6 +297,9 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
+  if (Op.IsTailCall && !Op.DoesNotReturn &&
+      isX86LinuxBoundVoidHelper(Image, Op))
+    return true;
   return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
          !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&
          (!Op.SourceCallHint || isReturningVoidSourceCall(Op)) &&
@@ -349,8 +352,11 @@ public:
       // A link-register return usually names the destination. An x86 return
       // names its result even after copy propagation substitutes a source.
       if ((Operand.Kind == MedVar::Reg && Operand.RegOff == TRI.IntReturnReg) ||
-          TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64)
+          TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64) {
+        if (readsBackEntryValue(Operand))
+          return {Origin::Entry};
         return {Origin::Definition, &Operand};
+      }
     }
     if (const auto Local = definitionIn(Block, Index))
       return *Local;
@@ -413,6 +419,9 @@ private:
   llvm::SmallPtrSet<const MedOp *, 4> BoundVoidCalls;
   llvm::SmallDenseMap<const MedBlock *, ReturnRegister, 8> Ends;
   llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
+  std::map<std::pair<int, int>, const MedOp *> Definitions;
+  std::optional<EntryStackOffsetProof> Frame;
+  std::map<int64_t, bool> SlotsReadBack;
 
   const MedBlock *blockById(int Id) {
     if (Id >= 0 && static_cast<size_t>(Id) < Func.Blocks.size() &&
@@ -422,6 +431,90 @@ private:
       for (const MedBlock &Block : Func.Blocks)
         SparseBlocks.try_emplace(Block.Id, &Block);
     return SparseBlocks.lookup(Id);
+  }
+
+  /// Whether \p Value, what an x86 return hands back, is the result
+  /// register's entry value read back from the frame slot the entry block
+  /// stored it to, as an alignment `push rax` ... `pop rax; ret` leaves it:
+  /// nothing else stores to the slot, and no frame address leaves the
+  /// operations that read and write the frame, so neither a callee nor a
+  /// store through a pointer reaches it. Such a return writes nothing of
+  /// its own there.
+  bool readsBackEntryValue(const MedVar &Value) {
+    // Copy propagation may name the pop's own value for the register.
+    if (Value.Size != TRI.FullRegWidth || Value.Id < 0 ||
+        (Value.Kind == MedVar::Reg && Value.SSAVer == 0) ||
+        Func.Blocks.empty() || !Func.CompleteLiftCoverage || Func.SkippedSSA)
+      return false;
+    if (Definitions.empty())
+      for (const MedBlock &B : Func.Blocks)
+        for (const MedOp &Op : B.Ops)
+          if (Op.Output.Id >= 0 && Op.Output.Size)
+            Definitions.try_emplace({Op.Output.Id, Op.Output.SSAVer}, &Op);
+    const auto Load = Definitions.find({Value.Id, Value.SSAVer});
+    if (Load == Definitions.end() || Load->second->Opcode != NdOp::LOAD ||
+        Load->second->NumInputs != 1 ||
+        Load->second->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    if (!Frame)
+      Frame.emplace(Func, Image.Arch, Image.abiFormat(), Func.EntryKind);
+    const auto Slot = Frame->offset(Load->second->Inputs[0]);
+    if (!Slot || *Slot >= 0 || *Slot > -static_cast<int64_t>(Value.Size))
+      return false;
+    if (const auto Known = SlotsReadBack.find(*Slot);
+        Known != SlotsReadBack.end())
+      return Known->second;
+    return SlotsReadBack[*Slot] = holdsOnlyEntryValue(*Slot, Value.Size);
+  }
+
+  /// Whether the frame slot at \p Slot, of \p Bytes, holds the result
+  /// register's entry value from the entry block on (readsBackEntryValue).
+  bool holdsOnlyEntryValue(int64_t Slot, uint16_t Bytes) {
+    const MedBlock &Entry = Func.Blocks.front();
+    bool EntryStore = false;
+    // A call can leave its result in the register with no output of its own
+    // before results are bound: the register's entry value is the one the
+    // entry block stores only before any call.
+    bool EntryCall = false;
+    for (const MedBlock &B : Func.Blocks)
+      for (const MedOp &Op : B.Ops) {
+        if (&B == &Entry &&
+            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+             Op.Opcode == NdOp::INTRINSIC))
+          EntryCall = true;
+        for (uint8_t I = 0; I < Op.NumInputs; ++I) {
+          const MedVar &Input = Op.Inputs[I];
+          if (Input.isConst())
+            continue;
+          const bool Address =
+              (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0;
+          if (!Address) {
+            // The stack pointer moves and is handed to calls; any other
+            // frame address used but as an access's address leaves.
+            if (Input.Kind == MedVar::Reg && Input.RegOff == TRI.StackPointer)
+              continue;
+            if (const auto At = Frame->offset(Input); At && *At < 0)
+              return false;
+            continue;
+          }
+          const auto At = Frame->offset(Input);
+          // A stack pointer the proof cannot place may address the slot.
+          if (!At && Input.Kind == MedVar::Reg &&
+              Input.RegOff == TRI.StackPointer)
+            return false;
+          if (!At || Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
+              !Op.Inputs[1].Size || *At >= Slot + static_cast<int64_t>(Bytes) ||
+              *At + static_cast<int64_t>(Op.Inputs[1].Size) <= Slot)
+            continue;
+          const MedVar &Stored = Op.Inputs[1];
+          if (EntryStore || &B != &Entry || EntryCall || *At != Slot ||
+              Stored.Kind != MedVar::Reg || Stored.RegOff != TRI.IntReturnReg ||
+              Stored.SSAVer != 0 || Stored.Size != Bytes)
+            return false;
+          EntryStore = true;
+        }
+      }
+    return EntryStore;
   }
 
   std::optional<ReturnRegister> definitionIn(const MedBlock &Block,
@@ -2028,7 +2121,7 @@ private:
       // Neither is a selected return value. Do not impose a parameter list:
       // user_namespace/idmap and inode arguments vary by kernel generation.
       if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
-          (x86LinuxVoidParameters(Func.Name) ||
+          (x86LinuxVoidParameters(Func.Name, Img.Arch) ||
            (Img.X86LinuxSites && Img.X86LinuxSites->isVoidLogger(Func.Entry)) ||
            Func.Name == "ima_post_create_tmpfile" ||
            Func.Name == "ima_inode_post_setattr") &&

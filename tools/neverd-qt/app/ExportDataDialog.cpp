@@ -12,6 +12,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
@@ -29,7 +30,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSizePolicy>
-#include <QStyle>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -40,7 +40,7 @@ enum Format { Hex, SpacedHex, String, HexArray, DecimalArray, Raw };
 
 ExportDataDialog::ExportDataDialog(Session &session, Address first,
                                    Address last, QWidget *parent)
-    : QDialog(parent), SessionRef(session) {
+    : WrappingDialog(parent), SessionRef(session) {
   setObjectName(QStringLiteral("exportDataDialog"));
   setWindowTitle(tr("Export data"));
   setWindowIcon(icon(QStringLiteral("file_produce")));
@@ -79,7 +79,7 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   Status->setTextInteractionFlags(Qt::TextSelectableByMouse);
   Status->setWordWrap(true);
   Status->setProperty("statusLine", true);
-  StatusIcon = new QLabel(this);
+  StatusIcon = new IconLabel({}, this);
   StatusIcon->setMinimumHeight(Status->fontMetrics().height());
   summary->addWidget(StatusIcon, 0, Qt::AlignTop);
   summary->addWidget(Status, 1);
@@ -126,8 +126,7 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
 }
 
 void ExportDataDialog::setStatus(const QString &text, const QString &glyph) {
-  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
-  StatusIcon->setPixmap(icon(glyph).pixmap(side, side));
+  StatusIcon->setIcon(icon(glyph));
   Status->setText(text);
 }
 

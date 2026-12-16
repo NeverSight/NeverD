@@ -26,6 +26,10 @@ jobs:
           - {runner: windows-latest, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, library: neverd_fixture.dll}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # The Harness builds its sandbox interpreter from this submodule.
+      - name: Check out the Monty source
+        shell: bash
+        run: git submodule update --init --depth 1 third_party/monty
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'

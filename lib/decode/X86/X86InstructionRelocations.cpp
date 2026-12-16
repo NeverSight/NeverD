@@ -13,6 +13,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 
 #include <cstring>
 
@@ -62,6 +63,8 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
   if ((!Seg && !Img.imageBaseOffset(Target)) ||
       Target < limits::kMinGlobalDataAddr ||
       (Seg && Seg->Flags == SegmentFlags::None))
+    return;
+  if (Seg && !Seg->VA && isLinkedPerCpuOffset(Img, Target))
     return;
   // A relocation the loader recorded for the field already owns it.
   const va_t FieldVA = DI.Addr + Offset;

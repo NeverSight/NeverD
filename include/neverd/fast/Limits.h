@@ -21,8 +21,8 @@ namespace neverd::fast::limits {
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 
-/// Bytes from the function entry whose instruction starts a single-mode
-/// walk records by bit. More distant starts use the address map.
+/// Initial reach of the single-mode start bitmap in bytes. A dense walk
+/// can grow it one word at a time until a distant start needs the map.
 inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 
 /// Target operations per chunk of a walk. One instruction can require
@@ -58,6 +58,13 @@ inline constexpr size_t kRetainedListingInstructions = size_t{1} << 10;
 /// Keep at most one exceptionally large listing across argument rounds.
 /// Smaller bodies can share their worker's storage with the next function.
 inline constexpr size_t kLargeListingInstructions = size_t{1} << 16;
+
+/// Estimate for preallocating a large listing. A statement often
+/// needs a line for a temporary as well as the side effect itself.
+/// This is a reserve hint, never a limit on emitted text.
+inline constexpr size_t kLargeStatementBytes = 96;
+/// Bound speculative space when most of a large body's stores disappear.
+inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
 
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
@@ -161,6 +168,9 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
+/// Distinct stack failures a partial listing can stop at on separate paths.
+/// Each stop costs another walk, so keep the retries bounded.
+inline constexpr unsigned kMaxListingStackCuts = 4;
 /// Bound the number of call and equation pairs visited across rounds
 /// when the linear stack cleanup rules leave coupled amounts.
 inline constexpr size_t kMaxStackConstraintVisits = size_t{1} << 20;

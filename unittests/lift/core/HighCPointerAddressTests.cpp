@@ -1541,6 +1541,39 @@ TEST(HighCPointerAddresses, SameAddressSignedIncrementKeepsModularExpression) {
   EXPECT_NE(Source.find("(uint32_t)"), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, LaterLoadDoesNotProveAnEarlierIncrement) {
+  const auto Word = NdType::makeInt(4, false);
+  HighFunc F;
+  F.Name = "store_then_reload";
+  F.Entry = 0x140001000;
+  F.ReturnType = Word;
+  F.Params = {{"out", NdType::makePtr(Word)}, {"input", Word}};
+  const auto Addr = parameter(0, F.Params.front().Type);
+  MedVar V;
+  V.Kind = MedVar::Temp;
+  V.Id = 94;
+  V.Size = 4;
+  V.TheArch = Arch::X64;
+  auto Base = HighExpr::makeVar(V, Word);
+  HighStmt Init;
+  Init.Kind = StmtKind::Assign;
+  Init.Dst = Base;
+  Init.Val = parameter(1, Word);
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = Addr;
+  Store.StoreVal =
+      HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(7, 4));
+  Store.StoreVal->Type = Word;
+  HighStmt Reload = Init;
+  Reload.Val = HighExpr::makeLoad(Addr, Word);
+  F.Body = {Init, Store, Reload};
+  returnValue(F, Base);
+  const auto Text = emitFunctions({F});
+  EXPECT_EQ(Text.find("+="), std::string::npos) << Text;
+  EXPECT_NE(Text.find("+ 7"), std::string::npos) << Text;
+}
+
 TEST(HighCPointerAddresses, InlinedSignedIncrementKeepsModularExpression) {
   auto Rec = NdType::makeNamedRecord("CAuxData", 16);
   const auto I32 = NdType::makeInt(4, true);
@@ -10547,6 +10580,51 @@ TEST(HighCPointerAddresses, PointerClassReturnIsIndirectResult) {
       Source.find("CStringT* MakeName(CStringT* result, ProbeRecord* record)"),
       std::string::npos)
       << Source;
+}
+
+TEST(HighCPointerAddresses, PDBClassPointerReturnIsThePointer) {
+  // CodeView gives a function that returns a class through a hidden pointer
+  // the class itself as its return type, with the returns-UDT option. A
+  // pointer to a class whose layout came from a PDB is the pointer the
+  // function returns: its definition takes no hidden result, as neither
+  // its declaration nor its calls do.
+  class GetterDbg : public NullDebugContext {
+  public:
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr != 0x140001000)
+        return std::nullopt;
+      auto Box = NdType::makeNamedRecord("Box", 4);
+      Box->Passing = NdRecordPassing::Microsoft;
+      FunctionSym FS;
+      FS.Name = "Box_current";
+      FS.Addr = Addr;
+      FS.ReturnType = NdType::makePtr(Box);
+      FS.Params.emplace_back("which", NdType::makeInt(4));
+      return FS;
+    }
+    bool hasInfo() const override { return true; }
+  } Dbg;
+
+  HighFunc Func;
+  Func.Name = "Box_current";
+  Func.Entry = 0x140001000;
+  Func.ReturnType = NdType::makeInt(8);
+  Func.Params = {{"arg0", NdType::makeInt(4)}};
+  HighStmt Ret;
+  Ret.Kind = StmtKind::Return;
+  Ret.RetVal = HighExpr::makeConst(0x140003000, 8);
+  Func.Body.push_back(std::move(Ret));
+
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.Format = BinaryFormat::COFF;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options, &Dbg));
+  OS.flush();
+  EXPECT_NE(Source.find("Box* Box_current(int32_t which)"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("Box* result"), std::string::npos) << Source;
 }
 
 TEST(HighCPointerAddresses, PointerClassReturnDropsZeroSretOperand) {
@@ -39296,7 +39374,8 @@ static std::string windowsEHCorpusFunction(const char *Probe, va_t Entry) {
 
 /// The whole HighC unit of a windows-eh corpus image, where each `__finally`
 /// clause takes its handler's body; empty when the corpus is unavailable.
-static std::string windowsEHCorpusUnit(const char *Probe) {
+static std::string windowsEHCorpusUnit(const char *Probe,
+                                       bool Structured = true) {
   if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
     return {};
   const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
@@ -39320,12 +39399,19 @@ static std::string windowsEHCorpusUnit(const char *Probe) {
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = Structured;
   Options.TheArch = Img->Arch;
   Options.Format = Img->Format;
   Options.Image = &*Img;
   EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
   OS.flush();
   return Source;
+}
+
+// These tests inspect the original EBP slots, labels and catch continuations
+// exposed by plain C. The Windows EH corpus also runs the typed C++ view.
+static std::string windowsEHFrameUnit(const char *Probe) {
+  return windowsEHCorpusUnit(Probe, /*Structured=*/false);
 }
 
 TEST(HighCPointerAddresses, AHomeOnlyAFinallyClauseReadsStays) {
@@ -39366,7 +39452,7 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
                   "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
                   "L_401252:"}}) {
     SCOPED_TRACE(Probe);
-    const std::string Unit = windowsEHCorpusUnit(Probe);
+    const std::string Unit = windowsEHFrameUnit(Probe);
     if (Unit.empty())
       GTEST_SKIP() << "windows-eh corpus is not available";
     const size_t Start = Unit.find("/* neverd.entry: 0x4011B0 */");
@@ -39391,8 +39477,8 @@ TEST(HighCPointerAddresses, AnX86CatchBlockReadsItsParentsFrame) {
   // too, and its catch reads the buffer index and the thrown pointer from
   // the function's slots.
   const std::string Unit =
-      windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
-                          "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
+      windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                         "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
   const size_t Start = Unit.find("/* neverd.entry: 0x4013F0 */");
   ASSERT_NE(Start, std::string::npos);
   const std::string F =
@@ -39436,8 +39522,8 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
     return true;
   };
   const std::string Unit =
-      windowsEHCorpusUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
-                          "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
+      windowsEHFrameUnit("msvc/vs2019/x86/native/no-gs/o0/abi-probe/"
+                         "cxx_eh_probe-msvc-x86-native-no-gs-o0.exe");
   if (Unit.empty())
     GTEST_SKIP() << "windows-eh corpus is not available";
   const std::string F = FunctionAt(Unit, "/* neverd.entry: 0x4011B0 */");
@@ -39475,16 +39561,16 @@ TEST(HighCPointerAddresses, AnX86CatchResumesAtTheContinuationItReturns) {
   // The /GS build reserves the saved stack pointer's slot with `push ecx`
   // before its prologue saves the stack pointer there.
   const std::string Guarded =
-      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
-                                     "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
+      FunctionAt(windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o0/abi-probe/"
+                                    "cxx_eh_probe-msvc-x86-native-gs-o0.exe"),
                  "/* neverd.entry: 0x4011B0 */");
   ASSERT_FALSE(Guarded.empty());
   EXPECT_EQ(Guarded.find("return 0x"), std::string::npos) << Guarded;
   // At /O2 the outer catch's return block is `mov eax, 0x401241; ret` alone,
   // which a jump to it folded back into `return 0x401241;`.
   const std::string Optimized =
-      FunctionAt(windowsEHCorpusUnit("msvc/vs2019/x86/native/gs/o2/abi-probe/"
-                                     "cxx_eh_probe-msvc-x86-native-gs-o2.exe"),
+      FunctionAt(windowsEHFrameUnit("msvc/vs2019/x86/native/gs/o2/abi-probe/"
+                                    "cxx_eh_probe-msvc-x86-native-gs-o2.exe"),
                  "/* neverd.entry: 0x401190 */");
   ASSERT_FALSE(Optimized.empty());
   EXPECT_EQ(Optimized.find("return 0x"), std::string::npos) << Optimized;
@@ -39583,7 +39669,7 @@ TEST(HighCPointerAddresses, AnX86CookieCheckKeepsWhatItsCallerReturns) {
                   "cxx_eh_probe-msvc-x86-native-gs-o0.exe",
                   "sub_4015F0("}}) {
     SCOPED_TRACE(Probe);
-    const std::string Unit = windowsEHCorpusUnit(Probe);
+    const std::string Unit = windowsEHFrameUnit(Probe);
     if (Unit.empty())
       GTEST_SKIP() << "windows-eh corpus is not available";
     // `sub_4013F0` returns the sum its catch stored at [ebp-0x60] after its
@@ -48691,15 +48777,17 @@ TEST(HighCPointerAddresses, MergedXmm0ResultIsTheDoubleReturnValue) {
   EXPECT_NE(HighC.find("double sub_140001000("), std::string::npos) << HighC;
   EXPECT_NE(HighC.find("__builtin_bit_cast(double, "), std::string::npos)
       << HighC;
-  // Both conversions complete MXCSR state, so the rounding path prints as
-  // the state helpers rather than as a bare C cast.
+  // The conversion that rounds as MXCSR says completes MXCSR state, so it
+  // prints as its state helper rather than as a bare C cast. The conversion
+  // back, in a function that leaves the floating environment alone, is C's.
   // The double parameter's bits (AVectorRegisterParameterIsAFloat).
   const auto ToInteger = HighC.find(
       "neverd_x86_fp_cvt_to_int_state_f64_i64(__builtin_bit_cast(uint64_t, "
       "(double)(arg0)), ");
   ASSERT_NE(ToInteger, std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("neverd_x86_cvtsi2sd_source64(", ToInteger),
-            std::string::npos)
+  EXPECT_NE(HighC.find("(double)((int64_t)", ToInteger), std::string::npos)
+      << HighC;
+  EXPECT_EQ(HighC.find("neverd_x86_cvtsi2sd_source64("), std::string::npos)
       << HighC;
   EXPECT_NE(HighC.find("neverd_x86_write_mxcsr(", ToInteger), std::string::npos)
       << HighC;

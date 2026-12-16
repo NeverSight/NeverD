@@ -99,6 +99,7 @@ ColumnLayout {
         border.width: 1
         border.color: composer.activeFocus ? Theme.focusBorder : Theme.inputLine
         ColumnLayout {
+            id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
             ScrollView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
@@ -117,16 +118,19 @@ ColumnLayout {
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }
-                RowLayout {
-                    Layout.fillWidth: true
-                    ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+            RowLayout {
+                id: composerActions
+                Layout.fillWidth: true
+                ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
                 Label {
                     textFormat: Text.PlainText
                     text: view.objectApproval ? qsTr("Waiting for approval")
                           : view.chat && view.chat.running ? qsTr("Analyzing…") : qsTr("Side chat")
                     color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
                 }
-                Item { Layout.fillWidth: true }
+                OutputRateLabel { session: view.chat }
                 ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}) }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {
@@ -148,6 +152,10 @@ ColumnLayout {
                     }
                 }
             }
+        }
+        ComposerFocusArea {
+            editor: composer
+            height: composerColumn.y + composerActions.y
         }
     }
     Connections { target: view.chat; function onDraftChanged() { composer.text = view.chat.draft } }

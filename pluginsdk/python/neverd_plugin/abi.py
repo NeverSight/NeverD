@@ -1314,6 +1314,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_ida_database_json",
+    "const char *",
+    ["const char *", "const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_dwarf_reference_json",
     "const char *",
     ["const char *"],
@@ -1551,6 +1557,11 @@ _declare(
     "neverd_session_set_map_path_ex",
     "int",
     ["neverd_session_t", "const char *", "int"],
+)
+_declare(
+    "neverd_session_set_ida_database_path",
+    "void",
+    ["neverd_session_t", "const char *"],
 )
 _declare(
     "neverd_session_inspect_map_json",
@@ -1984,6 +1995,18 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_cxx_classes_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_call_arguments_json",
+    "const char *",
+    ["neverd_session_t", "neverd_va_t", "int"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_cfg_json",
     "const char *",
     ["neverd_session_t", "neverd_va_t"],
@@ -2228,6 +2251,12 @@ _declare(
     "neverd_name_check", "int", ["neverd_session_t", "neverd_va_t", "const char *"]
 )
 _declare("neverd_names_prepare", "int", ["neverd_session_t"])
+_declare(
+    "neverd_ida_import_json",
+    "const char *",
+    ["neverd_session_t", "const char *", "const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
 _declare(
     "neverd_rename_addr", "int", ["neverd_session_t", "neverd_va_t", "const char *"]
 )

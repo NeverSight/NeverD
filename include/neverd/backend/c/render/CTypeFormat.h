@@ -123,6 +123,14 @@ bool isStringLiteralText(llvm::StringRef Text);
 std::optional<std::string> imageStringComment(const BinaryImage *Img,
                                               va_t Addr);
 
+/// The \p Count bytes at \p Addr in readable, non-executable image bytes as
+/// imageStringComment reads a string, when they are UTF-8 text: a string the
+/// program passes with its length, as Go passes its strings, has no
+/// terminator and ends where its count says.  None when the bytes are not
+/// all readable data or are not text.
+std::optional<std::string> imageCountedStringComment(const BinaryImage *Img,
+                                                     va_t Addr, uint64_t Count);
+
 /// Readable text in proven stack bytes, with its original observation address.
 /// A comment only: the source retains every original load and store.
 std::optional<std::string>
@@ -171,24 +179,29 @@ inline bool isMsvcClassValueReturn(const TypeRef &Ty, Arch Architecture,
            (Ty->Size == 1 || Ty->Size == 2 || Ty->Size == 4 || Ty->Size == 8));
 }
 
-/// TPI sometimes writes `CStringT*` for a class-by-value return, and sometimes
-/// a getter really returns `T*` in RAX.  Treat the pointer encoding as sret
-/// only when a call site shows a hidden result pointer.
+/// A prototype may write `CStringT*` for a class it returns by value, and a
+/// getter may really return `T*` in RAX: treat the pointer encoding as sret
+/// only when a call site shows a hidden result pointer.  A PDB never encodes
+/// a value return so.  CodeView gives such a function the class itself as
+/// its return type, with the returns-UDT option, so a pointer to a record
+/// whose layout came from a PDB is the pointer the function returns.
 inline bool isMsvcPointerEncodedClassReturn(const TypeRef &Ty,
                                             Arch Architecture,
                                             BinaryFormat Format) {
-  // A C declaration's pointer to a record is a pointer, in RAX.
+  // A C declaration's pointer to a record is a pointer, in RAX, and so is a
+  // PDB's.
   return Architecture == Arch::X64 && Format == BinaryFormat::COFF && Ty &&
          Ty->Kind == NdTypeKind::Ptr && Ty->Pointee &&
          Ty->Pointee->Kind == NdTypeKind::Struct &&
          !Ty->Pointee->SourceName.empty() && !Ty->Pointee->IsEnum &&
-         Ty->Pointee->Passing != NdRecordPassing::ByValue;
+         Ty->Pointee->Passing != NdRecordPassing::ByValue &&
+         Ty->Pointee->Passing != NdRecordPassing::Microsoft;
 }
 
 /// MSVC x64 returns a named C++ class/struct through a hidden pointer in RCX.
-/// Enums stay in RAX.  Pointer-to-class TPI is included so current-function
-/// prototypes still inject `result` for `CStringT*` methods; externs must
-/// also see a real sret operand.
+/// Enums stay in RAX.  A pointer-encoded prototype is included so
+/// current-function prototypes still inject `result` for `CStringT*`
+/// methods; externs must also see a real sret operand.
 inline TypeRef msvcIndirectReturnRecordType(const TypeRef &Ty,
                                             Arch Architecture,
                                             BinaryFormat Format) {

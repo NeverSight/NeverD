@@ -53,7 +53,7 @@ Dialog {
             Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.evidence; text: qsTr("Recorded evidence"); color: Theme.text; font.weight: Font.Medium }
             MarkdownView { visible: !!editor.backend.goal.evidence; source: editor.backend.goal.evidence || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
             Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.nextStep; text: qsTr("Next step: %1").arg(editor.backend.goal.nextStep); color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.error; text: editor.backend.goal.error || ""; color: Theme.error; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.error; text: editor.backend.goal.error || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
         }
     }
     footer: RowLayout {

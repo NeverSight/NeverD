@@ -208,6 +208,36 @@ bool projectGoMixedResults(MedFunc &Func, Arch A,
 /// field of it or a view of one.
 bool storesGoStackCallResult(llvm::ArrayRef<MedOp> Ops, size_t Index);
 
+/// A read of a word a call left in its argument words with no value in C:
+/// the read's address, the call's and its callee's.
+struct GoUnreturnedCallWord {
+  va_t Read = InvalidVA;
+  va_t Call = InvalidVA;
+  va_t Callee = InvalidVA;
+};
+
+/// The first read in \p Func, after a call, of a byte of the words of the
+/// caller's frame the call's callee takes its arguments and results in, on
+/// some path before a store writes the byte again or an operation hands an
+/// address at or below it on, which a callee may then write through.
+/// \p CallWords gives how many bytes those words are for a call, or none for
+/// a call not to follow.  A call returns there only what the view stores
+/// after it (storeGoStackCallResults): a callee that writes a result through
+/// the address of those words, as a cgo call's C function does, leaves the
+/// read no value in C.  None where no read does so, or where a call's stack
+/// pointer, an offset or the work allowed is not known or exceeded.
+/// The argument words of a call goUnreturnedCallWordRead follows, as many
+/// bytes as Bytes: Returns when the callee returns values in them, as Go
+/// assembly does on the stack, else the call leaves them with none.
+struct GoCallWords {
+  uint32_t Bytes = 0;
+  bool Returns = false;
+};
+
+std::optional<GoUnreturnedCallWord> goUnreturnedCallWordRead(
+    const MedFunc &Func, Arch A, BinaryFormat F,
+    llvm::function_ref<std::optional<GoCallWords>(const MedOp &)> CallWords);
+
 /// Whether some operation of \p Func gives the stack pointer a value that is
 /// no constant away from the one the function was entered with: it loads the
 /// pointer, masks it or takes another stack's.  The words a stack-ABI

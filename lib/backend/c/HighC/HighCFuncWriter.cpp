@@ -13,9 +13,14 @@
 
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
+#include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFWin32ContextReport.h"
+#include "../COFFWin32RegistrationPrologue.h"
+#include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
+#include "../X86/Win32Onexit.h"
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
@@ -24,6 +29,7 @@
 #include "../render/X86/X86NativeFeatures.h"
 #include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
+#include "X86/HighCWindowsStartup.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -547,6 +553,9 @@ bool HighCWriter::isAnalysisOnlyFunction(const HighFunc &Func) const {
     return true;
   // A Go flow the C cannot state keeps its readable form.
   if (GoRefusals.count(&Func))
+    return true;
+  // So do landing pads the support library cannot enter.
+  if (!itaniumSupportGap(Func).empty())
     return true;
   // C++ tables the C lowers (lowersMsvcExceptions) are executable C.
   if (lowersMsvcExceptions(Func)) {
@@ -1516,6 +1525,230 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
   }
   if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
       Opts.PrecallMemory == Win64PrecallMemory::None &&
+      Opts.Format == BinaryFormat::COFF && Opts.TheArch == Arch::X86 &&
+      !Func.SourceTypeHint && Func.Params.size() <= 3) {
+    const auto EmitContext = [&]() {
+      const auto Get = [&](va_t VA) -> const HighFunc * {
+        const auto It = DefinedFunctionsByAddress.find(VA);
+        return It == DefinedFunctionsByAddress.end() ? nullptr : It->second;
+      };
+      const auto Plain = [&](const HighFunc &F) {
+        return !F.SourceTypeHint && !F.IsVariadic && !F.AnalysisOnly &&
+               !F.ReturnsNoValue && !F.HasUnresolvedSEHFrame &&
+               !F.ReturnProtection && !debugFunction(F) &&
+               !sourceBodyOrigin(F) &&
+               !userDeclaresCallee(functionIdentifier(F)) &&
+               !Opts.Image->functionHasBytePatch(F.Entry);
+      };
+      if (Func.Params.size() == 3 && Plain(Func) &&
+          typeToC(Func.ReturnType) == "int8_t" &&
+          typeToC(Func.Params[0].Type) == "void*" &&
+          typeToC(Func.Params[1].Type) == "int32_t" &&
+          typeToC(Func.Params[2].Type) == "int32_t") {
+        if (auto Init = c_stub::Win32Onexit::read(*Opts.Image, Func.Entry)) {
+          const auto Binds = [&](va_t PC, llvm::StringRef Name, size_t Args) {
+            if (userDeclaresCallee(Name))
+              return false;
+            if (auto *Target = Get(PC))
+              return Plain(*Target) && Target->Params.size() == Args &&
+                     functionIdentifier(*Target) == Name;
+            return DefinedFunctionsByAddress.size() == 1 &&
+                   imageFunctionSymbol(PC).empty();
+          };
+          const auto &I = Init->Code;
+          if (Func.OriginalSize != I.End - Func.Entry ||
+              !Binds(I.Query, Init->Query, 0) ||
+              !Binds(I.Report, Init->Report, 1) ||
+              userDeclaresCallee("_initialize_onexit_table") ||
+              userDeclaresCallee("_seh_filter_dll"))
+            return false;
+          for (const auto &B : ImageBackings) {
+            if (I.Flag < B.Base || I.Flag >= B.End || I.Table < B.Base ||
+                I.Table + 24 > B.End || B.Header || B.External ||
+                B.UsesOriginalAddress)
+              continue;
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            const auto Decl = "int8_t " + functionIdentifier(Func) +
+                              "(void* arg0, int32_t arg1, int32_t arg2)";
+            Init->write(OS, Decl, B.Words.empty() ? B.Name : B.Words, B.Base,
+                        B.Pad);
+            return true;
+          }
+          return false;
+        }
+      }
+      if (Func.Params.size() == 1) {
+        if (auto R = c_stub::Win32StackReport::read(*Opts.Image, Func.Entry)) {
+          const auto Type = typeToC(Func.ReturnType);
+          if (!Plain(Func) || R->End != Func.Entry + Func.OriginalSize ||
+              (Type != "int32_t" && Type != "uint32_t") ||
+              typeToC(Func.Params[0].Type) != Type ||
+              userDeclaresCallee("memset") ||
+              userDeclaresCallee("IsProcessorFeaturePresent") ||
+              userDeclaresCallee("IsDebuggerPresent") ||
+              userDeclaresCallee("SetUnhandledExceptionFilter") ||
+              userDeclaresCallee("UnhandledExceptionFilter"))
+            return false;
+          // A standalone selection can omit the one-store helper, the
+          // only reference to this word. Use the original image storage
+          // contract just as the LLVM writer does. Never shadow a backing.
+          if (DefinedFunctionsByAddress.size() == 1 && ImageBackings.empty() &&
+              ImageObjects.empty()) {
+            const std::string Base = "unk_" + llvm::utohexstr(Opts.Image->Base);
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            R->writeOriginal(OS, functionIdentifier(Func), Type, Base,
+                             Opts.Image->Base);
+            return true;
+          }
+          for (const auto &B : ImageBackings) {
+            if (R->ResetWord < B.Base || va_t(R->ResetWord) + 4 > B.End ||
+                B.Header || B.External || B.UsesOriginalAddress)
+              continue;
+            const std::string Storage =
+                (B.Words.empty() ? B.Name : B.Words) + "+" +
+                std::to_string(B.Pad + (R->ResetWord - B.Base));
+            OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
+               << " */\n";
+            R->write(OS, functionIdentifier(Func), Type, Storage);
+            return true;
+          }
+          return false;
+        }
+      }
+      if (Func.Params.size() == 2) {
+        if (!Plain(Func) || UnitCallTargets.count(functionIdentifier(Func)) ||
+            AddressTakenDefinitions.count(&Func) ||
+            userDeclaresCallee("_except_handler4_common"))
+          return false;
+        const auto Frame =
+            c_stub::Win32RegistrationPrologue::read(*Opts.Image, Func.Entry);
+        if (!Frame || Func.OriginalSize != Frame->Size)
+          return false;
+        const auto *Translate = Get(Frame->Translate);
+        const auto *Check = Get(Frame->Check);
+        const auto Type = typeToC(Func.ReturnType);
+        if (!Translate || Translate->Params.size() != 2 || !Plain(*Translate) ||
+            !Check || Check->Params.size() != 1 || Check->SourceTypeHint ||
+            Check->IsVariadic || Check->AnalysisOnly || debugFunction(*Check) ||
+            sourceBodyOrigin(*Check) ||
+            userDeclaresCallee(functionIdentifier(*Check)) ||
+            (Type != "int32_t" && Type != "uint32_t") ||
+            typeToC(Func.Params[0].Type) != Type ||
+            typeToC(Func.Params[1].Type) != Type)
+          return false;
+        for (const auto &B : ImageBackings) {
+          if (Frame->Cookie < B.Base || Frame->Cookie + 4 > B.End || B.Header ||
+              B.External || B.UsesOriginalAddress)
+            continue;
+          const std::string Storage =
+              (B.Words.empty() ? B.Name : B.Words) + "+" +
+              std::to_string(B.Pad + (Frame->Cookie - B.Base));
+          OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+          Frame->write(OS, functionIdentifier(Func), Type, Storage,
+                       functionIdentifier(*Translate),
+                       functionIdentifier(*Check));
+          return true;
+        }
+        return false;
+      }
+      constexpr unsigned Prologue = 3;
+      const HighFunc *Start = &Func;
+      const HighFunc *Body = &Func;
+      // Splitting the fall-through adds a synthetic call at the boundary.
+      // Check the return of that very call instead of trusting the inferred
+      // extent of the prologue, which includes the synthetic operation.
+      const auto Forwards = [&](const HighFunc &F, const HighFunc *Target) {
+        if (!Target || !F.Params.empty() || !Target->Params.empty() ||
+            F.Body.size() != 2 || F.Entry + Prologue != Target->Entry)
+          return false;
+        const auto &Assign = F.Body.front();
+        const auto &Ret = F.Body.back();
+        return Assign.Kind == StmtKind::Assign && Assign.Dst &&
+               Assign.Dst->Kind == ExprKind::Var && Assign.Val &&
+               Assign.Val->Kind == ExprKind::Call &&
+               !Assign.Val->IsIndirectCall && Assign.Val->Operands.empty() &&
+               calledDefinition(*Assign.Val) == Target &&
+               Ret.Kind == StmtKind::Return && Ret.RetVal &&
+               Ret.RetVal->Kind == ExprKind::Var &&
+               Ret.RetVal->Var == Assign.Dst->Var;
+      };
+      if (Func.Params.empty()) {
+        if (const auto *Next = Get(Func.Entry + Prologue); Forwards(Func, Next))
+          Body = Next;
+        else if (Func.Entry >= Prologue)
+          if (const auto *Prior = Get(Func.Entry - Prologue);
+              Prior && Forwards(*Prior, &Func))
+            Start = Prior;
+      }
+      const auto R = c_stub::Win32ContextReport::read(*Opts.Image, Start->Entry,
+                                                      Body->Params.size());
+      if (!R)
+        return false;
+      const auto *Submit = Get(R->Submit);
+      if (!Submit || !Plain(*Body) || !Plain(*Start) ||
+          Submit->Params.size() != 1 ||
+          R->End != Body->Entry + Body->OriginalSize)
+        return false;
+      const auto Eax = imageBackingAddress(R->Eax);
+      const auto Record = imageBackingAddress(R->Record);
+      const auto Info = imageBackingAddress(R->Info);
+      if (!Eax || !Record || !Info)
+        return false;
+      c_stub::Win32ContextReport::Bindings Storage;
+      Storage.Eax = *Eax;
+      Storage.Record = *Record;
+      Storage.Info = *Info;
+      if (!R->Args)
+        for (unsigned I = 0; I != 2; ++I) {
+          const auto Cookie = imageBackingAddress(R->Cookies[I]);
+          if (!Cookie)
+            return false;
+          Storage.Cookies[I] = *Cookie;
+        }
+      const auto Type = typeToC(Func.ReturnType);
+      if (Type != "int32_t" && Type != "uint32_t")
+        return false;
+      std::vector<std::string> Parameters;
+      for (const HighParam &P : Func.Params) {
+        const std::string Param = typeToC(P.Type);
+        if (Param != "int32_t" && Param != "uint32_t" && Param != "void*")
+          return false;
+        Parameters.push_back(Param);
+      }
+      OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+      if (&Func != Body)
+        OS << "__attribute__((naked)) " << Type << " "
+           << functionIdentifier(Func)
+           << "(void) {\n"
+              "    __asm__(\"pushl %ebp\\n\\tmovl %esp, %ebp\\n\\tjmp _"
+           << functionIdentifier(*Body) << "\");\n}\n";
+      else
+        R->write(OS, functionIdentifier(Func), Storage,
+                 functionIdentifier(*Submit), Start != Body, Type, Parameters);
+      return true;
+    };
+    if (EmitContext())
+      return;
+  }
+  if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
+      Opts.PrecallMemory == Win64PrecallMemory::None &&
+      Opts.TheArch == Arch::AArch64 && Opts.Format == BinaryFormat::COFF &&
+      !Func.AnalysisOnly && !Func.DoesNotReturn && !Func.SourceTypeHint &&
+      !Func.IsVariadic && Func.Params.empty() && !Func.ReturnProtection &&
+      !Func.HasUnresolvedSEHFrame && !debugFunction(Func) &&
+      Func.ExceptionMetadata && Func.ExceptionMetadata->describesUnwindOnly() &&
+      (Func.ReturnsNoValue ||
+       (Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Void)))
+    if (auto Leaf = c_stub::coffArm64RegisterLeaf(*Opts.Image, Func.Entry)) {
+      OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+      writeExceptionAnnotation(Func);
+      Leaf->write(OS, functionIdentifier(Func));
+      return;
+    }
+  if (EmitFunctionWrapper && !SourceBody && !PortableInterface && Opts.Image &&
+      Opts.PrecallMemory == Win64PrecallMemory::None &&
       Opts.Format == BinaryFormat::COFF && Func.Body.size() == 2)
     if (auto Thunk =
             c_stub::coffRegisterThunk(*Opts.Image, Func.Entry, Opts.TheArch);
@@ -1598,6 +1831,10 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
       OS << "/* neverd.analysis-only: recovered Go defer, panic and recover "
             "as readable C; "
          << Go->second << ". */\n";
+    else if (const std::string Gap = itaniumSupportGap(Func); !Gap.empty())
+      OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
+            "C; "
+         << Gap << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";
@@ -7162,7 +7399,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     const bool EntryStack = Opts.TheArch == Arch::X86 && Opts.Image &&
                             Func.Name == "entry_SYSENTER_32" &&
                             isI386LinuxSysenter(*Opts.Image, Func.Entry);
-    if (Func.UsesNativeVariadicStack || EntryStack)
+    const bool NativeEntry =
+        Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
+    if (NativeEntry || EntryStack)
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn)
       OS << "_Noreturn ";
@@ -7299,7 +7538,37 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // The native entry refers to this private body by its assembly name.
     if (ResultRegister)
       OS << "static __attribute__((used)) ";
-    OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
+    const auto Signature = declaredAs(ReturnType, Declarator + ")");
+    const auto *First =
+        Func.Body.empty() ? nullptr : Func.Body.front().Val.get();
+    if (First && Opts.Format == BinaryFormat::COFF &&
+        c_stub::isStartupCapture(Opts.TheArch, Func, *First))
+      c_stub::writeStartupEntry(OS, Opts.TheArch, Signature, FName,
+                                typeToC(ReturnType));
+    else
+      OS << Signature << " {\n";
+    if (auto It = Win32CxxBodies.find(&Func);
+        It != Win32CxxBodies.end() &&
+        (typeToC(ReturnType) == "int32_t" ||
+         typeToC(ReturnType) == "uint32_t") &&
+        DeclaredParameters.size() == Func.Params.size() &&
+        (DeclaredParameters.empty() ||
+         (DeclaredParameters.front() == "arg0" &&
+          (typeToC(emittedParamType(Func, 0)) == "int32_t" ||
+           typeToC(emittedParamType(Func, 0)) == "uint32_t")))) {
+      const auto &Body = It->second;
+      std::optional<std::string> Address;
+      if (Body.Word) {
+        Address = imageBackingAddress(Body.Word);
+        if (!Address)
+          if (auto Name = imageObjectName(Body.Word))
+            Address = "&" + *Name;
+      }
+      if (!Body.Word || Address) {
+        OS << Body.render(Address.value_or(""));
+        return;
+      }
+    }
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
       OS << "}\n";
@@ -7309,7 +7578,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       OS << *UD0Entry;
       return;
     }
-    if (Func.UsesNativeVariadicStack || EntryStack) {
+    if (NativeEntry || EntryStack) {
       emitIndent(1);
       OS << llvm::formatv(
           c_stack::kStackIntrinsicDecl.data(), c_stack::kNativeEntrySPName,
@@ -7830,12 +8099,18 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         "C++ exception flow has no C form: the call at 0x" +
         llvm::utohexstr(*ItaniumCallOutsideBridge) +
         " that may unwind into a landing pad prints outside its statement");
+  // The printed invokes are ordered by where they sit in memory, so name the
+  // lowest pad: the reason then depends on the input alone.
+  va_t Unlabelled = 0;
   for (const HighStmt *Printed : ItaniumInvokesPrinted)
     if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        Landing && !EmittedLabels.count(Landing))
-      throw std::invalid_argument(
-          "C++ exception flow has no C form: the landing pad at 0x" +
-          llvm::utohexstr(Landing) + " prints no label");
+        Landing && !EmittedLabels.count(Landing) &&
+        (!Unlabelled || Landing < Unlabelled))
+      Unlabelled = Landing;
+  if (Unlabelled)
+    throw std::invalid_argument(
+        "C++ exception flow has no C form: the landing pad at 0x" +
+        llvm::utohexstr(Unlabelled) + " prints no label");
   for (va_t Continuation : MsvcContinuationJumps)
     if (!EmittedLabels.count(Continuation))
       throw std::invalid_argument(
@@ -7847,8 +8122,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         "Go defer, panic and recover have no C form: the deferreturn path at "
         "0x" +
         llvm::utohexstr(Func.GoSource->DeferReturn) + " prints no label");
-  if (!ItaniumInvokesPrinted.empty() || MsvcSupportWritten)
-    noteCExceptionSupport(Opts);
+  // Microsoft C++ invokes print as Itanium ones do, through their own
+  // support routine.
+  if (!ItaniumInvokesPrinted.empty() && lowersItaniumExceptions(Func))
+    noteItaniumCExceptionSupport(Opts);
+  if (MsvcSupportWritten)
+    noteMsvcCExceptionSupport(Opts);
   if (GoSupportWritten)
     noteGoExceptionSupport(Opts);
   std::unordered_set<std::string_view> BodyIdents;

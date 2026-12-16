@@ -13,8 +13,12 @@
 #define NEVERD_GUI_APP_EMPTYSTATE_H
 
 #include <QAbstractScrollArea>
+#include <QHeaderView>
 #include <QLabel>
+#include <QScrollBar>
+#include <QTreeView>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace neverd::gui {
 
@@ -28,6 +32,22 @@ inline QLabel *emptyStateLabel(QAbstractScrollArea &view, const QString &text) {
   label->hide();
   auto *layout = new QVBoxLayout(view.viewport());
   layout->addWidget(label);
+  if (auto *tree = qobject_cast<QTreeView *>(&view);
+      tree && !tree->isHeaderHidden()) {
+    // A tree can shrink until its header and horizontal scroll bar leave
+    // no room for the empty message. Keep a line even before filtering.
+    tree->header()->ensurePolished();
+    const auto margins = layout->contentsMargins();
+    const int row =
+        margins.top() + label->fontMetrics().height() + margins.bottom();
+    const int height = tree->header()->sizeHint().height() + row +
+                       tree->horizontalScrollBar()->sizeHint().height() +
+                       2 * tree->frameWidth();
+    tree->setMinimumHeight(std::max(tree->minimumHeight(), height));
+    // Center in the full row. A fallback font can use the reserved
+    // padding for taller glyphs, even if the text arrives later.
+    layout->setContentsMargins(margins.left(), 0, margins.right(), 0);
+  }
   return label;
 }
 

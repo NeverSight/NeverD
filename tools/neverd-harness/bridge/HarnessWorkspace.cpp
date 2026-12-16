@@ -1,4 +1,4 @@
-//===- HarnessWorkspace.cpp - CLI project workspace -------------------------===//
+//===- HarnessWorkspace.cpp - CLI project workspace -----------------------===//
 //
 // NeverD Decompiler
 //
@@ -112,14 +112,14 @@ bool initializeWorkspace(HarnessController &controller, QLockFile &lock,
   return opened;
 }
 
-HarnessWorkspace::HarnessWorkspace(const QString &directory,
-                               std::function<void(const QJsonObject &)> publish)
+HarnessWorkspace::HarnessWorkspace(
+    const QString &directory, std::function<void(const QJsonObject &)> publish)
     : Lock(QDir(directory).filePath("agent.lock")), Controller(directory, this),
       Publish(std::move(publish)) {
   Flush.setSingleShot(true);
   connect(&Flush, &QTimer::timeout, this, &HarnessWorkspace::publishPending);
-#define HARNESS_STATE_SIGNAL(Name)                                               \
-  connect(&Controller, &HarnessController::Name, this,                           \
+#define HARNESS_STATE_SIGNAL(Name)                                             \
+  connect(&Controller, &HarnessController::Name, this,                         \
           [this] { markChanged(#Name); });
 #include "client/WorkspaceProtocol.def"
 #undef HARNESS_STATE_SIGNAL
@@ -131,6 +131,14 @@ HarnessWorkspace::HarnessWorkspace(const QString &directory,
           [this](const auto &text) {
             postEvent({{"type", "notice"}, {"text", text}});
           });
+  connect(
+      &Controller, &HarnessController::modelListResolved, this,
+      [this](int requestId, const QJsonArray &models, const QString &error) {
+        postEvent({{"type", "model_list_resolved"},
+                   {"requestId", requestId},
+                   {"models", models},
+                   {"text", error}});
+      });
   connect(&Controller, &HarnessController::modelContextResolved, this,
           [this](int requestId, int tokens, const QString &error) {
             postEvent({{"type", "model_context_resolved"},
@@ -153,12 +161,13 @@ HarnessWorkspace::HarnessWorkspace(const QString &directory,
           });
 }
 
-bool HarnessWorkspace::initialize(const QString &project,
-                                bool interactiveObjectApprovals,
-                                QString &error) {
-  if (interactiveObjectApprovals)
+bool HarnessWorkspace::initialize(const QJsonObject &request, QString &error) {
+  if (request["interactiveObjectApprovals"].toBool())
     Controller.enableInteractiveObjectApprovals();
-  if (!initializeWorkspace(Controller, Lock, project, error)) {
+  if (request["automaticTitles"].toBool())
+    Controller.enableAutomaticTitles();
+  if (!initializeWorkspace(Controller, Lock, request["project"].toString(),
+                           error)) {
     Flush.stop();
     return false;
   }
@@ -213,7 +222,7 @@ void HarnessWorkspace::publishSideChat() {
       patch["inheritedMessages"] =
           QJsonArray::fromVariantList(Side->inheritedMessages());
     }
-#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                                \
+#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                              \
   capture(PublishedSide, patch, tail, #Name, Side->Name());
 #include "client/WorkspaceProtocol.def"
 #undef HARNESS_SIDE_PROPERTY
@@ -230,7 +239,7 @@ void HarnessWorkspace::publishPending() {
   Flush.stop();
   const auto dirty = std::exchange(Dirty, {});
   QJsonObject patch, tail;
-#define HARNESS_PROPERTY(Type, Name, Signal)                                     \
+#define HARNESS_PROPERTY(Type, Name, Signal)                                   \
   if (dirty.contains(#Signal))                                                 \
     capture(Published, patch, tail, #Name, Controller.Name());
 #include "client/WorkspaceProtocol.def"
@@ -253,8 +262,8 @@ void HarnessWorkspace::publishPending() {
 }
 
 std::optional<QJsonValue> HarnessWorkspace::invoke(const QString &method,
-                                                 const QJsonArray &args,
-                                                 const QString &sideId) {
+                                                   const QJsonArray &args,
+                                                   const QString &sideId) {
   if (method.startsWith("side.")) {
     auto *side = Controller.sideChat();
     if (!side || side->id() != sideId)
@@ -271,7 +280,7 @@ std::optional<QJsonValue> HarnessWorkspace::invoke(const QString &method,
   }
   if (method == "prepareClose")
     return invokeAction(Controller, &HarnessController::prepareClose, args);
-#define HARNESS_ACTION(Return, Name, Signature, Arguments)                       \
+#define HARNESS_ACTION(Return, Name, Signature, Arguments)                     \
   if (method == #Name)                                                         \
     return invokeAction(Controller, &HarnessController::Name, args);
 #include "client/WorkspaceProtocol.def"
@@ -280,8 +289,8 @@ std::optional<QJsonValue> HarnessWorkspace::invoke(const QString &method,
 }
 
 std::optional<QJsonValue> HarnessWorkspace::dispatch(const QString &method,
-                                                   const QJsonArray &args,
-                                                   const QString &sideId) {
+                                                     const QJsonArray &args,
+                                                     const QString &sideId) {
   const auto result = invoke(method, args, sideId);
   if (method == "setDraft" && result)
     markChanged("conversationChanged");

@@ -331,7 +331,7 @@ private:
   const std::string *importReadAt(const ValueNode &Read) const;
   /// The name of the frame slot at \p Offset from the entry stack pointer.
   void slot(int64_t Offset);
-  void statement(const Statement &S, uint32_t Index);
+  void statement(const Statement &S, uint32_t Index, size_t &NextUsedResult);
   void followingTransfer(const Statement &S);
   void callee(const Statement &S);
   void arguments(const Statement &S);

@@ -28,10 +28,12 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <bit>
+#include <functional>
 #include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -163,6 +165,10 @@ static bool zeroOrOne(const ExprPtr &E, unsigned Depth = 0) {
              zeroOrOne(E->Operands[2], Depth + 1);
     if (E->Operands.size() != 2)
       return false;
+    // The low bytes of zero or one are that value.
+    if (E->Op == NdOp::SUBBYTES)
+      return isScalarLiteral(E->Operands[1]) && E->Operands[1]->ConstVal == 0 &&
+             zeroOrOne(E->Operands[0], Depth + 1);
     if (E->Op == NdOp::INT_AND)
       return zeroOrOne(E->Operands[0], Depth + 1) ||
              zeroOrOne(E->Operands[1], Depth + 1);
@@ -567,10 +573,543 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
   return nullptr;
 }
 
+/// The cases a pair of floating values P and Q may be in: P less than Q,
+/// greater or equal, or unordered because P alone, Q alone or both are NaNs.
+enum : unsigned {
+  RelationLess = 1,
+  RelationGreater = 2,
+  RelationEqual = 4,
+  RelationLeftNaN = 8,
+  RelationRightNaN = 16,
+  RelationBothNaN = 32,
+  RelationUnordered = RelationLeftNaN | RelationRightNaN | RelationBothNaN,
+  RelationAll =
+      RelationLess | RelationGreater | RelationEqual | RelationUnordered,
+};
+
+/// The floating pair the comparisons of one truth share: P, and Q once a
+/// comparison or a NaN test names another value. A truth that names one value
+/// alone is of the pair that value makes with itself.
+struct FloatPair {
+  ExprPtr P, Q;
+};
+
+/// The cases of \p Pair for which truth value \p E holds, where E compares the
+/// pair's values, tests one for a NaN, or combines such truths with the
+/// boolean operations or the bitwise ones of truths; nullopt otherwise. The
+/// first value met names P. \p Nodes counts the comparisons and operations E
+/// is written with. With \p Words it reads through the locals holding such
+/// truths, each counted as the one name it is written as.
+static std::optional<unsigned>
+floatRelation(const ExprPtr &E, FloatPair &Pair, unsigned &Nodes,
+              const HighSSAWords *Words = nullptr, bool Counted = true,
+              unsigned Depth = 0) {
+  if (!E ||
+      Depth > ::neverd::limits::ir::kHighExprSimplifyFloatRelationDepthLimit)
+    return std::nullopt;
+  if (Words)
+    if (const ExprPtr Truth = Words->truthOf(*E)) {
+      Nodes += Counted;
+      return floatRelation(Truth, Pair, Nodes, Words, false, Depth + 1);
+    }
+  const auto Floating = [](const ExprPtr &X) {
+    return X && X->Type && X->Type->Kind == NdTypeKind::Float;
+  };
+  // Whether \p X is P (true) or Q (false), naming the one not yet known.
+  const auto IsLeft = [&](const ExprPtr &X) -> std::optional<bool> {
+    if (!Floating(X))
+      return std::nullopt;
+    const auto Same = [&](const ExprPtr &Y) {
+      return Floating(Y) && Y->Type->Size == X->Type->Size &&
+             Y->structuralEq(*X);
+    };
+    if (!Pair.P) {
+      Pair.P = X;
+      return true;
+    }
+    if (Same(Pair.P))
+      return true;
+    if (!Pair.Q && Pair.P->Type->Size == X->Type->Size) {
+      Pair.Q = X;
+      return false;
+    }
+    return Pair.Q && Same(Pair.Q) ? std::optional<bool>(false) : std::nullopt;
+  };
+  Nodes += Counted;
+  // A constant truth holds in every case or in none.
+  if (E->Kind == ExprKind::Const && E->Operands.empty() && zeroOrOne(E))
+    return unsigned(E->ConstVal ? RelationAll : 0);
+  // A truth extended or viewed at another width is that truth.
+  if (E->Operands.size() == 1 && E->Type && E->Type->Kind == NdTypeKind::Int &&
+      ((E->Kind == ExprKind::UnaryOp && E->Op == NdOp::INT_ZEXT) ||
+       E->Kind == ExprKind::Cast) &&
+      zeroOrOne(E->Operands[0]))
+    return floatRelation(E->Operands[0], Pair, Nodes, Words, Counted,
+                         Depth + 1);
+  if (E->Kind == ExprKind::UnaryOp && E->Operands.size() == 1) {
+    if (E->Op == NdOp::BOOL_NOT) {
+      const auto Inner =
+          floatRelation(E->Operands[0], Pair, Nodes, Words, Counted, Depth + 1);
+      return Inner ? std::optional<unsigned>(RelationAll & ~*Inner)
+                   : std::nullopt;
+    }
+    if (E->Op != NdOp::FLOAT_ISNAN)
+      return std::nullopt;
+    const auto Left = IsLeft(E->Operands[0]);
+    if (!Left)
+      return std::nullopt;
+    return unsigned(*Left ? RelationLeftNaN | RelationBothNaN
+                          : RelationRightNaN | RelationBothNaN);
+  }
+  if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
+    return std::nullopt;
+  switch (E->Op) {
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL: {
+    const auto First = IsLeft(E->Operands[0]);
+    const auto Second = First ? IsLeft(E->Operands[1]) : std::nullopt;
+    if (!Second)
+      return std::nullopt;
+    // A value compared with itself is less than nothing, and equal to itself
+    // unless it is a NaN.
+    if (*First == *Second) {
+      const unsigned NaN = *First ? RelationLeftNaN | RelationBothNaN
+                                  : RelationRightNaN | RelationBothNaN;
+      return E->Op == NdOp::FLOAT_LESS       ? 0u
+             : E->Op == NdOp::FLOAT_NOTEQUAL ? NaN
+                                             : RelationAll & ~NaN;
+    }
+    const unsigned Order = *First ? RelationLess : RelationGreater;
+    switch (E->Op) {
+    case NdOp::FLOAT_LESS:
+      return Order;
+    case NdOp::FLOAT_LESSEQUAL:
+      return Order | RelationEqual;
+    case NdOp::FLOAT_EQUAL:
+      return unsigned(RelationEqual);
+    default:
+      return RelationAll & ~RelationEqual;
+    }
+  }
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+    // Bitwise operations of two truths are the boolean ones.
+    if (!zeroOrOne(E->Operands[0]) || !zeroOrOne(E->Operands[1]))
+      return std::nullopt;
+    [[fallthrough]];
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR: {
+    const auto Left =
+        floatRelation(E->Operands[0], Pair, Nodes, Words, Counted, Depth + 1);
+    if (!Left)
+      return std::nullopt;
+    const auto Right =
+        floatRelation(E->Operands[1], Pair, Nodes, Words, Counted, Depth + 1);
+    if (!Right)
+      return std::nullopt;
+    return E->Op == NdOp::BOOL_AND || E->Op == NdOp::INT_AND ? *Left & *Right
+           : E->Op == NdOp::BOOL_OR || E->Op == NdOp::INT_OR ? *Left | *Right
+                                                             : *Left ^ *Right;
+  }
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Whether \p E is a floating constant no NaN: a literal of the image's own,
+/// whose bits are its value.
+static bool nonNaNFloatConstant(const ExprPtr &E) {
+  if (!E || E->Kind != ExprKind::Const || !E->Operands.empty() || !E->Type ||
+      E->Type->Kind != NdTypeKind::Float)
+    return false;
+  const uint64_t Bits = E->ConstVal;
+  switch (E->Type->Size) {
+  case 4:
+    return (Bits & 0x7f800000) != 0x7f800000 || !(Bits & 0x007fffff);
+  case 8:
+    return (Bits & UINT64_C(0x7ff0000000000000)) !=
+               UINT64_C(0x7ff0000000000000) ||
+           !(Bits & UINT64_C(0x000fffffffffffff));
+  default:
+    return false;
+  }
+}
+
+/// The fewest comparisons and NaN tests that hold for exactly the cases
+/// \p Mask of \p Pair, of those the pair can be in, each of type \p Truth,
+/// and how many they are; nullopt where C writes the cases with no such test
+/// of the pair. A constant that is no NaN leaves out the cases of its NaN.
+static std::optional<std::pair<ExprPtr, unsigned>>
+floatRelationExpr(unsigned Mask, const FloatPair &Pair, const TypeRef &Truth) {
+  const auto Typed = [&](ExprPtr X) {
+    X->Type = Truth;
+    return X;
+  };
+  const auto Op = [&](NdOp Opcode, const ExprPtr &A, const ExprPtr &B) {
+    return Typed(HighExpr::makeBinop(Opcode, A, B));
+  };
+  const auto Not = [&](const ExprPtr &A) {
+    return Typed(HighExpr::makeUnary(NdOp::BOOL_NOT, A));
+  };
+  const auto IsNaN = [&](const ExprPtr &A) {
+    return Typed(HighExpr::makeUnary(NdOp::FLOAT_ISNAN, A));
+  };
+  const auto Constant = [&](bool Holds) {
+    return std::pair{Typed(HighExpr::makeConst(Holds, Truth->Size)), 1u};
+  };
+  const ExprPtr &P = Pair.P;
+  // A value is equal to itself unless it is a NaN.
+  if (!Pair.Q) {
+    Mask &= RelationEqual | RelationBothNaN;
+    if (Mask == RelationEqual)
+      return std::pair{Not(IsNaN(P)), 2u};
+    if (Mask == RelationBothNaN)
+      return std::pair{IsNaN(P), 1u};
+    return Constant(Mask != 0);
+  }
+  const ExprPtr &Q = Pair.Q;
+  unsigned Possible = RelationAll;
+  if (nonNaNFloatConstant(P))
+    Possible &= ~(RelationLeftNaN | RelationBothNaN);
+  if (nonNaNFloatConstant(Q))
+    Possible &= ~(RelationRightNaN | RelationBothNaN);
+  Mask &= Possible;
+  constexpr unsigned L = RelationLess, G = RelationGreater, E = RelationEqual,
+                     U = RelationUnordered, A = RelationAll,
+                     PNaN = RelationLeftNaN | RelationBothNaN,
+                     QNaN = RelationRightNaN | RelationBothNaN;
+  const auto Unordered = [&] { return Op(NdOp::BOOL_OR, IsNaN(P), IsNaN(Q)); };
+  const auto LessOrGreater = [&] {
+    return Op(NdOp::BOOL_OR, Op(NdOp::FLOAT_LESS, P, Q),
+              Op(NdOp::FLOAT_LESS, Q, P));
+  };
+  // The forms C has, cheapest first: the first that holds for the same
+  // possible cases is the one written.
+  const std::pair<unsigned, std::function<std::pair<ExprPtr, unsigned>()>>
+      Forms[] = {
+          {0, [&] { return Constant(false); }},
+          {A, [&] { return Constant(true); }},
+          {L, [&] { return std::pair{Op(NdOp::FLOAT_LESS, P, Q), 1u}; }},
+          {G, [&] { return std::pair{Op(NdOp::FLOAT_LESS, Q, P), 1u}; }},
+          {E, [&] { return std::pair{Op(NdOp::FLOAT_EQUAL, P, Q), 1u}; }},
+          {L | E,
+           [&] { return std::pair{Op(NdOp::FLOAT_LESSEQUAL, P, Q), 1u}; }},
+          {G | E,
+           [&] { return std::pair{Op(NdOp::FLOAT_LESSEQUAL, Q, P), 1u}; }},
+          {A & ~E,
+           [&] { return std::pair{Op(NdOp::FLOAT_NOTEQUAL, P, Q), 1u}; }},
+          {PNaN, [&] { return std::pair{IsNaN(P), 1u}; }},
+          {QNaN, [&] { return std::pair{IsNaN(Q), 1u}; }},
+          {A & ~L,
+           [&] { return std::pair{Not(Op(NdOp::FLOAT_LESS, P, Q)), 2u}; }},
+          {A & ~G,
+           [&] { return std::pair{Not(Op(NdOp::FLOAT_LESS, Q, P)), 2u}; }},
+          {A & ~(L | E),
+           [&] { return std::pair{Not(Op(NdOp::FLOAT_LESSEQUAL, P, Q)), 2u}; }},
+          {A & ~(G | E),
+           [&] { return std::pair{Not(Op(NdOp::FLOAT_LESSEQUAL, Q, P)), 2u}; }},
+          {A & ~PNaN, [&] { return std::pair{Not(IsNaN(P)), 2u}; }},
+          {A & ~QNaN, [&] { return std::pair{Not(IsNaN(Q)), 2u}; }},
+          {U, [&] { return std::pair{Unordered(), 3u}; }},
+          {L | G, [&] { return std::pair{LessOrGreater(), 3u}; }},
+          {A & ~U, [&] { return std::pair{Not(Unordered()), 4u}; }},
+          {E | U, [&] { return std::pair{Not(LessOrGreater()), 4u}; }},
+      };
+  for (const auto &[Holds, Write] : Forms)
+    if ((Holds & Possible) == Mask)
+      return Write();
+  return std::nullopt;
+}
+
+/// A boolean combination of comparisons and NaN tests of one floating pair as
+/// the fewest that hold for the same cases: x86's `ja` after UCOMISD reads
+/// !CF && !ZF, which is `a > b`, and Go's `==` reads ZF && !PF as SETE, SETNP
+/// and an AND of the two bytes. With \p Words it reads through the locals that
+/// hold such truths, as a SETA and a JBE of one comparison test them, and
+/// folds where that writes fewer names and operations than the expression
+/// has. Where no comparison is left, the pair itself goes unevaluated, which
+/// it must allow.
+static ExprPtr foldFloatRelation(const ExprPtr &E,
+                                 const HighSSAWords *Words = nullptr) {
+  if (!E || !E->Type || E->Type->Kind != NdTypeKind::Int || !E->Type->Size)
+    return nullptr;
+  const bool Boolean =
+      (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT) ||
+      (E->Kind == ExprKind::BinOp &&
+       (E->Op == NdOp::BOOL_AND || E->Op == NdOp::BOOL_OR ||
+        E->Op == NdOp::BOOL_XOR));
+  // An integer holding such a truth: a view or extension of one, or a
+  // bitwise operation of two.
+  const bool Integer =
+      ((E->Kind == ExprKind::UnaryOp && E->Op == NdOp::INT_ZEXT) ||
+       E->Kind == ExprKind::Cast ||
+       (E->Kind == ExprKind::BinOp &&
+        (E->Op == NdOp::INT_AND || E->Op == NdOp::INT_OR ||
+         E->Op == NdOp::INT_XOR))) &&
+      zeroOrOne(E);
+  if (!Boolean && !Integer)
+    return nullptr;
+  FloatPair Pair;
+  unsigned Nodes = 0;
+  const auto Mask = floatRelation(E, Pair, Nodes, Words);
+  if (!Mask || !Pair.P)
+    return nullptr;
+  // An integer of more than a byte holds the truth extended.
+  const TypeRef Truth =
+      Integer && E->Type->Size > 1 ? NdType::makeInt(1, false) : E->Type;
+  auto Built = floatRelationExpr(*Mask, Pair, Truth);
+  // The extension back to the integer's width is written too.
+  if (!Built || Built->second + (Truth != E->Type) >= Nodes ||
+      (Built->first->Kind == ExprKind::Const &&
+       (!isEffectFree(Pair.P) || (Pair.Q && !isEffectFree(Pair.Q)))))
+    return nullptr;
+  if (Truth == E->Type)
+    return std::move(Built->first);
+  auto Extended = HighExpr::makeUnary(NdOp::INT_ZEXT, std::move(Built->first));
+  Extended->Type = E->Type;
+  return Extended;
+}
+
+/// Whether truth \p E tests floating values: a comparison or NaN test of
+/// floats, or a boolean or bitwise operation, view or extension of such
+/// truths, as deep as a relation is read (floatRelation).
+static bool testsFloats(const HighExpr *E, unsigned Depth = 0) {
+  if (!E ||
+      Depth > ::neverd::limits::ir::kHighExprSimplifyFloatRelationDepthLimit)
+    return false;
+  const auto Operand = [&](size_t I) {
+    return I < E->Operands.size() ? E->Operands[I].get() : nullptr;
+  };
+  switch (E->Kind) {
+  case ExprKind::BinOp:
+    switch (E->Op) {
+    case NdOp::FLOAT_LESS:
+    case NdOp::FLOAT_LESSEQUAL:
+    case NdOp::FLOAT_EQUAL:
+    case NdOp::FLOAT_NOTEQUAL:
+      return true;
+    case NdOp::BOOL_AND:
+    case NdOp::BOOL_OR:
+    case NdOp::BOOL_XOR:
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      return testsFloats(Operand(0), Depth + 1) ||
+             testsFloats(Operand(1), Depth + 1);
+    default:
+      return false;
+    }
+  case ExprKind::UnaryOp:
+    return E->Op == NdOp::FLOAT_ISNAN ||
+           ((E->Op == NdOp::BOOL_NOT || E->Op == NdOp::INT_ZEXT) &&
+            testsFloats(Operand(0), Depth + 1));
+  case ExprKind::Cast:
+    return testsFloats(Operand(0), Depth + 1);
+  default:
+    return false;
+  }
+}
+
 /// Exact word identities that need no search. Require equal integer widths
 /// and discardable operands: identical-looking loads or calls are separate
 /// observations, and a narrowing conversion cannot be erased by absorption.
-static ExprPtr foldWordIdentity(const ExprPtr &E) {
+HighSSAWords::HighSSAWords(const std::vector<HighStmt> &Stmts) {
+  // Most functions assign no local a pair or its extension, and no truth of
+  // floating tests: then nothing else needs reading.
+  const auto Candidate = [](const HighStmt &S) {
+    if (S.Kind != StmtKind::Assign || S.IsPhiCopy || !S.Val || !S.Dst ||
+        S.Dst->Kind != ExprKind::Var)
+      return false;
+    const auto Kind = S.Dst->Var.Kind;
+    // A flag holds such a truth too.
+    if ((Kind == MedVar::Reg || Kind == MedVar::Temp || Kind == MedVar::Flag) &&
+        testsFloats(S.Val.get()))
+      return true;
+    if (Kind != MedVar::Reg && Kind != MedVar::Temp)
+      return false;
+    const HighExpr *V = S.Val.get();
+    while (V->Operands.size() == 1 && V->Operands[0] &&
+           (V->Kind == ExprKind::Cast ||
+            (V->Kind == ExprKind::UnaryOp &&
+             (V->Op == NdOp::INT_ZEXT || V->Op == NdOp::INT_SEXT))))
+      V = V->Operands[0].get();
+    return V->Kind == ExprKind::BinOp &&
+           (V->Op == NdOp::INT_AND || V->Op == NdOp::INT_OR ||
+            V->Op == NdOp::INT_XOR);
+  };
+  bool Any = false;
+  walkStmts(Stmts, [&](const HighStmt &S) { Any = Any || Candidate(S); });
+  if (!Any)
+    return;
+  VarKeyMap<unsigned> Writes;
+  VarKeySet Escaped;
+  std::vector<std::pair<VarKey, const HighStmt *>> Assigned;
+  // A node is read once as a value and once under an address.
+  HighExprSet Seen, SeenAddressed;
+  walkStmts(Stmts, [&](const HighStmt &S) {
+    if (S.Dst && S.Dst->Kind == ExprKind::Var) {
+      ++Writes[varKey(S.Dst->Var)];
+      if (S.Kind == StmtKind::Assign && !S.IsPhiCopy && S.Val)
+        Assigned.emplace_back(varKey(S.Dst->Var), &S);
+    }
+    forEachExpr(S, [&](const ExprPtr &Root) {
+      llvm::SmallVector<std::pair<const HighExpr *, bool>, 16> Work{
+          {Root.get(), false}};
+      while (!Work.empty()) {
+        const auto [E, Addressed] = Work.pop_back_val();
+        if (!E || !(Addressed ? SeenAddressed : Seen).insert(E).second)
+          continue;
+        for (const MedVar &Output : E->IntrinsicOutputs)
+          Writes[varKey(Output)] += 2;
+        if (E->Kind == ExprKind::Var && Addressed)
+          Escaped.insert(varKey(E->Var));
+        const bool Inner = Addressed || E->Kind == ExprKind::Addr;
+        E->forEachChildExpr([&](const ExprPtr &Child) {
+          Work.push_back({Child.get(), Inner});
+        });
+      }
+    });
+  });
+  // A constant, or a register, temporary or parameter written at most once
+  // whose address nothing takes.
+  const auto StableLeaf = [&](const HighExpr *V) {
+    if (!V)
+      return false;
+    if (V->Kind == ExprKind::Const)
+      return V->Operands.empty() && V->AddressOwnerVA == InvalidVA &&
+             !isAddressProvenance(V->ConstProvenance);
+    if (V->Kind != ExprKind::Var || !V->Operands.empty() ||
+        (V->Var.Kind != MedVar::Reg && V->Var.Kind != MedVar::Temp &&
+         V->Var.Kind != MedVar::Param))
+      return false;
+    const auto Key = varKey(V->Var);
+    const auto Count = Writes.find(Key);
+    return !Escaped.count(Key) && (Count == Writes.end() || Count->second <= 1);
+  };
+  const auto Stable = [&](const ExprPtr &Leaf) {
+    const HighExpr *V = Leaf.get();
+    while (V && V->Kind == ExprKind::Cast && V->Operands.size() == 1 &&
+           V->Type && V->Operands[0] && V->Operands[0]->Type &&
+           V->Type->Kind == NdTypeKind::Int &&
+           V->Operands[0]->Type->Kind == NdTypeKind::Int &&
+           V->Type->Size == V->Operands[0]->Type->Size)
+      V = V->Operands[0].get();
+    return StableLeaf(V);
+  };
+  // A plain AND, OR or XOR of two stable leaves, none of them \p Key.
+  const auto StablePair = [&](const ExprPtr &Value, const VarKey &Key) {
+    const HighExpr *P = Value.get();
+    while (P && P->Kind == ExprKind::Cast && P->Operands.size() == 1 &&
+           P->Type && P->Operands[0] && P->Operands[0]->Type &&
+           P->Type->Kind == NdTypeKind::Int &&
+           P->Operands[0]->Type->Kind == NdTypeKind::Int &&
+           P->Type->Size == P->Operands[0]->Type->Size)
+      P = P->Operands[0].get();
+    if (!P || !P->Type || P->Type->Kind != NdTypeKind::Int ||
+        P->Kind != ExprKind::BinOp || P->Operands.size() != 2 ||
+        (P->Op != NdOp::INT_AND && P->Op != NdOp::INT_OR &&
+         P->Op != NdOp::INT_XOR) ||
+        !P->IntrinsicOutputs.empty() || P->IndirectTarget ||
+        P->MemoryOrdering != NdMemoryOrdering::None ||
+        P->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    // A local reading itself holds no one value of its leaves.
+    for (const auto &Leaf : P->Operands)
+      if (!Stable(Leaf) ||
+          (Leaf->Kind == ExprKind::Var && varKey(Leaf->Var) == Key))
+        return false;
+    return true;
+  };
+  for (const auto &[Key, S] : Assigned) {
+    const auto &Local = S->Dst->Var;
+    const ExprPtr &Value = S->Val;
+    if ((Local.Kind != MedVar::Reg && Local.Kind != MedVar::Temp) ||
+        Writes.at(Key) != 1 || Escaped.count(Key) || !Value->Type ||
+        Value->Type->Kind != NdTypeKind::Int || !S->Dst->Type ||
+        S->Dst->Type->Kind != NdTypeKind::Int ||
+        S->Dst->Type->Size != Value->Type->Size)
+      continue;
+    // The pair itself, or a pair extended to the local's width, as a 32-bit
+    // operation leaves an x86-64 register.
+    const bool Extended =
+        Value->Operands.size() == 1 && Value->Operands[0] &&
+        Value->Operands[0]->Type &&
+        Value->Operands[0]->Type->Kind == NdTypeKind::Int &&
+        Value->Operands[0]->Type->Size < Value->Type->Size &&
+        ((Value->Kind == ExprKind::UnaryOp &&
+          (Value->Op == NdOp::INT_ZEXT || Value->Op == NdOp::INT_SEXT)) ||
+         Value->Kind == ExprKind::Cast);
+    if (StablePair(Extended ? Value->Operands[0] : Value, Key))
+      Words.emplace(Key, Value);
+  }
+  // A float a comparison reads: views of the bits of stable leaves (casts,
+  // reinterpretations and constant byte slices), none of them the local
+  // \p Key itself.
+  const auto StableFloat = [&](const ExprPtr &Operand, const VarKey &Key) {
+    llvm::SmallVector<const HighExpr *, 8> Work{Operand.get()};
+    while (!Work.empty()) {
+      const HighExpr *V = Work.pop_back_val();
+      if (!V || !V->Type)
+        return false;
+      if (V->Kind == ExprKind::Var || V->Kind == ExprKind::Const) {
+        if ((V->Kind == ExprKind::Var && varKey(V->Var) == Key) ||
+            !StableLeaf(V))
+          return false;
+        continue;
+      }
+      const bool View =
+          ((V->Kind == ExprKind::Cast || V->Kind == ExprKind::BitCast) &&
+           V->Operands.size() == 1) ||
+          (V->Kind == ExprKind::BinOp && V->Op == NdOp::SUBBYTES &&
+           V->Operands.size() == 2 && V->Operands[1] &&
+           V->Operands[1]->Kind == ExprKind::Const);
+      if (!View || !V->Operands[0] || !V->IntrinsicOutputs.empty() ||
+          V->MemoryOrdering != NdMemoryOrdering::None)
+        return false;
+      Work.push_back(V->Operands[0].get());
+    }
+    return true;
+  };
+  for (const auto &[Key, S] : Assigned) {
+    const auto &Local = S->Dst->Var;
+    const ExprPtr &Value = S->Val;
+    // Flags are such locals too: CF and ZF of one comparison.
+    if ((Local.Kind != MedVar::Reg && Local.Kind != MedVar::Temp &&
+         Local.Kind != MedVar::Flag) ||
+        Writes.at(Key) != 1 || Escaped.count(Key) || !Value->Type ||
+        Value->Type->Kind != NdTypeKind::Int || !S->Dst->Type ||
+        S->Dst->Type->Kind != NdTypeKind::Int ||
+        S->Dst->Type->Size != Value->Type->Size || Words.count(Key))
+      continue;
+    // Reading through the truths of the locals before it, as a flag holds
+    // the temporary its comparison was written to.
+    FloatPair Pair;
+    unsigned Nodes = 0;
+    if (floatRelation(Value, Pair, Nodes, this) && Pair.P &&
+        StableFloat(Pair.P, Key) && (!Pair.Q || StableFloat(Pair.Q, Key)))
+      Truths.emplace(Key, Value);
+  }
+}
+
+ExprPtr HighSSAWords::truthOf(const HighExpr &Local) const {
+  if (Local.Kind != ExprKind::Var || !Local.Operands.empty())
+    return nullptr;
+  const auto It = Truths.find(varKey(Local.Var));
+  return It == Truths.end() ? nullptr : It->second;
+}
+
+ExprPtr HighSSAWords::wordOf(const HighExpr &Local) const {
+  if (Local.Kind != ExprKind::Var || !Local.Operands.empty())
+    return nullptr;
+  const auto It = Words.find(varKey(Local.Var));
+  return It == Words.end() ? nullptr : It->second;
+}
+
+static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   if (!E || E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
       (E->Op != NdOp::INT_OR && E->Op != NdOp::INT_AND &&
        E->Op != NdOp::INT_XOR && E->Op != NdOp::INT_SUB &&
@@ -594,12 +1133,56 @@ static ExprPtr foldWordIdentity(const ExprPtr &E) {
     return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
            V->Type->Size == E->Type->Size;
   };
-  const auto Bits = [&](ExprPtr V) {
+  // The value without conversions between integers of the word's width.
+  const auto Plain = [&](ExprPtr V) {
     while (Word(V) && V->Kind == ExprKind::Cast && V->CastTo &&
            V->CastTo->Kind == NdTypeKind::Int &&
            V->CastTo->Size == E->Type->Size && V->Operands.size() == 1 &&
            Word(V->Operands[0]))
       V = V->Operands[0];
+    return V;
+  };
+  // The word-wide pair a wider extension extends, if it extends one.
+  const auto Extended = [&](const ExprPtr &Wide) -> ExprPtr {
+    if (!Wide || Wide->Operands.size() != 1 ||
+        !((Wide->Kind == ExprKind::UnaryOp &&
+           (Wide->Op == NdOp::INT_ZEXT || Wide->Op == NdOp::INT_SEXT)) ||
+          Wide->Kind == ExprKind::Cast))
+      return nullptr;
+    return Word(Wide->Operands[0]) ? Wide->Operands[0] : nullptr;
+  };
+  // The local whose low word \p V reads, if it reads one.
+  const auto LowWordOf = [&](const ExprPtr &V) -> const HighExpr * {
+    if (!Word(V))
+      return nullptr;
+    const HighExpr *Read = nullptr;
+    if (V->Kind == ExprKind::Cast && V->Operands.size() == 1)
+      Read = V->Operands[0].get();
+    else if (V->Kind == ExprKind::BinOp && V->Op == NdOp::SUBBYTES &&
+             V->Operands.size() == 2 && V->Operands[1] &&
+             V->Operands[1]->Kind == ExprKind::Const &&
+             V->Operands[1]->ConstVal == 0)
+      Read = V->Operands[0].get();
+    return Read && Read->Kind == ExprKind::Var && Read->Type &&
+                   Read->Type->Kind == NdTypeKind::Int &&
+                   Read->Type->Size > E->Type->Size
+               ? Read
+               : nullptr;
+  };
+  // What the rules match: also the word a local holds, or the pair whose
+  // extension it holds read at the pair's width, while names are still
+  // SSA. A rule that keeps an operand keeps it Plain, so no local's
+  // definition comes back into its readers.
+  const auto Bits = [&](ExprPtr V) {
+    for (V = Plain(std::move(V)); Words;) {
+      ExprPtr Held = Word(V) ? Words->wordOf(*V) : nullptr;
+      if (!Held)
+        if (const HighExpr *Local = LowWordOf(V))
+          Held = Extended(Words->wordOf(*Local));
+      if (!Held || !Word(Held))
+        return V;
+      V = Plain(std::move(Held));
+    }
     return V;
   };
   const auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
@@ -664,7 +1247,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E) {
         const auto Earlier = Bits(Nested->Operands[J]);
         if (!ScalarConstant(Earlier))
           continue;
-        const auto Base = Bits(Nested->Operands[1 - J]);
+        const auto Base = Plain(Nested->Operands[1 - J]);
         const uint64_t Mask = E->Type->Size == 8
                                   ? ~uint64_t(0)
                                   : (uint64_t(1) << (E->Type->Size * 8)) - 1;
@@ -726,7 +1309,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E) {
     // XOR's set bits are already contained in OR of the same words.
     if (E->Op == NdOp::INT_AND && Pair(L, NdOp::INT_OR) &&
         Pair(R, NdOp::INT_XOR) && SamePair(L, R))
-      return asIntegerType(R, E->Type);
+      return asIntegerType(Plain(E->Operands[1 - I]), E->Type);
   }
   // The bits both words set, and those only one sets, partition their OR:
   // (a | b) - (a & b) = a ^ b and (a | b) - (a ^ b) = a & b.
@@ -738,6 +1321,92 @@ static ExprPtr foldWordIdentity(const ExprPtr &E) {
                     L->Operands[0], L->Operands[1]);
   }
   return nullptr;
+}
+
+/// \p Val truncated to \p Ty, where that is an identity of one pair the
+/// locals of \p Words hold at that width: an x86-64 `lea` adds 32-bit words
+/// at 64 bits and keeps the low half. Null otherwise, and then nothing is
+/// narrowed: the low bytes of a sum, difference, product, shift or bitwise
+/// word read only the low bytes of their operands.
+static ExprPtr foldTruncatedWordIdentity(const ExprPtr &Val, const TypeRef &Ty,
+                                         const HighSSAWords &Words) {
+  if (!Val || !Ty || Ty->Kind != NdTypeKind::Int || !Ty->Size ||
+      Val->Kind != ExprKind::BinOp || Val->Operands.size() != 2 ||
+      (Val->Op != NdOp::INT_ADD && Val->Op != NdOp::INT_SUB &&
+       Val->Op != NdOp::INT_AND) ||
+      !Val->Type || Val->Type->Kind != NdTypeKind::Int ||
+      Val->Type->Size <= Ty->Size || Val->Type->Size > 8)
+    return nullptr;
+  const uint64_t Mask = (uint64_t(1) << (Ty->Size * 8)) - 1;
+  const auto Typed = [&](ExprPtr V) {
+    V->Type = Ty;
+    return V;
+  };
+  std::function<ExprPtr(const ExprPtr &, unsigned)> Narrow =
+      [&](const ExprPtr &X, unsigned Depth) -> ExprPtr {
+    if (!X || !X->Type || X->Type->Kind != NdTypeKind::Int ||
+        X->Type->Size < Ty->Size || X->IntrinsicId != Intrinsic::None ||
+        !X->IntrinsicOutputs.empty() || X->IndirectTarget ||
+        X->MemoryOrdering != NdMemoryOrdering::None ||
+        X->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return nullptr;
+    if (X->Type->Size == Ty->Size)
+      return X;
+    if (isScalarLiteral(X))
+      return Typed(HighExpr::makeConst(X->ConstVal & Mask, Ty->Size,
+                                       X->ConstProvenance));
+    if (X->Operands.size() == 1 && X->Operands[0] && X->Operands[0]->Type &&
+        X->Operands[0]->Type->Kind == NdTypeKind::Int &&
+        X->Operands[0]->Type->Size == Ty->Size &&
+        ((X->Kind == ExprKind::UnaryOp &&
+          (X->Op == NdOp::INT_ZEXT || X->Op == NdOp::INT_SEXT)) ||
+         X->Kind == ExprKind::Cast))
+      return X->Operands[0];
+    // A local holding an extended pair: its low word, which the identities
+    // read as the pair.
+    if (X->Kind == ExprKind::Var && X->Operands.empty())
+      if (const ExprPtr Held = Words.wordOf(*X);
+          Held && Held->Operands.size() == 1 && Held->Operands[0] &&
+          Held->Operands[0]->Type &&
+          Held->Operands[0]->Type->Size == Ty->Size) {
+        auto Low = std::make_shared<HighExpr>();
+        Low->Kind = ExprKind::Cast;
+        Low->CastTo = Ty;
+        Low->Operands = {X};
+        return Typed(std::move(Low));
+      }
+    if (!Depth || X->Kind != ExprKind::BinOp || X->Operands.size() != 2)
+      return nullptr;
+    switch (X->Op) {
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_MULT:
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      break;
+    case NdOp::INT_LEFT:
+      // The amount is a count, not a word of the operand's width.
+      if (!isScalarLiteral(X->Operands[1]) ||
+          X->Operands[1]->ConstVal >= Ty->Size * 8u)
+        return nullptr;
+      if (const ExprPtr Low = Narrow(X->Operands[0], Depth - 1))
+        return Typed(HighExpr::makeBinop(NdOp::INT_LEFT, Low, X->Operands[1]));
+      return nullptr;
+    default:
+      return nullptr;
+    }
+    const ExprPtr L = Narrow(X->Operands[0], Depth - 1);
+    const ExprPtr R = L ? Narrow(X->Operands[1], Depth - 1) : nullptr;
+    if (!R)
+      return nullptr;
+    return Typed(HighExpr::makeBinop(X->Op, L, R));
+  };
+  const ExprPtr L = Narrow(Val->Operands[0], 2);
+  const ExprPtr R = L ? Narrow(Val->Operands[1], 2) : nullptr;
+  if (!R)
+    return nullptr;
+  return foldWordIdentity(Typed(HighExpr::makeBinop(Val->Op, L, R)), &Words);
 }
 
 /// A constant mask observes only these bits. In particular, a masked status
@@ -804,6 +1473,22 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
       return E;
     auto Copy = std::make_shared<HighExpr>(*E);
     Copy->Operands = {std::move(Projected)};
+    return Copy;
+  }
+  // A view of bytes at an offset reads those bits of its operand.
+  if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+      E->Operands.size() == 2 && E->Operands[0] && E->Operands[1] &&
+      isScalarLiteral(E->Operands[1]) && E->Operands[0]->Type &&
+      E->Operands[0]->Type->Kind == NdTypeKind::Int &&
+      E->Operands[0]->Type->Size <= 8 &&
+      E->Operands[1]->ConstVal + E->Type->Size <= E->Operands[0]->Type->Size) {
+    const auto &In = E->Operands[0];
+    auto Projected = demandMaskedBits(
+        In, Demand << (E->Operands[1]->ConstVal * 8), Budget, Discardability);
+    if (Projected == In)
+      return E;
+    auto Copy = std::make_shared<HighExpr>(*E);
+    Copy->Operands[0] = std::move(Projected);
     return Copy;
   }
   if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
@@ -887,6 +1572,17 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
   auto Right = demandMaskedBits(R, ChildDemand(L), Budget, Discardability);
   if (Left == L && Right == R)
     return E;
+  // An AND with an operand the projection made zero is zero.
+  if (E->Op == NdOp::INT_AND)
+    for (const auto &[Zero, Other] :
+         {std::pair{&Left, &Right}, std::pair{&Right, &Left}})
+      if (isScalarLiteral(*Zero) && (*Zero)->ConstVal == 0 &&
+          Discardability.canDiscard(*Other)) {
+        auto Result = HighExpr::makeConst(0, E->Type->Size,
+                                          ConstantAddressProvenance::Scalar);
+        Result->Type = E->Type;
+        return Result;
+      }
   auto Copy = std::make_shared<HighExpr>(*E);
   Copy->Operands = {std::move(Left), std::move(Right)};
   return Copy;
@@ -913,10 +1609,14 @@ static ExprPtr demandLowBytes(const ExprPtr &X, unsigned Bytes) {
     return Copy;
   };
   const bool Integer = X->Type->Kind == NdTypeKind::Int;
-  // An extension's low bytes are its operand's.
-  if (Integer && X->Kind == ExprKind::UnaryOp &&
-      (X->Op == NdOp::INT_ZEXT || X->Op == NdOp::INT_SEXT) &&
+  // An extension's low bytes are its operand's, and so are those of an
+  // integer view of another width that keeps them.
+  if (Integer &&
+      ((X->Kind == ExprKind::UnaryOp &&
+        (X->Op == NdOp::INT_ZEXT || X->Op == NdOp::INT_SEXT)) ||
+       X->Kind == ExprKind::Cast) &&
       X->Operands.size() == 1 && X->Operands[0] && X->Operands[0]->Type &&
+      X->Operands[0]->Type->Kind == NdTypeKind::Int &&
       X->Operands[0]->Type->Size >= Bytes) {
     ExprPtr In = demandLowBytes(X->Operands[0], Bytes);
     return In == X->Operands[0] ? X : WithOperands({In});
@@ -1276,6 +1976,11 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
 
   if (auto Joined = joinSelectedBytes(E, Discardability)) {
     Replace(std::move(Joined));
+    return;
+  }
+
+  if (auto Relation = foldFloatRelation(E)) {
+    Replace(std::move(Relation));
     return;
   }
 
@@ -1646,7 +2351,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
     return;
 
-  if (ExprPtr Identity = foldWordIdentity(E)) {
+  if (ExprPtr Identity = foldWordIdentity(E, nullptr)) {
     Replace(std::move(Identity));
     return;
   }
@@ -1901,6 +2606,33 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   }
 }
 
+/// The word identities alone at \p E, reading through the locals of
+/// \p Words: at a sum, difference or AND, and at a narrowing view of a wider
+/// one (a conversion or its low bytes).
+static void foldWordIdentityNode(ExprPtr &E, const HighSSAWords &Words,
+                                 bool &Changed) {
+  if (!E || !E->Type || E->Type->Kind != NdTypeKind::Int)
+    return;
+  const bool Narrowing =
+      (E->Kind == ExprKind::Cast && E->Operands.size() == 1) ||
+      (E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+       E->Operands.size() == 2 && E->Operands[1] &&
+       E->Operands[1]->Kind == ExprKind::Const &&
+       E->Operands[1]->ConstVal == 0);
+  ExprPtr Identity;
+  if (Narrowing && E->Operands[0] && E->Operands[0]->Type &&
+      E->Operands[0]->Type->Size > E->Type->Size)
+    Identity = foldTruncatedWordIdentity(E->Operands[0], E->Type, Words);
+  else if (E->Kind == ExprKind::BinOp)
+    Identity = foldWordIdentity(E, &Words);
+  if (!Identity)
+    Identity = foldFloatRelation(E, &Words);
+  if (Identity) {
+    Changed = true;
+    E = std::move(Identity);
+  }
+}
+
 // Preserve operand order and the existing once-per-node visitation without
 // placing the large local-rewrite frame on the stack at every expression
 // level. A parent is rewritten only after its operand slots have finished;
@@ -1909,7 +2641,8 @@ static void
 simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
                   std::unordered_map<ExprPtr, ExprPtr> &Replacements,
                   const HighExprSet &OrderedMemory,
-                  DiscardableIntegerValues &Discardability, bool &Changed) {
+                  DiscardableIntegerValues &Discardability,
+                  const HighSSAWords *Words, bool &Changed) {
   auto Enter = [&](ExprPtr &E) {
     if (!E)
       return false;
@@ -1945,7 +2678,10 @@ simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
     auto *Slot = Current.Slot;
     auto Original = std::move(Current.Original);
     Work.pop_back();
-    simplifyExprNode(*Slot, OrderedMemory, Discardability, Changed);
+    if (!Words)
+      simplifyExprNode(*Slot, OrderedMemory, Discardability, Changed);
+    else if (!OrderedMemory.count(Slot->get()))
+      foldWordIdentityNode(*Slot, *Words, Changed);
     // A replacement changes this pointer slot, not the other parents of the
     // shared node. Publish it to every later use, retaining its old identity
     // so allocations made by a rewrite cannot reuse a visited pointer.
@@ -1954,7 +2690,20 @@ simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
   }
 }
 
+static bool simplifyAllExprs(std::vector<HighStmt> &Stmts,
+                             const HighSSAWords *Words);
+
 bool simplifyAllExprs(std::vector<HighStmt> &Stmts) {
+  return simplifyAllExprs(Stmts, nullptr);
+}
+
+bool foldWordIdentities(std::vector<HighStmt> &Stmts,
+                        const HighSSAWords &Words) {
+  return !Words.empty() && simplifyAllExprs(Stmts, &Words);
+}
+
+static bool simplifyAllExprs(std::vector<HighStmt> &Stmts,
+                             const HighSSAWords *Words) {
   // The statements keep their expressions alive for this pass.
   std::vector<const HighExpr *> Roots;
   walkStmts(Stmts, [&](const HighStmt &S) {
@@ -1971,7 +2720,7 @@ bool simplifyAllExprs(std::vector<HighStmt> &Stmts) {
   walkStmts(Stmts, [&](HighStmt &S) {
     forEachRhsExpr(S, [&](ExprPtr &EP) {
       simplifyExprGraph(EP, Seen, Replacements, OrderedMemory, Discardability,
-                        Changed);
+                        Words, Changed);
     });
   });
   return Changed;

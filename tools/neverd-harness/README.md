@@ -40,6 +40,8 @@ The CLI and desktop conversations share the following built-in tools.
 
 The conversation can use the selected or sole object directly and choose
 an in-scope object with `object_id`. Binary queries return evidence IDs.
+Where a tool takes `object_id`, the name of an object is accepted when one
+object in scope has that name; a name shared by several is refused.
 
 `spawn_subagent` takes a nonblank `task` and an optional `object_id`.
 An omitted ID inherits a bound or selected object, or uses a sole object.
@@ -73,9 +75,11 @@ unavailable view carries its own error.
 ### Tool discovery
 
 Project and object conversations start with common analysis and delivery tools.
-The native worker makes `inspect_binary_overview` and `search` available from
-the first request. An explicitly requested capability can also load its tool
-with the first request.
+The native worker makes `inspect_binary_overview`, `search`,
+`read_disassembly` and `read_bytes` available from the first request.
+Instructions and mapped bytes are what a doubtful decompilation is checked
+against, so a conversation never has to discover them first. An explicitly
+requested capability can also load its tool with the first request.
 `tool_search` searches additional tools by name or specialty. Its result lists
 matching names, and the next model request includes their input definitions.
 Definitions stay visible for the run while their exact registrations remain
@@ -162,17 +166,40 @@ subset with loops, functions and modules including `json` and `hashlib`.
 Use `bytes([0, 128, 255])` for immutable bytes and `bytearray(data)` for a
 mutable buffer. `int.from_bytes(data, "little", signed=True)` decodes a
 signed little-endian integer. The defaults are big-endian and unsigned.
+`value.to_bytes(length, "little", signed=True)` writes one back with the same
+defaults, and a value that does not fit raises `OverflowError`.
+`pow(value, -1, modulus)` returns a modular inverse, and raises `ValueError`
+when the two share a factor.
 Latin-1 supports round trips for all 256 byte values. The sandbox exposes
 the ASCII constants from Python's `string` module. Its `struct` subset
-supports positional `calcsize`, `unpack` and `unpack_from`, with explicit
-standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
+supports positional `calcsize`, `pack`, `unpack` and `unpack_from`, with
+explicit standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
 `x ? b B h H i I l L q Q f d`, including repeat counts. Offsets can be
 negative. Unsupported layouts, invalid lengths and out-of-range offsets
-produce an error. Native alignment and packing are outside this subset.
-Each call has a fresh interpreter, a ten-second wall limit, a 64 MiB
+produce an error. `pack` takes one value per field and reports a number
+outside its field as `ValueError`; no field wraps or truncates. Native
+alignment is outside this subset.
+`re.sub` and `Pattern.sub` accept a function as the replacement. A generator
+expression is an iterator, so `next(x for x in items if test(x))` works; its
+items are computed when it is evaluated. `random.randrange` and
+`random.randint` take bounds of any size. A script that fails reports
+CPython's traceback.
+Each call has a fresh interpreter, a one-minute wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.
 Timeouts, memory failures and oversized output have distinct error codes.
+A traceback names the script as `analysis.py` with the line numbers of the
+submitted code. It never carries the temporary folder the script ran in.
+An evidence ID that names no record is answered with that ID and, for a
+script's sources, with the label a record of the task also goes by. The
+answer does not say where the project is stored.
+Before a script runs, the values its code spells out are compared with the
+records read in the task. A byte table, or an integer of four bytes or more,
+that differs in exactly one byte from recorded data is a copying slip: the
+call is refused once with both values and the record's label, and no result
+is saved as evidence. The same code sent again runs as written. Exact copies
+in either byte order, addresses and unrelated values pass. Loading a record
+through `sources` or `evidence_id` avoids retyping it.
 After repeated script failures, the receipt includes cumulative calls, errors,
 timeouts and elapsed milliseconds for this direction. The next tool call
 remains available. A new user direction starts a fresh tally.
@@ -203,14 +230,23 @@ compiler, and CMake 3.24+. Tests additionally require Qt Test. The application
 can be built independently of LLVM and the engine. Use a developer shell on
 Windows and set `CMAKE_PREFIX_PATH` to the desired Qt installation.
 
-Building the sandbox from source uses Python 3.8+, Git and Rust/Cargo 1.98+
-with the Rust target for each requested architecture. The build verifies the
-upstream archive by SHA-256, applies the local bytes, codec and module patch in the build
-directory and uses the upstream Cargo lockfile. For offline builds, place
-`monty-1bb51277758cd3b957baff77345b3bd39a3f0c1c.tar.gz` in
-`NEVERD_HARNESS_MONTY_OFFLINE_DIR` and populate the Cargo cache first.
+The sandbox interpreter is Monty, and its source is the `third_party/monty`
+submodule: the `neverd` branch of the
+[NeverSight fork](https://github.com/NeverSight/monty). Check it out with
+`git submodule update --init third_party/monty`. Building it uses Python 3.8+,
+Git and Rust/Cargo 1.98+ with the Rust target for each requested architecture.
+Cargo builds the submodule in place with its own lockfile and writes only to
+the build directory. A change to the interpreter is a commit on the fork's
+`neverd` branch followed by an update of the submodule revision here. There is
+no patch file to maintain. The staging step runs with every build. It returns
+at once for a clean checkout that is already staged and lets Cargo decide for
+an edited one, so local interpreter work needs no extra command.
+`monty.cdx.json` records the fork commit and whether the checkout was modified.
+For offline builds, populate the Cargo cache first and set
+`NEVERD_HARNESS_MONTY_OFFLINE=ON`.
 To reuse a trusted build for the same target, set `NEVERD_HARNESS_MONTY_PREBUILT_DIR`
 to its directory containing the interpreter and matching `monty.cdx.json`.
+The build accepts it when it was made from the pinned, unmodified commit.
 Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
 
 ```sh
@@ -411,8 +447,12 @@ continuations, memory guidance and built-in tool descriptions in English.
 Requests and memory excerpts keep their original language. Replies follow
 the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
-permissions and evidence requirements. The model chooses the investigation
-order. Tool definitions describe their own arguments and pagination. The
+permissions and evidence requirements. It names the objects of a project with
+up to eight of them, so a conversation needs no listing round to begin. It
+states that analysis is static: no tool runs a sample. A rename, comment or
+type change is proposed only when the request asks for one. The model chooses
+the investigation order. Tool definitions describe their own arguments and
+pagination. The
 model uses `submit_result` internally after doing the checks and
 creating any requested artifacts. The chat renders the answer summary and the
 individual findings with their citations. Each finding links to successful,
@@ -433,11 +473,23 @@ copy. The hint reminds the model of the search scope. Evidence validation still
 requires a complete scoped search before accepting a claim of no matches.
 
 For chat, the submission tool asks for `answer`, `findings` and `unresolved`.
+`unresolved` lists requested facts that remain unknown, and any entry makes
+the delivery partial. A limit of method or confidence, such as a result
+derived without running the sample, goes in the optional `caveats` list. The
+chat shows caveats under **Notes** and the delivery stays complete. A model
+given only one list files such limits as unknowns, and a solved task then
+reads as partly done. `blocker` is omitted unless work stopped at an obstacle
+that `unresolved` names, and one sent without an obstacle is refused with
+that instruction. Project files and project-level calculations leave no
+evidence record, so their results belong in the answer. When a task has read
+no record at all, a submission that cites something is rejected once with
+that instruction. The same answer with empty `findings` is then delivered as
+complete.
 `--output-schema` adds a local JSON Schema draft 7 document to the same task.
 The submission then requires `value`, `findings` and `unresolved`.
 The public tool takes a single `result` object. If a structured call supplies
-exactly those three properties at the top level, the Harness wraps them for
-dispatch. The original request stays in the audit and conversation history.
+exactly those three properties at the top level, with or without `caveats`,
+the Harness wraps them for dispatch. The original request stays in the audit and conversation history.
 This normalization adds no fields to the answer and all evidence checks still
 apply. Mixed or extra top-level properties do not qualify.
 
@@ -641,7 +693,9 @@ entry and makes the combined result incomplete. Other valid entries remain
 available. A malformed request or a list over the limit runs no queries.
 
 `find_string_references` returns the use-site address and, when ND resolved it,
-the owning `function_address`. Pass those entries in `inspect_function` as
+the owning `function_address`. A hexadecimal filter matches the use-site
+address or the address of the string itself, which is what `list_strings`
+reports. Pass those entries in `inspect_function` as
 `addresses.entries` to fetch several short function contexts in one analysis
 revision. Choose `references: "callees"` for direct callees when the MCP service
 supports it. The group records each preview and relation with saved evidence
@@ -673,7 +727,10 @@ requests expose the ND actions supported by that session. Discovery uses the
 already-needed object connection. A multi-object project can still offer an
 action when another in-scope object supports it or awaits discovery.
 Once discovery resolves the in-scope decompilers, their advertised source and
-IR representations constrain the model's choices. Grouped function previews
+IR representations constrain the model's choices. `read_decompilation` also
+offers the engine's `fast` reading pseudocode where the engine has it. The
+exact source stays the default; `fast` is the plain view of a function whose
+exact source carries inline assembly. Grouped function previews
 share the captured object and revision in model context. Their complete
 results and evidence remain in the execution record.
 
@@ -696,6 +753,11 @@ requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
 and calls `resolveAnalysisObjectApproval`
 with the request ID and a boolean decision. The terminal `run` command reports
 that interactive approval is unavailable when a new object requires it.
+
+Workspace clients can request short model-generated conversation titles by
+setting `automaticTitles` to `true` in `initialize`. This is enabled in the
+standalone desktop app. Clients that omit the option, the workbench plugin
+and the terminal `run` command do not make title requests.
 
 ## First use
 
@@ -748,9 +810,21 @@ native dialog support.
 
 Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
-history. The first question supplies the title. The list shows the newest
+history. The first question supplies a temporary title. The list shows the newest
 conversations first. Click a title to resume that discussion. The project
 remembers the last selection across restarts.
+
+The desktop app sends one additional background request to the configured
+model when a new conversation starts. It asks for a short title in the
+language of the first question. Only the first 4,096 characters of that
+question are supplied, without attachments, memory, tools or prior messages.
+A side chat uses its own first question. This request may incur separate API
+usage and is excluded from the analysis reply's usage and speed indicators.
+Its output allowance is 1,024 tokens, because a reasoning model counts its
+thought against the same allowance as the title.
+The title is saved with the conversation. Follow-ups, switching projects and
+reopening existing conversations do not trigger new title requests. If naming
+fails, the conversation keeps the initial excerpt.
 
 Conversations in a project share the registered objects, files and enabled
 long-term memory. Each keeps its own messages, draft, attachments, pending
@@ -821,6 +895,24 @@ binary/version is refused. A successful rebind preserves the object ID, memory,
 conversations and evidence references, retires cached analysis processes, and
 updates side chats. Rebinding is refused while that project is analyzing or
 applying changes, including if work starts while the file is being hashed.
+
+A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
+NeverD refuses to decode such a function instead of guessing. A tool answers
+that with `instruction_mode_unknown`, and the model can still read the bytes.
+An answer given after such a refusal is asked, once, to name the entries and
+modes the model inferred, so its notes say what to assert. Right-click the
+object and choose **ARM/Thumb function modes…** to assert the modes, as
+`0x1874:arm, 0x1880:thumb`. NeverD
+decodes as told and checks an assertion only as far as one instruction
+decoding there, so after saving the sheet shows what each function begins
+with. The modes are part of how NeverD loads the file and are kept beside it,
+with the object's other NeverD state: the workbench's load dialog shows the
+same modes, and a file bound again from a new location needs them again unless
+its `.neverd` folder moved with it. An assertion that does not load is refused
+with the loader's reason, and the earlier modes stay. Saving is refused while
+the object is being analyzed, and afterwards every analysis reads the object
+anew. The object's metadata lists the asserted modes for the model as
+`arm_function_modes`, since they are the person's word and not the image's.
 
 Right-click a project and choose **Remove project…** to take it off the list.
 By itself, removing forgets the project and deletes nothing: its folder and
@@ -960,6 +1052,17 @@ different server (scheme, host or port), saving or testing asks for that
 server's key instead of sending the saved one. A key travels only over HTTPS,
 or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
+
+In **Model and analysis settings**, enter the API URL and any required key,
+then select **Fetch models** beside **Model name**. The CLI queries the
+server's `models` endpoint with the current form settings. You can leave the
+model name blank while fetching. Search by ID and select a result with a
+click or the arrow keys and Enter. The arrow in the field reopens the list.
+Fetching leaves the current model unchanged. If the service has no list,
+type the model ID directly. Select **Save** to apply your choice.
+With **Follow model context limit** enabled, selecting a model uses the
+limit in the list when available and otherwise starts the usual lookup.
+
 The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
 Heartbeat events do not extend it. A non-streaming successful response
@@ -1108,6 +1211,16 @@ have separate rings.
 
 ### Progress and token usage
 
+The main and side chat composers show output tokens per second (TPS) next
+to the context ring. During streaming, ≈ marks a live estimate based on the
+last second of decoded output across active requests. It refreshes every
+half second and clears when output pauses. After a reply, the display shows
+the total output tokens divided by the sum of model request durations.
+This includes first-token latency. Tool execution and approval waits are
+excluded. Parallel requests each contribute their own duration. Estimates
+remain marked when the provider omits usage. A dash means there is no
+current sample or no recorded model time for that conversation.
+
 In a conversation, Harness displays public model updates as they arrive,
 including text sent alongside tool calls. The local status line reports the
 current step, tool results, failed calls and saved evidence records even if
@@ -1115,14 +1228,38 @@ the model only requests tools. It stays separate from the answer and does
 not expose private reasoning. Expanding the execution log reads the records
 again only when they change or the task finishes.
 
+Each finished reply in the desktop app saves its own input and output token
+counts and elapsed time. This includes calls for subtasks and compaction.
+Parallel work counts once toward the elapsed time. Side chats and individual
+goal rounds have separate totals. An estimate carries ≈. If a request ends
+without reporting usage, ≥ marks the known subtotal and — means unavailable.
+Older replies without these records have no usage line.
+
+The cache count is the number of input tokens served from the model
+provider's cache. The hit rate divides their sum by all input tokens for
+the reply. Cache writes count as input, never as hits. An explicit zero
+is shown as 0%. If only some calls report cache usage, Harness labels the
+reported subtotal as partial and omits the rate. If none report it, the
+cache value is unavailable. The app leaves older usage lines unchanged.
+
 The ring measures the current context against the compaction trigger.
 The separate total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
+A request that gets no answer at all, because the connection broke or the
+provider replied 408, 429, 500, 502, 503, 504 or 529, is sent again unchanged
+up to two more times. The pause starts at two seconds, doubles, follows a
+`Retry-After` the provider names and never exceeds thirty seconds. A rejected
+request, a refused key and a silent stream are reported as before.
 Ordinary questions have no cumulative token ceiling. Long runs may incur
 additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
+A reply cut off at the output limit is discarded, and the model is asked once
+for a shorter one, with a configured reasoning effort lowered for that
+request. A reasoning model's limit covers its reasoning, so one long thought
+can use it up before any call or answer. Two cut-offs in a row end the
+question with the provider's stop reason.
 
 ## Investigation interactions
 
@@ -1169,9 +1306,11 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 `propose_change` generates a persisted review item for a symbol name, address
 comment, function declaration or local C types. It captures the actual ND
-before-value, proposed value, rationale and optional saved evidence IDs. Type
+before-value, proposed value, rationale and optional saved evidence. Evidence
+is cited by record label or evidence ID, as in `submit_result`. Type
 proposals also list affected `type_names`; only these declarations are shown
-in the review. The full rendered library's hash is retained for drift checking,
+in the review. Other kinds can omit that list. A name or comment equal to the
+current value is reported to the model and never becomes a review item. The full rendered library's hash is retained for drift checking,
 without copying the system-header library into each review item. Proposing
 does **not** change the ND project.
 
@@ -1289,6 +1428,10 @@ on `PATH`, and uses its matching engine library. The native catalog and
 Object identity is verified before process start and when the worker opens
 the image. The bundled Ask Harness uses the same tools against the attached
 workbench session. An explicit external MCP path selects that provider.
+Tool answers name an object's file and the debug files read with it, without
+the folder the host keeps them in, and a failure to open an object names the
+object. An external provider is asked for the same through the `neverd.nameFiles`
+client capability; a provider that does not know it answers in its own words.
 Project file reads are scoped to ordinary UTF-8 project files, outside private
 state; reports create new files. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.

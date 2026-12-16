@@ -745,6 +745,65 @@ extern "C" __declspec(dllexport) long drive(Box *box, int n) {
   }
 }
 
+TEST_F(COFFFunctionListingTest, ADecoratedNameDeclaresTheClassesItStates) {
+  // Without debug information a Microsoft C++ name still states its
+  // classes: their pointers point to those records, which the unit declares
+  // incomplete, rather than to void.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("decorated-classes.cpp");
+  std::ofstream(Source) << R"(
+struct _ITEM { int a; long long b; };
+struct PROCESS {
+  int count;
+  __declspec(dllexport) long AddItem(_ITEM *item, unsigned long long flags);
+  __declspec(dllexport) static PROCESS *GetCurrent(int which);
+};
+long PROCESS::AddItem(_ITEM *item, unsigned long long flags) {
+  count += item->a;
+  return (long)(item->b + flags);
+}
+PROCESS *PROCESS::GetCurrent(int which) {
+  static PROCESS p[4];
+  return &p[which & 3];
+}
+)";
+  const fs::path Object = tmpFile("decorated-classes.obj"),
+                 DLL = tmpFile("decorated-classes.dll");
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-O1", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Linked =
+      exec("lld-link", {"/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                        "/out:" + DLL.string(), Object.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C =
+        tmpFile(LLVM ? "decorated-classes-llvm.c" : "decorated-classes.c");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     DLL.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    EXPECT_NE(Text.find("typedef struct PROCESS PROCESS;"), std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("PROCESS* PROCESS_GetCurrent("), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("void* this"), std::string::npos) << Text;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc",
+                                 "-fsyntax-only", "-w", "-x", "c", C.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
+  }
+}
+
 TEST_F(COFFFunctionListingTest, ADecoratedImportKeepsEveryCallDeclarable) {
   // remote(int, long long, short), imported by its Microsoft C++ name. With
   // a PDB the image keeps the import thunk, whose forwarding call passes
@@ -789,6 +848,98 @@ extern "C" __declspec(dllexport) long long drive(int n, long long m) {
       exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc",
                                "-fsyntax-only", "-w", "-x", "c", C.string()});
   EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
+}
+
+TEST_F(COFFFunctionListingTest, APDBClassPointerReturnIsAPointer) {
+  // CodeView gives a function that returns a class through a hidden pointer
+  // the class itself as its return type, with the returns-UDT option. A
+  // function the PDB says returns a pointer to a class returns that pointer,
+  // and takes no hidden result: its definition, declaration and calls agree.
+  // A member's hidden pointer follows its object, and an inlined
+  // constructor's argument is none of the member's parameters.
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "the x64 PE fixture requires cross-target clang";
+  if (!exec("lld-link", {"--version"}).ok())
+    GTEST_SKIP() << "lld-link is unavailable";
+  const fs::path Source = tmpFile("class-returns.cpp");
+  std::ofstream(Source) << R"(
+struct Name {
+  char *text;
+  Name(const char *s);
+  Name(const Name &o);
+  ~Name();
+};
+struct Box {
+  int count;
+  __declspec(dllexport) __declspec(noinline) static Box *current(int which);
+  __declspec(dllexport) __declspec(noinline) Box *self();
+  __declspec(dllexport) __declspec(noinline) Name label() const;
+  __declspec(dllexport) __declspec(noinline) Name tag(int k) const;
+};
+__declspec(dllexport) __declspec(noinline) Name makeName(int which);
+Name::Name(const char *s) : text((char *)s) {}
+Name::Name(const Name &o) : text(o.text) {}
+Name::~Name() { text = 0; }
+Box *Box::current(int which) { static Box b[4]; return &b[which & 3]; }
+Box *Box::self() { ++count; return this; }
+Name Box::label() const { return Name(count ? "busy" : "idle"); }
+Name Box::tag(int k) const { return Name(k > count ? "over" : "under"); }
+Name makeName(int which) { return Name(which ? "one" : "zero"); }
+extern "C" __declspec(dllexport) int drive(int n) {
+  Box *b = Box::current(n)->self();
+  Name a = b->label();
+  Name c = makeName(n);
+  Name t = b->tag(n);
+  return (int)(long long)a.text + (int)(long long)c.text +
+         (int)(long long)t.text;
+}
+)";
+  const fs::path Object = tmpFile("class-returns.obj"),
+                 DLL = tmpFile("class-returns.dll");
+  const auto Compiled = exec(
+      NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc", "-g", "-gcodeview",
+                          "-O1", "-c", Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Linked =
+      exec("lld-link", {"/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                        "/debug", "/out:" + DLL.string(), Object.string()});
+  ASSERT_TRUE(Linked.ok()) << Linked.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C =
+        tmpFile(LLVM ? "class-returns-llvm.c" : "class-returns.c");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     DLL.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    // The getters take what their source does.
+    const size_t Current = Text.find("Box* Box_current(");
+    ASSERT_NE(Current, std::string::npos) << Text;
+    EXPECT_EQ(Text.find("Box* Box_current(Box* result"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("Box* Box_self(Box* this, Box* result"),
+              std::string::npos)
+        << Text;
+    // The class returned by value still arrives through the hidden pointer.
+    EXPECT_NE(Text.find("Name* result"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("Name* Box_label(Box* this, Name* result) {"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("Name* Box_tag(Box* this, Name* result, "),
+              std::string::npos)
+        << Text;
+    // The inlined constructor's argument is the constructor's alone.
+    EXPECT_EQ(Text.find("Box_label(Box* this, char* s"), std::string::npos)
+        << Text;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG, {"--target=x86_64-pc-windows-msvc",
+                                 "-fsyntax-only", "-w", "-x", "c", C.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
+  }
 }
 
 } // namespace

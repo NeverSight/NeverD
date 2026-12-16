@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/Limits.h"
+#include "neverd/loader/COFF/COFFReferenceThrow.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -13,8 +14,9 @@
 
 namespace neverd::coff_loader {
 
-std::optional<X86IdentityCxxThrowInfo>
-getCheckedX86IdentityCxxThrowInfo(const BinaryImage &Img, va_t Address) {
+static std::optional<X86IdentityCxxThrowInfo>
+readCatchable(const BinaryImage &Img, va_t Address, unsigned Count,
+              unsigned Index) {
   if (Img.Arch != Arch::X86 || Img.Bits != Bitness::Bits32 ||
       Img.Format != BinaryFormat::COFF)
     return std::nullopt;
@@ -38,10 +40,12 @@ getCheckedX86IdentityCxxThrowInfo(const BinaryImage &Img, va_t Address) {
   Result.DestructorVA = readLE<uint32_t>(Throw + 4);
   if (Result.DestructorVA && !Img.isCodeAddress(Result.DestructorVA))
     return std::nullopt;
-  const auto *Array = ReadImmutable(readLE<uint32_t>(Throw + 12), 8);
-  if (!Array || readLE<uint32_t>(Array) != 1)
+  const auto *Array =
+      ReadImmutable(readLE<uint32_t>(Throw + 12), 4 + 4 * Count);
+  if (!Array || readLE<uint32_t>(Array) != Count)
     return std::nullopt;
-  const auto *Catchable = ReadImmutable(readLE<uint32_t>(Array + 4), 28);
+  const auto *Catchable =
+      ReadImmutable(readLE<uint32_t>(Array + 4 + 4 * Index), 28);
   // CT_IsSimpleType selects a scalar/pointer copy. With no flags and no copy
   // routine, the CRT copies an object representation instead. Both paths are
   // bounded by the same size and identity adjustment below. Reference-only,
@@ -94,6 +98,31 @@ getCheckedX86IdentityCxxThrowInfo(const BinaryImage &Img, va_t Address) {
     if (Range.overlaps(Result.TypeDescriptorRange))
       return std::nullopt;
   return Result;
+}
+
+std::optional<X86IdentityCxxThrowInfo>
+getCheckedX86IdentityCxxThrowInfo(const BinaryImage &Img, va_t Address) {
+  return readCatchable(Img, Address, 1, 0);
+}
+
+std::optional<X86BaseReferenceThrow>
+getCheckedX86BaseReferenceThrow(const BinaryImage &Img, va_t Address) {
+  auto Object = readCatchable(Img, Address, 2, 0);
+  auto Base = readCatchable(Img, Address, 2, 1);
+  if (!Object || !Base || Object->Attributes ||
+      Object->ObjectSize != Base->ObjectSize ||
+      Object->TypeDescriptorRange.overlaps(Base->TypeDescriptorRange))
+    return std::nullopt;
+  for (const auto &A : Object->ReadOnlyRanges) {
+    if (A.overlaps(Base->TypeDescriptorRange))
+      return std::nullopt;
+    for (const auto &B : Base->ReadOnlyRanges)
+      if (B.overlaps(Object->TypeDescriptorRange) ||
+          (A.Begin != B.Begin && A.overlaps(B)))
+        return std::nullopt;
+  }
+  return X86BaseReferenceThrow{Object->TypeDescriptorVA, Base->TypeDescriptorVA,
+                               Object->ObjectSize, Object->DestructorVA};
 }
 
 std::optional<X86SimpleCxxThrowInfo>

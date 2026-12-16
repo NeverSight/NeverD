@@ -43,6 +43,7 @@
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedMutableSource.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
@@ -824,8 +825,16 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   // number: a later clobber must never see this entry value.
   if (PreserveUnknownSourceValues && Img &&
       (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
-      TargetFormat == BinaryFormat::ELF) {
-    for (const MedVar &V : x86LinuxEntryRegisters(*Img, Func)) {
+      (TargetFormat == BinaryFormat::ELF ||
+       TargetFormat == BinaryFormat::COFF)) {
+    const auto Inputs = TargetFormat == BinaryFormat::COFF
+                            ? windowsStartup(*Img, Func).Inputs
+                            : x86LinuxEntryRegisters(*Img, Func);
+    if (TargetFormat == BinaryFormat::COFF && !Inputs.empty()) {
+      CurFunc->addFnAttr(WindowsStartupAttribute);
+      CurFunc->addFnAttr(llvm::Attribute::NoInline);
+    }
+    for (const MedVar &V : Inputs) {
       auto &Entry = CurFunc->getEntryBlock();
       llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
       auto *Word = B.getIntNTy(V.Size * 8);
@@ -1248,10 +1257,29 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         // A debugger trap CFGBuilder ends a path with goes on, if a debugger
         // resumes it, in code that is not the function's: the path traps
         // there, as one that leaves the image does, rather than return.
+        // An x86 RET's jump to a computed word (X86ReturnSlot.h) may reach
+        // the caller again: the path returns after it, so LLVM keeps the
+        // caller's continuation, and LLVMC prints nothing after the jump.
+        const auto ReturnTransfer = [&] {
+          const MedOp &Last = Blk.Ops.back();
+          return Last.NumInputs >= 1 && Last.Inputs[0].isConst() &&
+                 Last.Inputs[0].ConstVal ==
+                     static_cast<uint64_t>(Intrinsic::X86ReturnTransfer);
+        };
         if (Func.DoesNotReturn)
           Builder.CreateUnreachable();
-        else if (RunsOff ||
-                 (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC))
+        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC &&
+                 ReturnTransfer()) {
+          // What reaches a caller after the jump, if anything does, is no
+          // value it could know: an unrecovered one, which its code cannot
+          // fold.
+          if (auto *Integer =
+                  llvm::dyn_cast<llvm::IntegerType>(CurFunc->getReturnType()))
+            Builder.CreateRet(llvm_source_unknown::create(Builder, Integer));
+          else
+            EmitDefaultRet();
+        } else if (RunsOff || (!Blk.Ops.empty() &&
+                               Blk.Ops.back().Opcode == NdOp::INTRINSIC))
           EmitLeftImage(Builder);
         else
           EmitDefaultRet();

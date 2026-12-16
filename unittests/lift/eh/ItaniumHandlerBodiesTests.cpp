@@ -463,6 +463,77 @@ TEST(ItaniumHandlerBodies, PlainCKeepsThePadAndItsUnwinderValues) {
   EXPECT_TRUE(SupportOf(Failed, true).empty());
 }
 
+TEST(ItaniumHandlerBodies, ATargetWithNoTrampolineKeepsThePadReadable) {
+  // The plain C of a target the support library implements neverd_eh_invoke
+  // for, as i386 ELF, ARM ELF and MinGW-w64's x64 Windows, enters the pad
+  // through it; i386 Mach-O, which it has no trampoline for, keeps the
+  // readable form, marked analysis-only with the reason, and calls into no
+  // support file.
+  std::vector<HighStmt> Pad;
+  Pad.push_back(assign(6, exception()));
+  Pad.push_back(statement(call("held_dtor", kDtor, {}, true)));
+  Pad.push_back(resume(use(6)));
+  HighFunc Func = function({clause(1, "_ZTIi")}, std::move(Pad), {0});
+  Func.Body.erase(Func.Body.begin());
+  Func.Body.insert(Func.Body.begin(),
+                   assign(1, callAt("risky", kRisky, kCall), kCall));
+  const auto Emit = [&](Arch Target, BinaryFormat Format,
+                        std::set<std::string> &Support) {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.StructuredExceptionSyntax = false;
+    Options.TheArch = Target;
+    Options.Format = Format;
+    Options.SupportFiles = &Support;
+    EXPECT_TRUE(HighCEmitter().emit({located(Func)}, OS, Options));
+    OS.flush();
+    return Text;
+  };
+  std::set<std::string> Support;
+  std::string Source = Emit(Arch::X86, BinaryFormat::ELF, Support);
+  EXPECT_NE(Source.find("neverd_eh_invoke("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+  EXPECT_EQ(Support, (std::set<std::string>{"neverd_eh.h", "neverd_eh_i386.S",
+                                            "neverd_eh_itanium.cpp"}));
+  // ARM's EHABI resumes from the frame the unwinder entered the pad in: the
+  // pad's _Unwind_Resume goes through the support library.
+  Support.clear();
+  Source = Emit(Arch::ARM, BinaryFormat::ELF, Support);
+  EXPECT_NE(Source.find("neverd_eh_invoke("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd_eh_resume((void *)(uintptr_t)("),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Support, (std::set<std::string>{"neverd_eh.h", "neverd_eh_arm.S",
+                                            "neverd_eh_itanium.cpp"}));
+  Support.clear();
+  Source = Emit(Arch::X86, BinaryFormat::MachO, Support);
+  EXPECT_EQ(Source.find("neverd_eh_invoke("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd.analysis-only: recovered C++ exception flow"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("implements no neverd_eh_invoke for x86 Mach-O"),
+            std::string::npos)
+      << Source;
+  EXPECT_TRUE(Support.empty());
+  // MinGW-w64 reaches __gxx_personality_v0's rules through SEH.
+  Func.ExceptionMetadata->Personality =
+      ExceptionPersonality::GxxPersonalitySEH0;
+  Support.clear();
+  Source = Emit(Arch::X64, BinaryFormat::COFF, Support);
+  EXPECT_NE(Source.find("neverd_eh_invoke("), std::string::npos) << Source;
+  EXPECT_EQ(Support,
+            (std::set<std::string>{"neverd_eh.h", "neverd_eh_itanium.cpp",
+                                   "neverd_eh_mingw_x86_64.S"}));
+  // Its ELF spelling is no routine an ELF image's pads name.
+  Support.clear();
+  Source = Emit(Arch::X64, BinaryFormat::ELF, Support);
+  EXPECT_NE(Source.find("Windows SEH-based unwinding on x86_64 ELF"),
+            std::string::npos)
+      << Source;
+}
+
 constexpr va_t kOther = kEntry + 0x10;
 constexpr va_t kLater = kEntry + 0x20;
 constexpr va_t kRisky2 = 0x402200;

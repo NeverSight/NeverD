@@ -7,6 +7,7 @@
 /// Exercise standalone overrides without writing the workbench's settings.
 //===----------------------------------------------------------------------===//
 
+#include "app/MarkdownDocument.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
@@ -34,6 +35,270 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<MarkdownDocument>("NeverD.Harness", 1, 0,
+                                      "MarkdownDocument");
+  }
+
+  // A conversation of several turns used to open at its first message, and
+  // a question sent from there stayed out of view: the transcript waited for
+  // the height of a last message that was never created.
+  void aConversationOpensAtItsLatestMessage_data() {
+    QTest::addColumn<int>("turns");
+    QTest::newRow("one turn") << 1;
+    QTest::newRow("four turns") << 4;
+    QTest::newRow("forty turns") << 40;
+  }
+  void aConversationOpensAtItsLatestMessage() {
+    QFETCH(int, turns);
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        "import QtQuick\nChatTranscript { width: 640; height: 360 }",
+        QUrl::fromLocalFile(path).resolved(QUrl("TranscriptTest.qml")));
+    QQuickWindow window;
+    window.resize(640, 360);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(list);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto turn = [](int index) {
+      QString answer;
+      for (int line = 0; line < 40; ++line)
+        answer +=
+            QString("Paragraph %1 of answer %2.\n\n").arg(line).arg(index);
+      return QVariantList{QVariantMap{{"id", QString("q%1").arg(index)},
+                                      {"role", "user"},
+                                      {"text", "Question"},
+                                      {"status", "saved"}},
+                          QVariantMap{{"id", QString("a%1").arg(index)},
+                                      {"role", "assistant"},
+                                      {"text", answer},
+                                      {"status", "done"}}};
+    };
+    // The view is at its end and stays there: no later measurement moves it.
+    const auto settledAtEnd = [&] {
+      if (!root->property("atYEnd").toBool())
+        return false;
+      const auto position = root->property("contentY").toReal();
+      QTest::qWait(60);
+      return root->property("atYEnd").toBool() &&
+             root->property("contentY").toReal() == position;
+    };
+    QVariantList messages;
+    for (int index = 0; index < turns; ++index)
+      messages += turn(index);
+    root->setProperty("messages", messages);
+    QTRY_COMPARE(root->property("count").toInt(), 2 * turns);
+    QTRY_VERIFY(root->property("contentHeight").toReal() > 360);
+    QTRY_VERIFY(settledAtEnd());
+    // The next question and its answer come into view as they arrive.
+    messages += turn(turns);
+    root->setProperty("messages", messages);
+    QTRY_COMPARE(root->property("count").toInt(), 2 * turns + 2);
+    QTRY_VERIFY(settledAtEnd());
+  }
+
+  // The usage line asks how wide it may be, to put the cache figure on a
+  // line of its own where one line does not fit. Its own width follows its
+  // text until a layout has set it, so asking that made the text depend on
+  // itself when the usage of a shown answer arrived.
+  void usageArrivesOnAShownAnswer() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine);
+    component.setData(
+        "import QtQuick\nChatTranscript { width: 640; height: 360 }",
+        QUrl::fromLocalFile(path).resolved(QUrl("TranscriptTest.qml")));
+    QQuickWindow window;
+    window.resize(640, 360);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(list);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::failOnWarning(QRegularExpression("Binding loop"));
+    const QVariantMap question{{"id", "q"},
+                               {"role", "user"},
+                               {"text", "Question"},
+                               {"status", "saved"}};
+    QVariantMap answer{{"id", "a"},
+                       {"role", "assistant"},
+                       {"text", "Working"},
+                       {"status", "running"}};
+    root->setProperty("messages", QVariantList{question, answer});
+    QTRY_COMPARE(root->property("count").toInt(), 2);
+    // The usage lines of the messages, as the view's item tree has them.
+    const auto usageLines = [&] {
+      QList<QQuickItem *> found, open{list};
+      while (!open.isEmpty()) {
+        auto *item = open.takeFirst();
+        if (item->objectName() == "turnUsage")
+          found.append(item);
+        open += item->childItems();
+      }
+      return found;
+    };
+    const auto usageText = [&] {
+      QStringList shown;
+      for (const auto *item : usageLines())
+        if (item->isVisible())
+          shown.append(item->property("text").toString());
+      return shown.join('|');
+    };
+    QTRY_COMPARE(usageLines().size(), 2);
+    QCOMPARE(usageText(), QString());
+    answer["text"] = "Done";
+    answer["status"] = "done";
+    answer["turnUsage"] = QVariantMap{{"input", 123456},
+                                      {"output", 2345},
+                                      {"elapsedMs", 65000},
+                                      {"cached", 61728},
+                                      {"cacheIncomplete", false}};
+    root->setProperty("messages", QVariantList{question, answer});
+    const auto oneLine =
+        QString("%1 in / %2 out · 1m 5s elapsed · Cache hits %3 (50%)")
+            .arg(QLocale().toString(123456), QLocale().toString(2345),
+                 QLocale().toString(61728));
+    QTRY_COMPARE(usageText(), oneLine);
+    // A column too narrow for the line gives the cache figure its own, and
+    // a wide one takes it back.
+    list->setWidth(260);
+    QTRY_COMPARE(usageText(), QString(oneLine).replace(" · Cache", "\nCache"));
+    list->setWidth(640);
+    QTRY_COMPARE(usageText(), oneLine);
+    QTest::qWait(50);
+  }
+
+  // The sheet for ARM/Thumb function modes: what NeverD holds fills the
+  // field, a refusal leaves what was typed, and after saving the sheet shows
+  // what the asserted functions begin with.
+  void functionModesEditorFollowsWhatNeverDHolds() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/FunctionModesEditor.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(560, 420);
+    std::unique_ptr<QObject> editor(component.create());
+    QVERIFY2(editor, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(editor.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setWidth(520);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTest::failOnWarning(QRegularExpression("."));
+    const auto named = [&](const QString &name) {
+      QList<QQuickItem *> found, open{item};
+      while (!open.isEmpty()) {
+        auto *each = open.takeFirst();
+        if (each->objectName() == name)
+          found.append(each);
+        open += each->childItems();
+      }
+      return found;
+    };
+    const auto one = [&](const QString &name) -> QQuickItem * {
+      const auto found = named(name);
+      return found.size() == 1 ? found.first() : nullptr;
+    };
+    auto *field = one("functionModesField");
+    auto *status = one("functionModesStatus");
+    auto *save = one("functionModesSave");
+    QVERIFY(field && status && save);
+    QSignalSpy saved(editor.get(), SIGNAL(saveRequested(QString)));
+    const auto hold = [&](QVariantMap modes) {
+      editor->setProperty("modes", modes);
+    };
+
+    // Nothing is known yet: the field waits.
+    QCOMPARE(editor->property("phase").toString(), QString("reading"));
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    QVERIFY(status->isVisible() &&
+            !status->property("text").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 0);
+
+    hold({{"name", "validate"}, {"state", "ready"}, {"text", "0x1874:arm"}});
+    QVERIFY(field->isEnabled() && save->isEnabled());
+    QCOMPARE(field->property("text").toString(), QString("0x1874:arm"));
+    QVERIFY(!status->isVisible());
+
+    // A refusal says why and leaves what the person typed.
+    field->setProperty("text", "0x1874:arm, 0x424");
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved[0][0].toString(), QString("0x1874:arm, 0x424"));
+    hold({{"name", "validate"}, {"state", "saving"}, {"text", "0x1874:arm"}});
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    hold({{"name", "validate"},
+          {"state", "failed"},
+          {"text", "0x1874:arm, 0x424"},
+          {"error", "Enter each address once."}});
+    QVERIFY(field->isEnabled());
+    QCOMPARE(field->property("text").toString(), QString("0x1874:arm, 0x424"));
+    QCOMPARE(status->property("text").toString(),
+             QString("Enter each address once."));
+
+    // Saved: what NeverD kept, and what each function now begins with. One
+    // that does not decode says so in place of code.
+    hold({{"name", "validate"},
+          {"state", "saved"},
+          {"text", "0x424:thumb, 0x1874:arm"},
+          {"more", 3},
+          {"decoded",
+           QVariantList{QVariantMap{{"address", "0x424"},
+                                    {"mode", "thumb"},
+                                    {"code", ""},
+                                    {"issue", "nothing decodes here"}},
+                        QVariantMap{{"address", "0x1874"},
+                                    {"mode", "arm"},
+                                    {"code", "push {r11, lr}; add r11, sp, #4"},
+                                    {"issue", ""}}}}});
+    QCOMPARE(field->property("text").toString(),
+             QString("0x424:thumb, 0x1874:arm"));
+    QTRY_COMPARE(named("functionModesDecoded").size(), 2);
+    const auto rows = named("functionModesDecoded");
+    QCOMPARE(rows[0]->property("text").toString(),
+             QString("0x424  thumb  nothing decodes here"));
+    QCOMPARE(rows[1]->property("text").toString(),
+             QString("0x1874  arm  push {r11, lr}; add r11, sp, #4"));
+    QVERIFY(status->isVisible());
+
+    // An image that takes no modes: the reason shows and nothing is typed.
+    hold({{"name", "plain"},
+          {"state", "unsupported"},
+          {"error", "This object is not one."}});
+    QVERIFY(!field->isEnabled() && !save->isEnabled());
+    QCOMPARE(status->property("text").toString(),
+             QString("This object is not one."));
+    QTRY_COMPARE(named("functionModesDecoded").size(), 0);
+
+    // What is held about another object is not this sheet's.
+    hold({{"name", "other"}, {"state", "ready"}, {"text", "0x10:arm"}});
+    editor->setProperty("current", false);
+    QCOMPARE(editor->property("phase").toString(), QString("reading"));
+    QVERIFY(!field->isEnabled());
   }
 
   void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {
@@ -59,6 +324,92 @@ private slots:
     QVERIFY(!label->property("text").toString().contains('/'));
     label->setProperty("run", QVariantMap{{"tokens", 100}, {"limit", 500}});
     QVERIFY(label->property("text").toString().contains('/'));
+  }
+
+  void turnUsageDistinguishesEstimatesAndUnreportedCalls() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/TurnUsageLabel.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> label(component.create());
+    QVERIFY2(label, qPrintable(component.errorString()));
+    const auto text = [&] { return label->property("text").toString(); };
+    QVERIFY(text().isEmpty());
+    label->setProperty("lineWidth", 1200);
+    QVariantMap usage{{"input", 123}, {"output", 14}, {"elapsedMs", 5030}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "123 in / 14 out · 5s elapsed");
+    usage["elapsedMs"] = 3661000;
+    usage["estimated"] = true;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "≈123 in / ≈14 out · 1h 1m 1s elapsed");
+    usage = {
+        {"input", 0}, {"output", 0}, {"elapsedMs", 75}, {"incomplete", true}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "— in / — out · <1s elapsed");
+    usage = {{"input", 200},
+             {"output", 14},
+             {"elapsedMs", 5030},
+             {"cacheIncomplete", true}};
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache unavailable");
+    usage["cached"] = 125;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 125 (partial)");
+    usage["cacheIncomplete"] = false;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(),
+             QString("200 in / 14 out · 5s elapsed · Cache hits 125 (%1%)")
+                 .arg(QLocale().toString(62.5, 'f', 1)));
+    label->setProperty("compact", true);
+    usage["cached"] = 0;
+    label->setProperty("usage", usage);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
+    label->setProperty("compact", false);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 0 (0%)");
+    label->setProperty("lineWidth", 120);
+    QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
+  }
+
+  void composerSpeedTracksTheCurrentConversation() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/OutputRateLabel.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> label(component.create());
+    QVERIFY2(label, qPrintable(component.errorString()));
+    const auto text = [&] { return label->property("text").toString(); };
+    QCOMPARE(text(), "— TPS");
+    QVariantMap usage{{"output", 125}, {"modelMs", 2000}, {"elapsedMs", 15000}};
+    QVariantMap answer{
+        {"role", "assistant"}, {"status", "succeeded"}, {"turnUsage", usage}};
+    QVariantMap session{{"running", false}, {"messages", QVariantList{answer}}};
+    label->setProperty("session", session);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    session["running"] = true;
+    session["contextUsage"] = QVariantMap{};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
+    session["contextUsage"] =
+        QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "≈" + QLocale().toString(28.7, 'f', 1) + " TPS");
+    session["running"] = false;
+    answer["status"] = "cancelled";
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
+    answer["status"] = "succeeded";
+    answer["turnUsage"] = QVariantMap{{"elapsedMs", 2000}, {"output", 123}};
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), "— TPS");
   }
 
   void contextPresetsKeepExactCustomLimits() {
@@ -94,6 +445,68 @@ private slots:
     QCOMPARE(field->property("text").toString(), "1000000");
     for (auto *button : presets)
       QVERIFY(!button->property("checked").toBool());
+  }
+
+  void composerFocusCoversTheEmptyScrollViewAndPadding() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+Rectangle {
+    width: 400; height: 130
+    ScrollView {
+        x: 14; y: 14; width: 372; height: 62; clip: true
+        ChatComposer {
+            id: draft
+            objectName: "input"
+            placeholderText: "Ask a question"
+            color: "white"
+            background: null
+        }
+    }
+    Button { y: 90; width: 80; height: 32; objectName: "tool" }
+    ComposerFocusArea { editor: draft; height: 90 }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ComposerTest.qml")));
+    QQuickWindow window;
+    window.resize(400, 130);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *panel = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(panel);
+    panel->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *input = panel->findChild<QQuickItem *>("input");
+    auto *tool = panel->findChild<QQuickItem *>("tool");
+    QVERIFY(input && tool);
+    for (const auto &point :
+         {QPoint(55, 26), QPoint(215, 70), QPoint(7, 36), QPoint(125, 6)}) {
+      panel->forceActiveFocus();
+      QTest::mouseClick(&window, Qt::LeftButton, {}, point);
+      QTRY_VERIFY(input->hasActiveFocus());
+      auto *caret = input->findChild<QQuickItem *>("composerCaret");
+      QVERIFY(caret);
+      QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
+      QVERIFY(caret->width() >= 2);
+      QTest::keyClick(&window, Qt::Key_A);
+      QCOMPARE(input->property("text").toString(), "a");
+      QTest::keyClick(&window, Qt::Key_Backspace);
+      QCOMPARE(input->property("text").toString(), "");
+    }
+    QSignalSpy clicked(tool, SIGNAL(clicked()));
+    QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
+    QCOMPARE(clicked.size(), 1);
+    panel->forceActiveFocus();
+    QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
   }
 
   void projectTreeFoldsObjectsAndConversationsSeparately() {
@@ -345,8 +758,13 @@ ApplicationWindow {
         "property string connectionStatus: \"\"\n"
         "property string mcpPath: \"\"\n"
         "property int ticket: 0\n"
+        "property int listTicket: 0\n"
         "signal credentialChanged()\n"
         "signal modelSettingsSaved()\n"
+        "signal modelListResolved(int id, var models, string error)\n"
+        "function requestModelList(id, settings, key, clear) { listTicket = id "
+        "}\n"
+        "function cancelModelList() { listTicket = 0 }\n"
         "signal modelContextResolved(int id, int tokens, string error)\n"
         "function requestModelContext(id, settings, key, clear) { ticket = id "
         "}\n"
@@ -358,6 +776,8 @@ ApplicationWindow {
     QVERIFY2(backend, qPrintable(backendComponent.errorString()));
     QQuickWindow window;
     window.resize(1200, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
     const auto path = QFINDTESTDATA("../ui/ModelSettings.qml");
     QVERIFY(!path.isEmpty());
     QQmlComponent component(&engine, QUrl::fromLocalFile(path));
@@ -382,6 +802,29 @@ ApplicationWindow {
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     QCOMPARE(value("values().outputTokens").toInt(), 8192);
     QVERIFY(value("values().followModelContext").toBool());
+    auto *fetch = page->findChild<QQuickItem *>("fetchModels");
+    QVERIFY(fetch);
+    QTRY_VERIFY(fetch->isVisible() && fetch->isEnabled() && fetch->width() > 0);
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto clickFetch = [&] {
+      QCoreApplication::processEvents();
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          fetch->mapToScene(fetch->boundingRect().center()).toPoint());
+    };
+    clickFetch();
+    QTRY_VERIFY(backend->property("listTicket").toInt() > 0);
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'sample'}, {id:'family/second', contextTokens:200000}], '')");
+    auto *filter = page->findChild<QQuickItem *>("modelFilter");
+    QVERIFY(filter);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QCOMPARE(value("values().model").toString(), "sample");
+    QTest::keyClick(&window, Qt::Key_F);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().model").toString(), "family/second");
+    QCOMPARE(value("values().contextTokens").toInt(), 200000);
+    QCOMPARE(backend->property("ticket").toInt(), first);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "invalidateLimit"));
     QVERIFY(QMetaObject::invokeMethod(page.get(), "checkLimit"));
     const int second = backend->property("ticket").toInt();
@@ -392,7 +835,25 @@ ApplicationWindow {
     QVERIFY(page->property("contextReady").toBool());
     QVERIFY(!value("values().followModelContext").toBool());
     QVERIFY(!page->property("limitMessage").toString().isEmpty());
+    clickFetch();
+    value("backend.modelListResolved(backend.listTicket, [], 'HTTP 403')");
+    QCOMPARE(page->property("listError").toString(), "HTTP 403");
+    QCOMPARE(value("values().model").toString(), "family/second");
+    QVERIFY(fetch->isEnabled());
+    clickFetch();
+    QVERIFY(backend->property("listTicket").toInt() > 0);
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'manual', contextTokens:987654}], '')");
+    QTRY_VERIFY(filter->hasActiveFocus());
+    const auto manualLimit = value("values().contextTokens").toInt();
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(value("values().model").toString(), "manual");
+    QCOMPARE(value("values().contextTokens").toInt(), manualLimit);
+    QVERIFY(!value("values().followModelContext").toBool());
+    clickFetch();
+    QVERIFY(backend->property("listTicket").toInt() > 0);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
+    QTRY_COMPARE(backend->property("listTicket").toInt(), 0);
   }
 
   void editAndSaveInTheAppearancePage() {

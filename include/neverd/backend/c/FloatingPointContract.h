@@ -32,6 +32,28 @@ inline void writeContractionPolicy(llvm::raw_ostream &OS) {
   OS << ContractionPolicy;
 }
 
+/// Writes \p Name, the rounding of a float of \p FloatBits (16, 32 or 64) to
+/// the nearest integral value, ties to even, as C23's roundeven: the rounding
+/// mode does not change it, as it changes nearbyint. Without SSE4.1, Clang
+/// calls a roundeven routine for it on x86, which Windows' UCRT lacks; there
+/// C99's remainder(x, 1) takes off what the nearest even-when-tied integer
+/// leaves.
+inline void writeRoundEven(llvm::raw_ostream &OS, llvm::StringRef Name,
+                           unsigned FloatBits) {
+  const char *Type = FloatBits == 16   ? "_Float16"
+                     : FloatBits == 32 ? "float"
+                                       : "double";
+  OS << "static inline " << Type << " " << Name << "(" << Type << " value) {\n"
+     << "#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__)) "
+        "&& !defined(__SSE4_1__)\n"
+     << "    const double x = value;\n"
+     << "    if (!__builtin_isfinite(x)) return value + value;\n"
+     << "    return (" << Type
+     << ")__builtin_copysign(x - __builtin_remainder(x, 1.0), x);\n"
+     << "#else\n    return __builtin_elementwise_roundeven(value);\n"
+     << "#endif\n}\n\n";
+}
+
 } // namespace neverd::c_float
 
 #endif

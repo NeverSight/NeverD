@@ -1,4 +1,5 @@
-//===- ProjectStoreTests.cpp - Harness persistence regression tests ---------===//
+//===- ProjectStoreTests.cpp - Harness persistence regression tests
+//---------===//
 //
 // NeverD Decompiler
 //
@@ -12,12 +13,14 @@
 #include "app/HarnessController.h"
 #include "platform/AppPaths.h"
 #include "project/ProjectStore.h"
+#include "runtime/ArmFunctionModes.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -119,8 +122,8 @@ private slots:
          {".nd-harness", ".nd-harness/project.json", ".ND-Harness/project.json",
           ".nd-harness\\memory.json", "./.Nd-Harness/x", " .nd-harness/x"})
       QVERIFY2(isHarnessStatePath(QString::fromLatin1(state)), state);
-    for (const auto *other :
-         {"notes/.nd-harness/x", ".nd-harness-notes/x", "reports/a.md", "", "."})
+    for (const auto *other : {"notes/.nd-harness/x", ".nd-harness-notes/x",
+                              "reports/a.md", "", "."})
       QVERIFY2(!isHarnessStatePath(QString::fromLatin1(other)), other);
   }
 
@@ -270,6 +273,232 @@ private slots:
     QCOMPARE(
         document["objects"].toArray().first().toObject()["path"].toString(),
         foreign);
+  }
+
+  // A person types function modes as ADDRESS:mode entries. What is kept
+  // spells each address one way, so two spellings of one address are one.
+  void functionModesAreTypedAsAddressAndMode_data() {
+    QTest::addColumn<QString>("typed");
+    QTest::addColumn<bool>("taken");
+    QTest::addColumn<QString>("kept");
+    QTest::newRow("none") << "  " << true << "";
+    QTest::newRow("one") << "0x1874:arm" << true << "0x1874:arm";
+    QTest::newRow("in address order")
+        << " 0x1880 : Thumb ,0X0424:ARM" << true << "0x424:arm, 0x1880:thumb";
+    QTest::newRow("address zero") << "0x0:thumb" << true << "0x0:thumb";
+    QTest::newRow("no mode") << "0x1874" << false << "";
+    QTest::newRow("another mode") << "0x1874:aarch64" << false << "";
+    QTest::newRow("a decimal address") << "6260:arm" << false << "";
+    QTest::newRow("beyond 32 bits") << "0x100000000:arm" << false << "";
+    QTest::newRow("an address twice")
+        << "0x1874:arm, 0x01874:thumb" << false << "";
+    // A list copied from an answer has other marks between its entries.
+    QTest::newRow("copied from an answer")
+        << QStringLiteral("0x3a8:arm\u3001 0x3ac:arm\uFF1B0x1874\uFF1Athumb\n"
+                          "0x10 : ARM,")
+        << true << "0x10:arm, 0x3a8:arm, 0x3ac:arm, 0x1874:thumb";
+    QTest::newRow("words between entries")
+        << "0x1874:arm and 0x10:thumb" << false << "";
+    QTest::newRow("a longer mode") << "0x1874:armv7" << false << "";
+  }
+  void functionModesAreTypedAsAddressAndMode() {
+    QFETCH(QString, typed);
+    QFETCH(bool, taken);
+    QFETCH(QString, kept);
+    const auto modes = arm_function_modes::parse(typed);
+    QCOMPARE(modes.has_value(), taken);
+    if (modes)
+      QCOMPARE(arm_function_modes::text(*modes), kept);
+  }
+
+  // NeverD keeps the modes beside the file. The Harness reads and saves
+  // them through the worker and shows what the asserted functions begin
+  // with, since NeverD decodes as told.
+  void functionModesAreKeptBesideTheFile() {
+    QTemporaryDir workspace;
+    QString error;
+    // A workbench folder whose worker is the fixture.
+    const QDir installation(workspace.filePath("workbench"));
+    QVERIFY(installation.mkpath("."));
+    auto fixture = QDir(QCoreApplication::applicationDirPath())
+                       .filePath("NeverDHarnessFixtureMcp");
+    QString worker = installation.filePath("neverd-worker");
+#ifdef Q_OS_WIN
+    fixture += ".exe";
+    worker += ".exe";
+#endif
+    QVERIFY(QFile::copy(fixture, worker));
+    auto project =
+        ProjectStore::create(workspace.filePath("project"), "project", error);
+    QVERIFY2(project, qPrintable(error));
+    const auto add = [&](const QString &name, const QByteArray &bytes) {
+      QFile file(workspace.filePath(name));
+      if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(file.fileName()), error);
+    };
+    QVERIFY2(add("arm.bin", "arm image") && add("x86.bin", "x86 image") &&
+                 add("locked.bin", "arm-locked image"),
+             qPrintable(error));
+    HarnessController controller(workspace.filePath("global"));
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.openProject(project->Directory));
+    QVERIFY(controller.updateSettings(false, false, installation.path()));
+    QSignalSpy notices(&controller, &HarnessController::notice);
+    const auto id = [&](int index) { return project->Objects[index].Id; };
+    const auto state = [&] {
+      return controller.functionModes()["state"].toString();
+    };
+    const auto settled = [&] {
+      return state() != "reading" && state() != "saving";
+    };
+
+    controller.readFunctionModes(project->Id, id(0));
+    QCOMPARE(state(), QString("reading"));
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("ready"));
+    QCOMPARE(controller.functionModes()["name"].toString(), QString("arm.bin"));
+    QCOMPARE(controller.functionModes()["text"].toString(), QString());
+
+    // What is not a list of entries is refused before anything is asked.
+    controller.applyFunctionModes(project->Id, id(0), "0x1874");
+    QCOMPARE(state(), QString("failed"));
+    QVERIFY(controller.functionModes()["error"].toString().contains(":thumb"));
+    QCOMPARE(controller.functionModes()["text"].toString(), QString("0x1874"));
+
+    controller.applyFunctionModes(project->Id, id(0),
+                                  "0x1880:thumb, 0x1874:ARM");
+    QCOMPARE(state(), QString("saving"));
+    QVERIFY(controller.reviewBusy());
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("saved"));
+    QVERIFY(!controller.reviewBusy());
+    QCOMPARE(controller.functionModes()["text"].toString(),
+             QString("0x1874:arm, 0x1880:thumb"));
+    const auto decoded = controller.functionModes()["decoded"].toList();
+    QCOMPARE(decoded.size(), 2);
+    QCOMPARE(decoded[0].toMap()["address"].toString(), QString("0x1874"));
+    QCOMPARE(decoded[0].toMap()["mode"].toString(), QString("arm"));
+    QCOMPARE(decoded[0].toMap()["code"].toString(),
+             QString("push {r11, lr}; add r11, sp, #4"));
+    QCOMPARE(decoded[1].toMap()["code"].toString(), QString("bx lr"));
+    QCOMPARE(notices.size(), 1);
+
+    // The loader's refusal is shown, and what was saved before stays.
+    controller.applyFunctionModes(project->Id, id(0), "0x1874:arm, 0xbad:arm");
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("failed"));
+    QCOMPARE(controller.functionModes()["error"].toString(),
+             QString("ARM function mode hint at 0xbad did not decode a "
+                     "reachable instruction in the asserted mode"));
+    QCOMPARE(notices.size(), 1);
+    controller.readFunctionModes(project->Id, id(0));
+    QTRY_VERIFY(settled());
+    QCOMPARE(controller.functionModes()["text"].toString(),
+             QString("0x1874:arm, 0x1880:thumb"));
+
+    // An empty field asserts nothing.
+    controller.applyFunctionModes(project->Id, id(0), "");
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("saved"));
+    QVERIFY(controller.functionModes()["decoded"].toList().isEmpty());
+    controller.readFunctionModes(project->Id, id(0));
+    QTRY_VERIFY(settled());
+    QCOMPARE(controller.functionModes()["text"].toString(), QString());
+
+    // An image that is not 32-bit ARM takes none, and nothing is written
+    // beside it.
+    controller.readFunctionModes(project->Id, id(1));
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("unsupported"));
+    controller.applyFunctionModes(project->Id, id(1), "0x1000:arm");
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("failed"));
+    QCOMPARE(controller.functionModes()["error"].toString(),
+             arm_function_modes::unsupported());
+    QVERIFY(!QFile::exists(workspace.filePath("x86.bin.load")));
+
+    // A file NeverD cannot write beside says so.
+    controller.applyFunctionModes(project->Id, id(2), "0x1000:arm");
+    QTRY_VERIFY(settled());
+    QCOMPARE(state(), QString("failed"));
+    QVERIFY(
+        controller.functionModes()["error"].toString().contains("writer lock"));
+    QVERIFY(!controller.reviewBusy());
+  }
+
+  // The same through NeverD's own worker, on a 32-bit ARM image that does
+  // not record the mode of the function NEVERD_HARNESS_TEST_ARM_FUNCTION
+  // names as ADDRESS:mode.
+  void nativeWorkerKeepsFunctionModes() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    const auto image = qEnvironmentVariable("NEVERD_HARNESS_TEST_ARM_BINARY");
+    const auto asserted =
+        qEnvironmentVariable("NEVERD_HARNESS_TEST_ARM_FUNCTION");
+    if (worker.isEmpty() || image.isEmpty() || asserted.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER, NEVERD_HARNESS_TEST_ARM_BINARY "
+            "and NEVERD_HARNESS_TEST_ARM_FUNCTION to test function modes "
+            "with NeverD.");
+    QTemporaryDir workspace;
+    QString error;
+    QVERIFY(QFile::copy(image, workspace.filePath("image.bin")));
+    auto project =
+        ProjectStore::create(workspace.filePath("project"), "project", error);
+    QVERIFY2(project, qPrintable(error));
+    QVERIFY2(ProjectStore::addObject(
+                 *project,
+                 ProjectStore::fingerprint(workspace.filePath("image.bin")),
+                 error),
+             qPrintable(error));
+    const auto object = project->Objects.first();
+    const auto modes = arm_function_modes::parse(asserted);
+    QVERIFY(modes && modes->size() == 1);
+    QObject owner;
+    QJsonObject answer;
+    const auto answered = [&](QJsonObject result) {
+      answer = std::move(result);
+      answer["answered"] = true;
+    };
+    const auto wait = [&] {
+      return QTest::qWaitFor([&] { return answer["answered"].toBool(); },
+                             60000);
+    };
+    arm_function_modes::read(worker, object, 60, &owner, answered);
+    QVERIFY(wait());
+    QVERIFY2(answer["supported"].toBool() &&
+                 answer["text"].toString().isEmpty(),
+             QJsonDocument(answer).toJson().constData());
+
+    answer = {};
+    arm_function_modes::apply(worker, object, *modes, 60, &owner, answered);
+    QVERIFY(wait());
+    QVERIFY2(!answer.contains("error"), qPrintable(answer["error"].toString()));
+    QCOMPARE(answer["text"].toString(), arm_function_modes::text(*modes));
+    const auto decoded = answer["decoded"].toArray();
+    QCOMPARE(decoded.size(), 1);
+    QVERIFY2(!decoded[0].toObject()["code"].toString().isEmpty(),
+             QJsonDocument(answer).toJson().constData());
+
+    // A later reader of the file finds them, and an assertion on an address
+    // that does not decode is refused with what was saved left alone.
+    answer = {};
+    arm_function_modes::read(worker, object, 60, &owner, answered);
+    QVERIFY(wait());
+    QCOMPARE(answer["text"].toString(), arm_function_modes::text(*modes));
+    auto unreachable = *modes;
+    unreachable["0xfffffff0"] = "arm";
+    answer = {};
+    arm_function_modes::apply(worker, object, unreachable, 60, &owner,
+                              answered);
+    QVERIFY(wait());
+    QVERIFY2(answer.contains("error"),
+             QJsonDocument(answer).toJson().constData());
+    answer = {};
+    arm_function_modes::read(worker, object, 60, &owner, answered);
+    QVERIFY(wait());
+    QCOMPARE(answer["text"].toString(), arm_function_modes::text(*modes));
   }
 
   void relocatedObjectKeepsMemoryAndRejectsDifferentBytes() {

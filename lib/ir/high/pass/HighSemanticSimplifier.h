@@ -30,6 +30,12 @@ public:
   ~HighSemanticSimplifier();
 
   void simplify(std::vector<HighStmt> &Stmts, unsigned MaxThreads);
+
+  /// Whether the conversion's locals still have their SSA names. The first
+  /// DCE round merges them (renameVars) and later rounds see the merged
+  /// names, where a local written once may be read before that write, so
+  /// reading through its definition (HighSSAWords) is sound only before.
+  bool SSANames = true;
 };
 
 } // namespace neverd::detail

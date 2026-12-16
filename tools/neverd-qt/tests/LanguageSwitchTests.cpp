@@ -55,6 +55,8 @@ private slots:
       for (const auto &[context, source] :
            {std::pair{"Menus", "&File"}, std::pair{"Actions", "&Open..."},
             std::pair{WindowContext, "Functions"},
+            std::pair{"QFileDialog", "&Look in:"},
+            std::pair{"QFileDialog", "Files of &type:"},
             std::pair{"McpConnectionManager", "Disconnected"},
             std::pair{"Actions", "Version comparison &graph…"},
             std::pair{"neverd::gui::LineageDialog", "Version comparison graph"},

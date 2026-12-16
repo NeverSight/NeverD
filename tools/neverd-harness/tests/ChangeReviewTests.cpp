@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "runtime/ChangeReview.h"
 
+#include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
@@ -62,8 +63,9 @@ private slots:
     Worker = qEnvironmentVariable("NEVERD_HARNESS_ND_WORKER");
     const auto fixture = qEnvironmentVariable("NEVERD_HARNESS_FIXTURE");
     if (Worker.isEmpty() || fixture.isEmpty())
-      QSKIP("Set NEVERD_HARNESS_ND_WORKER and NEVERD_HARNESS_FIXTURE to run real "
-            "ND command tests.");
+      QSKIP(
+          "Set NEVERD_HARNESS_ND_WORKER and NEVERD_HARNESS_FIXTURE to run real "
+          "ND command tests.");
     Directory = std::make_unique<QTemporaryDir>();
     QString error;
     auto project =
@@ -90,9 +92,10 @@ private slots:
                    "length);");
     QTest::newRow("types")
         << QString("types")
-        << QString("struct HarnessPacketHeader { unsigned short magic; unsigned "
-                   "char kind; unsigned char flags; unsigned short size; "
-                   "unsigned short checksum; };");
+        << QString(
+               "struct HarnessPacketHeader { unsigned short magic; unsigned "
+               "char kind; unsigned char flags; unsigned short size; "
+               "unsigned short checksum; };");
   }
   void applyAndUndo() {
     QFETCH(QString, kind);
@@ -134,6 +137,24 @@ private slots:
     QVERIFY(result["error"].toString().contains("history changed"));
     result = apply(later, true);
     QCOMPARE(result["status"].toString(), "undone");
+  }
+  // A name or comment equal to the current one is reported to the caller. It
+  // never becomes a review item with nothing to review.
+  void unchangedValueIsNotAReviewItem() {
+    const QDir changes(
+        QDir(ProjectStore::stateDirectory(Owner)).filePath("changes"));
+    auto result = propose("comment", "");
+    QVERIFY2(result["error"].toString().contains("equals the current one"),
+             QJsonDocument(result).toJson().constData());
+    QVERIFY(!result.contains("proposal"));
+    result = propose("rename", "ValidatePacket");
+    QVERIFY2(result["error"].toString().contains("equals the current one"),
+             QJsonDocument(result).toJson().constData());
+    QVERIFY(changes.entryList(QDir::Files).isEmpty());
+    // Clearing a comment that exists is a change.
+    const auto noted = propose("comment", "note")["proposal"].toObject();
+    QCOMPARE(apply(noted)["status"].toString(), "applied");
+    QCOMPARE(propose("comment", "")["status"].toString(), "pending");
   }
   void changedBinaryIsRejectedBeforeCommand() {
     const auto proposed = propose("comment", "reviewed");

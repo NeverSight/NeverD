@@ -620,8 +620,36 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
         llvm::none_of(Image->CodeAddressRelocOperands, [&](const auto &Field) {
           return Field.second.TargetVA == Target;
         });
-    if (Exit.OwnsTarget)
-      Func.ModuleAnalysisRoots.erase(Target);
+
+    if (!Exit.OwnsTarget)
+      continue;
+    Func.ModuleAnalysisRoots.erase(Target);
+
+    // A termination handler can resume the same return block as the
+    // parent's local unwind without going through the parent's call site.
+    // Both transfers use the certified ABI. Place its return value at
+    // their common entry, but never overwrite a normal predecessor's X0.
+    if (TargetArch != Arch::AArch64 ||
+        !Func.SEHHandlerUnwindTargets.contains(Target))
+      continue;
+    MedBlock &Dest = Func.Blocks[BlockAt.at(Target)];
+    if (Dest.Id == 0 || Dest.Preds.size() != 1 ||
+        !Dest.ExceptionalPreds.empty() || !Dest.Succs.empty() ||
+        Dest.Ops.empty() || Dest.Ops.back().Opcode != NdOp::RETURN)
+      continue;
+    const auto It = PlanAt.find(Dest.Preds.front());
+    if (It == PlanAt.end())
+      continue;
+    const Plan &P = Plans[It->second];
+    if (P.Target != Dest.Id || P.Call->CallAddr != Exit.CallAddr ||
+        !P.Call->ResumeReturnValue)
+      continue;
+    // The last two operations above are the ABI result and the jump.
+    auto &Ops = Func.Blocks[P.Site].Ops;
+    auto Result = std::prev(Ops.end(), 2);
+    Result->Addr = Target;
+    Dest.Ops.insert(Dest.Ops.begin(), std::move(*Result));
+    Ops.erase(Result);
   }
   OwnHandlerTargets();
 }

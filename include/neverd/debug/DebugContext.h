@@ -420,6 +420,14 @@ public:
   resolveGoMixedResultLayout(va_t) const {
     return std::nullopt;
   }
+
+  /// The results of a Go source function at this exact entry, where
+  /// authenticated type information gives every one registers by Go's
+  /// internal ABI.
+  virtual std::optional<GoRegisterResults>
+  resolveGoRegisterResults(va_t) const {
+    return std::nullopt;
+  }
 };
 
 class NullDebugContext : public DebugContext {

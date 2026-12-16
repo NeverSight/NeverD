@@ -238,6 +238,7 @@ public:
   /// definition's personality or a global's initializer.
   bool isReferencedByProjection(const llvm::Function &Fn) const;
   void writeFunction(llvm::Function &Fn);
+  bool writeWin32ContextReport(llvm::Function &Fn, va_t Entry);
   void writeAnalysisOnlyFunction(llvm::Function &Fn);
   void writeFunctionProjection(llvm::Function &Fn);
   void renderFunctionProjection(llvm::Function &Fn);
@@ -359,6 +360,9 @@ public:
   /// The pointer type the signature returns, where the code returns it as
   /// an integer; empty otherwise.
   std::string PointerReturnType;
+  /// The hidden parameter a function returning a record by value takes the
+  /// record's address in, which it returns, declared as that pointer.
+  const llvm::Argument *IndirectResultParam = nullptr;
   TypeRef typeOfValue(const llvm::Value *V) const;
   std::string indirectCalleeStr(const llvm::Value *Callee,
                                 bool MarkChain = false);
@@ -967,6 +971,8 @@ public:
   std::string constStr(const llvm::Constant *C,
                        bool *PointerSpelling = nullptr);
   std::string selectExpr(const llvm::SelectInst &Select);
+  std::string mergeOperandStr(const llvm::Instruction &Merge,
+                              const llvm::Value *Operand);
   std::string blockLabel(const llvm::BasicBlock *BB);
   std::string binopStr(unsigned Opcode, const std::string &LHS,
                        const std::string &RHS, llvm::Type *Ty);
@@ -1025,8 +1031,17 @@ public:
   /// returns in (r0:r1, EDX:EAX, v0:v1). A C record of the two returns
   /// through memory there, so the call is typed as returning that integer,
   /// whose bytes are the pair's in either byte order. A callee with a
-  /// declaration of its own, an import or an analyst's signature, keeps it.
+  /// declaration of its own, an import or an analyst's signature, keeps it;
+  /// a named callee whose two results the unit carries in that integer
+  /// (pairResultCarrier) is called as it is declared.
   bool returnsIntegerRegisterPair(const llvm::CallBase &Call) const;
+  /// Whether \p Fn returns two pointer-sized integers in that register pair,
+  /// as a Rust function returns a fat pointer, and no header, runtime table
+  /// or user declares it otherwise. A record would return through memory
+  /// there, which neither native callers nor a native callee use: the unit
+  /// declares and defines the function as returning the integer of twice the
+  /// width, whose bytes are the record's.
+  bool pairResultCarrier(const llvm::Function &Fn) const;
   /// The parameters an indirect \p Call's callee takes where it loads the
   /// callee from a typed record's member that points to a function, as
   /// SystemTable->ConOut->OutputString does; none otherwise.
@@ -1050,6 +1065,9 @@ public:
   /// establishes its own context, so cached expressions never inherit a
   /// caller's address or the unknown seed's definition site.
   const llvm::Instruction *EmittingInstruction = nullptr;
+  // An emitted store observes its whole RHS before control reaches a
+  // following call. A skipped or folded store cannot establish this.
+  const llvm::StoreInst *LastObservedStore = nullptr;
   /// A complete vector assembly observes scalar lanes at this consumer.
   /// Only diagnostic attribution uses it; availability proofs retain the
   /// scalar instruction's own context, and lane spellings are not cached.
@@ -1119,6 +1137,10 @@ public:
   // Shared SEH handlers can resume a loop across several protected ranges.
   // Preserve their individual block scopes and explicit CFG edges.
   bool ExplicitSEHBlockScopes = false;
+  /// Protected memory reads that need their own Win32 unwind edge.
+  llvm::SmallPtrSet<const llvm::LoadInst *, 8> RegistrationReads;
+  /// Original Win32 CRT captures used by a nested source cleanup.
+  llvm::SmallPtrSet<const llvm::CallBase *, 8> RegistrationCaptures;
 
   int NextVar = 0;
   std::map<const llvm::Value *, std::string> ValNames;

@@ -4734,6 +4734,7 @@ TEST(MedABIPass, CallStackOffsetArithmeticRejectsOverflow) {
 TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
   enum class Lookup {
     Stdio,
+    Stderr,
     OtherModule,
     OtherImport,
     OtherSlot,
@@ -4741,9 +4742,9 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     OtherResult,
     Aliased
   };
-  for (auto Kind : {Lookup::Stdio, Lookup::OtherModule, Lookup::OtherImport,
-                    Lookup::OtherSlot, Lookup::OtherIndex, Lookup::OtherResult,
-                    Lookup::Aliased}) {
+  for (auto Kind : {Lookup::Stdio, Lookup::Stderr, Lookup::OtherModule,
+                    Lookup::OtherImport, Lookup::OtherSlot, Lookup::OtherIndex,
+                    Lookup::OtherResult, Lookup::Aliased}) {
     SCOPED_TRACE(static_cast<int>(Kind));
     CallStackProofCase C;
     BinaryImage Image;
@@ -4768,7 +4769,9 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     Push(C.constant(44));
     Push(C.constant(0));
     Push(C.constant(22));
-    Push(C.constant(Kind == Lookup::OtherIndex ? 9 : 1));
+    Push(C.constant(Kind == Lookup::OtherIndex ? 9
+                    : Kind == Lookup::Stderr   ? 2
+                                               : 1));
     const auto Result = reg(40, 1, C.TRI.PointerSize, C.TRI.IntReturnReg, C.A);
     MedOp Getter;
     Getter.Opcode = NdOp::INDIR_CALL;
@@ -4796,8 +4799,11 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
     ASSERT_EQ(C.F.CallInfos.size(), 2U);
     const auto &Args = C.F.CallInfos.back().Args;
     ASSERT_EQ(Args.size(), 4U);
+    const bool Preserved = Kind == Lookup::Stdio || Kind == Lookup::Stderr;
+    if (Preserved)
+      EXPECT_GE(C.F.FrameSize, 4 * C.TRI.PointerSize);
     for (size_t K = 1; K < Args.size(); ++K) {
-      if (Kind == Lookup::Stdio) {
+      if (Preserved) {
         ASSERT_TRUE(Args[K].isConst());
         EXPECT_EQ(Args[K].ConstVal, K == 1 ? 22U : K == 2 ? 0U : 44U);
       } else {
@@ -10842,6 +10848,50 @@ TEST(MedParamTypes, StackPointerRolesUseSlotIdentityAndAddressSpace) {
     EXPECT_EQ(Func.TypedParams[0].Type->Kind,
               Mode < 2 ? NdTypeKind::Ptr : NdTypeKind::Int);
     EXPECT_EQ(Func.TypedParams[1].Type->Kind, NdTypeKind::Int);
+  }
+}
+
+TEST(MedParamTypes, AnX86AccessAddsAnIndexToItsBasePointer) {
+  // `movzx eax, byte [rdi+rsi]` adds its index register to its base: of
+  // two incoming words one is the pointer, the base, unless the code uses
+  // only the index as an address elsewhere. A sum another instruction
+  // computed keeps either word a pointer.
+  for (unsigned Mode = 0; Mode < 3; ++Mode) {
+    SCOPED_TRACE(Mode);
+    MedFunc Func;
+    Func.CC = CallingConv::Win64;
+    Func.Entry = 0x9800;
+    Func.Name = "indexed_byte";
+    Func.Blocks.resize(1);
+    Func.Blocks[0].Id = 0;
+    for (int Id : {4, 5}) {
+      MedVar Param;
+      Param.Kind = MedVar::Param;
+      Param.Id = Id;
+      Param.RegOff = kNoParamReg;
+      Param.Size = 8;
+      Param.TheArch = Arch::X64;
+      Func.Params.push_back(Param);
+    }
+    const MedVar Base = Func.Params[0], Index = Func.Params[1];
+    const MedVar Address = temp(10, 1, 8, Arch::X64);
+    MedOp Add = binary(NdOp::INT_ADD, Address, Base, Index);
+    Add.Addr = Mode == 2 ? 0x9804 : 0x9808;
+    MedOp Load = unary(NdOp::LOAD, temp(11, 1, 1, Arch::X64), Address);
+    Load.Addr = 0x9808;
+    Func.Blocks[0].Ops.push_back(Add);
+    Func.Blocks[0].Ops.push_back(Load);
+    if (Mode == 1) {
+      MedOp Alone = unary(NdOp::LOAD, temp(12, 1, 8, Arch::X64), Index);
+      Alone.Addr = 0x980C;
+      Func.Blocks[0].Ops.push_back(Alone);
+    }
+    inferMedTypes(Func, Arch::X64);
+    ASSERT_EQ(Func.TypedParams.size(), 2u);
+    EXPECT_EQ(Func.TypedParams[0].Type->Kind,
+              Mode == 1 ? NdTypeKind::Int : NdTypeKind::Ptr);
+    EXPECT_EQ(Func.TypedParams[1].Type->Kind,
+              Mode == 0 ? NdTypeKind::Int : NdTypeKind::Ptr);
   }
 }
 

@@ -25,6 +25,11 @@ serializes submodule updates and each build directory separately.
 `.gitmodules` remains the Git submodule configuration. Capstone, Unicorn, LLVM and
 the other existing submodules retain their current revision policy.
 
+`monty` is the Harness's sandbox interpreter, pinned like those: the recorded
+revision is the one that builds. It tracks the `neverd` branch of the fork,
+which carries NeverD's additions on top of upstream. Commit an interpreter fix
+there, then update the submodule revision in NeverD.
+
 `neverd-dependency-inputs.json` records configuration inputs and current licenses
 come from those sources. `neverd-build-receipt.json` records the requested targets,
 configuration and build result. An input list alone is not proof of binary or

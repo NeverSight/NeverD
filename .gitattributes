@@ -40,6 +40,3 @@ LICENSES/nlohmann-json/LICENSE.MIT whitespace=-blank-at-eol
 unittests/web/fixtures/webpack-commonjs-upstream.md whitespace=-blank-at-eol
 unittests/web/fixtures/webpack-commonjs.bundle.txt whitespace=-blank-at-eol
 tools/neverd-qt/resources/icons/Codicons-LICENSE.txt whitespace=-blank-at-eol
-
-# A single space marks an empty context line in a unified diff.
-tools/neverd-harness/runtime/monty-byteops.patch text eol=lf whitespace=-blank-at-eol

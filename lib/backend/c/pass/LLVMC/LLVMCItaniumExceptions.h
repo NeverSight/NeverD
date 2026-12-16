@@ -6,6 +6,8 @@
 #ifndef NEVERD_LIB_BACKEND_C_PASS_LLVMC_ITANIUMEXCEPTIONS_H
 #define NEVERD_LIB_BACKEND_C_PASS_LLVMC_ITANIUMEXCEPTIONS_H
 
+#include "neverd/Common.h"
+
 #include "llvm/ADT/StringRef.h"
 
 #include <string>
@@ -42,7 +44,9 @@ enum class ItaniumLowering {
 };
 
 /// Operates on the source-only clone. For a function whose landing pads
-/// follow __gxx_personality_v0, makes each invoke a call of
+/// follow __gxx_personality_v0, or another personality whose rules
+/// neverd_eh_invoke follows in C built for \p Target in \p Format
+/// (cExceptionPersonalityProfile), makes each invoke a call of
 /// neverd_eh_invoke with a thunk that makes the original call from the
 /// arguments it is given and a constant that states the landing pad's
 /// clauses, then a branch to the landing pad when it returns nonzero. The
@@ -50,8 +54,20 @@ enum class ItaniumLowering {
 /// each resume calls _Unwind_Resume, and the function loses its personality,
 /// which nothing it calls now consults. Nothing changes unless every one of
 /// them can, and \p Why then says what could not.
-ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
-                                       std::string &Why);
+ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
+                                       BinaryFormat Format, std::string &Why);
+
+/// Why the C of \p Function, built for \p Target in \p Format, cannot
+/// enter its landing pads of a C++, C or Rust personality: the support
+/// library has no neverd_eh_invoke for that target or that personality's
+/// unwinder (cExceptionSupportGap). Empty where they lower or it has none.
+std::string itaniumSupportGap(const llvm::Function &Function, Arch Target,
+                              BinaryFormat Format);
+
+/// Why a function language_eh_md::ItaniumUnloweredAttribute marks cannot run
+/// as the original: the reason the attribute carries, as itaniumSupportGap
+/// gives it, else ItaniumUnloweredReason.
+std::string itaniumUnloweredReason(const llvm::Function &Function);
 
 } // namespace neverd::llvmc
 

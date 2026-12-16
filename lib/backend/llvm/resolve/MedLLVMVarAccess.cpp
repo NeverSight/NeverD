@@ -31,6 +31,7 @@
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/ir/med/X86/X87ControlWord.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -170,6 +171,23 @@ MedLLVMEmitter::lookupUniqueCallOperation(uint32_t CallSiteId) const {
   ensureDefPhiIndex();
   const auto It = CallOperationIndex.find(CallSiteId);
   return It == CallOperationIndex.end() ? nullptr : It->second;
+}
+
+std::optional<uint64_t>
+MedLLVMEmitter::foldAuthenticatedI386PicAddress(const MedVar &Address) const {
+  if (!CurMedFunc)
+    return std::nullopt;
+  const auto Definition = [&](const MedVar &Value) { return lookupDef(Value); };
+  // An image mirror symbolizes a spilled global base where it is stored
+  // (MedLLVMSpillPredicate.cpp). The original image's storage keeps its
+  // layout, so a reload there is the address the stores reaching it wrote.
+  if (!usesOriginalImageStorage())
+    return foldI386PicAddress(*CurMedFunc, Address, Definition);
+  return foldI386PicAddress(
+      *CurMedFunc, Address, Definition,
+      [&](const MedOp &Load, std::vector<MedVar> &Sources) {
+        return collectFrameReloadSources(Load, Sources);
+      });
 }
 
 const MedOp *MedLLVMEmitter::lookupDef(const MedVar &V) const {

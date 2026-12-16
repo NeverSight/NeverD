@@ -256,6 +256,9 @@ static int realMain(int Argc, char *Argv[]) {
   if (!MapFile.getValue().empty())
     neverd_session_set_map_path_ex(Sess, MapFile.getValue().c_str(),
                                    MapUnchecked ? 1 : 0);
+  if (!IDADatabaseFile.getValue().empty())
+    neverd_session_set_ida_database_path(Sess,
+                                         IDADatabaseFile.getValue().c_str());
   if (SymbolPathOption.getNumOccurrences())
     neverd_session_set_symbol_path(Sess, SymbolPathOption.getValue().c_str());
   // The download goes into a store the load then searches.

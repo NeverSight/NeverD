@@ -26,6 +26,53 @@ namespace neverd::c_stub {
 inline constexpr llvm::StringLiteral ClangWinEH =
     "#if defined(__clang__) && defined(_MSC_VER)\n";
 
+/// Clang emits EH3 records on i386 even for C projected from EH4. Keep
+/// _setjmp3 in its caller and read the level installed by that compiler.
+/// Only the private copy passed to the CRT needs LLVM's virtual frame base.
+/// The buffer restored by longjmp must retain the real EBP.
+inline constexpr llvm::StringLiteral ClangRegistrationCapture = R"c(
+#ifndef __NEVERD_REGISTRATION_CAPTURE
+#define __NEVERD_REGISTRATION_CAPTURE
+#if defined(__clang__) && defined(_MSC_VER) && defined(__i386__)
+extern void __stdcall __neverd_eh3_unwind(void *) __asm__("__seh_longjmp_unwind@4");
+static void __stdcall __neverd_parent_unwind(void *context) {
+    uint32_t local[16];
+    __builtin_memcpy(local, context, sizeof(local));
+    if (local[6] && local[6] != UINT32_MAX)
+        local[0] = local[6] + 16;
+    __neverd_eh3_unwind(local);
+}
+static int __neverd_current_level(void) {
+    uintptr_t registration = *(volatile unsigned __attribute__((address_space(257))) *)0;
+    return ((volatile int *)registration)[3];
+}
+#define __neverd_eh3_setjmp(buf, count, unwind, level) \
+    _setjmp3((buf), 2, (uint32_t)(void *)__neverd_parent_unwind, __neverd_current_level())
+#define __neverd_eh4_setjmp(buf, count, unwind, level, cookie) \
+    __neverd_eh3_setjmp(buf, count, unwind, level)
+#else
+#define __neverd_eh3_setjmp _setjmp3
+#define __neverd_eh4_setjmp _setjmp3
+#endif
+#endif
+)c";
+
+// The i386 WinEH state pass can reset the registration level between
+// adjacent cleanups before a potentially faulting load. An out-of-line
+// volatile read gives the call its own unwind edge, with one memory access.
+inline constexpr llvm::StringLiteral ClangRegistrationRead = R"c(
+#ifndef __NEVERD_SEH_LOAD32
+#define __NEVERD_SEH_LOAD32
+#if defined(__clang__) && defined(_MSC_VER) && defined(__i386__)
+__attribute__((noinline)) static uint32_t __neverd_seh_load32(volatile uint32_t *p) {
+    return *p;
+}
+#else
+#define __neverd_seh_load32(p) (*(p))
+#endif
+#endif
+)c";
+
 /// State belongs to the active invocation of this try. A recursive entry or
 /// another cleanup nested inside it needs its own saved context. Keep restore
 /// opaque to Clang: marking it noreturn can remove the enclosing filter that

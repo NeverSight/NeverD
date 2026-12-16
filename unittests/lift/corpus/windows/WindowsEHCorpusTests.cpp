@@ -490,6 +490,76 @@ TEST(WindowsEHCorpus, AnArm64CatchRestoresTheParentsStackAndFramePointers) {
   }
 }
 
+TEST(WindowsEHCorpus, Arm64CatchThrowsFromParentAndResumesInsideCatch) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/clang-cl/aarch64/native";
+  for (bool GS : {false, true}) {
+    SCOPED_TRACE(GS);
+    const auto Probe =
+        Root /
+        (GS ? "gs/o2/abi-probe/cxx_eh_probe-clang-cl-aarch64-native-gs-o2.exe"
+            : "no-gs/o2/abi-probe/"
+              "cxx_eh_probe-clang-cl-aarch64-native-no-gs-o2.exe");
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Probe.string(), "0x1400010A8", LLVM, Source));
+      const StringRef C(Source);
+      EXPECT_FALSE(C.contains("neverd.analysis-only"));
+      EXPECT_FALSE(C.contains("no recovered"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_EQ(C.count("neverd_eh_msvc_invoke(sub_140001128_eh_call_"), 2U);
+      EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400010A8_eh_call_1"));
+      EXPECT_TRUE(C.contains("return 0x140001144;"));
+      EXPECT_TRUE(C.contains("return 0x1400010F8;"));
+      EXPECT_TRUE(C.contains("return 0x140001104;"));
+      EXPECT_TRUE(C.contains("ProbeDerived@"));
+      EXPECT_TRUE(C.contains("ProbeBase@"));
+      EXPECT_TRUE(C.contains(GS ? "sub_1400013B8" : "sub_14000138C"));
+      EXPECT_TRUE(C.contains(GS ? "throw_140003BC0" : "throw_140003BB0"));
+    }
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64CatchRejectsClobberedObjectRegister) {
+  const auto Input =
+      (std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+       "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/abi-probe/"
+       "cxx_eh_probe-clang-cl-aarch64-native-gs-o2.exe")
+          .string();
+  auto Reader = Loader::create(Input);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  const auto Offset = Image->vaToFileOffset(0x1400013C8);
+  auto File = MemoryBuffer::getFile(Input);
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  // MOV W0, #11 in place of MOV W8, #11 in the base constructor.
+  ASSERT_EQ(StringRef(Bytes).substr(Offset, 4),
+            StringRef("\x68\x01\x80\x52", 4));
+  Bytes[Offset] = 0x60;
+  SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-arm64-ctor", "exe", FD, Path));
+  FileRemover Remove(Path);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Path.str().str(), "0x1400010A8", LLVM, Source));
+    EXPECT_TRUE(StringRef(Source).contains("neverd.analysis-only"));
+    EXPECT_FALSE(
+        StringRef(Source).contains("neverd_eh_msvc_invoke(sub_140001128"));
+  }
+}
+
 TEST(WindowsEHCorpus, NestedArm64CxxRangesStillRequireAnArm64Bridge) {
   const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o0/"

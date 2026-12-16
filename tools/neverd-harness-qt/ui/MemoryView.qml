@@ -99,7 +99,7 @@ ColumnLayout {
             Label {
                 textFormat: Text.PlainText
                 text: entry.record.source ? qsTr("Source task: %1").arg(entry.record.source.runId) : ""
-                color: Theme.secondary; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true
+                color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true
             }
             Repeater {
                 model: entry.record.source ? entry.record.source.evidence : []

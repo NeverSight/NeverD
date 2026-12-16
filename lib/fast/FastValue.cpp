@@ -307,6 +307,15 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
     case NdOp::SUBBYTES:
       return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset, Size,
                    Exposed, Budget);
+    // A choice between two numbers chooses between their bytes.
+    case NdOp::SELECT:
+      if (N.B != NoValue && N.C != NoValue && asConstant(N.B) &&
+          asConstant(N.C) && Nodes[N.B].Aux == NotAddress &&
+          Nodes[N.C].Aux == NotAddress)
+        return operation(NdOp::SELECT, Size, N.A,
+                         bytes(N.B, Offset, Size, Exposed, Budget),
+                         bytes(N.C, Offset, Size, Exposed, Budget));
+      break;
     case NdOp::CONCAT: {
       const unsigned Low = Nodes[N.B].Size;
       if (Offset + Size <= Low)
@@ -909,6 +918,24 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
     if (KB && !KA) {
       if (*KB == 0)
         return Opcode == NdOp::INT_AND ? B : A;
+      // A choice between two numbers, combined with a third, is a choice
+      // between the two combinations: a comparison's mask anded with one
+      // is the comparison.
+      if (isOperation(A, NdOp::SELECT) && Nodes[A].B != NoValue &&
+          Nodes[A].C != NoValue && Nodes[B].Aux == NotAddress)
+        if (const std::optional<uint64_t> Then = asConstant(Nodes[A].B),
+            Else = asConstant(Nodes[A].C);
+            Then && Else && Nodes[Nodes[A].B].Aux == NotAddress &&
+            Nodes[Nodes[A].C].Aux == NotAddress) {
+          const auto Combine = [&](uint64_t X) {
+            return Opcode == NdOp::INT_AND  ? X & *KB
+                   : Opcode == NdOp::INT_OR ? X | *KB
+                                            : X ^ *KB;
+          };
+          return operation(NdOp::SELECT, Size, Nodes[A].A,
+                           constant(Combine(*Then) & Ones, Size),
+                           constant(Combine(*Else) & Ones, Size));
+        }
       // Two numbers of one operation make one: x & c & d is x & (c & d).
       if (isOperation(A, Opcode) && Nodes[A].B != NoValue &&
           Nodes[B].Aux == NotAddress)

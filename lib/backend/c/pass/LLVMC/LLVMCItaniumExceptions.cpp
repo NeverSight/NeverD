@@ -17,8 +17,11 @@
 
 #include "LLVMCItaniumExceptions.h"
 
+#include "../../CExceptionSupport.h"
+
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
+#include "neverd/loader/LanguageRuntime.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
@@ -27,12 +30,15 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/Operator.h"
 
 #include <cctype>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -71,23 +77,46 @@ struct PadPlan {
   }
 };
 
+/// The image address \p Value designates where it is image data the lifter
+/// named by address: a `__nd_data_<VA>` or `__nd_codeptr_<VA>` global (the
+/// image's storage is `__nd_data_<base>.image`), or a constant offset into
+/// one.
+std::optional<uint64_t> imageAddressOf(const llvm::Constant *Value) {
+  uint64_t Offset = 0;
+  if (const auto *GEP = llvm::dyn_cast<llvm::GEPOperator>(Value)) {
+    const auto *Base = llvm::dyn_cast<llvm::GlobalValue>(
+        GEP->getPointerOperand()->stripPointerCasts());
+    if (!Base || !Base->getParent())
+      return std::nullopt;
+    const llvm::DataLayout &Layout = Base->getParent()->getDataLayout();
+    llvm::APInt Bytes(Layout.getIndexTypeSizeInBits(GEP->getType()), 0);
+    if (!GEP->accumulateConstantOffset(Layout, Bytes))
+      return std::nullopt;
+    Offset = Bytes.getZExtValue();
+    Value = Base;
+  }
+  const auto *Global =
+      llvm::dyn_cast<llvm::GlobalValue>(Value->stripPointerCasts());
+  if (!Global)
+    return std::nullopt;
+  if (const auto Base = parseNdDataSymbol(Global->getName()))
+    return *Base + Offset;
+  if (const auto Base = parseNdCodePtrSymbol(Global->getName()))
+    return *Base + Offset;
+  return std::nullopt;
+}
+
 /// The profile of the support routine that follows \p Function's
-/// personality, or 0 for one it has none for.
-uint64_t personalityProfile(const llvm::Function &Function) {
+/// personality in C built for \p Target in \p Format
+/// (cExceptionPersonalityProfile), or 0 for one it has none for.
+uint64_t personalityProfile(const llvm::Function &Function, Arch Target,
+                            BinaryFormat Format) {
   const auto *Personality = llvm::dyn_cast<llvm::Function>(
       Function.getPersonalityFn()->stripPointerCasts());
   if (!Personality)
     return 0;
-  llvm::StringRef Name = Personality->getName();
-  Name.consume_front("_"); // Mach-O
-  if (Name == "_gxx_personality_v0")
-    return GxxPersonalityV0;
-  if (Name == "_gcc_personality_v0")
-    return GccPersonalityV0;
-  if (Personality->getName() == "rust_eh_personality" ||
-      Personality->getName() == "_rust_eh_personality")
-    return RustPersonality;
-  return 0;
+  return static_cast<uint64_t>(cExceptionPersonalityProfile(
+      classifyPersonalityName(Personality->getName()), Target, Format));
 }
 
 /// \p Value as \p Type: a pointer and an integer convert by value, integers
@@ -146,15 +175,15 @@ std::string padName(const llvm::BasicBlock &Block, unsigned Index) {
 
 } // namespace
 
-ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
-                                       std::string &Why) {
+ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
+                                       BinaryFormat Format, std::string &Why) {
   // Only landing pads the lifter recovered from a call-site table: its type
   // entries say what each clause takes and delivers.
   if (Function.isDeclaration() || !Function.hasPersonalityFn() ||
-      !personalityProfile(Function) ||
+      !personalityProfile(Function, Target, Format) ||
       !Function.getMetadata(language_eh_md::ItaniumAttachment))
     return ItaniumLowering::None;
-  const uint64_t Profile = personalityProfile(Function);
+  const uint64_t Profile = personalityProfile(Function, Target, Format);
   std::vector<llvm::InvokeInst *> Invokes;
   std::vector<llvm::LandingPadInst *> Pads;
   std::vector<llvm::ResumeInst *> Resumes;
@@ -185,28 +214,51 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
     return Refuse("a call outside the call-site table ends the program under "
                   "a personality the support routine does not follow there");
 
-  // The type entries the catch clauses name.
+  // The type entries the catch clauses name, by the constant a clause
+  // names, else by the image address that constant designates.
   std::map<const llvm::Constant *, Clause> Types;
+  std::map<uint64_t, Clause> TypesAt;
   if (const llvm::MDNode *Table =
           Function.getMetadata(language_eh_md::ItaniumTypesAttachment)) {
     for (const llvm::MDOperand &Operand : Table->operands()) {
       const auto *Entry = llvm::dyn_cast<llvm::MDNode>(Operand.get());
-      if (!Entry || Entry->getNumOperands() != 3)
+      if (!Entry ||
+          (Entry->getNumOperands() != 3 && Entry->getNumOperands() != 4))
         return Refuse("malformed landing pad type table");
-      const auto *Constant =
-          llvm::dyn_cast<llvm::ConstantAsMetadata>(Entry->getOperand(0));
+      const auto *Constant = llvm::dyn_cast_or_null<llvm::ConstantAsMetadata>(
+          Entry->getOperand(0).get());
       const auto *Filter =
           llvm::mdconst::dyn_extract<llvm::ConstantInt>(Entry->getOperand(1));
-      const auto *Symbol = llvm::dyn_cast<llvm::MDString>(Entry->getOperand(2));
-      if (!Constant || !Filter || !Symbol || Filter->isZero() ||
-          Filter->isNegative())
+      const auto *Symbol =
+          llvm::dyn_cast_or_null<llvm::MDString>(Entry->getOperand(2).get());
+      const auto *Address =
+          Entry->getNumOperands() == 4
+              ? llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
+                    Entry->getOperand(3))
+              : nullptr;
+      if (!Filter || !Symbol || Filter->isZero() || Filter->isNegative() ||
+          (!Constant && (!Address || Address->isZero())))
         return Refuse("malformed landing pad type table");
-      const llvm::Constant *Key = Constant->getValue()->stripPointerCasts();
       Clause Value{Symbol->getString().str(), Filter->getZExtValue()};
-      if (!Types.emplace(Key, Value).second)
+      if (Constant &&
+          !Types.emplace(Constant->getValue()->stripPointerCasts(), Value)
+               .second)
+        return Refuse("two type entries name one catch clause");
+      if (Address && !Address->isZero() &&
+          !TypesAt.emplace(Address->getZExtValue(), Value).second)
         return Refuse("two type entries name one catch clause");
     }
   }
+  // The type entry of a clause naming \p Type.
+  const auto TypeOf = [&](const llvm::Constant *Type) -> const Clause * {
+    Type = Type->stripPointerCasts();
+    if (auto It = Types.find(Type); It != Types.end())
+      return &It->second;
+    if (const auto Address = imageAddressOf(Type))
+      if (auto It = TypesAt.find(*Address); It != TypesAt.end())
+        return &It->second;
+    return nullptr;
+  };
 
   const llvm::DataLayout &Layout = Function.getParent()->getDataLayout();
   llvm::LLVMContext &Context = Function.getContext();
@@ -251,13 +303,13 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
     for (unsigned I = 0; I < Pad->getNumClauses(); ++I) {
       if (Pad->isFilter(I))
         return Refuse("a landing pad has an exception specification");
-      auto It = Types.find(Pad->getClause(I)->stripPointerCasts());
-      if (It == Types.end())
+      const Clause *Type = TypeOf(Pad->getClause(I));
+      if (!Type)
         return Refuse("a catch clause names no type entry");
-      if (It->second.Symbol.empty() &&
+      if (Type->Symbol.empty() &&
           !llvm::isa<llvm::ConstantPointerNull>(Pad->getClause(I)))
         return Refuse("a catch type has no symbol for its descriptor");
-      Plan.Clauses.push_back(It->second);
+      Plan.Clauses.push_back(*Type);
     }
     if (Plan.Clauses.empty() && !Plan.Cleanup)
       return Refuse("a landing pad takes no exception");
@@ -294,6 +346,20 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
   for (llvm::ResumeInst *Resume : Resumes)
     if (!llvm::isa<llvm::StructType>(Resume->getValue()->getType()))
       return Refuse("a resume of an unexpected value");
+  // The calls that resume an unwind through the support library where the
+  // unwinder resumes from the frame it entered the pad in (ARM's EHABI).
+  std::vector<std::pair<llvm::CallInst *, llvm::StringRef>> Resuming;
+  for (llvm::Instruction &I : llvm::instructions(Function))
+    if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+      if (const llvm::Function *Callee = Call->getCalledFunction())
+        if (const char *Routine =
+                cExceptionResumeRoutine(Target, Format, Callee->getName())) {
+          if (Call->arg_size() !=
+              (llvm::StringRef(Routine) == "neverd_eh_resume" ? 1u : 0u))
+            return Refuse("a resumption of the unwind passes another "
+                          "argument count");
+          Resuming.emplace_back(Call, Routine);
+        }
   if (const llvm::GlobalValue *Existing =
           Module.getNamedValue(ItaniumInvokeRoutine);
       Existing && !llvm::isa<llvm::Function>(Existing))
@@ -602,9 +668,50 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function,
     Call->setDoesNotReturn();
     Builder.CreateUnreachable();
     Resume->eraseFromParent();
+    if (const char *Routine =
+            cExceptionResumeRoutine(Target, Format, "_Unwind_Resume"))
+      Resuming.emplace_back(Call, Routine);
+  }
+  for (const auto &[Call, Routine] : Resuming) {
+    llvm::IRBuilder<> Builder(Call);
+    llvm::Type *Void = llvm::Type::getVoidTy(Context);
+    llvm::CallInst *Replacement =
+        Routine == "neverd_eh_resume"
+            ? Builder.CreateCall(
+                  Module.getOrInsertFunction(
+                      Routine, llvm::FunctionType::get(Void, {Pointer}, false)),
+                  {convert(Builder, Call->getArgOperand(0), Pointer)})
+            : Builder.CreateCall(Module.getOrInsertFunction(
+                  Routine, llvm::FunctionType::get(Void, {}, false)));
+    Replacement->setDoesNotReturn();
+    Call->eraseFromParent();
   }
   Function.setPersonalityFn(nullptr);
   return ItaniumLowering::Lowered;
+}
+
+std::string itaniumSupportGap(const llvm::Function &Function, Arch Target,
+                              BinaryFormat Format) {
+  if (Function.isDeclaration() || !Function.hasPersonalityFn())
+    return {};
+  const auto *Personality = llvm::dyn_cast<llvm::Function>(
+      Function.getPersonalityFn()->stripPointerCasts());
+  if (!Personality)
+    return {};
+  const bool HasPad = llvm::any_of(Function, [](const llvm::BasicBlock &Block) {
+    return Block.isLandingPad();
+  });
+  if (!HasPad)
+    return {};
+  return cExceptionSupportGap(classifyPersonalityName(Personality->getName()),
+                              Target, Format);
+}
+
+std::string itaniumUnloweredReason(const llvm::Function &Function) {
+  const llvm::StringRef Why =
+      Function.getFnAttribute(language_eh_md::ItaniumUnloweredAttribute)
+          .getValueAsString();
+  return Why.empty() ? ItaniumUnloweredReason.str() : Why.str();
 }
 
 } // namespace neverd::llvmc

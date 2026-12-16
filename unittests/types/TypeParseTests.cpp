@@ -437,6 +437,24 @@ TEST(TypeParse, GrowingTokenStreamsKeepMacroValuesSpellingAndSourceOrder) {
   }
 }
 
+TEST(TypeParse, WideMacroValuesSurviveRedefinitionAndPackChanges) {
+  const auto Library = parsed(R"(
+    #define BIG 0x100000003ULL
+    #define COUNT (BIG - 0x100000000ULL)
+    #define ALIGNMENT 1
+    #pragma pack(push, ALIGNMENT)
+    struct Before { char a[COUNT]; unsigned int b; };
+    #pragma pack(pop)
+    #undef BIG
+    #define BIG 0x100000005ULL
+    struct After { char a[COUNT]; unsigned int b; };
+    struct Characters { char a['D' - 'A']; };
+  )");
+  EXPECT_EQ(recordOf(Library, "Before").Size, 7u);
+  EXPECT_EQ(recordOf(Library, "After").Size, 12u);
+  EXPECT_EQ(recordOf(Library, "Characters").Size, 3u);
+}
+
 TEST(TypeParse, EmptyAndGrowingMacroReplacementsKeepDeclarations) {
   constexpr unsigned Fields = 96;
   constexpr unsigned Records = 24;
@@ -2017,6 +2035,73 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
     ASSERT_TRUE(Class->Enum);
     EXPECT_TRUE(Class->Enum->Values.empty());
     EXPECT_EQ(Back.sizeOf(*makeNamed("QUERY", TypeKind::Typedef)), 4u);
+  }
+}
+
+TEST(TypeParse, FreshHeaderSharesOnlyUnqualifiedLeavesWithinTheLibrary) {
+  constexpr auto Source =
+      "typedef unsigned long Count; int first(Count n, const Count *p);"
+      "int second(volatile Count *p, Count n);";
+  TypeLibrary First, Other;
+  ASSERT_FALSE(readFreshHeader(Source, First));
+  ASSERT_FALSE(
+      readFreshHeader("typedef float Price; int price(Price p);", Other));
+  const auto *A = First.findPrototype("first");
+  const auto *B = First.findPrototype("second");
+  const auto *C = Other.findPrototype("price");
+  ASSERT_TRUE(A && B && C);
+  ASSERT_EQ(A->Params.size(), 2u);
+  ASSERT_EQ(B->Params.size(), 2u);
+  ASSERT_EQ(C->Params.size(), 1u);
+  EXPECT_EQ(A->Return, B->Return);
+  EXPECT_EQ(A->Params[0].Type, B->Params[1].Type);
+  EXPECT_EQ(A->Params[0].Type->Name, "Count");
+  EXPECT_FALSE(A->Params[0].Type->Const);
+  EXPECT_FALSE(A->Params[0].Type->Volatile);
+  EXPECT_EQ(C->Params[0].Type->Name, "Price");
+  ASSERT_TRUE(A->Params[1].Type->Element);
+  ASSERT_TRUE(B->Params[0].Type->Element);
+  EXPECT_TRUE(A->Params[1].Type->Element->Const);
+  EXPECT_FALSE(A->Params[1].Type->Element->Volatile);
+  EXPECT_TRUE(B->Params[0].Type->Element->Volatile);
+  EXPECT_FALSE(B->Params[0].Type->Element->Const);
+}
+
+TEST(TypeParse, FreshHeaderBatchesKeepMacrosPackingAndDiagnostics) {
+  constexpr auto Batch = neverd::limits::types::kFreshHeaderBatchTokens;
+  std::string Source = "#define COUNT 7\n#pragma pack(push, 1)\n"
+                       "typedef struct Packet Packet;\n";
+  for (size_t I = 0; I < Batch / 2; ++I)
+    Source += "int op" + std::to_string(I) + "(Packet *p);\n";
+  Source += "struct Packet { char tag; int values[COUNT]; };\n"
+            "#pragma pack(pop)\n"
+            "struct Huge {\n";
+  // The declaration itself spans a batch, and has many semicolons.
+  for (size_t I = 0; I < Batch / 2; ++I)
+    Source += "  int f" + std::to_string(I) + ";\n";
+  Source += "};\nstruct Last { char c; int n; };\n";
+  TypeLibrary Fresh, Whole;
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  ASSERT_TRUE(parseCTypes(Source, Whole, Options).ok());
+  ASSERT_FALSE(readFreshHeader(Source, Fresh));
+  RenderOptions Show;
+  Show.Prototypes = true;
+  EXPECT_EQ(renderTypes(Fresh, {}, Show), renderTypes(Whole, {}, Show));
+  // A late lexical error still takes precedence over an earlier parse
+  // error. The original line and column must survive a buffer reset.
+  for (bool Lexical : {false, true}) {
+    auto Bad = "int invalid(int a); double invalid(double a);\n" + Source;
+    if (Lexical)
+      Bad += "  /*";
+    TypeLibrary Rejected, Private;
+    const auto Errors = parseCTypes(Bad, Rejected, Options).Problems;
+    ASSERT_FALSE(Errors.empty());
+    const auto Error = readFreshHeader(Bad, Private);
+    ASSERT_TRUE(Error);
+    EXPECT_EQ(Error->Line, Errors.front().Line);
+    EXPECT_EQ(Error->Column, Errors.front().Column);
+    EXPECT_EQ(Error->Message, Errors.front().Message);
   }
 }
 

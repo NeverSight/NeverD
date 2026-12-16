@@ -211,12 +211,13 @@ struct CallSetupStackLane {
 /// proof; the caller materializes the certified lane itself.
 /// FrameImage is supplied only for an entry-relative Win32 call frame.
 /// A proven store into that image cannot overwrite the pushed arguments.
-std::map<int64_t, MedVar>
-callSetupStackStores(const AbiCallContext &C,
-                     CallSetupStackJoins *Joins = nullptr,
-                     size_t *SharedWork = nullptr, bool *Incomplete = nullptr,
-                     std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr,
-                     const BinaryImage *FrameImage = nullptr);
+/// ReusedStreamSlot records the two stores to the same call-SP word,
+/// including one that the local slot collector may have missed.
+std::map<int64_t, MedVar> callSetupStackStores(
+    const AbiCallContext &C, CallSetupStackJoins *Joins = nullptr,
+    size_t *SharedWork = nullptr, bool *Incomplete = nullptr,
+    std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr,
+    const BinaryImage *FrameImage = nullptr, bool *ReusedStreamSlot = nullptr);
 
 /// Every reaching path leaves this incoming argument register untouched.
 /// Unless \p CallsKeep is false, a call whose callee provably never writes

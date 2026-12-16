@@ -47,3 +47,8 @@ add_neverd_unittest(NeverDPEHeaderMappingTests
   PEHeaderMappingTests.cpp
   LINK_COMPONENTS Loader Support
 )
+
+add_neverd_unittest(NeverDIDADatabaseTests
+  IDADatabaseTests.cpp
+  LINK_COMPONENTS Loader Support
+)

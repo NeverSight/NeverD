@@ -138,6 +138,14 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
           LastReadingCall[&BB] = CB;
         for (unsigned I = 0; I < CB->arg_size(); ++I)
           NoteEscape(CB->getArgOperand(I), *CB, I);
+      } else if (const auto *Pad = llvm::dyn_cast<llvm::CatchPadInst>(&Inst)) {
+        // Captured source filters read the parent through every operand
+        // after the filter. A capture can also be the frame base, even when
+        // the parent itself only touches its first word.
+        if (Pad->arg_size() > 1)
+          LastReadingCall[&BB] = Pad;
+        for (unsigned I = 1; I < Pad->arg_size(); ++I)
+          NoteEscape(Pad->getArgOperand(I), *Pad, I);
       } else if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {
         // A scalar carrier hands the address to its reloads, which the alias
         // walk follows to their uses.

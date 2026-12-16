@@ -286,6 +286,10 @@ bool isTerminatingHighCall(const ExprPtr &Expression) {
       Expression->MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const Intrinsic Id = Expression->IntrinsicId;
+  // An x86 RET's jump to a word other than its return address: the target
+  // and the word's offset.
+  if (Id == Intrinsic::X86ReturnTransfer)
+    return Expression->Operands.size() == 2;
   if (Id == Intrinsic::X86Skinit && Expression->Operands.size() == 1) {
     const auto &Address = Expression->Operands[0];
     return Address && Address->Type && Address->Type->Kind == NdTypeKind::Int &&

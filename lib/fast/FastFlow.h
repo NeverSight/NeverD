@@ -26,6 +26,7 @@
 
 #include "llvm/ADT/bit.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -34,13 +35,17 @@ namespace neverd::fast {
 /// \p Shape where each argument position has one register
 /// (RegisterModel::SharesArgumentPositions): the floating cell of a position
 /// an integer argument takes is not passed.
+inline uint8_t floatingSkips(const RegisterModel &Registers,
+                             const ArgumentShape &Shape) {
+  if (!Registers.SharesArgumentPositions)
+    return Shape.FloatSkipped;
+  const unsigned Both = std::min<unsigned>({Shape.Floats, Shape.Integers, 8});
+  return Shape.FloatSkipped | (((1u << Both) - 1) & ~Shape.Skipped);
+}
+
 inline void sharedArgumentPositions(const RegisterModel &Registers,
                                     ArgumentShape &Shape) {
-  if (!Registers.SharesArgumentPositions)
-    return;
-  for (unsigned P = 0; P < Shape.Floats && P < Shape.Integers && P < 8; ++P)
-    if (!((Shape.Skipped >> P) & 1))
-      Shape.FloatSkipped |= static_cast<uint8_t>(1u << P);
+  Shape.FloatSkipped = floatingSkips(Registers, Shape);
 }
 
 class FunctionFlow {

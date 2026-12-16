@@ -5,8 +5,12 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64SVEContextRestore.cpp
   AArch64/AArch64SVEState.cpp
   X86/X86CpuidSubleaf.cpp
+  X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp
+  X86/X64LinuxVariadic.cpp
   X86/X86LinuxCall.cpp
+  X86/X86PlainFloating.cpp
+  X86/X86AddressIndex.cpp
   X86/X86ReturnSlot.cpp
   X86/PortableX87Function.cpp
   X86/PortableX87Validation.cpp
@@ -149,6 +153,7 @@ add_neverd_component_library(NeverDIRMed
   IR
   Loader
   Sigs
+  Types
 )
 
 # A class/struct mismatch in a forward declaration changes MSVC's decorated

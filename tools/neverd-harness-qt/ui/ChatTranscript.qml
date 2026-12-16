@@ -26,7 +26,8 @@ ListView {
         if (items.length > known) messageModel.append(items.slice(known).map(entry => ({entry: entry})))
         for (let i = 0; i < known; ++i) {
             const old = messageModel.get(i).entry
-            if (old.text !== items[i].text || old.status !== items[i].status || old.runId !== items[i].runId)
+            if (old.text !== items[i].text || old.status !== items[i].status || old.runId !== items[i].runId
+                    || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
                 messageModel.setProperty(i, "entry", items[i])
         }
         if (follow) followTimer.restart()
@@ -34,6 +35,13 @@ ListView {
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
     onHeightChanged: if (followTail) followTimer.restart()
+    // A conversation of several turns is laid out from its first message, so
+    // the end is found by going there again as the content is measured.
+    // The messages near the end have to outlive those moves: one created
+    // anew starts short, the estimated content height collapses with it, and
+    // the view chases an end that keeps moving.
+    cacheBuffer: 20000
+    onContentHeightChanged: if (followTail) followTimer.restart()
 
     property bool followTail: true
     Timer {
@@ -149,17 +157,32 @@ ListView {
                 spacing: 2
                 readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
-                Label {
-                    textFormat: Text.PlainText
-                    visible: messageRow.statusText.length > 0
-                    text: messageRow.statusText
-                    color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
-                    font.pointSize: Theme.smallPointSize
-                    wrapMode: Text.Wrap
+                ColumnLayout {
+                    id: summary
+                    visible: messageRow.statusText.length > 0 || !!stats.usage
+                    spacing: Theme.spaceTiny
                     Layout.fillWidth: true
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
-                    horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
+                    Label {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        visible: messageRow.statusText.length > 0
+                        text: messageRow.statusText
+                        color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
+                        font.pointSize: Theme.smallPointSize
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
+                    }
+                    TurnUsageLabel {
+                        id: stats
+                        objectName: "turnUsage"
+                        Layout.fillWidth: true
+                        lineWidth: summary.width
+                        compact: messageList.compact
+                        usage: messageRow.fromUser || messageRow.entry.status === "running"
+                            ? null : messageRow.entry.turnUsage || null
+                    }
                 }
                 ToolButton {
                     id: copyButton
@@ -198,7 +221,7 @@ ListView {
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
                 }
-                Item { visible: messageRow.statusText.length === 0; Layout.fillWidth: true }
+                Item { visible: !summary.visible; Layout.fillWidth: true }
             }
         }
     }

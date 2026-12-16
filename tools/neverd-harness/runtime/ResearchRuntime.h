@@ -8,9 +8,9 @@
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_RESEARCHRUNTIME_H
-#include "HarnessLoop.h"
 #include "AnalysisSession.h"
 #include "ExecutionTrace.h"
+#include "HarnessLoop.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -64,6 +64,7 @@ public:
   }
   QVariantList progress() const;
   QVariantMap contextUsage() const;
+  QJsonObject turnUsage() const { return TurnUsage; }
   QString runId() const { return RunId; }
   QJsonObject goalReport() const { return GoalReport; }
   QVariantList execution() const { return Trace.rows(); }
@@ -89,8 +90,12 @@ private:
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
   void drainSubtasks();
-  void configureBuiltins(HarnessLoop *loop, const QString &bound, QString &error);
+  void configureBuiltins(HarnessLoop *loop, const QString &bound,
+                         QString &error);
   void runScript(const HarnessLoop &loop, const QString &bound, Call call);
+  // What to tell the model when the code spells out a value one byte away
+  // from a record of its task, else nothing. Each difference is raised once.
+  QString literalIssue(const HarnessLoop &loop, const QString &code);
   const AnalysisObject *objectForTool(const QString &bound,
                                       const QString &requested,
                                       QString &error) const;
@@ -144,6 +149,11 @@ private:
   QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
   QHash<QString, QList<Call>> EngineCalls;
   QSet<QString> DependencyObjects;
+  QSet<QString> ReportedSlips;
+  /// The objects whose reads NeverD refused in this run for want of an ARM
+  /// or Thumb mode, and whether the answer was asked to name the modes.
+  QStringList ModeRefusals;
+  bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;
     QString Task;
@@ -157,6 +167,7 @@ private:
   ExecutionTrace Trace;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
+  QJsonObject TurnUsage;
   bool Running = false;
   bool Cancelling = false;
   int PendingReviews = 0;

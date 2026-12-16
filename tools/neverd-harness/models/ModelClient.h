@@ -5,11 +5,13 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// One cancellable HTTP request; no retries or credential-bearing redirects.
+/// A failed turn says whether sending it again can help; the loop decides.
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H
 #define NEVERD_TOOLS_HARNESS_MODELS_MODELCLIENT_H
 #include "ProviderCodec.h"
 
+#include <QElapsedTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -34,7 +36,9 @@ public:
                     const QJsonObject &body);
   void cancel();
   bool running() const { return !Reply.isNull(); }
+  double liveTps() const { return LiveTps; }
 signals:
+  void outputRateChanged();
   void textDelta(const QString &text);
   void finished(const neverd::harness::ModelTurn &turn);
 
@@ -43,6 +47,12 @@ private:
   QNetworkAccessManager Network;
   QPointer<QNetworkReply> Reply;
   QTimer Timer;
+  QTimer RateTimer;
+  QElapsedTimer RequestClock;
+  struct Sample {
+    qint64 Bytes = 0, Ms = 0;
+  } Previous, Latest;
+  double LiveTps = 0;
   std::unique_ptr<ProviderCodec> Codec;
   QByteArray Body;
   QString Key, Failure;

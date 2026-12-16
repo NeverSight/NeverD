@@ -15,6 +15,7 @@
 #include "../CDisplayFrameRecord.h"
 #include "../CExceptionSupport.h"
 #include "../CLogicalCondition.h"
+#include "../COFFArm64Break.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -38,6 +39,7 @@
 #include "../render/X86/X86Virtualization.h"
 #include "../render/X86/X87NativeState.h"
 #include "HighCWriter.h"
+#include "X86/HighCWindowsStartup.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/DataAccessWidths.h"
@@ -52,12 +54,12 @@
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
-#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/backend/c/render/AArch64/AArch64WritebackMemoryC.h"
+#include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
@@ -112,6 +114,16 @@
 namespace neverd {
 
 namespace {
+/// Whether printed C \p Text is an integer literal alone: `0x2B8`, `4096`,
+/// `0x10ULL`.
+bool isIntegerLiteralText(llvm::StringRef Text) {
+  Text = Text.trim().rtrim("uUlL");
+  const bool Hex = Text.consume_front("0x") || Text.consume_front("0X");
+  return !Text.empty() && llvm::all_of(Text, [Hex](char C) {
+    return Hex ? llvm::isHexDigit(C) : llvm::isDigit(C);
+  });
+}
+
 /// Whether printed C \p Text joins operands with a binary or conditional
 /// operator outside every parenthesis and bracket.  The printer spaces each
 /// such operator, and no unary one.
@@ -1679,13 +1691,27 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
     const bool Extended = isX87Value(*E.Operands[0]);
     if (const auto Helper = x87HelperFor(E))
       return useX87Helper(*Helper) + "(" + exprStr(*E.Operands[0]) + ")";
+    // Ties go to even whatever the rounding mode, as x87's FRNDINT, which
+    // rounds as its control word says, does not.
+    const bool Single = E.Operands[0]->Type &&
+                        E.Operands[0]->Type->Kind == NdTypeKind::Float &&
+                        E.Operands[0]->Type->Size == 4;
+    if (E.Op == NdOp::FLOAT_ROUNDEVEN && !Extended && E.Operands[0]->Type)
+      if (const auto It = RoundEvenHelpers.find(E.Operands[0]->Type->Size * 8);
+          It != RoundEvenHelpers.end())
+        return It->second + "(" + exprStr(*E.Operands[0]) + ")";
     const char *Name = E.Op == NdOp::FLOAT_ABS     ? "__builtin_fabs"
                        : E.Op == NdOp::FLOAT_SQRT  ? "__builtin_sqrt"
                        : E.Op == NdOp::FLOAT_CEIL  ? "__builtin_ceil"
                        : E.Op == NdOp::FLOAT_FLOOR ? "__builtin_floor"
                        : E.Op == NdOp::FLOAT_ROUND ? "__builtin_round"
                                                    : "__builtin_nearbyint";
-    return std::string(Name) + (Extended ? "l(" : "(") +
+    // A float's own: the double's would take the expression around it to
+    // double, rounding its result once more.
+    return std::string(Name) +
+           (Extended ? "l("
+            : Single ? "f("
+                     : "(") +
            exprStr(*E.Operands[0]) + ")";
   }
   case NdOp::FLOAT_ISNAN:
@@ -2420,10 +2446,36 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
+      E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
+    if (Opts.TheArch != Arch::X64 || !CurrentFunc ||
+        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty() ||
+        E.Operands.size() != 1 || !E.Operands[0])
+      throw std::invalid_argument("invalid Linux va_list lifetime");
+    return x86_linux::vaListC(
+        exprStr(*E.Operands[0]),
+        E.IntrinsicId == Intrinsic::X86LinuxVaStart ? VaStartLastNamed : "");
+  }
   // A call that may unwind into a landing pad prints only in its thunk.
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
     ItaniumCallOutsideBridge = E.CallSiteAddr;
+  // A pad's resumption of the unwind, where the unwinder resumes from the
+  // frame it entered the pad in (ARM's EHABI), goes through the support
+  // library, which makes it from a frame laid out as neverd_eh_invoke's.
+  if (ItaniumResumesThroughSupport && !E.IsIndirectCall &&
+      E.IntrinsicId == Intrinsic::None)
+    if (const char *Routine = cExceptionResumeRoutine(Opts.TheArch, Opts.Format,
+                                                      callIdentifier(E))) {
+      if (llvm::StringRef(Routine) == "neverd_eh_end_cleanup")
+        return std::string(Routine) + "()";
+      if (E.Operands.size() != 1 || !E.Operands.front())
+        throw std::invalid_argument(
+            "C++ exception flow has no C form: a resumption at 0x" +
+            llvm::utohexstr(E.CallAddr) + " passes no exception");
+      return std::string(Routine) + "((void *)(uintptr_t)(" +
+             exprStr(*E.Operands.front()) + "))";
+    }
   if (E.Win64WordPairCall && !calledDefinition(E)) {
     if (Opts.TheArch == Arch::AArch64 && Opts.Format == BinaryFormat::COFF &&
         E.Operands.size() == 1 && E.Operands.front())
@@ -2815,8 +2867,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (Opts.TheArch != Arch::AArch64 || E.Operands.size() != 1 || !Code ||
           Code->Kind != ExprKind::Const)
         throw std::invalid_argument("AArch64 BRK requires an imm16");
-      return aarch64BreakC(
-          Code->ConstVal,
+      return arm64BreakAtEntryC(
+          Opts.Image, CurrentFunc ? CurrentFunc->Entry : 0, Code->ConstVal,
           E.DoesNotReturn ||
               isUnconditionalTrapIntrinsic(Intrinsic::Brk, Code->ConstVal));
     }
@@ -3229,6 +3281,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   for (size_t I = 0; I < PrintedArgs; ++I) {
     CloseDeferred();
     S += Note;
+    Note.clear();
     if (I > 0)
       S += ", ";
     if (RecordCall &&
@@ -3323,7 +3376,21 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    Note = stringArgumentNote(*Op);
+    // A Go string passes its address and then its length, and has no
+    // terminator: the length the call passes beside the address ends the
+    // text the note reads, which would otherwise run on into the next
+    // string of the image's string data.
+    std::optional<uint64_t> Count;
+    if (!RecordCall && I + 1 < PrintedArgs && Opts.Image &&
+        Opts.Image->ExceptionMetadata.GoModule)
+      if (const size_t Next = OperandIndex(I + 1);
+          Next < E.Operands.size() && E.Operands[Next])
+        if (const HighExpr *Length = unwrapIntegerView(E.Operands[Next].get());
+            Length && Length->Kind == ExprKind::Const &&
+            (Length->ConstProvenance == ConstantAddressProvenance::Scalar ||
+             Length->ConstProvenance == ConstantAddressProvenance::Unknown))
+          Count = Length->ConstVal;
+    Note = stringArgumentNote(*Op, Count);
     // A string its parameter reads narrow prints as a narrow literal.
     const HighExpr *NarrowLiteral = nullptr;
     if (const HighExpr *Value = unwrapIntegerView(Op);
@@ -3753,6 +3820,11 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                                           : Param->Kind == NdTypeKind::Int))
         Arg = "(" + typeToC(Param) + ")(uintptr_t)(" + Arg + ")";
     }
+    // A note reads beside an argument that prints as an address. A number
+    // the call passes names no string, though in an image loaded at zero a
+    // bound such as 0x1000 lies among its sections.
+    if (isIntegerLiteralText(Arg))
+      Note.clear();
     S += Arg;
   }
   CloseDeferred();
@@ -4068,7 +4140,8 @@ bool HighCWriter::takesPointerArgument(const HighExpr &E, size_t Index,
   return !plainDeclarationArity(E);
 }
 
-std::string HighCWriter::stringArgumentNote(const HighExpr &Arg) {
+std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
+                                            std::optional<uint64_t> Count) {
   if (!Opts.Image || !Opts.EmitComments)
     return {};
   // What the argument prints as: through integer views and forwarded values.
@@ -4105,7 +4178,8 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg) {
   }
   if (!Target)
     return {};
-  if (auto Text = imageStringComment(Opts.Image, *Target))
+  if (auto Text = Count ? imageCountedStringComment(Opts.Image, *Target, *Count)
+                        : imageStringComment(Opts.Image, *Target))
     return " /* " + *Text + " */";
   return {};
 }
@@ -4578,6 +4652,24 @@ static std::string aarch64MachineVectorText(const HighExpr &E) {
 void HighCWriter::collectCapturedEntryRegisters(const HighFunc &Func) {
   CapturedEntryRegisters.clear();
   CapturedCallerFrame = false;
+  SavesCallerFrame = false;
+  // An observable save of the x86 frame pointer the function was entered
+  // with keeps its caller's frame link, as LLVM C reads it: a prologue save
+  // the code never reads back is left out before this, and keeps none.
+  if (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) {
+    const auto &Registers = getTargetRegInfo(Opts.TheArch);
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      const HighExpr *Saved = S.Kind == StmtKind::Store && S.StoreVal
+                                  ? unwrapIntegerView(S.StoreVal.get())
+                                  : nullptr;
+      if (Saved && Saved->Kind == ExprKind::Var &&
+          Saved->Var.Kind == MedVar::Reg && Saved->Var.SSAVer == 0 &&
+          Saved->Var.RenameTag < 0 &&
+          Saved->Var.Size == Registers.PointerSize &&
+          Registers.isFramePointer(Saved->Var.RegOff))
+        SavesCallerFrame = true;
+    });
+  }
   const bool X64 = Opts.TheArch == Arch::X64;
   if ((Opts.TheArch != Arch::AArch64 && !X64) || Func.IsVariadic)
     return;
@@ -7685,7 +7777,7 @@ bool HighCWriter::isCallerFrameEntry(const HighExpr &E) const {
          E.Var.SSAVer == 0 && E.Var.RenameTag < 0 &&
          E.Var.Size == TRI.PointerSize && TRI.FramePointer &&
          TRI.isFramePointer(E.Var.RegOff) &&
-         (CapturedCallerFrame ||
+         (CapturedCallerFrame || SavesCallerFrame ||
           (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF) ||
           (Opts.TheArch == Arch::X64 &&
            CapturedEntryRegisters.count(E.Var.RegOff)));
@@ -7846,6 +7938,15 @@ TypeRef HighCWriter::indirectCallFunctionType(const HighExpr &Call) const {
     return nullptr;
   const auto Callee = debugCallee(Call);
   if (!Callee) {
+    // A bound scalar prototype also owns the indirect call cast. In
+    // particular an i386 IRQ descriptor arrives in EAX, not on the stack.
+    if (Call.SourceCalleeType && !Call.SourceCalleeType->FunctionVariadic &&
+        Call.SourceCalleeType->RetType &&
+        (Call.SourceCalleeType->RetType->Kind == NdTypeKind::Void ||
+         Call.SourceCalleeType->RetType->Kind == NdTypeKind::Int) &&
+        Call.SourceCalleeType->ParamTypes.size() == Call.Operands.size() &&
+        hasCSpelling(NdType::makePtr(Call.SourceCalleeType)))
+      return Call.SourceCalleeType;
     // A member's declared function type already owns its named arguments.
     // Keep its ellipsis in the callee cast as well: an unprototyped call can
     // place the unnamed values differently, as on Darwin AArch64.
@@ -9077,6 +9178,9 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         E.Var.Kind == MedVar::Reg && E.Var.SSAVer == 0 && E.Operands.empty() &&
         E.Type && E.Type->Size == E.Var.Size)
       return renderX86LinuxEntry(Opts.TheArch, E.Var.RegOff, E.Var.Size);
+    if (Opts.Format == BinaryFormat::COFF && CurrentFunc &&
+        c_stub::isStartupCapture(Opts.TheArch, *CurrentFunc, E))
+      return c_stub::startupValue(Opts.TheArch, E.Var.RegOff, E.Var.Size);
     return registrationEntryExpression(E);
   case ExprKind::Var:
   case ExprKind::Phi: {

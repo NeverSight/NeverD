@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_NEVERD_QT_APP_LOADHEADING_H
 
 #include "../Config.h"
+#include "IconLabel.h"
 #include "Icons.h"
 
 #include <QFont>
@@ -26,9 +27,7 @@ inline QVBoxLayout *addLoadHeading(QVBoxLayout &layout, QLabel &title,
                                    const QString &glyph) {
   auto *row = new QHBoxLayout;
   row->setSpacing(::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
-  auto *mark = new QLabel(title.parentWidget());
-  const int side = title.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  mark->setPixmap(icon(glyph).pixmap(side, side));
+  auto *mark = new IconLabel(icon(glyph), title.parentWidget());
   mark->setMinimumHeight(title.fontMetrics().height());
   row->addWidget(mark, 0, Qt::AlignTop);
 

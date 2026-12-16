@@ -1991,6 +1991,17 @@
     </message>
 </context>
 <context>
+    <name>QFileDialog</name>
+    <message>
+        <source>&amp;Look in:</source>
+        <translation>البحث &amp;في:</translation>
+    </message>
+    <message>
+        <source>Files of &amp;type:</source>
+        <translation>نو&amp;ع الملفّ:</translation>
+    </message>
+</context>
+<context>
     <name>QObject</name>
     <message>
         <source>Absent</source>

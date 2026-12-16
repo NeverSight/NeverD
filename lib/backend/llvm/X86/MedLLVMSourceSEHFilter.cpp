@@ -219,6 +219,8 @@ SourceFilter commitSourceFilter(llvm::Function &Parent,
         Marker->eraseFromParent();
     }
   }
+  for (auto *Store : Plan.PrivateWrites)
+    llvm::cast<llvm::StoreInst>(Values[Store])->eraseFromParent();
   Builder.CreateBr(llvm::cast<llvm::BasicBlock>(Values[Request.Entry]));
   return Result;
 }

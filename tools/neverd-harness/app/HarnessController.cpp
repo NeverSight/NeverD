@@ -1,4 +1,4 @@
-//===- HarnessController.cpp - Harness desktop application state --------------===//
+//===- HarnessController.cpp - Harness desktop application state ----------===//
 //
 // NeverD Decompiler
 //
@@ -11,6 +11,7 @@
 #include "HarnessController.h"
 
 #include "Config.h"
+#include "ConversationTitle.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
@@ -98,7 +99,8 @@ HarnessController::HarnessController(QString directory, QObject *parent)
   });
   MemoryTimer.setSingleShot(true);
   MemoryTimer.setInterval(kMemoryIdleDelayMs);
-  connect(&MemoryTimer, &QTimer::timeout, this, &HarnessController::drainMemory);
+  connect(&MemoryTimer, &QTimer::timeout, this,
+          &HarnessController::drainMemory);
   connect(this, &HarnessController::credentialChanged, this, [this] {
     if (!credentialBusy())
       scheduleMemory();
@@ -223,7 +225,7 @@ const Project *HarnessController::findProject(const QString &id) const {
 }
 
 const AnalysisObject *HarnessController::findObject(const Project &project,
-                                                  const QString &id) const {
+                                                    const QString &id) const {
   for (const auto &object : project.Objects)
     if (object.Id == id)
       return &object;
@@ -294,15 +296,6 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   Goals.insert(session, goal);
   Conversations.insert(session, conversation);
   return true;
-}
-
-static QString conversationTitle(const QJsonObject &conversation) {
-  for (const auto &value : conversation["messages"].toArray()) {
-    const auto entry = value.toObject();
-    if (entry["role"] == "user")
-      return entry["text"].toString().simplified().left(kChatTitleCharacters);
-  }
-  return {};
 }
 
 QVariantList HarnessController::projects() const {
@@ -380,6 +373,7 @@ bool HarnessController::flush(QString &error) {
 
 ShutdownStatus HarnessController::prepareShutdown() {
   cancelModelContext();
+  cancelModelList();
   MemoryTimer.stop();
   Learner.cancel();
   if (credentialBusy()) {
@@ -469,7 +463,7 @@ bool HarnessController::writeCatalog(QString &error) {
 }
 
 bool HarnessController::createProject(const QString &name,
-                                    const QString &directory) {
+                                      const QString &directory) {
   QString error;
   auto project = ProjectStore::create(localPath(directory), name, error);
   if (!project) {
@@ -560,7 +554,7 @@ void HarnessController::leaveActiveProject() {
 }
 
 bool HarnessController::removeProject(const QString &directory,
-                                    bool deleteRecords) {
+                                      bool deleteRecords) {
   // The workbench binds one conversation of its own and keeps no list.
   if (!WorkbenchAttachment.isEmpty())
     return false;
@@ -1043,7 +1037,7 @@ QVariantList HarnessController::analysisObjectApprovals() const {
 }
 
 bool HarnessController::resolveAnalysisObjectApproval(const QString &id,
-                                                    bool allow) {
+                                                      bool allow) {
   for (qsizetype i = 0; i < ObjectApprovals.size(); ++i) {
     if (ObjectApprovals[i].Id != id)
       continue;
@@ -1060,7 +1054,7 @@ bool HarnessController::resolveAnalysisObjectApproval(const QString &id,
 }
 
 void HarnessController::importRequestedObject(ObjectImport request,
-                                            bool automatic) {
+                                              bool automatic) {
   const auto path = request.Path;
   request.Call->onCancel([call = request.Call] {
     call->fail({"cancelled", "Analysis object request cancelled."}, true);
@@ -1106,8 +1100,8 @@ void HarnessController::importRequestedObject(ObjectImport request,
 }
 
 void HarnessController::finishObjectImport(const ObjectImport &request,
-                                         const AnalysisObject &object,
-                                         const char *decision) {
+                                           const AnalysisObject &object,
+                                           const char *decision) {
   request.Imported(object);
   NphTools::succeed(request.Call, {{"objectId", object.Id},
                                    {"name", object.Name},
@@ -1116,8 +1110,8 @@ void HarnessController::finishObjectImport(const ObjectImport &request,
 }
 
 void HarnessController::relocateObject(const QString &projectId,
-                                     const QString &objectId,
-                                     const QString &path) {
+                                       const QString &objectId,
+                                       const QString &path) {
   const auto *project = findProject(projectId);
   if (!project || !findObject(*project, objectId))
     return;
@@ -1325,14 +1319,14 @@ void HarnessController::showProjectFolder() {
 }
 
 bool HarnessController::updateSettings(bool sharing, bool lightTheme,
-                                     const QString &guiPath) {
+                                       const QString &guiPath) {
   return updateWorkspaceSettings(sharing, lightTheme, guiPath,
                                  AutoAddAnalysisObjects);
 }
 
 bool HarnessController::updateWorkspaceSettings(bool sharing, bool lightTheme,
-                                              const QString &guiPath,
-                                              bool autoAddObjects) {
+                                                const QString &guiPath,
+                                                bool autoAddObjects) {
   const bool oldSharing = Sharing;
   const bool oldLight = LightTheme;
   const bool oldAutoAdd = AutoAddAnalysisObjects;
@@ -1445,7 +1439,8 @@ void HarnessController::refreshMemory() {
   emit objectChanged();
 }
 
-bool HarnessController::addMemory(const QString &objectId, const QString &text) {
+bool HarnessController::addMemory(const QString &objectId,
+                                  const QString &text) {
   const auto *project = findProject(ActiveId);
   const auto *object = project ? findObject(*project, objectId) : nullptr;
   if (!project || (!objectId.isEmpty() && !object))
@@ -1461,8 +1456,8 @@ bool HarnessController::addMemory(const QString &objectId, const QString &text) 
 }
 
 bool HarnessController::transferMemory(const QString &projectId,
-                                     const QString &objectId,
-                                     const QString &path, bool importing) {
+                                       const QString &objectId,
+                                       const QString &path, bool importing) {
   const auto *project = findProject(projectId);
   const auto *object = project ? findObject(*project, objectId) : nullptr;
   if (!object)

@@ -1,4 +1,4 @@
-//===- HarnessController.h - Harness desktop application state ------*- C++ -*-===//
+//===- HarnessController.h - Harness desktop application state --*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -34,7 +34,7 @@
 
 namespace neverd::harness {
 struct WorkbenchConversation;
-class ModelContextLookup;
+class ModelMetadataLookup;
 enum class ShutdownStatus { Ready, Pending, Failed };
 
 class HarnessController final : public QObject {
@@ -96,6 +96,10 @@ public:
   QVariantMap evidence() const { return Evidence.toVariantMap(); }
   bool evidenceBusy() const { return InspectionJobs.contains(ActiveId); }
   bool reviewBusy() const { return WritingProjects.contains(ActiveId); }
+  /// The ARM/Thumb function modes of the object last asked about, as its
+  /// sheet shows them: {"projectId", "objectId", "name", "state", "text",
+  /// "error", "decoded", "more"}.
+  QVariantMap functionModes() const { return FunctionModes.toVariantMap(); }
   QVariantList changes();
   QVariantMap researchPlan(bool side = false);
   bool applyChange(const QString &id, bool undo = false);
@@ -121,6 +125,11 @@ public:
   bool resolveAnalysisObjectApproval(const QString &id, bool allow);
   void relocateObject(const QString &projectId, const QString &objectId,
                       const QString &path);
+  /// Reads the function modes NeverD loads the object with.
+  void readFunctionModes(const QString &projectId, const QString &objectId);
+  /// Saves the modes \p text asserts as part of how NeverD loads the object.
+  void applyFunctionModes(const QString &projectId, const QString &objectId,
+                          const QString &text);
   void setDraft(const QString &text);
   bool saveRequest(const QString &objectId);
   void refreshFiles();
@@ -133,6 +142,7 @@ public:
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
+  void enableAutomaticTitles() { AutomaticTitles = true; }
   void openInGui(const QString &objectId);
   bool addMemory(const QString &objectId, const QString &text);
   bool transferMemory(const QString &projectId, const QString &objectId,
@@ -151,6 +161,9 @@ public:
   void requestModelContext(int requestId, const QVariantMap &settings,
                            const QString &key, bool clearKey);
   void cancelModelContext();
+  void requestModelList(int requestId, const QVariantMap &settings,
+                        const QString &key, bool clearKey);
+  void cancelModelList();
   bool sendRequest(const QString &objectId);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
@@ -197,6 +210,8 @@ signals:
   void credentialChanged();
   void modelSettingsSaved();
   void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelListResolved(int requestId, const QJsonArray &models,
+                         const QString &error);
   void busyChanged();
   void previewChanged();
   void operationError(const QString &message);
@@ -211,6 +226,7 @@ signals:
   void evidenceChanged();
   void evidenceOpened(const QString &id, const QString &title);
   void reviewChanged();
+  void functionModesChanged();
   void sideChatOpened();
   void connectionChanged();
   void runFinished(const QString &projectId, const QString &text,
@@ -278,7 +294,8 @@ private:
                            const QString &newKey);
   std::optional<ModelProfile> connectionProfile(const QVariantMap &settings,
                                                 QString &key, bool clearKey,
-                                                QString &error) const;
+                                                QString &error,
+                                                bool requireModel = true) const;
   void refreshModelContext();
   void startModelContext(int requestId, const ModelProfile &profile,
                          const QString &key);
@@ -291,7 +308,8 @@ private:
   void foregroundStarted();
   void collectFiles(const QString &path, int depth);
   void updateAnswer(const SessionKey &session, const QString &messageId,
-                    const QString &text, const QString &status, bool append);
+                    const QString &text, const QString &status, bool append,
+                    const QJsonObject &turnUsage = {});
   QString resolveMcp() const;
   QString resolveWorker() const;
   bool projectHasAnalysis(const QString &projectId) const;
@@ -335,6 +353,7 @@ private:
   bool LightTheme = false;
   bool AutoAddAnalysisObjects = false;
   bool InteractiveObjectApprovals = false;
+  bool AutomaticTitles = false;
   QList<ObjectImport> ObjectApprovals;
   int PendingImports = 0;
   bool DraftDirty = false;
@@ -352,7 +371,7 @@ private:
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
   QPointer<ModelClient> TestClient;
-  QPointer<ModelContextLookup> ContextLookup;
+  QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;
@@ -373,6 +392,10 @@ private:
   QHash<QString, AnalysisSession *> Inspectors;
   QSet<QString> InspectionJobs;
   QSet<QString> WritingProjects;
+  QJsonObject FunctionModes;
+  /// Counts the requests for function modes: an answer to an earlier one
+  /// is dropped.
+  quint64 FunctionModesRequest = 0;
 };
 } // namespace neverd::harness
 

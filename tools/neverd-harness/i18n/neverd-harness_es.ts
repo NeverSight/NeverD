@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>Aquí aparecerán los tokens de salida por segundo cuando haya datos.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>Estimación de tokens de salida durante el último segundo en todos los flujos activos.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>Promedio de tokens de salida por segundo de la última respuesta. El tiempo de las solicitudes al modelo incluye la espera del primer token y excluye la ejecución de herramientas y la espera de aprobación.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>Sin datos de caché</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>En caché %1 (parcial)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>En caché %1 (%2 %)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · duración %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -905,6 +939,14 @@ Revisión del análisis %3 · %4</translation>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>Se eliminarán permanentemente la conversación y sus chats laterales, incluidos los borradores, el contexto, los planes y los objetivos. Se conservarán los archivos del proyecto, los objetos de análisis, la memoria, las evidencias y los registros de ejecución.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>Modos de función ARM/Thumb…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>Modos de función ARM/Thumb</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -1053,6 +1095,17 @@ Revisión del análisis %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Buscar modelos</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>No hay modelos coincidentes</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1097,6 +1150,18 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Model ID used by the server</source>
         <translation>ID del modelo que usa el servidor</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Elegir un modelo</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Cargando…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>Obtener modelos</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2061,9 +2126,25 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>Detén primero el análisis en esta conversación o en su chat lateral.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>Todavía hay un análisis, un chat lateral o una consulta de evidencia en curso para este objeto. Termínelo o deténgalo antes de cambiar cómo se carga el objeto.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>Introduzca cada dirección hexadecimal de función una sola vez, seguida de :arm o :thumb. Separe las entradas con comas.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>Modos de función guardados. Los análisis nuevos leen el objeto con ellos.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>El servicio del modelo no respondió. Reintentando (%1 de %2)</translation>
+    </message>
     <message>
         <source>Thinking · step %1</source>
         <translation>Pensando · paso %1</translation>
@@ -2135,6 +2216,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Open questions</source>
         <translation>Preguntas abiertas</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Notas</translation>
     </message>
     <message>
         <source>Review interrupted. Partial results saved.</source>
@@ -2332,6 +2417,21 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>La respuesta del modelo supera el límite de tamaño configurado.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>No se pudieron obtener los modelos (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>No se pudieron obtener los modelos. Compruebe la URL de la API o introduzca el nombre del modelo manualmente.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>No se devolvió ningún modelo. Introduzca el nombre del modelo manualmente.</translation>
     </message>
 </context>
 <context>
@@ -2670,6 +2770,60 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Workspace settings</source>
         <translation>Ajustes del espacio de trabajo</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>Una imagen ARM de 32 bits puede no registrar si una función es código ARM o Thumb, y NeverD no decodifica una función así. Indique el modo de cada una. NeverD decodifica según lo indicado, así que compruebe con qué empiezan las funciones después de guardar. Los modos se conservan junto al archivo y se aplican también en el entorno de trabajo.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>Leyendo cómo carga NeverD el objeto…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Guardando…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>Guardado. Las funciones empiezan ahora con:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>Guardado. No hay ningún modo de función indicado.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>Funciones no mostradas: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>Modos de función</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>Los modos de función ARM/Thumb se aplican a una imagen ARM de 32 bits que NeverD carga por su propio formato. Este objeto no lo es.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD no respondió.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD no conservó los modos de función tal como se introdujeron.</translation>
     </message>
 </context>
 </TS>

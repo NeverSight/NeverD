@@ -464,6 +464,21 @@ IRViewFunction irViewFunction() {
       engineSymbol<IRViewFunction>("neverd_ir_view_json");
   return function;
 }
+/// neverd_cxx_classes_json, which an older matching engine lacks.
+using CxxClassesFunction = const char *(*)(neverd_session_t);
+CxxClassesFunction cxxClassesFunction() {
+  static const auto function =
+      engineSymbol<CxxClassesFunction>("neverd_cxx_classes_json");
+  return function;
+}
+/// neverd_call_arguments_json, which an older matching engine lacks.
+using CallArgumentsFunction = const char *(*)(neverd_session_t, neverd_va_t,
+                                              int);
+CallArgumentsFunction callArgumentsFunction() {
+  static const auto function =
+      engineSymbol<CallArgumentsFunction>("neverd_call_arguments_json");
+  return function;
+}
 using IRViewExFunction = const char *(*)(neverd_session_t, neverd_va_t,
                                          const char *, size_t, size_t,
                                          const char *);
@@ -491,6 +506,19 @@ GraphQueryFunction callTreeFunction() {
   return function;
 }
 /// Every "0x..." string in \p value spelled as the protocol spells addresses.
+/// Field \p key of \p object in lowercase hex, where it is an address.
+void lowercaseAddressField(Json &object, const char *key) {
+  if (!object.is_object())
+    return;
+  const auto field = object.find(key);
+  if (field == object.end() || !field->is_string())
+    return;
+  const auto &text = field->get_ref<const std::string &>();
+  if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') &&
+      std::all_of(text.begin() + 2, text.end(),
+                  [](unsigned char c) { return std::isxdigit(c); }))
+    *field = hexAddress(parseAddress(text));
+}
 void lowercaseAddresses(Json &value) {
   if (value.is_string()) {
     auto text = value.get<std::string>();
@@ -6650,14 +6678,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         for (const auto i : functionOrder_) {
           // The old synthetic index field replaced any row field of this name.
           auto key = sort == "\x01index" ? TableSortKey{i, {}}
-                                        : tableValueSortKey(rows[i], sort);
+                                         : tableValueSortKey(rows[i], sort);
           keyed.emplace_back(std::move(key), i);
         }
-        std::stable_sort(keyed.begin(), keyed.end(),
-                         [&](const auto &a, const auto &b) {
-                           return descending ? b.first < a.first
-                                             : a.first < b.first;
-                         });
+        std::stable_sort(
+            keyed.begin(), keyed.end(), [&](const auto &a, const auto &b) {
+              return descending ? b.first < a.first : a.first < b.first;
+            });
         for (std::size_t i = 0; i < keyed.size(); ++i)
           functionOrder_[i] = keyed[i].second;
       }
@@ -6711,7 +6738,15 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     } else if (const auto named = resolvedName(query)) {
       std::tie(index, address) = *named;
     } else {
-      throw Error("not_found", "No function or name matches that symbol");
+      // Digits alone are a name here. Say so, because a caller who meant an
+      // address would otherwise look for the fault in the address.
+      const bool digits =
+          std::all_of(query.begin(), query.end(),
+                      [](unsigned char c) { return std::isxdigit(c) != 0; });
+      throw Error("not_found",
+                  digits ? "No function or name matches that symbol. An "
+                           "address starts with 0x."
+                         : "No function or name matches that symbol");
     }
     auto result =
         index < 0
@@ -7177,7 +7212,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!query)
       throw Error("unsupported",
                   "The loaded engine does not expose this layout view");
-    auto data = backendJson(query(session_), true);
+    // The engine answers these from the loaded image and neither sets nor
+    // clears its error for them: an error still set is an earlier call's.
+    auto data = backendJson(query(session_));
     if (view == "headers")
       return {{"view", view}, {"headers", std::move(data)}};
     auto result =
@@ -7947,6 +7984,30 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
             node["name"] = alias->second;
     return result;
   }
+  if (operation == "classes") {
+    const auto query = cxxClassesFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not read C++ run-time type information");
+    // The code's references end each virtual table where another object
+    // starts.
+    analyze();
+    Json items =
+        backendJson(query(session_), true).value("classes", Json::array());
+    // Addresses in the protocol's lowercase hex; names stay as they are.
+    for (auto &item : items) {
+      lowercaseAddressField(item, "typeinfo");
+      item["address"] = item.value("typeinfo", std::string());
+      for (auto &base : item["bases"])
+        lowercaseAddressField(base, "typeinfo");
+      for (auto &table : item["vtables"]) {
+        lowercaseAddressField(table, "address");
+        for (auto &slot : table["slots"])
+          lowercaseAddressField(slot, "function");
+      }
+    }
+    return page(items, p, {"name"});
+  }
   if (operation == "source_patch" || operation == "source_patch_context" ||
       operation == "patch_source_target" ||
       operation == "patch_source_preview" || operation == "patch_context" ||
@@ -7962,7 +8023,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       operation != "operand_format" && operation != "decompile" &&
       operation != "cfg" && operation != "cfg_summary" &&
       operation != "cfg_viewport" && operation != "xrefs" &&
-      operation != "prepare_function")
+      operation != "call_arguments" && operation != "prepare_function")
     throw Error("unsupported", "Unknown worker operation: " + operation);
   const auto address = parseAddress(stringField(p, "address"));
   if (operation == "disasm") {
@@ -9157,6 +9218,28 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         edge["to"] = edge["to"].dump();
     }
     result["complete"] = true;
+    return result;
+  }
+  if (operation == "call_arguments") {
+    const auto query = callArgumentsFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine does not show what callers pass a function");
+    const auto callers =
+        sizeField(p, "max_callers",
+                  ::neverd::limits::worker::kEngineCallArgumentsDefaultCallers,
+                  ::neverd::sdk::kMaxCallArgumentCallers);
+    if (!callers)
+      throw Error("invalid_request", "max_callers must be at least 1");
+    analyze();
+    auto result =
+        backendJson(query(session_, address, static_cast<int>(callers)), true);
+    // Addresses in the protocol's lowercase hex; the C stays as it is.
+    lowercaseAddressField(result, "callee");
+    for (auto &call : result["calls"]) {
+      lowercaseAddressField(call, "caller");
+      lowercaseAddressField(call, "site");
+    }
     return result;
   }
   if (operation == "xrefs") {

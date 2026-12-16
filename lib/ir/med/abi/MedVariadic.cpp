@@ -279,7 +279,7 @@ using namespace med_variadic_detail;
 // are spilled there by the emitter; the caller-side count is finalized once all
 // call sites are known.
 void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
-                    BinaryFormat Fmt) {
+                    BinaryFormat Fmt, const BinaryImage *Image) {
   if (Func.Blocks.empty())
     return;
   VariadicScan S(Func, TRI, Fmt);
@@ -310,7 +310,7 @@ void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
     break;
   }
   case Arch::X86:
-    Marked = hasI386VariadicPrologue(S);
+    Marked = hasI386VariadicPrologue(S, Image);
     break;
   case Arch::AArch64:
     if (Convention && Convention->VariadicArgumentsOnStack) {

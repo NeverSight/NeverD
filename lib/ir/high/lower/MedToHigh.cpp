@@ -21,6 +21,7 @@
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
+#include "../structure/X86/WindowsStartupExit.h"
 #include "../structure/X86/X86RegistrationDisplay.h"
 #include "../structure/X86/X86RegistrationRegions.h"
 #include "AnalysisCall.h"
@@ -45,6 +46,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
@@ -2122,8 +2124,10 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       Med.DoesNotReturn && !(Image && goCallResumesAfter(*Image, Med.Entry));
   Func.ReturnsNoValue = Med.ReturnsNoValue;
   Func.IsVariadic = Med.IsVariadic;
-  Func.UsesNativeVariadicStack = usesDarwinVariadicEntryStack(
-      Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  Func.UsesNativeVariadicStack =
+      Med.NativeIntegerVaList ||
+      usesDarwinVariadicEntryStack(
+          Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   Func.VaListDisplacement = Med.VaListDisplacement;
   Func.VaRegisterSaveArea = Med.VaRegisterSaveArea;
   Func.VaNamedIntegerRegisters = Med.VaNamedIntegerRegisters;
@@ -2182,11 +2186,50 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
              llvm::is_contained(B.Succs, Tail->Id);
     });
   }();
+  // ARM64 may put the same two finally handlers on a terminal side
+  // block and on nested ranges in the returning arm. Folding the branch
+  // into an early return first pulls the unprotected tail into the inner
+  // arm. Install both ranges while the branch to the side block is explicit.
+  const auto SplitNestedFinally = [&] {
+    if (TargetArch != Arch::AArch64 || !Med.ExceptionMetadata ||
+        !Med.ExceptionMetadata->SEH ||
+        Med.ExceptionMetadata->ParseStatus != ExceptionParseStatus::Complete)
+      return false;
+    const auto &EH = *Med.ExceptionMetadata;
+    const auto &Scopes = EH.SEH->Scopes;
+    if (Scopes.size() != 4 ||
+        !llvm::all_of(Scopes,
+                      [](const SEHScopeRecord &S) {
+                        return S.ParseStatus ==
+                                   ExceptionParseStatus::Complete &&
+                               S.Kind == SEHScopeKind::Finally && S.HandlerVA &&
+                               S.HandlerVA == S.FilterOrFinallyVA;
+                      }) ||
+        Scopes[0].HandlerVA == Scopes[1].HandlerVA ||
+        Scopes[0].HandlerVA != Scopes[2].HandlerVA ||
+        Scopes[1].HandlerVA != Scopes[3].HandlerVA)
+      return false;
+    auto Range = [&](unsigned I) {
+      return getSemanticSEHGuardedRange(Scopes[I], TargetArch, EH);
+    };
+    auto Inner = Range(0), Outer = Range(1), Side = Range(2), Last = Range(3);
+    if (!Inner || !Outer || !Side || !Last || !Outer->contains(*Inner) ||
+        Outer->Begin == Inner->Begin || Outer->End == Inner->End ||
+        Outer->End >= Side->Begin || Side->Begin != Last->Begin ||
+        Side->End != Last->End || Side->End != EH.CodeRange.End)
+      return false;
+    return llvm::any_of(Med.Blocks, [&](const MedBlock &B) {
+      return B.StartAddr == Side->Begin && B.EndAddr <= Side->End &&
+             B.Preds.size() == 1 && B.Succs.empty() && !B.Ops.empty() &&
+             B.Ops.back().Opcode == NdOp::CALL && B.Ops.back().DoesNotReturn;
+    });
+  }();
   // Catch returns enter the parent through edges absent from its ordinary
   // CFG. Publish those edges before control-flow cleanup can discard or move
   // their target statements; the funclet bodies are attached module-wide.
   const bool EarlyExceptionRegions =
-      SEHSharedFallthrough || !Func.CxxContinuationTargets.empty() ||
+      SEHSharedFallthrough || SplitNestedFinally ||
+      !Func.CxxContinuationTargets.empty() ||
       (Med.ExceptionMetadata && Med.ExceptionMetadata->Registration &&
        Med.ExceptionMetadata->Registration->hasCxxCallbackStack());
   const auto &ReturnTRI = getTargetRegInfo(TargetArch);
@@ -2226,11 +2269,15 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
 
   // Snapshot at entry, before instrumentation or calls can change the
   // physical register. A guest exchange is not a C prototype.
+  WindowsStartup Startup;
   auto CaptureGuestInputs = [&] {
-    if ((TheArch != Arch::X64 && TheArch != Arch::X86) || !Image ||
-        Image->abiFormat() != BinaryFormat::ELF)
+    if ((TheArch != Arch::X64 && TheArch != Arch::X86) || !Image)
       return;
-    for (const MedVar &V : x86LinuxEntryRegisters(*Image, Med)) {
+    if (Image->abiFormat() == BinaryFormat::COFF)
+      Startup = windowsStartup(*Image, Med);
+    else if (Image->abiFormat() == BinaryFormat::ELF)
+      Startup.Inputs = x86LinuxEntryRegisters(*Image, Med);
+    for (const MedVar &V : Startup.Inputs) {
       HighStmt Capture;
       Capture.Kind = StmtKind::Assign;
       Capture.Addr = Med.Entry;
@@ -2401,6 +2448,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     nameRepeatedValues(Func);
     anchorDispatcherEntries(Func);
     finishRegistrationDisplay(Func, Med, TheArch);
+    if (Startup.Exit)
+      restoreWindowsStartupExit(Func, Startup);
     Trace.high(Func, "after-exceptions");
     ReportTiming(std::chrono::steady_clock::now(), Finish,
                  [&](SyncDiag &Message) {
@@ -2487,6 +2536,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // What dead-code cleanup removed since the regions were placed can leave a
   // jump with nothing left to jump past.
   finishRegistrationDisplay(Func, Med, TheArch);
+  if (Startup.Exit)
+    restoreWindowsStartupExit(Func, Startup);
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 

@@ -1148,12 +1148,43 @@ Open, in order:
   Rust ThrowInfo and continuation roots inferred from code when the tables
   give none (the MSVC FH4 catch-all of the corpus probe at 0x140002BD2
   returns 0x1400012CC, which a dead second `lea` follows, and its parent
-  holds no code there); an exception that leaves a translated unwind
-  funclet should end the program as `__FrameUnwindToState` does.
-- **Other targets' trampolines.** The support library implements
-  `neverd_eh_invoke` for x86-64 System V and AArch64 (ELF, Mach-O) only; C for
-  ARM's EHABI (armv7 probes), x86-32 and the others keeps its landing pads as
-  comments. EHABI needs its own personality (`_Unwind_Control_Block`).
+  holds no code there). An exception that leaves a translated unwind action
+  ends the program as `__FrameUnwindFilter` does, and a function whose tables
+  say noexcept (FH3's `FI_EHNOEXCEPT_FLAG`, FH4's isNoExcept) ends it at a C++
+  exception none of its try blocks takes; Clang sets no such flag, so only
+  MSVC-built programs, which the native lane runs, exercise the second.
+- **Other targets' trampolines.** Done for i386 ELF (`neverd_eh_i386.S`),
+  32-bit ARM EHABI (`neverd_eh_arm.S`, with its own personality entry and
+  `neverd_eh_resume`/`neverd_eh_end_cleanup`, since EHABI resumes from the
+  frame that entered the pad) and MinGW x64's SEH-based C++
+  (`neverd_eh_mingw_x86_64.S`, `neverd_eh_seh_handler`). Every other target
+  (i386 Mach-O, MIPS, RISC-V, PowerPC, setjmp/longjmp unwinding, SEH-based C++
+  outside COFF) keeps its pads readable and says why (`cExceptionSupportGap`);
+  LLVM C leaves such a function out with that reason.
+- **32-bit lane residue.** The i386 and armv7 lanes (docs/testing.md) still
+  fail on these. i386 HighC refuses `outer` and `fixture::main` in the Rust
+  unwind fixture because a landing pad prints no label (not yet located).
+  i386 HighC prints data that GCC's `__x86.get_pc_thunk` addresses as raw
+  addresses (`completeExactI386GOTBaseModels` gives the thunk seed no
+  `RawPCAuthenticated` in a linked image, and `resolveI386GetPcModels` binds
+  only a POP's temporary); i386 LLVM C keeps no address provenance for a
+  PC-rooted value outside a pointer-typed operand (a throw's type_info and
+  destructor); whole-image i386 LLVM C reads data through a GOT address
+  Clang spills at `-O0` at its raw address (`foldAuthenticatedI386PicAddress`
+  folds the reload only in an original-image view: in an image mirror the
+  GOT-relative read-only resolver then took a Rust thread-id counter, which
+  is writable, for a code-pointer run); i386 LLVM C calls a vtable
+  entry that returns a record through memory and pops the pointer as a plain
+  function (Rust `type_id`); i386 LLVM C traps before the panic hook under
+  `panic=abort` (not yet located); armv7 PC-relative literals at a throw
+  (type_info in `.data.rel.ro`, the destructor in `.text`) print as raw sums;
+  armv7 LLVM C passes `printf` an extra unknown argument that traps; a call in
+  an armv7 HighC landing pad loses its `this`; `push {r2, r3, ...}` that
+  reserves a frame makes r2 and r3 arguments (Rust `catch_unwind::cleanup`),
+  which a landing pad holds unknown. The MinGW lane passes, but once the
+  two-threads fixture's LLVM C program at `-O2` printed its right output and
+  a Wine page fault (a read of address 8 in one of its threads); 8 lane
+  reruns and 450 direct runs under Wine did not reproduce it.
 - **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
   row of a `__gxx_personality_v0` frame ends the program. Both views end it
   (NEVERD_EH_TERMINATE) where the table is empty, as GCC builds a noexcept
@@ -1165,7 +1196,16 @@ Open, in order:
   with an unwind record but no personality, as libgcc's outline atomics
   (`__aarch64_ldadd8_acq_rel`) are, counts as a callee that may unwind, so a
   noexcept function calls it through the terminate pad: harmless, but a proof
-  that the callee makes no call would keep the call plain.
+  that the callee makes no call would keep the call plain. Routing every call
+  a table with rows leaves out through the terminate pad, as an empty
+  table's are, more than doubled the bridged calls of GCC's libstdc++
+  (HighC 6,397 to 14,669, LLVM C 5,029 to 10,086), nearly all to callees GCC
+  proved cannot unwind (operator delete, `__cxa_end_catch`, destructors),
+  since a function of the image with an unwind record and no LSDA counts as
+  one that may: the rule needs that summary first. HighC's `SiteOf` gives
+  only rows with a landing pad, so a call in a row without one (the
+  `_Unwind_Resume` such a row covers) must also be told from a call outside
+  every row, as LLVM C's `InnermostSite` does.
 - **Cold parts entered by a jump.** A `.cold` part GCC gives a name of its own
   stays a function, entered with the registers its hot part leaves: its
   parameters are those analysis finds it reads, and C calls it by its local
@@ -1205,15 +1245,37 @@ Open, in order:
   `runtime.throw` control matched normal return and fatal exit without
   recovery on eight targets in runs 48941449310 and 48941817459. Android
   arm64 and iOS device builds have link coverage only. The mixed-result
-  support described below requires proof of the result locations. Other
-  two-result functions can still expose only the first result in C.
+  support described below requires proof of the result locations. A
+  function translated alone returns every result where x86-64 ELF DWARF
+  gives each registers (`resolveGoRegisterResults`); without that DWARF, and
+  on arm64, Mach-O and PE, it returns only the results its callers in the
+  run read.
   The test uses host threads to stand in for goroutines. The image storage
   provider must relocate pointers using PE base relocations, Mach-O rebases
   or ELF relocations, or place a fixed executable at its original address.
   Code addresses in Go data still refer to the original code. HighC prints the
   statements after a write barrier routine, which never returns, as if it did
   (dead code), and declares the runtime entries whose calls it rewrote.
-  Goroutines, cgo and signal-delivered panics remain unsupported.
+  Translated Go starts no goroutine: a `go` statement stays a call of
+  `runtime.newproc`, which the support library does not stand for, so the
+  program does not link. A cgo call goes through a `_Cfunc_` wrapper, which
+  Go compiles under the stack ABI (`cgo_unsafe_args`) without the pclntab's
+  assembly flag, so NeverD takes it for register-ABI code; its C function
+  writes the result through the address of the wrapper's argument words. A
+  function whose defer, panic and recover flow reads such a result keeps its
+  readable form, analysis-only, with the reason
+  (`goUnreturnedCallWordRead`); any other function still reads that word
+  where nothing wrote it (the general "results written through an address"
+  case of Go's stack results). The Darwin runtime calls libc the same way
+  (`runtime.nanotime1` is `cgo_unsafe_args` over `libcCall`), so its callers
+  that defer, panic or recover are analysis-only in the macOS Go probes. Running cgo would need the wrapper's
+  argument words in C and `runtime.cgocall` from the support library. A hardware fault
+  in translated Go, such as a nil dereference a deferred recover would stop,
+  ends the program where Go would panic.
+  Go code on its stack-based internal ABI (386, arm, amd64 before Go 1.17)
+  states no defer, panic or recover: `goSourceFlow` keeps such a function
+  readable with the reason. Go 386's own C drops ABI0 results, which its
+  callers' frames receive, so that lowering would need those results first.
   Go 1.18 through 1.20 support recovery of `panic(nil)` with a matching
   build record and pclntab. Later runtimes need the type descriptor for
   `*runtime.PanicNilError` and the effective `GODEBUG=panicnil` setting.
@@ -1236,7 +1298,9 @@ Open, in order:
   loop's swapped joins (`getDemandedBits(Use *)`), which the observed-bits
   walk avoids.
 - **MinGW's SEH-based C++** (`__gxx_personality_seh0`, 15 pads in the GCC
-  mingw32 `-O0` probe) keeps its comment form. The whole-image C of all four
+  mingw32 `-O0` probe) lowers through `neverd_eh_mingw_x86_64.S`, and Rust's
+  windows-gnu pads load (`parseMinGWLSDA`); the MinGW lane matches every C++
+  fixture under Wine. The whole-image C of all four
   corpus probes compiles for its own target in both views (`clang
   --target=x86_64-w64-mingw32 --sysroot=<sysroot> -fsyntax-only`; a host
   target stops at the first missing Windows header and hides the rest):
@@ -1254,7 +1318,9 @@ Open, in order:
   Nested ARM64 protected ranges and ARM64 GS dispatch remain open.
   Android arm64 under QEMU with Bionic and iOS Simulator each matched
   42 comparisons. The iPhoneOS build linked 22 programs. Android and iOS
-  hardware execution remains open. See docs/testing.md.
+  hardware execution remains open (not required for #2995). The i386 lane
+  matches two of four Rust fixtures, MinGW all four and armv7 none, for the
+  causes under "32-bit lane residue". See docs/testing.md.
 - **MSVC whole-image C.** Both views of three MSVC images compile at
   `-O0` and `-O2` with SDK headers and comments removed. The two startup
   routines with C-specific SEH remain analysis-only. The selected scalar

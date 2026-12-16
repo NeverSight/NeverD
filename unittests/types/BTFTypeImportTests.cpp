@@ -140,6 +140,66 @@ TEST(BTFTypeImport, InvalidOrAmbiguousInputPublishesNothing) {
   Reject(section({0, 0x3f000000, 0}));
 }
 
+TEST(BTFTypeImport, SingleIntegerWrapperRequiresTheEntireCarrier) {
+  // An integer page-table entry is frequently wrapped in an anonymous
+  // struct. Do not extend the integer ABI to padded records or bitfields.
+  for (uint32_t PointerBytes : {4u, 8u})
+    for (uint32_t Size : {4u, 8u})
+      for (uint32_t Info : {0x04000001u, 0x84000001u, 0x05000001u}) {
+        const auto Data = section({
+            1,  0x01000000, 4,    0x01000020,       // 1 int
+            0,  Info,       Size, 0,          1, 0, // 2 record
+            5,  0x08000000, 2,                      // 3 typedef
+            0,  0x0d000001, 0,    0,          3,    // 4 void(typedef)
+            10, 0x0c000001, 4,
+        });
+        bool Seen = false;
+        auto Error = visitBTFIntegerFunctions(
+            Data, PointerBytes,
+            [&](llvm::StringRef, llvm::ArrayRef<uint16_t> Widths, bool) {
+              Seen = true;
+              EXPECT_EQ(Widths.vec(), (std::vector<uint16_t>{4}));
+            });
+        ASSERT_FALSE(Error) << llvm::toString(std::move(Error));
+        EXPECT_EQ(Seen, PointerBytes == 8 && Size == 4 && Info == 0x04000001);
+      }
+}
+
+TEST(BTFTypeImport, CallbackRequiresTheWholeTypedPointerPath) {
+  for (uint32_t Info : {0x04000001u, 0x05000001u, 0x84000001u})
+    for (uint32_t Parameter : {0u, 1u}) {
+      const auto Data = section({
+          1,          0x01000000, 4,
+          0x01000020, // 1 int
+          0,          0x0d000001, 0,
+          0,          Parameter,     // 2 void(int) or variadic
+          0,          0x02000000, 2, // 3 callback pointer
+          0,          Info,       8,
+          0,          3,          Info >> 31 ? 0x01000000u : 0u, // 4 member
+          0,          0x0a000000, 4, // 5 const record
+          0,          0x02000000, 5, // 6 pointer to the record
+          5,          0x04000001, 16,
+          10,         6,          64, // 7 node.next
+          0,          0x02000000, 7,  // 8 node *
+          0,          0x0d000001, 1,
+          0,          8,             // 9 int(node *)
+          27,         0x0c000001, 9, // 10 code
+      });
+      auto Index = indexBTFIntegerCalls(Data, 8);
+      ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+      EXPECT_FALSE(btfIntegerCallback(**Index, "code", 1, {8, 0}, 6));
+      EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {8}, 6));
+      EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {4, 0}, 6));
+      const auto Callback = btfIntegerCallback(**Index, "code", 0, {8, 0}, 6);
+      ASSERT_EQ(bool(Callback), Info == 0x04000001u && Parameter == 1);
+      if (Callback) {
+        EXPECT_EQ(Callback->ResultBytes, 0u);
+        ASSERT_EQ(Callback->Widths.size(), 1u);
+        EXPECT_EQ(Callback->Widths[0], 4u);
+      }
+    }
+}
+
 TEST(BTFTypeImport, OnlyUniqueScalarDefinitionsBindOperands) {
   auto Data = section({
       1,  0x01000000, 4, 0x01000020,          // 1 int

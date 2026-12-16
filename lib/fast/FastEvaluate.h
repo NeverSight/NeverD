@@ -459,8 +459,25 @@ public:
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
-  va_t unprovedCallAt() const {
-    return UnbalancedCallAt != InvalidVA ? UnbalancedCallAt : ConflictAt;
+  va_t unprovedStackAt() const {
+    if (UnbalancedCallAt != InvalidVA)
+      return UnbalancedCallAt;
+    if (ConflictAt != InvalidVA)
+      return ConflictAt;
+    if (!AllowSymbolicStack || FailedReturn == ReturnStackFailure::None)
+      return InvalidVA;
+    // Pending cleanups can still depend on the return. In that case
+    // require an independent effect outside the disputed stack.
+    if (!Body->Unknowns.empty())
+      return Body->hasIndependentEffect(Values, false) ? InstructionAt
+                                                       : InvalidVA;
+    // A later arm may not have been evaluated yet. The shorter listing
+    // must prove its effects again, without quoting the return.
+    if (Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true) ||
+        (FailedReturn == ReturnStackFailure::Displaced &&
+         preparedRegister(true) != UINT32_MAX))
+      return InstructionAt;
+    return InvalidVA;
   }
   bool hasUnbalancedCallee() const { return UnbalancedCallAt != InvalidVA; }
 
@@ -799,7 +816,7 @@ private:
   va_t UnbalancedCallAt = InvalidVA;
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
-  uint32_t preparedRegister() const;
+  uint32_t preparedRegister(bool IncludeSaved = false) const;
   void recordRegisterWriter();
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;

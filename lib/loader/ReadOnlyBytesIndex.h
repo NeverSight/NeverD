@@ -49,6 +49,12 @@ std::optional<std::vector<uint8_t>> readRelocatedPE32CodeBytes(
     const BinaryImage &Image, va_t Address, uint32_t Size,
     const std::vector<va_t> &AbsoluteOperands, size_t &Work, size_t Limit);
 
+/// Validate the same fields, charging only the overlapping vector records
+/// when the calling thread has already indexed this image.
+std::optional<std::vector<uint8_t>> readIndexedRelocatedPE32CodeBytes(
+    const BinaryImage &Image, va_t Address, uint32_t Size,
+    const std::vector<va_t> &AbsoluteOperands, size_t &Work, size_t Limit);
+
 namespace read_only_detail {
 struct PE32CodeFixup {
   enum class Kind { Forbidden, Base, Operand } Type;

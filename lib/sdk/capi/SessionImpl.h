@@ -1751,6 +1751,13 @@ llvm::Expected<BinaryImage> withAnalysisSections(const Session &S,
 /// neverd_session_debug_info_json() lists them.
 llvm::json::Array debugInfoFilesJson(const Session &S);
 
+/// Name \p Addr \p Name as neverd_rename_addr does (an empty name forgets the
+/// user's name), checked as neverd_name_check checks it, and, with \p Persist,
+/// save the session's names. Returns 0, or -1 with the session's error and
+/// its names as they were.
+int renameAddress(Session &S, neverd_session_t Sess, va_t Addr,
+                  llvm::StringRef Name, bool Persist);
+
 } // namespace sdk
 } // namespace neverd
 

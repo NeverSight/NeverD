@@ -98,6 +98,16 @@ public:
             });
           } else {
             before([this](QJsonValue value) {
+              // A name or comment equal to the current one leaves nothing to
+              // review. Report it before a review item exists.
+              if (Proposing && value.isString() &&
+                  value.toString() == Proposal["after"].toString() &&
+                  (Proposal["kind"] == "rename" ||
+                   Proposal["kind"] == "comment")) {
+                finish("failed", "The proposed value equals the current one. "
+                                 "Supply the new value in after.");
+                return;
+              }
               if (Proposing) {
                 Proposal["before"] = value;
                 if (!Proposal.contains("beforeDisplay"))

@@ -36,11 +36,11 @@ set(NEVERD_HARNESS_SOURCES
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
-  models/ModelContextLookup.cpp
+  models/ModelMetadataLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
-  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
-set(NEVERD_HARNESS_CONTROLLERS app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
-  app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
+  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
+set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
+  app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
@@ -118,6 +118,7 @@ if(BUILD_TESTING)
   if(MSVC)
     target_compile_options(NeverDHarnessTests PRIVATE /utf-8)
   endif()
+  add_dependencies(NeverDHarnessTests NeverDHarnessFixtureMcp)
   add_test(NAME NeverDHarness.Workspace COMMAND NeverDHarnessTests)
   set_tests_properties(NeverDHarness.Workspace PROPERTIES LABELS "NeverDHarness")
   foreach(_target NeverDHarnessModelTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessLiveRunner)
@@ -151,7 +152,6 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  # The full model suite starts many processes and takes about a minute on
-  # hosted Windows. Individual requests retain their own deadlines.
+  # Close to 200 cases; one run took 46 s on Linux and 67 s on Windows.
   set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
 endif()

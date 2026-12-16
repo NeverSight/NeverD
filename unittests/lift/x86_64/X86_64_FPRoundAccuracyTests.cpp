@@ -933,6 +933,8 @@ TEST_F(X86FPRoundAccuracy, ScalarReturnBitsAndMxcsrKeepTheirCallingConvention) {
           Options.LiftMode = LLVM;
           Options.SourceProjection = LLVM;
           Options.NoOpt = NoOpt;
+          // The comparison holds every flag and NaN bit to the instruction's.
+          Options.ExactFloatingEnvironment = true;
           Options.EmitDumpOutput = false;
           Options.OnlyFunctionEntries = {Entry};
           auto Result = Pipeline().run(Image, Context, Options);

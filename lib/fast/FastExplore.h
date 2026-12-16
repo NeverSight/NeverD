@@ -163,13 +163,13 @@ public:
     Insn.Displacement = static_cast<int32_t>(Delta);
     Insn.Template = static_cast<uint16_t>(&Slot - Templates->Entries.get() + 1);
     Insn.First = static_cast<uint32_t>(SharedSize);
-    Insn.Count = static_cast<uint32_t>(Slot.Ops.size());
+    Insn.Count = static_cast<uint32_t>(Slot.Count);
     SharedSize += Insn.Count;
     return true;
   }
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
     if (Insn.Template)
-      return Templates->Entries[Insn.Template - 1].Ops;
+      return Templates->Entries[Insn.Template - 1].ops();
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
@@ -259,12 +259,15 @@ struct ExploredFunction {
   struct Gap {
     std::string Reason;
     llvm::SmallVector<uint64_t, 2> Writes;
-    /// An unplaced floating instruction has its original bytes here and
-    /// may observe or change memory in addition to the named registers.
+    /// An unplaced floating instruction may observe or change memory
+    /// in addition to the named registers. Reason holds assembly only
+    /// when the instruction bytes are immutable.
     bool OpaqueFloating = false;
     /// The undecoded suffix belongs in part to another entry. A prefix
     /// without statements can still anchor this diagnostic.
     bool CrossesEntry = false;
+    /// A retry stops here before using an unproved stack position.
+    bool StackBoundary = false;
   };
   llvm::DenseMap<va_t, Gap> Gaps;
   /// Proven runtime exits with a source worth recording at the transfer.
@@ -510,10 +513,10 @@ public:
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled, bool StopAtSharedBoundary = false,
-                  va_t Before = InvalidVA) {
+                  llvm::ArrayRef<va_t> Before = {}) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
-    StopBeforeStackUse = Before;
+    StackStops.assign(Before.begin(), Before.end());
     ReachedSharedCode = false;
   }
   bool reachedSharedCode() const { return ReachedSharedCode; }
@@ -587,7 +590,9 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
-  va_t StopBeforeStackUse = InvalidVA;
+  /// Boundaries to stop at before executing the disputed instruction.
+  llvm::SmallVector<va_t, 2> StackStops;
+  bool stopsBeforeStackUse(va_t Address) const;
   bool ReachedSharedCode = false;
   /// The image has code of more than one instruction mode, and says which
   /// one an address is in.

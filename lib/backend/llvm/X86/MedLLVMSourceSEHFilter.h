@@ -27,6 +27,7 @@ struct SourceFilterPlan {
   CallbackPlan Callback;
   std::vector<llvm::Value *> Captures;
   std::vector<llvm::StoreInst *> Initializers;
+  std::vector<llvm::StoreInst *> PrivateWrites;
 };
 
 /// Request must outlive the returned plan. All checks precede mutation.

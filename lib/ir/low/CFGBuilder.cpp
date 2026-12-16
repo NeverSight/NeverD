@@ -18,6 +18,7 @@
 #include "neverd/ir/low/CFGBuilder.h"
 
 #include "AArch64/UnsignedGuard.h"
+#include "LowStackOffsets.h"
 #include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
 #include "X86/FrameEffects.h"
@@ -322,244 +323,6 @@ InstructionMode effectiveInstructionMode(Arch Architecture,
   if (Architecture == Arch::ARM && Mode == InstructionMode::Default)
     return InstructionMode::ARM;
   return Mode;
-}
-
-// Stack-pointer offsets for calls into a function's own body (see
-// CFGBuilder::rewriteOwnInteriorCall).  A state maps the registers and
-// temporaries known to lie within a range of offsets from a base to that base
-// and range.  Base zero is the analysis' reference stack pointer; a stack
-// pointer loaded from anywhere else starts a base of its own, named after the
-// operation that loaded it, which only ever compares with itself.
-struct StackOffsetRange {
-  uint64_t Base = 0;
-  int64_t Lo = 0;
-  int64_t Hi = 0;
-  bool operator==(const StackOffsetRange &O) const {
-    return Base == O.Base && Lo == O.Lo && Hi == O.Hi;
-  }
-  bool operator!=(const StackOffsetRange &O) const { return !(*this == O); }
-};
-struct StackOffsetKey {
-  VnodeSpace Space;
-  uint64_t Offset;
-  uint16_t Size;
-  auto operator<=>(const StackOffsetKey &) const = default;
-};
-using StackOffsetState = std::map<StackOffsetKey, StackOffsetRange>;
-/// What the analysis needs of the target: its stack pointer, the width of a
-/// pushed return address and of a full register, and the registers a call
-/// keeps under the image's calling convention.
-struct StackFrameModel {
-  const TargetRegInfo *TRI = nullptr;
-  BinaryFormat Format = BinaryFormat::Unknown;
-  StackOffsetKey StackPointer{VnodeSpace::REG, 0, 0};
-  uint16_t Width = 0;
-  /// Every call leaves the stack pointer as it found it: the callee pops its
-  /// own return address and nothing else, as under both x86-64 conventions.
-  /// An i386 callee may pop its arguments too (`ret imm`).
-  bool CallsKeepStackPointer = false;
-  /// The image and the function whose calls the analysis follows, which
-  /// decide each call's register contract (callRegisterContractOf).
-  const BinaryImage *Img = nullptr;
-  va_t Caller = InvalidVA;
-
-  StackFrameModel(const BinaryImage &Image, va_t Function)
-      : TRI(&getTargetRegInfo(Image.Arch)), Format(Image.abiFormat()),
-        StackPointer{VnodeSpace::REG, TRI->StackPointer, TRI->PointerSize},
-        Width(TRI->PointerSize), Img(&Image), Caller(Function) {}
-};
-constexpr int64_t kNoLowerBound = std::numeric_limits<int64_t>::min();
-constexpr int64_t kNoUpperBound = std::numeric_limits<int64_t>::max();
-
-int64_t shiftBound(int64_t Bound, int64_t Delta) {
-  if (Bound == kNoLowerBound || Bound == kNoUpperBound)
-    return Bound;
-  return Bound + Delta;
-}
-
-StackOffsetRange shiftRange(StackOffsetRange R, int64_t Delta) {
-  return {R.Base, shiftBound(R.Lo, Delta), shiftBound(R.Hi, Delta)};
-}
-
-/// Follows offsets through constant adjustments and full-width copies; any
-/// other write forgets what it overwrites.  A call keeps the stack pointer
-/// (the callee pops its own return address) and the registers the calling
-/// convention preserves.
-void transferStackOffsets(const StackFrameModel &M, const LowOp &Op,
-                          StackOffsetState &S) {
-  auto Forget = [&S](const NdVar &Out) {
-    for (auto It = S.begin(); It != S.end();)
-      It = It->first.Space == Out.Space &&
-                   Out.Offset < It->first.Offset + It->first.Size &&
-                   It->first.Offset < Out.Offset + Out.Size
-               ? S.erase(It)
-               : std::next(It);
-  };
-  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
-    const va_t Callee =
-        Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()
-            ? Op.Inputs[0].Offset
-            : InvalidVA;
-    const CallRegisterContract Contract =
-        callRegisterContractOf(*M.Img, M.Caller, Callee);
-    const std::optional<uint64_t> Result =
-        goCallResultRegister(*M.Img, Contract, Callee);
-    auto Keeps = [&](const StackOffsetKey &Key) {
-      return Contract == CallRegisterContract::Platform
-                 ? M.TRI->isCallPreserved(Key.Offset, Key.Size, M.Format)
-                 : goContractKeptBytes(*M.TRI, Contract, Key.Offset, Key.Size,
-                                       Result) >= Key.Size;
-    };
-    for (auto It = S.begin(); It != S.end();)
-      It = It->first.Space == VnodeSpace::REG &&
-                   (Keeps(It->first) ||
-                    (M.CallsKeepStackPointer && It->first == M.StackPointer))
-               ? std::next(It)
-               : S.erase(It);
-    if (Op.Output.Size)
-      Forget(Op.Output);
-    return;
-  }
-  if (!Op.Output.Size)
-    return;
-  auto Known = [&S, &M](const NdVar &V) -> std::optional<StackOffsetRange> {
-    if (V.Size != M.Width && !(M.Width == 4 && V.Size == 8 && V.isTemp()))
-      return std::nullopt;
-    auto It = S.find({V.Space, V.Offset, V.Size});
-    if (It == S.end())
-      return std::nullopt;
-    return It->second;
-  };
-  std::optional<StackOffsetRange> Value;
-  if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-      Op.Output.Size == Op.Inputs[0].Size &&
-      (Op.Output.Size == M.Width ||
-       (M.Width == 4 && Op.Output.Size == 8 && Op.Output.isTemp()))) {
-    Value = Known(Op.Inputs[0]);
-  } else if (M.Width == 4 && Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
-             Op.Inputs[0].Size == 4 && Op.Output.isTemp() &&
-             Op.Output.Size == 8) {
-    // The i386 lifter widens a computed 32-bit address for LowIR memory
-    // operations. Retain its coordinate without granting a 64-bit register
-    // or arithmetic result the same identity.
-    Value = Known(Op.Inputs[0]);
-  } else if (M.Width == 4 && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-             Op.Output.Size == 4 && Op.Inputs[0].isTemp() &&
-             Op.Inputs[0].Size == 8 && Op.Inputs[1].isConst() &&
-             Op.Inputs[1].Size == 4 && Op.Inputs[1].Offset == 0) {
-    // LEA writes the low word of that same widened i386 address. Only
-    // carriers originating in the zero extension above can supply a fact.
-    Value = Known(Op.Inputs[0]);
-  } else if (Op.Output.Size == M.Width &&
-             (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-             Op.NumInputs == 2) {
-    for (unsigned I = 0; I < 2 && !Value; ++I) {
-      // `constant - offset` is not an offset.
-      if (Op.Opcode == NdOp::INT_SUB && I != 0)
-        break;
-      const NdVar &C = Op.Inputs[1 - I];
-      if (!C.isConst() || C.Size != M.Width)
-        continue;
-      const auto Base = Known(Op.Inputs[I]);
-      const int64_t Delta = llvm::SignExtend64(C.Offset, M.Width * 8);
-      if (Base && Delta > -limits::kMaxFrameSize &&
-          Delta < limits::kMaxFrameSize)
-        Value = shiftRange(*Base, Op.Opcode == NdOp::INT_ADD ? Delta : -Delta);
-    }
-  }
-  // Any other full-width stack pointer is a base of its own.
-  if (!Value && Op.Output.Space == M.StackPointer.Space &&
-      Op.Output.Offset == M.StackPointer.Offset && Op.Output.Size == M.Width)
-    Value = StackOffsetRange{(Op.Addr << 6 | (Op.Seq & 63)) + 1, 0, 0};
-  Forget(Op.Output);
-  if (Value)
-    S[{Op.Output.Space, Op.Output.Offset, Op.Output.Size}] = *Value;
-}
-
-/// A matching SP at RET is insufficient if any reaching effect may replace
-/// the physical PC. Only writes disjoint from this invocation's entire slot
-/// preserve it. ABI register preservation does not bound a callee's stores.
-bool mayWriteOwnReturnSlot(const StackFrameModel &M, const LowOp &Op,
-                           const StackOffsetState &State) {
-  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
-    return true;
-  LowMemoryOperandView Memory;
-  if (Op.Opcode == NdOp::INTRINSIC) {
-    if (isX86FrameReadIntrinsic(Op, M.TRI->TheArch))
-      return false;
-    Memory = x86FrameStateStore(Op, M.TRI->TheArch);
-  } else {
-    if (Op.Opcode != NdOp::STORE && Op.Opcode != NdOp::ATOMIC_XCHG &&
-        Op.Opcode != NdOp::ATOMIC_ADD && Op.Opcode != NdOp::ATOMIC_CMPXCHG)
-      return false;
-    Memory = lowMemoryOperands(Op);
-  }
-  if (!Memory.Complete || !Memory.Address ||
-      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      (Memory.Address->Size != M.Width &&
-       !(M.Width == 4 && Memory.Address->Size == 8 &&
-         Memory.Address->isTemp())))
-    return true;
-  const auto Address = State.find(
-      {Memory.Address->Space, Memory.Address->Offset, Memory.Address->Size});
-  if (Address == State.end() || Address->second.Base != 0)
-    return true;
-  const auto &Range = Address->second;
-  // Use subtraction on the bounded access width, not addition to an
-  // unbounded/near-limit address. Half-width stores can still destroy a PC.
-  return Range.Lo < M.Width && Range.Hi > -int64_t(Memory.AccessSize);
-}
-
-/// Forward fixpoint from the given block-entry states.  A join keeps the
-/// values every incoming path knows, as the hull of their ranges.  A bound
-/// still moving after limits::kStackOffsetWideningJoins joins at one block
-/// becomes unbounded; otherwise states only lose entries or grow, so it ends.
-void solveStackOffsets(const StackFrameModel &M, const LowFunc &Func,
-                       std::vector<std::optional<StackOffsetState>> &In,
-                       const std::set<va_t> &Returns = {}) {
-  const size_t N = Func.Blocks.size();
-  std::vector<unsigned> Joins(N, 0);
-  std::vector<int> Work;
-  for (size_t B = 0; B < N; ++B)
-    if (In[B])
-      Work.push_back(static_cast<int>(B));
-  while (!Work.empty()) {
-    const int B = Work.back();
-    Work.pop_back();
-    StackOffsetState Out = *In[B];
-    for (const LowOp &Op : Func.Blocks[B].Ops)
-      transferStackOffsets(M, Op, Out);
-    if (!Func.Blocks[B].Ops.empty() &&
-        Returns.count(Func.Blocks[B].Ops.back().Addr))
-      continue;
-    for (int S : Func.Blocks[B].Succs) {
-      if (S < 0 || static_cast<size_t>(S) >= N)
-        continue;
-      if (!In[S]) {
-        In[S] = Out;
-        Work.push_back(S);
-        continue;
-      }
-      const bool Widen = ++Joins[S] > limits::kStackOffsetWideningJoins;
-      StackOffsetState Met;
-      for (const auto &[K, Old] : *In[S]) {
-        auto It = Out.find(K);
-        if (It == Out.end() || It->second.Base != Old.Base)
-          continue;
-        StackOffsetRange R{Old.Base, std::min(Old.Lo, It->second.Lo),
-                           std::max(Old.Hi, It->second.Hi)};
-        if (Widen && R.Lo != Old.Lo)
-          R.Lo = kNoLowerBound;
-        if (Widen && R.Hi != Old.Hi)
-          R.Hi = kNoUpperBound;
-        Met.emplace(K, R);
-      }
-      if (Met != *In[S]) {
-        In[S] = std::move(Met);
-        Work.push_back(S);
-      }
-    }
-  }
 }
 
 /// The register-target jumps of \p Func that run once their own block has
@@ -1275,6 +1038,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
   // Anything else makes the return that breaks the proof unsupported.
   KeptOwnInteriorCallTargets.clear();
   OwnInteriorReturns.clear();
+  X86PushedReturns.clear();
   OwnInteriorTailReturns.clear();
   RegistrationCallees.reset();
   X87CallEffects.reset();
@@ -1309,6 +1073,16 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
       llvm::SaveAndRestore<const NoReturnCalleeProver *> Scope(NoReturnCallees,
                                                                &Proof);
       Func = buildOnce(Img, Dec, EntryAddr, FuncName);
+    }
+    // A RET that pops a code address its own block stored goes there:
+    // decode where it goes, as for any other branch.  A round only adds
+    // RETs of the function's own code, so the rounds end.
+    if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
+      bool Added = false;
+      for (const auto &[Address, Return] : classifyX86PushedReturns(Img, Func))
+        Added |= X86PushedReturns.emplace(Address, Return).second;
+      if (Added)
+        continue;
     }
     if (OwnInteriorCallSites.empty()) {
       foldGuardedZeroSelects(Func);
@@ -3242,6 +3016,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         rewriteOwnInteriorCall(Img, Rec, Next);
       rewriteOwnInteriorReturn(Img, Rec);
       rewriteOwnInteriorTailReturn(Img, Rec);
+      rewriteX86PushedReturn(Img, Rec);
 
       // Keep recursive CFG exploration consistent with the decoder's
       // architecture-specific terminator classification.  Trap instructions

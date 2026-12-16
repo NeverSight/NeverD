@@ -15,6 +15,7 @@
 #include "neverd/Common.h"
 #include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugFileIdentity.h"
+#include "neverd/debug/IDADatabaseNames.h"
 #include "neverd/debug/MapFile.h"
 #include "neverd/debug/PDBLoader.h"
 #include "neverd/loader/BinaryImage.h"
@@ -485,6 +486,8 @@ const char *debugInfoKindName(DebugInfoKind Kind) {
     return "pdb";
   case DebugInfoKind::Map:
     return "map";
+  case DebugInfoKind::IDADatabase:
+    return "ida";
   }
   return "none";
 }
@@ -644,6 +647,30 @@ DebugInfoResult loadDebugInfo(const std::filesystem::path &BinaryPath,
                               const LoadProgress &Progress) {
   Progress.report("debug", 0, 1);
   auto Result = loadDebugInfoImpl(BinaryPath, Img, Req, Progress);
+  // A named IDA database is read last, and only once it describes this file.
+  if (Result.Error.empty() && !Req.IDADatabasePath.empty()) {
+    auto Names = IDADatabaseNames::load(Req.IDADatabasePath, BinaryPath, Img);
+    if (!Names) {
+      Result = {};
+      Result.Error = llvm::toString(Names.takeError());
+    } else if (!(*Names)->hasInfo()) {
+      Result = {};
+      Result.Error = "no function names where the image maps code in " +
+                     pathToUTF8(Req.IDADatabasePath);
+    } else {
+      DebugInfoFile File;
+      File.Kind = DebugInfoKind::IDADatabase;
+      File.Path = Req.IDADatabasePath;
+      Result.Files.push_back(std::move(File));
+      if (Result) {
+        Result.AnalysisNames = std::move(*Names);
+      } else {
+        Result.Context = std::move(*Names);
+        Result.Kind = DebugInfoKind::IDADatabase;
+        Result.Path = Req.IDADatabasePath;
+      }
+    }
+  }
   Progress.report("debug", 1, 1);
   return Result;
 }
@@ -765,7 +792,8 @@ unsigned applyDebugInfo(BinaryImage &Img, DebugInfoResult &Found) {
   unsigned Applied = 0;
   size_t File = 0;
   for (const DebugContext *Context :
-       {Found.Context.get(), Found.Supplement.get()}) {
+       {Found.Context.get(), Found.Supplement.get(),
+        Found.AnalysisNames.get()}) {
     if (!Context || !Context->hasInfo())
       continue;
     const unsigned Names = applyDebugSymbols(Img, *Context);

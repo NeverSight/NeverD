@@ -102,6 +102,25 @@ llvm::Function *buildCarrySaveAdd(llvm::Module &M) {
   return F;
 }
 
+/// x + y as twice the OR less the XOR: a sum the source views' word
+/// identities do not read, so only the symbolic optimizer shortens it.
+llvm::Function *buildTwiceOrLessXor(llvm::Module &M) {
+  llvm::LLVMContext &C = M.getContext();
+  auto *I32 = llvm::Type::getInt32Ty(C);
+  auto *FT = llvm::FunctionType::get(I32, {I32, I32}, /*isVarArg=*/false);
+  auto *F =
+      llvm::Function::Create(FT, llvm::Function::ExternalLinkage, "f", &M);
+
+  auto *BB = llvm::BasicBlock::Create(C, "entry", F);
+  llvm::IRBuilder<> B(BB);
+  llvm::Value *X = F->getArg(0);
+  llvm::Value *Y = F->getArg(1);
+  llvm::Value *Twice =
+      B.CreateMul(B.CreateOr(X, Y), llvm::ConstantInt::get(I32, 2));
+  B.CreateRet(B.CreateSub(Twice, B.CreateXor(X, Y)));
+  return F;
+}
+
 llvm::Function *buildCarrySaveAddShift(llvm::Module &M) {
   llvm::LLVMContext &C = M.getContext();
   auto *I64 = llvm::Type::getInt64Ty(C);
@@ -2841,7 +2860,7 @@ TEST(SymSimplifyGuard,
       SCOPED_TRACE(Symbolic);
       llvm::LLVMContext C;
       llvm::Module M("source_options", C);
-      buildCarrySaveAdd(M);
+      buildTwiceOrLessXor(M);
       SourceViewOptions Options;
       Options.LLVM = Profile;
       Options.Symbolic = Symbolic;

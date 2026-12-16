@@ -71,7 +71,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
 /// indirect call those its own caller reads, and give the function that
 /// record (MedFunc::MultiReturn).  A function whose return hands back what a
 /// call it makes returns reads those results of that call.
-void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result);
+void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result,
+                              const DebugContext *Dbg);
 
 /// Return, from every Go stack-ABI function, the results it stores in its
 /// caller's frame, in the result registers of Go's internal ABI

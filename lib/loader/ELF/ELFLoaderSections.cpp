@@ -191,6 +191,12 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
 
       const uint8_t Bind = Sym.getBinding();
       const uint8_t Type = Sym.getType();
+      // A local assembler equate names a number, not an image location.
+      // In particular, its value can fall inside a linked kernel's per-CPU
+      // template and turn a scalar store into &symbol. Relocations read the
+      // original symbol table independently of this address index.
+      if (Sym.st_shndx == SHN_ABS && Bind == STB_LOCAL && Type == STT_NOTYPE)
+        continue;
       const bool IsFunction = Type == STT_FUNC || Type == STT_GNU_IFUNC;
       // The low bit belongs to the ELF symbol value, before a relocatable
       // section is placed in the image's synthesized address space.

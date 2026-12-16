@@ -22,6 +22,7 @@
 #include "../FloatConversion.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../StdcallImportPops.h"
+#include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -453,6 +454,10 @@ public:
   /// __gxx_personality_v0 states their entry: each call that may unwind
   /// into one calls through neverd_eh_invoke (HighCItaniumExceptions.cpp).
   bool lowersItaniumExceptions(const HighFunc &Func) const;
+  /// Why the explicit C of a function with C++, C or Rust landing pads
+  /// cannot enter them (cExceptionSupportGap): its readable form is then
+  /// analysis-only. Empty where they lower or it has none.
+  std::string itaniumSupportGap(const HighFunc &Func) const;
   /// The C view of a function whose Microsoft C++ tables (FH3 or FH4) state
   /// its try blocks and unwind actions by state: each call in a state calls
   /// through neverd_eh_msvc_invoke (COFF/HighCMsvcExceptions.cpp). The calls
@@ -628,6 +633,9 @@ public:
   std::set<va_t> ItaniumCallSites;
   std::optional<va_t> ItaniumCallOutsideBridge;
   bool RenderingItaniumThunk = false;
+  /// Whether the function's pads resume an unwind through the support
+  /// library (cExceptionResumeRoutine), as on ARM's EHABI.
+  bool ItaniumResumesThroughSupport = false;
   /// The variables the pads read the exception and the selector from.
   std::optional<MedVar> ItaniumException, ItaniumSelector;
   /// What a thunk's call reads in place of its operands, by variable id.
@@ -1207,8 +1215,10 @@ public:
   std::optional<size_t> plainDeclarationArity(const HighExpr &E) const;
   /// A comment showing the string the call argument \p Arg points to, as an
   /// address or as a pointer the image holds; empty when it points to none
-  /// or prints as a literal already.
-  std::string stringArgumentNote(const HighExpr &Arg);
+  /// or prints as a literal already.  With \p Count, the string is that many
+  /// bytes, as the length a Go string passes beside its address says.
+  std::string stringArgumentNote(const HighExpr &Arg,
+                                 std::optional<uint64_t> Count = std::nullopt);
   void collectUnknownOnlyNames(const HighFunc &Func);
   /// Full-width entry GPRs whose only use is to be stored. A context save
   /// stores the caller-saved bank this way; HighC then names those
@@ -1684,6 +1694,8 @@ public:
   /// The local types' definitions of the records the unit names.
   CRecordDefinitions RecordDefinitions;
   std::map<const HighFunc *, std::string> FunctionIdentifiers;
+  /// Checked typed handlers shared by declarations and definitions.
+  std::map<const HighFunc *, c_stub::Win32CxxBody> Win32CxxBodies;
   /// Pure jumps to the XMM0 imports admitted by writeForwardDecls.
   std::map<const HighFunc *, c_stub::Win32SSE2Math> Win32MathThunks;
   /// The definitions whose own names are a C library routine's, which they
@@ -1841,6 +1853,10 @@ public:
   std::set<std::string> MemoryTypes;
   std::map<std::tuple<unsigned, unsigned, bool>, std::string>
       FloatToIntegerHelpers;
+  /// The helper rounding a float of the bits it holds to the nearest
+  /// integral value, ties to even, whatever the rounding mode
+  /// (c_float::writeRoundEven), by those bits (16, 32 or 64).
+  std::map<unsigned, std::string> RoundEvenHelpers;
   /// The helper counting a zero's leading zeros as its width, by the bits it
   /// counts in (32 or 64).
   std::map<unsigned, std::string> LeadingZeroHelpers;
@@ -2128,6 +2144,10 @@ public:
   /// The function only stores the frame pointer it was entered with: its
   /// caller's frame (collectCapturedEntryRegisters), on x86-64 and AArch64.
   bool CapturedCallerFrame = false;
+  /// The x86 function saves the frame pointer it was entered with where its
+  /// code reads it back: that register is its caller's frame, which
+  /// __builtin_frame_address(1) reads (collectCapturedEntryRegisters).
+  bool SavesCallerFrame = false;
   /// Each action address of the image's direct MSVC x86 C++ frames' unwind
   /// maps, with the entry of the one frame that names it (InvalidVA where
   /// more than one does).  Built once per unit, before definitions.

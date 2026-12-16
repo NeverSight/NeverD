@@ -170,6 +170,26 @@ TEST(X86_32PICLibrary, ReloadedGOTAddressNamesItsData) {
   EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
 }
 
+// The address of a function the call/pop and a GOTOFF displacement compute is
+// that function's, as C++ hands `__cxa_throw` a destructor: the C passes the
+// routine, where it passed the number of its entry, which the loader moves.
+TEST(X86_32PICLibrary, AGOTRelativeFunctionEntryIsTheFunction) {
+  const std::optional<BinaryImage> Img = loadLibrary();
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const Symbol *Target = Img->findSymbol("clang_scale_three");
+  ASSERT_NE(Target, nullptr);
+  const std::string Source = decompile(*Img, "clang_register_scale");
+  EXPECT_TRUE(
+      std::regex_search(Source, std::regex("register_hook\\([^;]*"
+                                           "clang_scale_three[^;]*\\)")))
+      << Source;
+  EXPECT_FALSE(std::regex_search(
+      Source, std::regex("\\b0x" + llvm::utohexstr(Target->Addr) + "\\b",
+                         std::regex::icase)))
+      << Source;
+}
+
 // `clang_set_factor` returns with the GOT address its call/pop left in %eax,
 // which addresses its data and is no value it means: the C returns nothing,
 // where it returned the GOT address as an int.

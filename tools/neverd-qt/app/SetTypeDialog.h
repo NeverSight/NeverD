@@ -16,8 +16,8 @@
 #pragma once
 
 #include "Address.h"
+#include "WrappingDialog.h"
 
-#include <QDialog>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTimer>
@@ -34,7 +34,7 @@ namespace neverd::gui {
 
 class Session;
 
-class SetTypeDialog final : public QDialog {
+class SetTypeDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   /// The declaration of \p function, or with \p parameter (from 0, as the

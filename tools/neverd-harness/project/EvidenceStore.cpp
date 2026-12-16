@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -99,9 +100,18 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
     return false;
   }
   const auto root = directory(project, id);
-  if (!ProjectStore::readJson(QDir(root).filePath("evidence.json"), evidence,
-                              error))
+  const auto descriptor = QDir(root).filePath("evidence.json");
+  // This answer goes to the model. It names the ID that was asked for and
+  // never where the project lives on this machine: an ID a model mistyped
+  // used to come back with the full path of the file that did not exist.
+  if (!QFileInfo::exists(descriptor)) {
+    error = "No evidence has the ID " + id + ".";
     return false;
+  }
+  if (!ProjectStore::readJson(descriptor, evidence, error)) {
+    error = "Saved evidence " + id + " cannot be read.";
+    return false;
+  }
   if (evidence["version"].toInt() != 1 || evidence["id"] != id ||
       evidence["projectId"] != project.Id || !evidence["complete"].isBool() ||
       !evidence["arguments"].isObject() || !evidence["tool"].isString() ||

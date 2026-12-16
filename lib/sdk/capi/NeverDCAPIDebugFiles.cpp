@@ -357,6 +357,12 @@ int neverd_session_set_map_path_ex(neverd_session_t Sess, const char *Path,
   return 1;
 }
 
+void neverd_session_set_ida_database_path(neverd_session_t Sess,
+                                          const char *Path) {
+  if (auto *S = toSession(Sess))
+    S->DbgRequest.IDADatabasePath = Path ? std::filesystem::u8path(Path) : "";
+}
+
 void neverd_session_set_map_search(neverd_session_t Sess, int Enabled) {
   if (auto *S = toSession(Sess))
     S->DbgRequest.SearchMap = Enabled != 0;

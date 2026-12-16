@@ -9,12 +9,15 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "common/binary/Backend.h"
+#include "ClientSetup.h"
 #include "ResourceLimits.h"
 #include "Server.h"
 #include "StdioTransport.h"
+#include "common/binary/Backend.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -31,9 +34,13 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace {
@@ -42,11 +49,98 @@ using namespace neverd::binary_tools;
 
 constexpr const char *Usage =
     "Usage: neverd-mcp [--stdio] (--file INPUT | --attach CREDENTIAL_FILE)\n"
+    "       neverd-mcp --setup CLIENT (--file INPUT | --attach FILE)\n"
+    "                  [--name NAME] [--config PATH] [--dry-run]\n"
     "\n"
     "NeverD's read-only MCP server (MCP 2025-11-25, newline JSON-RPC on\n"
     "stdio).\n"
     "  --file INPUT        analyze INPUT in this process, read-only\n"
-    "  --attach FILE       query the workbench session shared through FILE\n";
+    "  --attach FILE       query the workbench session shared through FILE\n"
+    "  --setup CLIENT      add this server, run as given, to CLIENT's MCP\n"
+    "                      configuration: claude-desktop, claude-code (the\n"
+    "                      project's .mcp.json here), cursor, windsurf,\n"
+    "                      vscode or codex. Other servers and settings stay;\n"
+    "                      the file it replaces is kept beside it\n"
+    "  --name NAME         the server's name there (neverd)\n"
+    "  --config PATH       write PATH instead of the client's own file\n"
+    "  --dry-run           print the configuration instead of writing it\n";
+
+/// This executable's own path, which a client's configuration starts.
+std::filesystem::path ownExecutable(const std::string &Invoked) {
+#if defined(_WIN32)
+  std::wstring Path(32768, L'\0');
+  const DWORD Length =
+      GetModuleFileNameW(nullptr, Path.data(), static_cast<DWORD>(Path.size()));
+  if (Length > 0 && Length < Path.size()) {
+    Path.resize(Length);
+    return std::filesystem::path(Path);
+  }
+#elif defined(__APPLE__)
+  uint32_t Size = 0;
+  _NSGetExecutablePath(nullptr, &Size);
+  std::string Path(Size, '\0');
+  if (_NSGetExecutablePath(Path.data(), &Size) == 0) {
+    Path.resize(std::char_traits<char>::length(Path.c_str()));
+    std::error_code Failure;
+    auto Resolved = std::filesystem::weakly_canonical(Path, Failure);
+    return Failure ? std::filesystem::path(Path) : Resolved;
+  }
+#else
+  std::error_code Failure;
+  auto Resolved = std::filesystem::read_symlink("/proc/self/exe", Failure);
+  if (!Failure)
+    return Resolved;
+#endif
+  return std::filesystem::absolute(
+      std::filesystem::path(std::u8string(Invoked.begin(), Invoked.end())));
+}
+
+std::string utf8(const std::filesystem::path &Path) {
+  const auto Text = Path.u8string();
+  return std::string(Text.begin(), Text.end());
+}
+
+/// Adds this server, started with \p Served, to \p Client's configuration.
+int setup(SetupClient Client, const std::string &Invoked,
+          const std::vector<std::string> &Served, const std::string &Name,
+          const std::optional<std::string> &Config, bool DryRun) {
+  const std::filesystem::path Path =
+      Config ? std::filesystem::absolute(std::filesystem::path(
+                   std::u8string(Config->begin(), Config->end())))
+             : setupConfigPath(Client, SetupEnvironment::current());
+  std::string Existing;
+  if (std::filesystem::exists(Path)) {
+    std::ifstream In(Path, std::ios::binary);
+    Existing.assign(std::istreambuf_iterator<char>(In), {});
+    if (!In.good() && !In.eof())
+      throw std::runtime_error("cannot read " + utf8(Path));
+  }
+  const std::string Command = utf8(ownExecutable(Invoked));
+  std::string Text;
+  try {
+    Text = setupConfigText(Client, Existing, Name, Command, Served);
+  } catch (const std::exception &Failure) {
+    throw std::runtime_error(
+        utf8(Path) + " was left as it is: " + Failure.what() +
+        (validSetupName(Name)
+             ? "; add the server to it by hand:\n" +
+                   setupEntryText(Client, Name, Command, Served)
+             : std::string()));
+  }
+  if (DryRun) {
+    std::cout << "# " << utf8(Path) << "\n" << Text;
+    return 0;
+  }
+  const auto Backup = writeSetupConfig(Path, Text);
+  std::cout << "neverd-mcp: " << setupClientTitle(Client) << " now lists the "
+            << Name << " server in " << utf8(Path) << "\n";
+  if (Backup)
+    std::cout << "neverd-mcp: the file it replaced is " << utf8(*Backup)
+              << "\n";
+  std::cout << "neverd-mcp: restart " << setupClientTitle(Client)
+            << " to load it; the entry approves no tool in advance\n";
+  return 0;
+}
 
 std::filesystem::path pathOf(const std::string &Text) {
   return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
@@ -102,11 +196,16 @@ bool writeOutput(int Output, std::string_view Line) {
 }
 
 int run(const std::vector<std::string> &Arguments) {
-  std::optional<std::string> File, Attach;
+  std::optional<std::string> File, Attach, SetupFor, Name, Config;
+  bool DryRun = false;
   for (std::size_t I = 1; I < Arguments.size(); ++I) {
     const auto &Argument = Arguments[I];
     if (Argument == "--stdio")
       continue;
+    if (Argument == "--dry-run") {
+      DryRun = true;
+      continue;
+    }
     if (Argument == "--help" || Argument == "-h") {
       std::cout << Usage;
       return 0;
@@ -122,9 +221,11 @@ int run(const std::vector<std::string> &Arguments) {
     }
     std::optional<std::string> *Slot = nullptr;
     std::string Value;
-    for (auto [Name, Into] :
-         {std::pair{"--file", &File}, std::pair{"--attach", &Attach}}) {
-      const std::string Option = Name;
+    for (auto [Flag, Into] :
+         {std::pair{"--file", &File}, std::pair{"--attach", &Attach},
+          std::pair{"--setup", &SetupFor}, std::pair{"--name", &Name},
+          std::pair{"--config", &Config}}) {
+      const std::string Option = Flag;
       if (Argument == Option && I + 1 < Arguments.size()) {
         Slot = Into;
         Value = Arguments[++I];
@@ -144,6 +245,31 @@ int run(const std::vector<std::string> &Arguments) {
                  "CREDENTIAL_FILE\n"
               << Usage;
     return 2;
+  }
+  if (!SetupFor && (Name || Config || DryRun)) {
+    std::cerr << "neverd-mcp: --name, --config and --dry-run go with "
+                 "--setup CLIENT\n"
+              << Usage;
+    return 2;
+  }
+  if (SetupFor) {
+    const auto Client = setupClientNamed(*SetupFor);
+    if (!Client) {
+      std::cerr << "neverd-mcp: --setup takes one of " << setupClientNames()
+                << "\n";
+      return 2;
+    }
+    const std::string Served = File ? *File : *Attach;
+    try {
+      return setup(*Client, Arguments.front(),
+                   {File ? "--file" : "--attach",
+                    utf8(std::filesystem::absolute(std::filesystem::path(
+                        std::u8string(Served.begin(), Served.end()))))},
+                   Name.value_or("neverd"), Config, DryRun);
+    } catch (const std::exception &Failure) {
+      std::cerr << "neverd-mcp: " << Failure.what() << "\n";
+      return 1;
+    }
   }
   try {
     const int Output = protocolOutput();

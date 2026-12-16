@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>데이터가 있으면 여기에 초당 출력 토큰 수가 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>최근 1초간 활성 스트림 전체의 초당 출력 토큰 수 추정치입니다.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>마지막 응답의 평균 초당 출력 토큰 수입니다. 모델 요청 시간에는 첫 토큰 대기 시간이 포함되며 도구 실행 및 승인 대기 시간은 제외됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>캐시 정보 없음</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>캐시 적중 %1 (일부)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>캐시 적중 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · 소요 시간 %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -905,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>대화와 사이드 채팅을 초안, 컨텍스트, 계획, 목표와 함께 영구 삭제합니다. 프로젝트 파일, 분석 대상, 메모리, 증거 및 실행 로그는 유지됩니다.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb 함수 모드…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 함수 모드</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -1053,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>모델 검색</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>일치하는 모델이 없습니다</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1097,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>서버에서 사용하는 모델 ID</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>모델 선택</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>가져오는 중…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>모델 목록 가져오기</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2061,9 +2126,25 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>먼저 이 대화 또는 사이드 채팅의 분석을 중지하세요.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>이 대상에 대한 분석, 사이드 채팅 또는 증거 조회가 아직 실행 중입니다. 대상을 불러오는 방식을 변경하기 전에 완료하거나 중지하세요.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>16진수 함수 주소를 각각 한 번씩, 뒤에 :arm 또는 :thumb를 붙여 입력하세요. 항목은 쉼표로 구분합니다.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>함수 모드를 저장했습니다. 새 분석은 이 모드로 대상을 읽습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>모델 서비스가 응답하지 않습니다. 다시 시도 중(%1/%2)</translation>
+    </message>
     <message>
         <source>Thinking · step %1</source>
         <translation>생각하는 중 · %1단계</translation>
@@ -2135,6 +2216,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open questions</source>
         <translation>미해결 질문</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>참고</translation>
     </message>
     <message>
         <source>Review interrupted. Partial results saved.</source>
@@ -2332,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>모델 응답이 설정된 크기 한도를 초과합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>모델 목록을 가져올 수 없습니다(HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>모델 목록을 가져올 수 없습니다. API URL을 확인하거나 모델 이름을 직접 입력하세요.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>서버에서 모델을 반환하지 않았습니다. 모델 이름을 직접 입력하세요.</translation>
     </message>
 </context>
 <context>
@@ -2670,6 +2770,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>작업 공간 설정</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>32비트 ARM 이미지에는 함수가 ARM 코드인지 Thumb 코드인지 기록되어 있지 않을 수 있으며, NeverD는 그런 함수를 디코딩하지 않습니다. 각 함수의 모드를 입력하세요. NeverD는 지정한 대로 디코딩하므로 저장한 뒤 함수가 무엇으로 시작하는지 확인하세요. 모드는 파일 옆에 보관되며 워크벤치에도 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>NeverD가 대상을 불러오는 방식을 읽는 중…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>저장하는 중…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>저장했습니다. 이제 함수는 다음으로 시작합니다:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>저장했습니다. 지정된 함수 모드가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>표시되지 않은 함수: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>함수 모드</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb 함수 모드는 NeverD가 고유 형식으로 불러오는 32비트 ARM 이미지에 적용됩니다. 이 대상은 해당하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD가 응답하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD가 함수 모드를 입력한 대로 유지하지 않았습니다.</translation>
     </message>
 </context>
 </TS>

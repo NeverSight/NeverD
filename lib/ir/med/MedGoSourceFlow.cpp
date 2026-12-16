@@ -8,6 +8,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/MedGoResults.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -206,11 +207,15 @@ bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
 
 std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
                                                  const BinaryImage &Img) {
-  if (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64)
-    return std::nullopt;
   const auto &Module = Img.ExceptionMetadata.GoModule;
-  if (!Module || !Module->RegisterArguments ||
-      !usesGoRegisterArguments(Img, Func.Entry))
+  if (!Module)
+    return std::nullopt;
+  // The support library states the runtime's entries for Go's register-based
+  // internal ABI on x86-64 and arm64. Go assembly, which keeps the stack ABI
+  // there, defers and recovers nothing.
+  const bool Stated = (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64) &&
+                      Module->RegisterArguments;
+  if (Stated && !usesGoRegisterArguments(Img, Func.Entry))
     return std::nullopt;
   const GoFunctionEH *Go = Func.ExceptionMetadata && Func.ExceptionMetadata->Go
                                ? &*Func.ExceptionMetadata->Go
@@ -238,6 +243,36 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
       }
     }
   GoSourceFlow Flow;
+  // Whether the function defers, panics or recovers, rather than only
+  // allocating or throwing.
+  const bool Flows = (Go && Go->DeferReturnOffset) ||
+                     llvm::any_of(Runtime, [](const auto &Call) {
+                       switch (Call.second) {
+                       case GoSupportCall::Panic:
+                       case GoSupportCall::Recover:
+                       case GoSupportCall::DeferProc:
+                       case GoSupportCall::DeferProcStack:
+                       case GoSupportCall::DeferReturn:
+                       case GoSupportCall::Goexit:
+                         return true;
+                       default:
+                         return false;
+                       }
+                     });
+  // Elsewhere, a function that defers, panics or recovers keeps its readable
+  // form, saying why; one that only allocates or throws keeps its calls.
+  if (!Stated) {
+    if (!Flows)
+      return std::nullopt;
+    Flow.Refusal = "Go defer, panic and recover have no C form: the support "
+                   "library states them for Go's register-based internal ABI "
+                   "on x86-64 and arm64 only, not for ";
+    Flow.Refusal += Module->RegisterArguments
+                        ? std::string(getArchName(Img.Arch))
+                        : std::string("the stack-based ABI this image's Go "
+                                      "code uses");
+    return Flow;
+  }
   Flow.Calls = std::move(Calls);
   Flow.Defers = Go && Go->DeferReturnOffset;
   Flow.Wrapper = std::binary_search(Module->WrapperEntries.begin(),
@@ -264,6 +299,41 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   // here: a read of the data word after the call reads none.
   if (Flow.Recovers && recoverDataWordRead(Func, Img))
     return Refuse("it reads the data word of recover()'s value");
+  // A call of compiled Go code, which takes Go's registers, returns in its
+  // argument words only what the view stores there after it: a word its
+  // callee writes through their address, as a cgo call's C function writes
+  // its result, has no value in C. A flow that defers, panics or recovers
+  // then has no executable form. Go assembly returns its results in those
+  // words, as the view models (storeGoStackCallResults).
+  if (Flows)
+    if (const std::optional<GoUnreturnedCallWord> Unreturned =
+            goUnreturnedCallWordRead(
+                Func, Img.Arch, Img.abiFormat(),
+                [&](const MedOp &Call) -> std::optional<GoCallWords> {
+                  if (Call.Opcode != NdOp::CALL || !Call.NumInputs ||
+                      !Call.Inputs[0].isConst() ||
+                      Flow.Calls.count(Call.Addr) ||
+                      !isGoCode(Img, Call.Inputs[0].ConstVal))
+                    return std::nullopt;
+                  const va_t Callee = Call.Inputs[0].ConstVal;
+                  const std::optional<uint32_t> Bytes =
+                      goFrameArgumentBytes(Img, Callee);
+                  if (!Bytes)
+                    return std::nullopt;
+                  return GoCallWords{*Bytes,
+                                     !usesGoRegisterArguments(Img, Callee)};
+                })) {
+      const Symbol *Named = Img.findSymbolAt(Unreturned->Callee);
+      const std::string Callee =
+          Named ? cNameOfSymbol(Named->Name, Img.Format, Img.Arch).str()
+                : hex(Unreturned->Callee);
+      return Refuse("it reads at " + hex(Unreturned->Read) +
+                    " a word of the argument words of its call of " + Callee +
+                    " at " + hex(Unreturned->Call) +
+                    ", which the call returns no value in: the callee writes "
+                    "it through their address, as a cgo call's C function "
+                    "writes its result");
+    }
   if (!Flow.Defers)
     return Flow;
 

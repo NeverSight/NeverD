@@ -710,7 +710,8 @@ struct HighFunc {
   /// MedFunc::IsVariadic: its prologue saves its argument registers for
   /// va_arg, which reads no more of them than a caller passes.
   bool IsVariadic = false;
-  /// An open Darwin va_list reads the caller's frame at the machine entry.
+  /// C takes a native variadic argument list. Darwin's stack arguments
+  /// use the caller's frame, while an x64 kernel uses explicit va_start.
   bool UsesNativeVariadicStack = false;
   /// A System V x86-64 function whose va_start only builds a va_list it
   /// passes on (`error(fmt, ...)` calling `verror(fmt, va)`): C prints it as

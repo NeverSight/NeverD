@@ -221,6 +221,7 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
                                    const CallFacts &Facts) {
   bool HasIntegerWork = false, HasCall = false, ReadsFloating = false;
   bool HasFloatingStore = false, PushesFloating = false;
+  bool ChangesStack = false;
   for (ExploredInstruction &Insn : Function.Instructions) {
     HasCall |= Insn.Calls;
     // A conditional external arm has no argument snapshot. Other
@@ -253,17 +254,27 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
       continue;
     }
     if (!Insn.Size || Insn.Template || Insn.Calls ||
-        Insn.Leaves != Transfer::None || Insn.FallsIntoEntry)
+        Insn.Leaves != Transfer::None)
       return false;
-    const auto Bytes = readImmutableCodeBytes(Image, Insn.Address, Insn.Size);
-    if (!Bytes)
-      return false;
+    // The decoder supplies the extent and clobbers even when a fixup
+    // or a writable mapping prevents quoting the original bytes. A
+    // fallthrough into another entry still snapshots the opaque bank.
     auto &Gap = Function.Gaps[Insn.Address];
     Gap.OpaqueFloating = true;
-    Gap.Reason = x86AssemblyBytes(*Bytes);
+    if (const auto Bytes =
+            readImmutableCodeBytes(Image, Insn.Address, Insn.Size))
+      Gap.Reason = x86AssemblyBytes(*Bytes);
     const StackUse Use = stackUse(Function, Insn);
     ReadsFloating |= Use.Deepest >= 0;
     PushesFloating |= Use.Pops < 0;
+    // A pop changes the register bank even without a store. An exchange
+    // can also write the bank seen by the next entry. Preserve the exact
+    // instruction without assuming an argument or a depth on either side.
+    if (!Gap.Reason.empty())
+      ChangesStack |= Use.Pops > 0 || (Insn.FallsIntoEntry && Use.Deepest > 0 &&
+                                       llvm::any_of(Ops, [](const WalkOp &Op) {
+                                         return stackRegister(Op.Output) >= 0;
+                                       }));
     for (const WalkOp &Op : Ops) {
       HasFloatingStore |= Op.Opcode == NdOp::STORE;
       const NdVar &Out = Op.Output;
@@ -289,7 +300,7 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
   // A store or a local computation is worth showing even without integer
   // work. Neither a lone read nor a push followed only by a transfer
   // establishes an incoming or outgoing floating argument.
-  return HasIntegerWork || HasFloatingStore ||
+  return HasIntegerWork || HasFloatingStore || ChangesStack ||
          ((HasCall || PushesFloating) && ReadsFloating);
 }
 

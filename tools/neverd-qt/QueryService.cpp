@@ -35,6 +35,8 @@ bool cacheable(const QString &operation) {
 }
 
 bool readable(const QString &operation) {
+  // The last two, the image's layout and the bytes of its file, are asked
+  // for only by a client of the shared session (mcp/SharedReads.h).
   static const QSet<QString> operations{"patch_context",
                                         "patch_preview",
                                         "patches",
@@ -89,7 +91,11 @@ bool readable(const QString &operation) {
                                         "type_libraries",
                                         "call_paths",
                                         "call_tree",
-                                        "search"};
+                                        "search",
+                                        "binary_layout",
+                                        "file_bytes",
+                                        "classes",
+                                        "call_arguments"};
   return operation == QLatin1String(neverd::gui::unwind_info::kOperation) ||
          cacheable(operation) || operations.contains(operation);
 }

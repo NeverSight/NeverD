@@ -78,7 +78,7 @@ void detectSummaryVectorParams(MedFunc &Func, const TargetRegInfo &TRI,
 
 // ---- variadic (...) prologue detection (MedVariadic.cpp) ----
 void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
-                    BinaryFormat Fmt);
+                    BinaryFormat Fmt, const BinaryImage *Image);
 void bindX64VariadicVectorCount(MedFunc &Func, const TargetRegInfo &TRI,
                                 uint8_t VectorRegisters);
 
@@ -1038,7 +1038,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
 
   // Entry coordinates include the hardware return address and, for Win64,
   // the four home slots. Home bytes are not additional incoming arguments.
-  const int64_t Base = Layout.EntryStackBase;
+  int64_t Base = Layout.EntryStackBase;
 
   // Count the leading integer parameter registers already recovered.  A stack
   // argument implies every register slot is a real argument and the stack
@@ -1197,6 +1197,30 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       TraceMemo.try_emplace({Key, Depth}, Offset);
     return Offset;
   };
+
+  // A direct hot-to-cold transfer does not push a new return PC. Only
+  // consult the owner when a narrow read actually needs that first word.
+  // Keep physical offsets (including escaped homes) unchanged: the slot
+  // extraction below handles byte lanes and wider continuation inputs.
+  if (TargetArch == Arch::X64 && Fmt == BinaryFormat::ELF && Image &&
+      Image->X86LinuxSites &&
+      Image->X86LinuxSites->ColdParts.contains(Func.Entry) &&
+      !Func.SourceTypeHint && !Func.SourceParametersBound &&
+      !Func.StackArgumentsOnly && !GoRegisters && Base == Slot) {
+    auto FirstWordRead = [&](const MedOp &Op) {
+      const auto Read = med_calling_conv_detail::stackMemoryRead(Op);
+      if (!Read || !Read->Bytes || Read->Bytes >= unsigned(Slot))
+        return false;
+      auto Off = traceOff(Op.Inputs[Read->AddressInput], 0);
+      return Off && *Off >= 0 && *Off <= Slot - int64_t(Read->Bytes);
+    };
+    if (llvm::any_of(Func.Blocks,
+                     [&](const MedBlock &Block) {
+                       return llvm::any_of(Block.Ops, FirstWordRead);
+                     }) &&
+        x86LinuxColdFrame(*Image, Func).value_or(0) >= Slot)
+      Base = 0;
+  }
 
   // Offset of a stack read relative to the entry stack pointer, bounded to the
   // incoming-argument window.  Unlike a slot-aligned check it keeps sub-slot
@@ -1576,6 +1600,7 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
 
   int LiveInId = -1;
   uint16_t LiveInSz = 0;
+  const MedOp *SelfCopy = nullptr;
   for (const auto &Op : Entry.Ops) {
     if (Op.Opcode != NdOp::COPY)
       break;
@@ -1584,6 +1609,7 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
         Op.Inputs[0].Id == Op.Output.Id) {
       LiveInId = Op.Output.Id;
       LiveInSz = Op.Output.Size;
+      SelfCopy = &Op;
       break;
     }
   }
@@ -1649,6 +1675,25 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
       // to 0) and the reloaded base dereferences null -> the callee SIGSEGVs.
       if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
           derivesFromIRR(Op.Inputs[1], 0)) {
+        UsedAsBase = true;
+        break;
+      }
+      // x8's entry value read anywhere else: copied into an argument
+      // register, as a closure hands its result buffer to the function that
+      // fills it (`mov x0, x8; b fill`), or computed with. x8 holds a value
+      // of the caller's at entry only as that buffer. A call or return that
+      // reads x8 as a register it binds is not such a read: whether a call
+      // takes its caller's buffer along is decided where calls are bound.
+      if (&Op != SelfCopy && Op.Opcode != NdOp::CALL &&
+          Op.Opcode != NdOp::INDIR_CALL && Op.Opcode != NdOp::INTRINSIC &&
+          Op.Opcode != NdOp::RETURN &&
+          llvm::any_of(llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                       [&](const MedVar &Input) {
+                         return Input.Kind == MedVar::Reg &&
+                                Input.RegOff == IRR &&
+                                Input.Id == SelfCopy->Output.Id &&
+                                Input.SSAVer == SelfCopy->Output.SSAVer;
+                       })) {
         UsedAsBase = true;
         break;
       }
@@ -2038,7 +2083,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     // register files looks like one: arm64's `runtime.asyncPreempt` keeps
     // X0 to X7 and V0 to V7 for the code it interrupts.
     if (!BoundRegisters && !(Image && isGoCode(*Image, Func.Entry)))
-      detectVariadic(Func, TRI, TargetArch, Fmt);
+      detectVariadic(Func, TRI, TargetArch, Fmt, Image);
 
     // Recover floating/vector parameters in their target's register bank.
     // A variadic function's FP register save area is not its parameter list,

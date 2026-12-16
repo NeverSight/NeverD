@@ -12,6 +12,7 @@
 
 #include "Queries.h"
 
+#include "ARMModes.h"
 #include "ResourceLimits.h"
 
 #include <algorithm>
@@ -280,6 +281,12 @@ Json Queries::callTool(const Tool &Selected, Json Arguments) {
       Response = recordAt(Arguments, Revision);
     else
       Response = Session.query(Operation, Arguments, Revision);
+    if (!succeeded(Response))
+      arm_modes::rewordUnknownMode(Response, [&] {
+        const auto Metadata =
+            Session.query("metadata", Json::object(), std::nullopt);
+        return member(member(Metadata, "payload"), "architecture") == "arm";
+      });
     if (Operation == "disasm" && succeeded(Response) &&
         (!Mnemonic.empty() || !Operand.empty())) {
       auto &Items = Response["payload"]["items"];

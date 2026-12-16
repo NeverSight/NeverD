@@ -156,6 +156,148 @@ MCP_TEST(HandshakeAndLifecycle) {
   require(rpcError(Service, initialize()) == -32600, "one initialization");
 }
 
+MCP_TEST(AClientMayAskForFilesByName) {
+  // Where the host keeps the input, its project and what was read with it.
+  const std::string Folder = "/volumes/case 12";
+  const Json Metadata{
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"path", Folder + "/sample.exe"},
+        {"architecture", "x86_64"},
+        {"sha256", "ab"},
+        {"project", {{"folder", Folder + "/sample.exe.neverd"}}},
+        {"pdb", {{"path", Folder + "/symbols/sample.pdb"}, {"mode", "file"}}},
+        {"map", nullptr},
+        {"debug_info",
+         {{"enabled", true},
+          {"kind", "pdb"},
+          {"path", Folder + "/symbols/sample.pdb"},
+          {"files",
+           Json::array({{{"kind", "pdb"},
+                         {"path", Folder + "/symbols/sample.pdb"}}})}}}}}};
+  const Json Headers{
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"view", "headers"},
+        {"headers",
+         {{"file_path", Folder + "/sample.exe"},
+          // The image's own record of where it was built stays.
+          {"dynamic", {{"pdb_path", "C:\\build\\sample.pdb"}}},
+          {"debug_info",
+           {{"path", Folder + "/sample.exe"},
+            {"files", Json::array({{{"path", Folder + "/sample.exe"}}})}}}}}}}};
+  const auto Read = [&](bool Named) {
+    FakeBackend Session;
+    Server Service(Session);
+    Json Capabilities = Json::object();
+    if (Named)
+      Capabilities["experimental"] = {{"neverd", {{"nameFiles", true}}}};
+    Service.handle(request(
+        "initialize", {{"protocolVersion", std::string(ProtocolVersion)},
+                       {"capabilities", std::move(Capabilities)},
+                       {"clientInfo", {{"name", "test"}, {"version", "1"}}}}));
+    Service.handle(request("notifications/initialized", nullptr, nullptr));
+    Session.Response = Metadata;
+    auto Text = text(call(Service, "project_metadata"));
+    Session.Response = Headers;
+    Text += text(call(Service, "inspect_binary", {{"view", "headers"}}));
+    return Text;
+  };
+  const auto Located = Read(false);
+  require(Located.find(Folder + "/sample.exe") != std::string::npos,
+          "a client that does not ask reads the input's location");
+  const auto Named = Read(true);
+  require(Named.find("/volumes/") == std::string::npos,
+          "no answer locates a file: " + Named);
+  const auto Shown =
+      transport::parseJson(Named.substr(0, Named.find("}{") + 1));
+  require(Shown["path"] == "sample.exe" && Shown["pdb"]["path"] == "sample.pdb",
+          "the input and its debug file go by name: " + Shown.dump());
+  require(Shown["debug_info"]["files"][0]["path"] == "sample.pdb" &&
+              Shown["debug_info"]["path"] == "sample.pdb",
+          "every file a load read goes by name");
+  require(Named.find("\"file_path\":\"sample.exe\"") != std::string::npos &&
+              Named.find("build") != std::string::npos,
+          "the headers name the input and keep the image's own record");
+}
+
+MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  // The modes a person asserted are their word, not the image's: they show,
+  // and the rest of the load choice stays the workbench's bookkeeping.
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "42"},
+      {"payload",
+       {{"architecture", "arm"},
+        {"load_options",
+         {{"loader", "auto"}, {"arm_function_modes", {{"0x1874", "arm"}}}}}}}};
+  auto Metadata = transport::parseJson(text(call(Service, "project_metadata")));
+  require(Metadata["arm_function_modes"]["0x1874"] == "arm" &&
+              !Metadata.contains("load_options"),
+          "asserted modes show: " + Metadata.dump());
+  Session.Response["payload"]["load_options"] = {{"loader", "auto"}};
+  Metadata = transport::parseJson(text(call(Service, "project_metadata")));
+  require(!Metadata.contains("arm_function_modes"),
+          "an image with none asserted says nothing of them");
+
+  const Json ARM{{"status", "ok"},
+                 {"revision", "42"},
+                 {"payload", {{"architecture", "arm"}}}};
+  const Json MIPS{{"status", "ok"},
+                  {"revision", "42"},
+                  {"payload", {{"architecture", "mips"}}}};
+  const auto Failure = [](const char *Code, const char *Message) {
+    return Json{{"status", "error"},
+                {"revision", "42"},
+                {"error", {{"code", Code}, {"message", Message}}}};
+  };
+  const auto Read = [&](const char *Tool, std::deque<Json> Replies) {
+    Session.Calls.clear();
+    Session.Replies = std::move(Replies);
+    const auto Result = call(Service, Tool, {{"address", "0x1874"}});
+    require(Result["isError"] == true, "a failure stays one");
+    Session.Replies.clear();
+    return transport::parseJson(text(Result))["error"];
+  };
+  // The engine names its command line's option for a function without a
+  // mode. An agent has no command line.
+  auto Error =
+      Read("read_decompilation",
+           {Failure("analysis_failed",
+                    "ARM/Thumb mode cannot be established for function at "
+                    "0x1874; supply --arm-function-mode=0xADDRESS:arm|thumb")});
+  auto Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              Message.rfind("ARM/Thumb mode cannot be established for "
+                            "function at 0x1874. The person who loaded",
+                            0) == 0 &&
+              Message.find("--") == std::string::npos &&
+              Message.find("0xADDRESS:arm or 0xADDRESS:thumb") !=
+                  std::string::npos,
+          "the remedy is one an agent can pass on: " + Message);
+  require(Session.Calls.size() == 1, "which needs no second question");
+  // No instruction decodes at an address: on a 32-bit ARM image for want of
+  // a mode, on another for its own reasons.
+  const char *Undecoded = "unknown or conflicting instruction mode at address";
+  Error = Read("read_disassembly", {Failure("engine_error", Undecoded), ARM});
+  Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              Message.rfind(std::string(Undecoded) + ". The person", 0) == 0,
+          "an ARM image's reader is told who supplies the mode: " + Message);
+  Error = Read("read_disassembly", {Failure("engine_error", Undecoded), MIPS});
+  require(Error["code"] == "engine_error" && Error["message"] == Undecoded,
+          "another image's failure is the engine's: " + Error.dump());
+  Error =
+      Read("read_disassembly", {Failure("engine_error", "no such address")});
+  require(Error["message"] == "no such address" && Session.Calls.size() == 1,
+          "and any other failure is left alone");
+}
+
 MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
   FakeBackend Session;
   Server Service(Session);
@@ -579,6 +721,143 @@ MCP_TEST(NamesResolveToAddressesFirst) {
   require(call(Service, "read_cfg", {{"address", "x"}})["isError"] == true &&
               Session.Calls.size() == 1,
           "an unknown name is an error");
+}
+
+MCP_TEST(RegisterTracesNameTheInstructionAndKind) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "5"},
+      {"payload",
+       {{"register", "rdi"},
+        {"instruction", "0x1010"},
+        {"kind", "definitions"},
+        {"unknown", false},
+        {"value", nullptr},
+        {"items", Json::array({{{"address", "0x1004"},
+                                {"kind", "write"},
+                                {"name", ""},
+                                {"context", "mov rdi, rax"}}})}}}};
+  const auto Result = call(Service, "trace_register",
+                           {{"address", "0x1000"},
+                            {"instruction", "0x1010"},
+                            {"register", "rdi"},
+                            {"kind", "definitions"}});
+  require(Result["isError"] == false, "the trace succeeds");
+  require(Session.Calls.back().Operation == "register_flow" &&
+              Session.Calls.back().Payload == Json{{"address", "0x1000"},
+                                                   {"instruction", "0x1010"},
+                                                   {"register", "rdi"},
+                                                   {"kind", "definitions"}},
+          "the worker gets the function, instruction, register and kind");
+  require(text(Result).find("mov rdi, rax") != std::string::npos,
+          "the definition's instruction is shown: " + text(Result));
+  require(rpcError(Service,
+                   request("tools/call", {{"name", "trace_register"},
+                                          {"arguments",
+                                           {{"address", "0x1000"},
+                                            {"instruction", "0x1010"},
+                                            {"kind", "reaching"}}}})) == -32602,
+          "an unknown kind is refused");
+}
+
+MCP_TEST(ClassesReadOneRowAClass) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "4"},
+      {"payload",
+       {{"total", 1},
+        {"offset", 0},
+        {"complete", true},
+        {"items",
+         Json::array(
+             {{{"address", "0x2000"},
+               {"name", "Tile"},
+               {"abi", "itanium"},
+               {"typeinfo", "0x2000"},
+               {"bases",
+                Json::array(
+                    {{{"name", "Square"}, {"offset", 0}, {"virtual", false}},
+                     {{"name", "Named"}, {"offset", 16}, {"virtual", true}}})},
+               {"vtables",
+                Json::array(
+                    {{{"address", "0x3010"},
+                      {"offset", 0},
+                      {"slots",
+                       Json::array(
+                           {{{"function", "0x1000"},
+                             {"name", "Tile::area() const"}},
+                            {{"function", "0x1010"}},
+                            {{"symbol", "__cxa_pure_virtual"}}})}}})}}})}}}};
+  const auto Page = transport::parseJson(
+      text(call(Service, "list_classes", {{"filter", "Tile"}})));
+  require(Session.Calls.back().Operation == "classes" &&
+              Session.Calls.back().Payload == Json{{"filter", "Tile"}},
+          "the worker gets the filter");
+  require(Page["columns"] ==
+              Json::array({"name", "abi", "typeinfo", "bases", "vtables"}),
+          "columns: " + Page.dump());
+  const auto &Row = Page["rows"][0];
+  require(Row[0] == "Tile" &&
+              Row[3] == Json::array({"Square", "virtual Named"}),
+          "a class and its bases: " + Page.dump());
+  require(Row[4] == Json::array(
+                        {{{"address", "0x3010"},
+                          {"offset", 0},
+                          {"slots", Json::array({"Tile::area() const", "0x1010",
+                                                 "__cxa_pure_virtual"})}}}),
+          "each slot by name, else address, else symbol: " + Page.dump());
+}
+
+MCP_TEST(CallArgumentsReadOneRowAReference) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "3"},
+      {"payload",
+       {{"callee", "0x10"},
+        {"callers", 2},
+        {"complete", true},
+        {"calls", Json::array({{{"caller", "0x40"},
+                                {"caller_name", "first"},
+                                {"site", "0x48"},
+                                {"line", "v0 = pick(arg0, 3);"},
+                                {"call", "pick(arg0, 3)"},
+                                {"arguments", Json::array({"arg0", "3"})}},
+                               {{"caller", "0x60"},
+                                {"site", "0x66"},
+                                {"line", "keep = pick;"}}})}}}};
+  const auto Page = transport::parseJson(
+      text(call(Service, "list_call_arguments",
+                {{"address", "0x10"}, {"max_callers", 4}})));
+  require(Session.Calls.back().Operation == "call_arguments" &&
+              Session.Calls.back().Payload ==
+                  Json{{"address", "0x10"}, {"max_callers", 4}},
+          "the worker gets the callee and the count");
+  require(Page["columns"] ==
+              Json::array({"caller", "site", "call", "arguments"}),
+          "columns: " + Page.dump());
+  require(Page["rows"][0] == Json::array({"first", "0x48", "pick(arg0, 3)",
+                                          Json::array({"arg0", "3"})}),
+          "a call reads its arguments: " + Page.dump());
+  require(Page["rows"][1] ==
+              Json::array({"0x60", "0x66", "keep = pick;", nullptr}),
+          "a reference that is no call keeps its line: " + Page.dump());
+  require(Page["callers"] == 2 && Page["complete"] == true,
+          "the count of callers: " + Page.dump());
+  require(rpcError(Service,
+                   request("tools/call", {{"name", "list_call_arguments"},
+                                          {"arguments",
+                                           {{"address", "0x10"},
+                                            {"max_callers", 0}}}})) == -32602,
+          "a count of no callers is refused");
 }
 
 MCP_TEST(GraphToolsTakeNamesAndWaypoints) {

@@ -16,7 +16,7 @@ endif()
 # This directory is on the include path, so no header here may share a
 # standard header's name: case-insensitive file systems (macOS, Windows)
 # would resolve <stdio.h> to a Stdio.h.
-add_library(neverd_mcp_protocol STATIC Server.cpp StdioTransport.cpp)
+add_library(neverd_mcp_protocol STATIC Server.cpp StdioTransport.cpp ClientSetup.cpp)
 target_compile_features(neverd_mcp_protocol PUBLIC cxx_std_20)
 target_include_directories(neverd_mcp_protocol PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -36,7 +36,7 @@ install(TARGETS neverd-mcp RUNTIME DESTINATION bin)
 neverd_stage_json_notice(neverd-mcp)
 
 if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
-  add_executable(neverd-mcp-tests tests/ProtocolTests.cpp tests/ReadingTests.cpp tests/AttachTests.cpp tests/Main.cpp)
+  add_executable(neverd-mcp-tests tests/ProtocolTests.cpp tests/ReadingTests.cpp tests/AttachTests.cpp tests/SetupTests.cpp tests/Main.cpp)
   target_link_libraries(neverd-mcp-tests PRIVATE neverd_mcp_protocol)
   add_test(NAME NeverDMCP COMMAND neverd-mcp-tests)
   set_tests_properties(NeverDMCP PROPERTIES TIMEOUT 60 LABELS "mcp")

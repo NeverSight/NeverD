@@ -4,6 +4,8 @@ add_neverd_component_library(NeverDBackendC
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
   DebugParamBinding.cpp
+  X86/Win32Cxx.cpp
+  X86/Win32CxxFrame.cpp
   MIPS/CRecordEntry.cpp
   dialect/CDialect.cpp
   dialect/CSyntaxLexer.cpp
@@ -83,6 +85,7 @@ add_neverd_component_library(NeverDBackendC
   render/X86/X86Virtualization.cpp
   render/X86/X86Hle.cpp
   render/X86/X86Snp.cpp
+  render/X86/X86ReturnTransfer.cpp
   render/X86/X86SystemState.cpp
   render/X86/X86RepState.cpp
   render/X86/X86Sgx.cpp

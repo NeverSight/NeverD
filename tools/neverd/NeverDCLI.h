@@ -411,6 +411,7 @@ extern llvm::cl::opt<bool> PdbUnverified;
 extern llvm::cl::opt<std::string> SymbolPathOption;
 extern llvm::cl::opt<bool> DownloadSymbols;
 extern llvm::cl::opt<std::string> MapFile;
+extern llvm::cl::opt<std::string> IDADatabaseFile;
 extern llvm::cl::opt<bool> MapUnchecked;
 extern llvm::cl::opt<bool> NoMap;
 extern llvm::cl::opt<std::string> DwarfFile;

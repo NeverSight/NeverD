@@ -50,7 +50,7 @@ bool identifierCharacter(QChar character) {
 SetTypeDialog::SetTypeDialog(Session &session, Address function,
                              std::optional<int> parameter, const QString &name,
                              QWidget *parent, const QJsonObject &variable)
-    : QDialog(parent), session_(session), function_(function),
+    : WrappingDialog(parent), session_(session), function_(function),
       parameter_(parameter), name_(name), variable_(variable) {
   setWindowTitle(tr("Set the type of %1").arg(name_));
   setWindowIcon(icon(QStringLiteral("set_type")));

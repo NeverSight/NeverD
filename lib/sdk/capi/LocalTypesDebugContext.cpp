@@ -90,6 +90,11 @@ public:
         CompleteValues(CompleteValues), BorrowRecords(BorrowRecords),
         Shared(Shared) {}
 
+  /// A pointer to a class or union no library defines points to that
+  /// record, incomplete, laid out as the Microsoft C++ ABI lays it out: a
+  /// Microsoft C++ name states the class, which no library need declare.
+  void keepMicrosoftClassPointees() { MicrosoftClassPointees = true; }
+
   /// Converts the members of \p Named, a record a shared conversion named,
   /// as record() converts those of a record it names.
   void fillShared(NdType &Named, const types::RecordDef &Record) {
@@ -118,6 +123,16 @@ public:
                                       .convert(*Type.Element, Depth + 1)
                                 : convert(*Type.Element, Depth + 1))
               : NdType::makeVoid();
+      if (!Pointee && MicrosoftClassPointees && Type.Element &&
+          Type.Element->Kind == types::TypeExprKind::Named &&
+          !Type.Element->Name.empty() &&
+          (Type.Element->NamedKind == types::TypeKind::Struct ||
+           Type.Element->NamedKind == types::TypeKind::Union) &&
+          !Library.find(Type.Element->Name)) {
+        Pointee = NdType::makeNamedRecord(Type.Element->Name, 0);
+        Pointee->IsUnion = Type.Element->NamedKind == types::TypeKind::Union;
+        Pointee->Passing = NdRecordPassing::Microsoft;
+      }
       if (!Pointee)
         Pointee = NdType::makeVoid();
       TypeRef Pointer = NdType::makePtr(Pointee);
@@ -495,6 +510,7 @@ private:
 
   const types::TypeLibrary &Library;
   const types::TypeSpeller *PrototypeSpeller;
+  bool MicrosoftClassPointees = false;
   bool CompleteValues;
   bool BorrowRecords;
   SharedRecordBuild *Shared;
@@ -683,9 +699,14 @@ TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
 std::optional<FunctionSym>
 signatureOf(const types::TypeLibrary &Library,
             const types::FunctionDef &Function, llvm::StringRef Name,
-            const types::TypeSpeller *PrototypeSpeller) {
+            const types::TypeSpeller *PrototypeSpeller,
+            bool MicrosoftClassPointees) {
   Converter Convert(Library, PrototypeSpeller);
   Converter Values(Library, PrototypeSpeller, true);
+  if (MicrosoftClassPointees) {
+    Convert.keepMicrosoftClassPointees();
+    Values.keepMicrosoftClassPointees();
+  }
   const auto declaredType = [&](const types::TypeExpr &Type) {
     // Preserve a complete natural value graph when the declaration supplies
     // one. Other records retain their existing display description; a name
@@ -1481,7 +1502,8 @@ LocalTypesDebugContext::resolvePrototype(llvm::StringRef Name) const {
         Types->dataModel() == types::DataModel::ILP32 ? 4 : 8;
     if (const std::optional<types::FunctionDef> Decorated =
             types::microsoftDecoratedFunction(Name, PointerBytes))
-      if ((Signature = signatureOf(*Types, *Decorated, Name)))
+      if ((Signature = signatureOf(*Types, *Decorated, Name, nullptr,
+                                   /*MicrosoftClassPointees=*/true)))
         Signature->PrototypeLibrary = DecoratedNamePrototypeLibrary.str();
     return Signature;
   }

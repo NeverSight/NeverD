@@ -1033,13 +1033,14 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   // links with its library; one it leaves out calls nothing.
   // The Itanium bridge and the Microsoft one (emitSourceMsvcCxx), whose
   // thunks and descriptors the unit's functions pass to its routines.
-  llvm::SmallVector<const llvm::Function *, 3> SupportRoutines;
-  for (llvm::StringRef Name : {llvm::StringRef(llvmc::ItaniumInvokeRoutine),
-                               llvm::StringRef("neverd_eh_msvc_invoke"),
+  const llvm::Function *ItaniumRoutine =
+      Mod.getFunction(llvmc::ItaniumInvokeRoutine);
+  llvm::SmallVector<const llvm::Function *, 3> MsvcRoutines;
+  for (llvm::StringRef Name : {llvm::StringRef("neverd_eh_msvc_invoke"),
                                llvm::StringRef("neverd_eh_msvc_invoke_gs"),
                                llvm::StringRef("neverd_eh_msvc_throw_info")})
     if (const llvm::Function *Routine = Mod.getFunction(Name))
-      SupportRoutines.push_back(Routine);
+      MsvcRoutines.push_back(Routine);
   // The support library's Go routines (resources/c-support/neverd_go.h).
   llvm::SmallVector<const llvm::Function *, 4> GoSupportRoutines;
   for (llvm::StringRef Name : goSupportRoutineNames())
@@ -1066,9 +1067,11 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
         noteGoExceptionSupport(Opts);
         break;
       }
-    for (const llvm::Function *Routine : SupportRoutines)
+    if (ItaniumRoutine && Calls(*ItaniumRoutine, Fn))
+      noteItaniumCExceptionSupport(Opts);
+    for (const llvm::Function *Routine : MsvcRoutines)
       if (Calls(*Routine, Fn)) {
-        noteCExceptionSupport(Opts);
+        noteMsvcCExceptionSupport(Opts);
         return;
       }
   };
@@ -1842,21 +1845,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     c_memory::writeTypes(OS, Opts.ScalarPointers);
   for (const auto &[Name, Shape] : ScalarUnaries) {
     if (Shape.Kind == llvm::Intrinsic::roundeven) {
-      const char *Type = Shape.FloatBits == 16   ? "_Float16"
-                         : Shape.FloatBits == 32 ? "float"
-                                                 : "double";
-      // Without SSE4.1 Clang emits a roundeven libcall that the UCRT lacks.
-      // C99 remainder(x, 1) subtracts the nearest even-when-tied integer.
-      OS << "static inline " << Type << " " << Name << "(" << Type
-         << " value) {\n"
-         << "#if defined(_WIN32) && (defined(__i386__) || defined(__x86_64__)) "
-            "&& !defined(__SSE4_1__)\n"
-         << "    const double x = value;\n"
-         << "    if (!__builtin_isfinite(x)) return value + value;\n"
-         << "    return (" << Type
-         << ")__builtin_copysign(x - __builtin_remainder(x, 1.0), x);\n"
-         << "#else\n    return __builtin_elementwise_roundeven(value);\n"
-         << "#endif\n}\n\n";
+      c_float::writeRoundEven(OS.stream(), Name, Shape.FloatBits);
       continue;
     }
     const unsigned CarrierBits = Shape.carrierBits();
@@ -3392,6 +3381,8 @@ LLVMCWriter::sourceFunctionResultType(const llvm::Function &Function) const {
   if (const auto Complex = readLLVMSourceComplexResult(
           Function.getReturnType(), Function.getAttributes()))
     return typeToC(Complex);
+  if (pairResultCarrier(Function))
+    return "uint64_t";
   return sourceScalarType(Function.getReturnType(),
                           Function.hasFnAttribute(LLVMSourceSignedResult));
 }
@@ -4362,7 +4353,12 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     for (const auto &Function : Mod)
       if (!Function.isDeclaration() && Selected.contains(Function)) {
         if (Function.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
-          LeftOut.emplace_back(&Function, llvmc::ItaniumUnloweredReason.str());
+          LeftOut.emplace_back(&Function,
+                               llvmc::itaniumUnloweredReason(Function));
+        else if (std::string Gap = llvmc::itaniumSupportGap(
+                     Function, Opts.TheArch, Opts.Format);
+                 !Gap.empty())
+          LeftOut.emplace_back(&Function, std::move(Gap));
         else if (Function.hasFnAttribute(GoSourceRefusalAttribute))
           LeftOut.emplace_back(&Function,
                                Function.getFnAttribute(GoSourceRefusalAttribute)
@@ -4443,10 +4439,19 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
           WithPads.push_back(&Function);
     for (llvm::Function *Function : WithPads) {
       std::string Why;
-      if (llvmc::lowerItaniumExceptions(*Function, Why) ==
-          llvmc::ItaniumLowering::Refused)
+      if (llvmc::lowerItaniumExceptions(*Function, Opts.TheArch, Opts.Format,
+                                        Why) == llvmc::ItaniumLowering::Refused)
         Function->addFnAttr(llvmc::ItaniumExceptionRefusal, Why);
     }
+    // Landing pads the support library cannot enter, as on a target it has
+    // no trampoline for, keep their function's readable form, marked
+    // analysis-only with the reason, or leave it out where the unit can.
+    for (auto &Function : *Projection)
+      if (Owners.contains(Function))
+        if (std::string Gap =
+                llvmc::itaniumSupportGap(Function, Opts.TheArch, Opts.Format);
+            !Gap.empty())
+          Function.addFnAttr(language_eh_md::ItaniumUnloweredAttribute, Gap);
   }
   // A single function's C names an object the program links by its symbol,
   // as a type_info or virtual table, by that symbol: the image's storage is

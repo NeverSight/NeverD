@@ -769,7 +769,11 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
                          mdUInt(*Ctx, Calls.size(), 32),
                          mdUInt(*Ctx, RequiredCalls, 32)}));
   // Each type entry a catch clause names, with the filter its actions give
-  // it and the symbol of its descriptor, in type-table order.
+  // it, the symbol of its descriptor and the image address the clause names
+  // it by (its slot, or the descriptor itself), in type-table order. The
+  // address identifies the entry when the constant does not survive: one
+  // that only metadata names is dropped once the data it points into is
+  // placed in the image's storage.
   std::map<uint64_t, const ItaniumTypeEntry *> CaughtTypes;
   for (const std::unique_ptr<PadPlan> &Pad : Pads)
     for (const ClausePlan &Clause : Pad->Semantics.Clauses)
@@ -791,7 +795,12 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
       Symbol = ("_ZTI" + Name).str();
     TypeEntries.push_back(llvm::MDNode::get(
         *Ctx, {llvm::ConstantAsMetadata::get(TypeInfoConstant(*Entry)),
-               mdUInt(*Ctx, Index, 64), llvm::MDString::get(*Ctx, Symbol)}));
+               mdUInt(*Ctx, Index, 64), llvm::MDString::get(*Ctx, Symbol),
+               mdUInt(*Ctx,
+                      Entry->IsCatchAll       ? 0
+                      : Entry->TypeInfoSlotVA ? Entry->TypeInfoSlotVA
+                                              : Entry->TypeInfoVA,
+                      64)}));
   }
   if (!TypeEntries.empty())
     LLVMFunc.setMetadata(language_eh_md::ItaniumTypesAttachment,

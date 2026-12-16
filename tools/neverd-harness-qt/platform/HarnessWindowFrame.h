@@ -1,4 +1,4 @@
-//===- HarnessWindowFrame.h - Application-painted Quick window ----*- C++ -*-===//
+//===- HarnessWindowFrame.h - Application-painted Quick window --*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QRect>
 #include <memory>
+#include <optional>
 
 class QAbstractNativeEventFilter;
 class QWindow;
@@ -26,7 +27,6 @@ class HarnessWindowFrame final : public QObject {
   Q_PROPERTY(int shadowMargin READ shadowMargin NOTIFY stateChanged)
   Q_PROPERTY(int titleHeight READ titleHeight CONSTANT)
   Q_PROPERTY(int buttonWidth READ buttonWidth CONSTANT)
-  Q_PROPERTY(int dragDistance READ dragDistance CONSTANT)
   Q_PROPERTY(bool maximized READ maximized NOTIFY stateChanged)
 
 public:
@@ -36,11 +36,11 @@ public:
   int shadowMargin() const;
   int titleHeight() const;
   int buttonWidth() const;
-  int dragDistance() const;
   bool maximized() const;
   Q_INVOKABLE void minimize();
   Q_INVOKABLE void toggleMaximized();
-  Q_INVOKABLE void startMove();
+  Q_INVOKABLE void pressTitle(QPointF anchor);
+  Q_INVOKABLE void cancelTitleDrag();
   Q_INVOKABLE QColor chromeColor(const QString &name, bool light) const;
   /// A role of the workbench's code-view colors (ThemeColors.def).
   Q_INVOKABLE QColor themeColor(const QString &name, bool light) const;
@@ -53,6 +53,7 @@ protected:
 
 private:
   Qt::Edges edgesAt(QPoint point) const;
+  void moveTitle(QPointF pointer, bool released);
   void prepareResize();
   void updateState();
   void showEdges(Qt::Edges edges);
@@ -63,6 +64,7 @@ private:
   Qt::Edges Resizing;
   QPoint GestureOrigin;
   QRect GestureGeometry;
+  std::optional<QPointF> MoveAnchor;
   bool Moving = false;
 };
 } // namespace neverd::harness

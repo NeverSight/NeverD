@@ -23,6 +23,8 @@ struct ContextUsage {
          SummaryRequests = 0;
   int Compactions = 0;
   bool Measured = false, Estimated = true, Compacting = false;
+  // A provider can report a real zero or omit cache accounting entirely.
+  bool CacheReported = false;
 
   static qint64 estimate(const QJsonObject &request);
   void prepare(const QJsonObject &request);

@@ -22,10 +22,13 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "JVMRecoveryDialog.h"
+#include "JumpDialog.h"
 #include "Language.h"
+#include "LoadQuestionDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
@@ -93,6 +96,7 @@
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -141,6 +145,14 @@ void addControlThemes() {
   QTest::newRow("light") << int(Theme::Mode::Light);
   QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
   QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+}
+
+/// A dock only as wide as the function name, before its icon and scroll bar.
+int nameOnlyWidth(const ChooserView &list) {
+  const auto *table = list.table();
+  return std::max(table->header()->sectionSizeHint(0),
+                  ::neverd::limits::gui_config::kChooserViewFunctionNameDigits *
+                      table->fontMetrics().horizontalAdvance('0'));
 }
 
 /// \p count rows of a list of functions.
@@ -292,6 +304,22 @@ private slots:
       QVERIFY(artifact != labels.cend());
       QCOMPARE((*artifact)->buddy(), path);
     }
+  }
+
+  void quickStartTextContrast_data() { addControlThemes(); }
+
+  void quickStartTextContrast() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    theme.setMode(Theme::Mode(mode));
+    const auto side = theme.chrome("QuickStartSide");
+    QVERIFY(contrast(theme.chrome("QuickStartMetadataText"), side) >= 4.5);
+    const auto key = theme.chrome("QuickStartKeyText");
+    QVERIFY(contrast(key, side) >= 4.5);
+    // Keycaps have an outline, but the action shows through the middle.
+    for (const char *role : {"QuickStartDefaultAction", "QuickStartActionHover",
+                             "QuickStartPressed"})
+      QVERIFY2(contrast(key, over(theme.chrome(role), side)) >= 4.5, role);
   }
 
   void dialogsUseOwnedChrome_data() {
@@ -1090,6 +1118,74 @@ private slots:
     QVERIFY(contrast(theme.chrome("MenuSelectionText"), fill) >= 7.0);
   }
 
+  void dialogGlyphsFollowThemeWithoutLosingStatus() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    const auto jump = icon(QStringLiteral("jump"));
+    JumpTarget target(jump, 64, nullptr);
+    QLabel *symbol = nullptr;
+    for (auto *label : target.findChildren<QLabel *>())
+      if (!label->pixmap().isNull())
+        symbol = label;
+    QVERIFY(symbol);
+    IconLabel status(icon(QStringLiteral("refresh")), nullptr);
+    const auto warning = icon(QStringLiteral("message_warning"));
+    status.setIcon(warning);
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      const int side = target.style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(symbol->pixmap().toImage(), jump.pixmap(side, side).toImage());
+      QCOMPARE(status.pixmap().toImage(), warning.pixmap(side, side).toImage());
+    }
+  }
+
+  void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Dark);
+    LoadQuestionDialog::Text prompt;
+    prompt.glyph = QStringLiteral("names");
+    prompt.question = QStringLiteral("Continue?");
+    LoadQuestionDialog question(QStringLiteral("loadQuestion"), prompt);
+    QLabel *heading = nullptr;
+    for (auto *label : question.findChildren<QLabel *>())
+      if (!label->pixmap().isNull())
+        heading = label;
+    QVERIFY(heading);
+    question.show();
+    question.activateWindow();
+    QTRY_VERIFY(question.isActiveWindow());
+    auto *yes = question.findChild<QPushButton *>("yes");
+    auto *no = question.findChild<QPushButton *>("no");
+    QVERIFY(yes && no);
+    QTRY_VERIFY(yes->hasFocus());
+    auto *answer = yes;
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      // Move off the initial default before the two high contrast themes.
+      if (mode == Theme::Mode::HighContrastLight) {
+        answer = no;
+        answer->setFocus(Qt::TabFocusReason);
+        QVERIFY(answer->hasFocus());
+      }
+      theme.setMode(mode);
+      QCOMPARE(question.focusWidget(), answer);
+      QVERIFY(answer->isDefault());
+      const int side = heading->style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(heading->pixmap().toImage(),
+               icon(prompt.glyph).pixmap(side, side).toImage());
+    }
+    QSignalSpy rejected(&question, &QDialog::rejected);
+    QTest::keyClick(no, Qt::Key_Return);
+    QCOMPARE(rejected.count(), 1);
+  }
+
   void themeFollowsTheDesktopWhileChosen() {
     Theme &theme = Theme::instance();
     const auto restore = qScopeGuard([&] {
@@ -1652,6 +1748,137 @@ private slots:
     QCOMPARE(at(QPoint(second.right(), middle)), outline);
     QVERIFY(at(QPoint(first.right(), middle)) != outline);
     QVERIFY(at(QPoint(second.left(), middle)) != outline);
+  }
+
+  void messageBoxesKeepSmallStatusIcons() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    const int side = ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      for (const auto kind :
+           {QMessageBox::Question, QMessageBox::Warning, QMessageBox::Critical,
+            QMessageBox::Information}) {
+        QMessageBox box(kind, QStringLiteral("Layouts"),
+                        QStringLiteral("Workspace"), QMessageBox::Ok);
+        box.ensurePolished();
+        QCOMPARE(box.icon(), kind);
+        QCOMPARE(box.iconPixmap().deviceIndependentSize(), QSizeF(side, side));
+      }
+    }
+  }
+
+  void messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Light);
+    QMessageBox box(QMessageBox::Question, QStringLiteral("Save layout"),
+                    QStringLiteral("Replace layout?"),
+                    QMessageBox::Yes | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    auto font = box.font();
+    font.setPixelSize(24);
+    box.setFont(font);
+    box.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&box));
+    auto *bar = box.findChild<TitleBar *>(Qt::FindDirectChildrenOnly);
+    auto *text = box.findChild<QLabel *>("qt_msgbox_label");
+    auto *glyph = box.findChild<QLabel *>("qt_msgboxex_icon_label");
+    QVERIFY(bar && text && glyph);
+    QCOMPARE_GE(glyph->height(), text->fontMetrics().height());
+    const auto margins = box.contentsMargins();
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark, Theme::Mode::Light}) {
+      theme.setMode(mode);
+      QCOMPARE(box.contentsMargins(), margins);
+      QVERIFY(text->geometry().top() > bar->geometry().bottom());
+      QCOMPARE(box.standardButton(box.defaultButton()), QMessageBox::Cancel);
+    }
+    QTest::keyClick(&box, Qt::Key_Return);
+    QCOMPARE(box.clickedButton(), box.button(QMessageBox::Cancel));
+  }
+
+  void messageBoxFitsTheDetailsToggle() {
+    QMessageBox box(QMessageBox::Critical, QStringLiteral("Save"),
+                    QStringLiteral("Cannot save."), QMessageBox::Ok);
+    box.setDetailedText(QStringLiteral("Destination unavailable."));
+    box.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&box));
+    const auto buttons = box.buttons();
+    QCOMPARE(buttons.size(), 2);
+    auto *toggle = buttons.first() == box.button(QMessageBox::Ok)
+                       ? buttons.last()
+                       : buttons.first();
+    QVERIFY(toggle->width() >= toggle->sizeHint().width());
+    toggle->click();
+    QVERIFY(box.isVisible());
+    QVERIFY(toggle->width() >= toggle->sizeHint().width());
+  }
+
+  void fileDialogFitsItsPlacesOnce() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto folder = root.filePath(QStringLiteral("Shared documents"));
+    QVERIFY(QDir().mkdir(folder));
+    QFileDialog dialog(nullptr, QString(), root.path());
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    // Qt remembers the sidebar separately from the workbench settings.
+    const auto original = dialog.saveState();
+    const auto restore = qScopeGuard([&] { dialog.restoreState(original); });
+    dialog.setSidebarUrls({QUrl::fromLocalFile(folder)});
+    auto *places = dialog.findChild<QListView *>("sidebar");
+    QVERIFY(places);
+    auto *split = qobject_cast<QSplitter *>(places->parentWidget());
+    QVERIFY(split);
+    // Start narrow, regardless of the width Qt remembered last time.
+    split->setSizes({places->minimumSizeHint().width(), dialog.width()});
+    dialog.show();
+    QTRY_VERIFY(places->isVisible());
+    const int needed = places->sizeHintForColumn(0);
+    QVERIFY(needed > 0);
+    QVERIFY(places->viewport()->width() >= needed);
+    QVERIFY(places->width() < split->widget(1)->width());
+
+    // Do not fight a user making more room for the file list.
+    split->setSizes({places->minimumSizeHint().width(), dialog.width()});
+    const int chosen = places->width();
+    QVERIFY(chosen < needed);
+    dialog.hide();
+    dialog.show();
+    QCOMPARE(places->width(), chosen);
+  }
+
+  void listRowsUseSmallIconsByDefault() {
+    // The command palette and file completions leave iconSize() unset.
+    // Check the size the view actually passes to the row delegate.
+    struct List : QListView {
+      using QListView::initViewItemOption;
+    };
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+          Theme::Mode::HighContrastDark}) {
+      theme.setMode(mode);
+      theme.apply();
+      List list;
+      list.ensurePolished();
+      const int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      QStyleOptionViewItem row;
+      list.initViewItemOption(&row);
+      QCOMPARE(row.decorationSize, QSize(side, side));
+
+      list.setIconSize(QSize(2 * side, 2 * side));
+      list.initViewItemOption(&row);
+      QCOMPARE(row.decorationSize, list.iconSize());
+    }
   }
 
   void subviewsShareOneQuietSelection_data() {
@@ -2337,6 +2564,39 @@ private slots:
     QVERIFY(dialog.changedAttributes().isEmpty());
   }
 
+  void exportKeepsItsFieldsAndActionsAtMinimumSize_data() {
+    addControlThemes();
+  }
+
+  void exportKeepsItsFieldsAndActionsAtMinimumSize() {
+    QFETCH(int, mode);
+    Theme::instance().setMode(Theme::Mode(mode));
+    Theme::instance().apply();
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 1, 0);
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *end = dialog.findChild<QLineEdit *>("exportEnd");
+    auto *save = dialog.findChild<QPushButton *>("exportSave");
+    QVERIFY(format && start && end && save);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    // The form can wrap a label above its field. A translated command can
+    // be wider than the standard button even after that row has wrapped.
+    save->setText("Save to another file...");
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      // Exercise the actual resize limit, not only the layout's hint.
+      dialog.resize(1, 1);
+      QTRY_VERIFY(save->width() >= save->sizeHint().width());
+      const QWidget *fields[] = {start, end, format};
+      for (const auto *field : fields)
+        QVERIFY(field->height() >= field->minimumSizeHint().height());
+      QVERIFY(dialog.contentsRect().contains(
+          save->mapTo(&dialog, save->rect().bottomRight())));
+    }
+  }
+
   void exportAccentFollowsTheFormatEvenWithoutAPreview() {
     Session session(QStringLiteral("unused-worker"));
     ExportDataDialog dialog(session, 1, 0);
@@ -2835,9 +3095,9 @@ private slots:
       widest = name;
     }
     QCOMPARE(shownBefore, 3);
-    // The default dock, 302 pixels with its scroll bar, shows the name and as
-    // much else as there is room for, never less than the name.
-    list.resize(240, 400);
+    // Even the start must stand aside when the name needs all the room.
+    // At a small font a 240-pixel dock can legitimately fit both columns.
+    list.resize(nameOnlyWidth(list), 400);
     QCoreApplication::processEvents();
     QVERIFY(header->isSectionHidden(Start));
     QVERIFY(header->isSectionHidden(Length));
@@ -2911,7 +3171,7 @@ private slots:
       return list.selectedText();
     };
     const QString wide = copied(1200);
-    const QString narrow = copied(240);
+    const QString narrow = copied(nameOnlyWidth(list));
     QVERIFY(list.table()->header()->isSectionHidden(2));
     QCOMPARE(narrow, wide);
     const QStringList fields = narrow.split(QLatin1Char('\t'));

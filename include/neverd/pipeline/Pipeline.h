@@ -153,6 +153,13 @@ struct PipelineOptions {
   bool DumpLlvm = false;
   bool EmitDumpOutput = true;
   bool NoOpt = false;
+  /// Source views keep each x86 floating instruction's MXCSR effect in every
+  /// function, as lifting and patching do. By default a function that leaves
+  /// the floating environment alone reads as C's operations
+  /// (readX86FloatingAsC), which keep its numbers but not the status flags
+  /// its caller may read, a NaN's sign and payload, or an operation nothing
+  /// reads. Recompiled C that must reproduce those asks for this.
+  bool ExactFloatingEnvironment = false;
   /// Optional HighIR expression rewriting; machine/ABI recovery is unaffected.
   bool SymbolicHighC = false;
   /// Whole-program LLVM-to-C source runs the symbolic optimizer, as
@@ -858,6 +865,11 @@ public:
     /// Keep every function's body its own: an LLVM profile runs no inliner
     /// over the module.  Source views set it.
     bool KeepFunctionBoundaries = false;
+    /// Fold the exact word identities of a pair HighC folds, such as
+    /// (x ^ y) + 2 * (x & y) = x + y, wherever InstCombine runs
+    /// (WordIdentityPass).  Source views set it; lifting and patching keep
+    /// the words they were given.
+    bool SourceWordIdentities = false;
     /// Per SemanticFixedPointPass invocation.  Deep has independent early and
     /// late invocations, so each receives this complete budget.  Zero means
     /// unlimited and still stops on a stable state or exact cycle.

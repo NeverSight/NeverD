@@ -12,7 +12,10 @@
 #include "Tools.h"
 
 #include "../reading/Reading.h"
+#include "ARMModes.h"
 #include "ResourceLimits.h"
+
+#include "neverd/sdk/Limits.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -262,21 +265,49 @@ std::vector<Tool> catalog() {
             {"data_refs", Flag},
             {"exclude", nodes()}},
            {}, {"address", "function"}),
+      tool("trace_register", "register_flow",
+           "Follow a register at one instruction of a function, over its "
+           "original instructions: where the value it reads there comes "
+           "from (definitions), what reads the value it leaves (uses), the "
+           "one static value it holds (value), or which registers the "
+           "instruction reads and writes (registers, the default).",
+           {{"address", address()},
+            {"instruction", address()},
+            {"register",
+             {{"type", "string"},
+              {"minLength", 1},
+              {"maxLength",
+               ::neverd::limits::binary_tools::kToolsRegisterMaxLength}}},
+            {"kind",
+             {{"type", "string"},
+              {"enum", {"registers", "definitions", "uses", "value"}}}}},
+           {"address", "instruction"}),
+      tool("list_classes", "classes",
+           "C++ classes the binary's run-time type information describes, "
+           "found without symbols: each class's bases and virtual tables, "
+           "with the function in each slot. Filter matches the class name.",
+           page({{"filter", Filter}})),
       tool(
-          "search", "search",
-          "Find hex bytes (\"48 89 e5\"), text or an immediate operand "
-          "(\"0x40000000\"), in address order; from=next_address "
-          "continues.",
-          {{"kind",
-            {{"type", "string"}, {"enum", {"bytes", "text", "immediate"}}}},
-           {"pattern", {{"type", "string"}, {"minLength", 1}}},
-           {"from", {{"type", "string"}}},
-           {"limit",
-            integer(
-                1,
-                ::neverd::limits::binary_tools::kToolsCatalogSearchLimitIntegerMaximum)},
-           {"case_sensitive", Flag}},
-          {"kind", "pattern"}),
+          "list_call_arguments", "call_arguments",
+          "What each caller passes a function: the C line of every "
+          "reference to it and, for a call, its arguments, as the callers' "
+          "decompiled C spells them.",
+          {{"address", address()},
+           {"max_callers", integer(1, ::neverd::sdk::kMaxCallArgumentCallers)}},
+          {"address"}),
+      tool("search", "search",
+           "Find hex bytes (\"48 89 e5\"; ?? matches any byte and 4? "
+           "any of 0x40-0x4F), text or an immediate operand "
+           "(\"0x40000000\"), in address order; from=next_address "
+           "continues.",
+           {{"kind",
+             {{"type", "string"}, {"enum", {"bytes", "text", "immediate"}}}},
+            {"pattern", {{"type", "string"}, {"minLength", 1}}},
+            {"from", {{"type", "string"}}},
+            {"limit", integer(1, ::neverd::limits::binary_tools::
+                                     kToolsCatalogSearchLimitIntegerMaximum)},
+            {"case_sensitive", Flag}},
+           {"kind", "pattern"}),
   };
 }
 
@@ -467,6 +498,65 @@ Ordered column(const Json &Item, const char *Key) {
   return Ordered(member(Item, Key));
 }
 
+// One row a class: its bases, then its virtual tables, each slot as the
+// name of its function where the function list has one.
+Ordered classes(const Json &Payload, Ordered Out) {
+  return table(
+      Payload, std::move(Out), {"name", "abi", "typeinfo", "bases", "vtables"},
+      [](const Json &Item) {
+        Ordered Bases = Ordered::array();
+        if (const auto &List = member(Item, "bases"); List.is_array())
+          for (const auto &Base : List) {
+            const auto &Name = member(Base, "name");
+            std::string Text = Name.is_string() ? Name.get<std::string>() : "";
+            if (truthy(member(Base, "virtual")))
+              Text = "virtual " + Text;
+            Bases.push_back(std::move(Text));
+          }
+        Ordered Tables = Ordered::array();
+        if (const auto &List = member(Item, "vtables"); List.is_array())
+          for (const auto &Table : List) {
+            Ordered Slots = Ordered::array();
+            if (const auto &Each = member(Table, "slots"); Each.is_array())
+              for (const auto &Slot : Each)
+                Slots.push_back(Ordered(truthy(member(Slot, "name"))
+                                            ? member(Slot, "name")
+                                        : truthy(member(Slot, "function"))
+                                            ? member(Slot, "function")
+                                            : member(Slot, "symbol")));
+            Tables.push_back(Ordered{{"address", column(Table, "address")},
+                                     {"offset", column(Table, "offset")},
+                                     {"slots", std::move(Slots)}});
+          }
+        return Ordered::array({column(Item, "name"), column(Item, "abi"),
+                               column(Item, "typeinfo"), std::move(Bases),
+                               std::move(Tables)});
+      });
+}
+
+// What each caller passes: one row a reference, with the call it makes
+// where it makes one, else its line or why the caller has no C.
+Ordered callArguments(const Json &Payload, Ordered Out) {
+  copy(Payload, Out, {"callee", "callers", "complete"});
+  Out["columns"] = Ordered::array({"caller", "site", "call", "arguments"});
+  Ordered Rows = Ordered::array();
+  if (const auto &Calls = member(Payload, "calls"); Calls.is_array())
+    for (const auto &Call : Calls) {
+      if (!Call.is_object())
+        continue;
+      const char *Spelled = truthy(member(Call, "call"))   ? "call"
+                            : truthy(member(Call, "line")) ? "line"
+                                                           : "error";
+      Rows.push_back(Ordered::array(
+          {truthy(member(Call, "caller_name")) ? column(Call, "caller_name")
+                                               : column(Call, "caller"),
+           column(Call, "site"), column(Call, Spelled),
+           column(Call, "arguments")}));
+    }
+  Out["rows"] = std::move(Rows);
+  return Out;
+}
+
 // Project bookkeeping of the workbench in a metadata payload.
 bool bookkeeping(const std::string &Key) {
   return Key == "analysis_state" || Key == "dirty" || Key == "read_only" ||
@@ -481,9 +571,15 @@ Ordered metadata(const Json &Payload, Ordered Out) {
           ? member(Payload, "sha256")
           : member(member(member(Payload, "project"), "input"), "sha256");
   Ordered Kept = Ordered::object();
-  for (const auto &[Key, Value] : Payload.items())
+  for (const auto &[Key, Value] : Payload.items()) {
     if (!bookkeeping(Key) && Key != "sha256")
       Kept[Key] = Ordered(Value);
+    // Of the load choice, what changes how code is decoded is shown: the
+    // function modes asserted for a 32-bit ARM image.
+    if (Key == "load_options")
+      if (const auto Modes = arm_modes::asserted(Payload); !Modes.is_null())
+        Kept["arm_function_modes"] = Ordered(Modes);
+  }
   const auto Shown = pruned(Kept);
   for (const auto &[Key, Value] : Shown.items())
     Out[Key] = Value;
@@ -594,8 +690,9 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
-  for (const char *Key : {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
-                          "next_offset", "complete", "unread"}) {
+  for (const char *Key :
+       {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
+        "next_offset", "complete", "unread"}) {
     const auto &Value = member(Payload, Key);
     if (!(Value.is_null() || (Value.is_array() && Value.empty()) ||
           (Value.is_string() && Value.get_ref<const std::string &>().empty())))
@@ -608,7 +705,8 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
       (Out["representation"] == "c" || Out["representation"] == "llvmc") &&
       !Text.empty()) {
     // The same C in fewer tokens; the legend lists every abbreviation.
-    auto View = Numbers ? reading::readingPage(Text, *Numbers) : reading::readingView(Text);
+    auto View = Numbers ? reading::readingPage(Text, *Numbers)
+                        : reading::readingView(Text);
     Text = std::move(View.Text);
     if (!View.Legend.empty())
       Out["legend"] = View.Legend;
@@ -818,7 +916,7 @@ void validate(const Json &Arguments, const Json &Schema) {
     for (const auto &Name : *Required)
       if (!Arguments.contains(Name.get_ref<const std::string &>()))
         throw QueryError{-32602, "Missing required tool argument: " +
-                                   Name.get<std::string>()};
+                                     Name.get<std::string>()};
   if (const auto Alts = Schema.find("oneOf"); Alts != Schema.end()) {
     size_t Present = 0;
     std::string Names;
@@ -847,10 +945,9 @@ bool hexAddress(std::string_view Text) {
   });
 }
 
-std::pair<std::string, bool> compactResult(const std::string &Operation,
-                                           const Json &Arguments,
-                                           const Json &Response,
-                                           const reading::TemporaryNames *Numbers) {
+std::pair<std::string, bool>
+compactResult(const std::string &Operation, const Json &Arguments,
+              const Json &Response, const reading::TemporaryNames *Numbers) {
   if (!Response.is_object())
     return {Response.dump(-1, ' ', false, Json::error_handler_t::replace),
             true};
@@ -875,6 +972,10 @@ std::pair<std::string, bool> compactResult(const std::string &Operation,
     return {encode(imports(Payload, std::move(Out))), false};
   if (Operation == "string_references")
     return {encode(stringReferences(Payload, std::move(Out))), false};
+  if (Operation == "call_arguments")
+    return {encode(callArguments(Payload, std::move(Out))), false};
+  if (Operation == "classes")
+    return {encode(classes(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),

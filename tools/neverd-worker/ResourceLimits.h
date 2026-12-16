@@ -552,6 +552,9 @@ inline constexpr int kEngineExecuteImplCfgResultValueNodesJsonArraySizeLimit =
 inline constexpr int kEngineExecuteImplCfgResultValueEdgesJsonArraySizeLimit =
     2000;
 inline constexpr int kEngineExecuteImplXrefsDirectionStringFieldMax = 8;
+/// The callers call_arguments decompiles where a request names no count;
+/// neverd::sdk::kMaxCallArgumentCallers bounds the count a request names.
+inline constexpr std::size_t kEngineCallArgumentsDefaultCallers = 8;
 inline constexpr int kEngineExecuteImplXrefsSourceStringFieldMax = 16;
 
 // tools/neverd-worker/GraphSnapshot.cpp

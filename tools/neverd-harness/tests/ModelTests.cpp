@@ -13,10 +13,11 @@
 #include "models/ProviderCodec.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
-#include "runtime/HarnessLoop.h"
 #include "runtime/AnswerSchema.h"
 #include "runtime/BuiltinTools.h"
 #include "runtime/EvidenceReview.h"
+#include "runtime/HarnessLoop.h"
+#include "runtime/LiteralCheck.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -145,6 +146,124 @@ signals:
 class ModelTests : public QObject {
   Q_OBJECT
 private slots:
+  void modelListWorksBeforeChoosingOrSavingAModel() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    const auto saved = controller.modelSettings();
+    const QVariantMap settings{
+        {"url", QUrl(server.url())
+                    .resolved(QUrl("/proxy/v1/chat/completions"))
+                    .toString()},
+        {"protocol", "chat-completions"}};
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, "fixture", false);
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(server.Headers[0].startsWith("GET /proxy/v1/models "));
+    QVERIFY(
+        server.Headers[0].toLower().contains("authorization: bearer fixture"));
+    server.respond(
+        0,
+        {{"data",
+          QJsonArray{QJsonObject{{"id", "family/model"},
+                                 {"context_length", 1000000},
+                                 {"top_provider",
+                                  QJsonObject{{"context_length", 128000}}}},
+                     QJsonObject{{"id", "family/model"}},
+                     QJsonObject{{"id", " "}}, QJsonObject{{"id", "bad\nid"}},
+                     QJsonObject{{"id", "second"}, {"max_tokens", 1024}}}}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 1);
+    QVERIFY(done[0][2].toString().isEmpty());
+    const auto models = done[0][1].toJsonArray();
+    QCOMPARE(models.size(), 2);
+    QCOMPARE(models[0].toObject()["id"].toString(), "family/model");
+    QCOMPARE(models[0].toObject()["contextTokens"].toInt(), 128000);
+    QCOMPARE(models[1].toObject()["id"].toString(), "second");
+    QCOMPARE(models[1].toObject()["contextTokens"].toInt(), 0);
+    QCOMPARE(controller.modelSettings(), saved);
+    QCOMPARE(server.Requests.size(), 1);
+  }
+
+  void messagesModelListFollowsTheServerCursor() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    ModelProfile p;
+    p.Protocol = ModelProtocol::Messages;
+    p.BaseUrl = QUrl(server.url()).resolved(QUrl("/v1")).toString();
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(7, p.toJson().toVariantMap(), "fixture", false);
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(server.Headers[0].startsWith("GET /v1/models "));
+    QVERIFY(server.Headers[0].toLower().contains("x-api-key: fixture"));
+    QVERIFY(server.Headers[0].toLower().contains("anthropic-version: "));
+    server.respond(0, {{"data", QJsonArray{QJsonObject{{"id", "first"}}}},
+                       {"has_more", true},
+                       {"last_id", "first"}});
+    QVERIFY(server.waitForRequest(1));
+    QVERIFY(server.Headers[1].startsWith("GET /v1/models?after_id=first "));
+    QVERIFY(done.isEmpty());
+    server.respond(1, {{"data", QJsonArray{QJsonObject{{"id", "second"}}}},
+                       {"has_more", false}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][1].toJsonArray().size(), 2);
+  }
+
+  void modelListCancelsStaleRequestsAndReportsErrorsWithoutEchoingBodies() {
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    const QVariantMap settings{{"url", server.url()},
+                               {"protocol", "responses"}};
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, {}, false);
+    QVERIFY(server.waitForRequest(0));
+    controller.requestModelList(2, settings, {}, false);
+    QVERIFY(server.waitForRequest(1));
+    server.respond(1, {{"error", "private detail"}}, 401);
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 2);
+    QVERIFY(done[0][1].toJsonArray().isEmpty());
+    QVERIFY(done[0][2].toString().contains("401"));
+    QVERIFY(!done[0][2].toString().contains("private"));
+    controller.requestModelList(3, settings, {}, false);
+    QVERIFY(server.waitForRequest(2));
+    server.respond(2, {{"data", QJsonArray{}}});
+    QTRY_COMPARE(done.size(), 2);
+    QVERIFY(!done[1][2].toString().isEmpty());
+    controller.requestModelList(4, settings, {}, false);
+    QVERIFY(server.waitForRequest(3));
+    controller.cancelModelList();
+    QCOMPARE(done.size(), 2);
+  }
+
+  void modelListOutlivesASaveThatFails() {
+    // The settings form waits for the list it asked for and cancels it when
+    // it closes. A save that fails leaves the form open.
+    QTemporaryDir home;
+    HarnessController controller(home.path());
+    Server server;
+    QSignalSpy done(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(
+        5, {{"url", server.url()}, {"protocol", "responses"}}, {}, false);
+    QVERIFY(server.waitForRequest(0));
+    const auto config = QDir(home.path()).filePath("config.json");
+    QFile::remove(config);
+    QVERIFY(QDir().mkpath(config));
+    ModelProfile p;
+    p.BaseUrl = server.url();
+    p.Model = "other";
+    QSignalSpy errors(&controller, &HarnessController::operationError);
+    QVERIFY(!controller.updateModelSettings(p.toJson().toVariantMap(), {},
+                                            false, {}));
+    QCOMPARE(errors.size(), 1);
+    server.respond(0, {{"data", QJsonArray{QJsonObject{{"id", "sample"}}}}});
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toInt(), 5);
+    QCOMPARE(done[0][1].toJsonArray().size(), 1);
+  }
+
   void modelContextMatchesExactIdAndNeverUsesOutputLimit() {
     QTemporaryDir home;
     HarnessController controller(home.path());
@@ -380,7 +499,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "session", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     const QJsonObject schema{
@@ -444,7 +563,8 @@ private slots:
     const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
     const auto path = qEnvironmentVariable("NEVERD_HARNESS_TEST_BINARY");
     if (worker.isEmpty() || path.isEmpty())
-      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to test "
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to "
+            "test "
             "native analysis.");
     Server server;
     QTemporaryDir directory;
@@ -475,6 +595,9 @@ private slots:
     QCOMPARE(advertises(server.Requests[step], "tool_search"), !eager);
     QVERIFY(advertises(server.Requests[step], "inspect_binary_overview"));
     QVERIFY(advertises(server.Requests[step], "search"));
+    // Instructions and mapped bytes need no discovery in either mode.
+    QVERIFY(advertises(server.Requests[step], "read_disassembly"));
+    QVERIFY(advertises(server.Requests[step], "read_bytes"));
     if (!eager && !explicitTool) {
       server.respond(step,
                      response({toolCall("tool_search", "discover",
@@ -497,6 +620,19 @@ private slots:
     QVERIFY2(output["evidence_complete"].toBool(), qPrintable(result));
     QVERIFY2(!output.contains("error") && !output["isError"].toBool(),
              qPrintable(result));
+    // The connected engine has its reading pseudocode beside the exact
+    // source, and the source stays the default.
+    for (const auto &entry : server.Requests[step]["tools"].toArray()) {
+      const auto tool = entry.toObject();
+      if (tool["name"] != "read_decompilation")
+        continue;
+      const auto representation = tool["parameters"]
+                                      .toObject()["properties"]
+                                      .toObject()["representation"]
+                                      .toObject();
+      QVERIFY(representation["enum"].toArray().contains("fast"));
+      QCOMPARE(representation["default"].toString(), "source");
+    }
     const auto firstTools = server.Requests.first()["tools"].toArray();
     qsizetype totalBytes = 0;
     for (const auto &request : server.Requests)
@@ -541,6 +677,342 @@ private slots:
     QCOMPARE(matches.first().toObject().value("line").toInt(), 2);
   }
 #endif
+
+  // What the model is sent about an object, and what is kept as evidence of
+  // it, says which file was read and not which folder of the host holds it.
+  void nativeWorkerAnswersNameFilesNotFolders() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    const auto path = qEnvironmentVariable("NEVERD_HARNESS_TEST_BINARY");
+    if (worker.isEmpty() || path.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER and NEVERD_HARNESS_TEST_BINARY to "
+            "test "
+            "native analysis.");
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Places", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    const QDir host(directory.filePath("host folder"));
+    QVERIFY(host.mkpath("."));
+    QVERIFY(QFile::copy(path, host.filePath("sample.bin")));
+    QVERIFY2(ProjectStore::addObject(
+                 *project,
+                 ProjectStore::fingerprint(host.filePath("sample.bin")), error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    options.EagerTools = true;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Describe the file",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(
+        0, response(
+               {toolCall("project_metadata", "metadata", {}),
+                toolCall("inspect_binary_overview", "overview", {}),
+                toolCall("inspect_binary", "headers", {{"view", "headers"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 60000);
+    QJsonArray cited;
+    for (const auto *callId : {"metadata", "overview", "headers"}) {
+      QJsonObject output;
+      for (const auto &item : server.Requests[1]["input"].toArray()) {
+        const auto row = item.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          output = QJsonDocument::fromJson(row["output"].toString().toUtf8())
+                       .object();
+      }
+      QVERIFY2(output.contains("evidence_id") && !output.contains("error"),
+               callId);
+      QJsonObject record;
+      QString issue;
+      QVERIFY2(EvidenceStore::read(*project, output["evidence_id"].toString(),
+                                   record, issue),
+               qPrintable(issue));
+      const auto text = record["text"].toString();
+      QVERIFY2(!text.contains("host folder"), qPrintable(text));
+      QVERIFY2(text.contains("sample.bin"), qPrintable(text));
+      cited.append(output["evidence_id"]);
+    }
+    const auto sent = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY2(!sent.contains("host folder"), sent.constData());
+    server.respond(
+        1, response({submission(
+               "final", "Described.",
+               QJsonArray{QJsonObject{{"claim", "The file was described"},
+                                      {"evidence_ids", cited}}})}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+  }
+  // The instructions list objects as ID and name, and a model sometimes
+  // sends the name where a tool takes the ID.
+  void toolsFindAnObjectByItsUniqueName() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Names", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    const auto add = [&](const QString &relative, const QByteArray &content) {
+      const QFileInfo info(QDir(project->Directory).filePath(relative));
+      if (!QDir().mkpath(info.absolutePath()))
+        return false;
+      QFile file(info.absoluteFilePath());
+      if (!file.open(QIODevice::WriteOnly) ||
+          file.write(content) != content.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(info.absoluteFilePath()), error);
+    };
+    QVERIFY2(add("first.bin", "AAAA-first") && add("second.bin", "BBBB-second"),
+             qPrintable(error));
+    QVERIFY2(add("left/twin.bin", "CCCC-left") &&
+                 add("right/twin.bin", "DDDD-right"),
+             qPrintable(error));
+    QCOMPARE(project->Objects[1].Name, QString("second.bin"));
+    QCOMPARE(project->Objects[2].Name, project->Objects[3].Name);
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read each file", {}, {},
+                           error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto read = [](const QString &callId, const QString &object) {
+      return toolCall("read_file_bytes", callId,
+                      {{"size", 4}, {"object_id", object}});
+    };
+    server.respond(
+        0, response({read("name", "second.bin"),
+                     read("id", project->Objects[0].Id),
+                     read("twin", "twin.bin"), read("none", "third.bin")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[1]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto data = [&](const QString &callId) {
+      QJsonObject record;
+      QString issue;
+      if (!EvidenceStore::read(*project,
+                               output(callId)["evidence_id"].toString(), record,
+                               issue))
+        return issue;
+      return QJsonDocument::fromJson(record["text"].toString().toUtf8())
+          .object()["data"]
+          .toString();
+    };
+    QCOMPARE(data("name"), QString::fromLatin1(QByteArray("BBBB").toHex()));
+    QCOMPARE(data("id"), QString::fromLatin1(QByteArray("AAAA").toHex()));
+    QCOMPARE(output("twin")["error"].toString(),
+             "Several objects are named twin.bin. Use an object_id.");
+    QCOMPARE(output("none")["error"].toString(), "Unknown object ID.");
+    server.respond(
+        1,
+        response({submission(
+            "done", "Read",
+            QJsonArray{QJsonObject{
+                {"claim", "Both files were read"},
+                {"evidence_ids", QJsonArray{output("name")["evidence_id"],
+                                            output("id")["evidence_id"]}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+  }
+
+  // A failure to open an object quotes the location the Harness passed.
+  // The model knows the object by name and is not told the host's folders.
+  void startFailuresNameTheObjectNotItsLocation() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Places", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    // The objects live outside the project, in a folder of the host.
+    const QDir host(directory.filePath("host folder/\u6837\u672c"));
+    QVERIFY(host.mkpath("."));
+    const auto add = [&](const QString &name, const QByteArray &content) {
+      QFile file(host.filePath(name));
+      if (!file.open(QIODevice::WriteOnly) ||
+          file.write(content) != content.size())
+        return false;
+      file.close();
+      return ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(host.filePath(name)), error);
+    };
+    QVERIFY2(add("unloadable.bin", "not an image") &&
+                 add("gone.bin", "removed later") &&
+                 add("capabilities.bin", "ABCD-readable"),
+             qPrintable(error));
+    QVERIFY(QFile::remove(host.filePath("gone.bin")));
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read each file", {}, {},
+                           error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto read = [](const QString &callId, const QString &object) {
+      return toolCall("read_file_bytes", callId,
+                      {{"size", 4}, {"object_id", object}});
+    };
+    server.respond(0, response({read("unloadable", "unloadable.bin"),
+                                read("gone", "gone.bin"),
+                                read("readable", "capabilities.bin")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[1]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    QCOMPARE(output("unloadable")["error"].toString(),
+             "unknown binary format: unloadable.bin");
+    QCOMPARE(output("gone")["error"].toString(),
+             "Cannot read the analysis object: gone.bin");
+    QVERIFY(output("readable").contains("evidence_id"));
+    // Nothing the model was sent says where the host keeps the objects.
+    const auto sent = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY2(!sent.contains("host folder") &&
+                 !sent.contains(host.absolutePath().toUtf8()),
+             sent.constData());
+    // An MCP provider is asked to name files as well.
+    QFile asked(host.filePath("capabilities.bin.capabilities"));
+    QVERIFY(asked.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(asked.readAll())
+                 .object()["experimental"]
+                 .toObject()["neverd"]
+                 .toObject()["nameFiles"]
+                 .toBool(),
+             true);
+    server.respond(
+        1, response({submission(
+               "done", "Read",
+               QJsonArray{QJsonObject{
+                   {"claim", "One file was read"},
+                   {"evidence_ids",
+                    QJsonArray{output("readable")["evidence_id"]}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
+  }
+
+  // A model that read undecoded ARM code from its bytes knows which mode a
+  // function has. The user can assert the mode only if the answer says it,
+  // so an answer that leaves it out is asked for it, once.
+  void anAnswerNamesTheModesNeverDWasNotTold_data() {
+    QTest::addColumn<bool>("refused");
+    QTest::addColumn<bool>("named");
+    QTest::newRow("refused and left out") << true << false;
+    QTest::newRow("refused and named") << true << true;
+    QTest::newRow("nothing refused") << false << false;
+  }
+  void anAnswerNamesTheModesNeverDWasNotTold() {
+    QFETCH(bool, refused);
+    QFETCH(bool, named);
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Modes", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile image(directory.filePath("image.bin"));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    image.write("ARM image");
+    image.close();
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(image.fileName()), error),
+             qPrintable(error));
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "What does it check?",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    server.respond(
+        0,
+        response({toolCall("read_decompilation", "code",
+                           {{"address", refused ? "mode_fixture" : "0x1000"}}),
+                  toolCall("read_file_bytes", "bytes", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    QCOMPARE(output(1, "code")["error"].toString().contains(
+                 "instruction_mode_unknown"),
+             refused);
+    const QJsonArray findings{QJsonObject{
+        {"claim", "The check was read from the bytes"},
+        {"evidence_ids", QJsonArray{output(1, "bytes")["evidence_id"]}}}};
+    const auto submit = [&](const QString &callId, const QJsonArray &caveats) {
+      return toolCall("submit_result", callId,
+                      {{"result", QJsonObject{{"answer", "It checks a key."},
+                                              {"findings", findings},
+                                              {"unresolved", QJsonArray{}},
+                                              {"caveats", caveats}}}});
+    };
+    const QJsonArray caveat{"Assert 0x1000:arm for the check to be decoded."};
+    server.respond(1,
+                   response({submit("first", named ? caveat : QJsonArray{})}));
+    if (refused && !named) {
+      // The answer is not delivered yet: the model is told what is missing.
+      QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 15000);
+      const auto asked = output(2, "first")["error"].toString();
+      QVERIFY2(asked.contains("image.bin") &&
+                   asked.contains("0xADDRESS:arm or 0xADDRESS:thumb"),
+               qPrintable(asked));
+      QCOMPARE(finished.size(), 0);
+      // It is asked once: an answer that still does not say is delivered.
+      server.respond(2, response({submit("second", {})}));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+    QCOMPARE(finished[0][0].toString().contains("0x1000:arm"), named);
+    QCOMPARE(server.Requests.size(), refused && !named ? 3 : 2);
+  }
 
   void builtinsUseTheNativeToolLoop_data() {
     QTest::addColumn<bool>("delegate");
@@ -611,6 +1083,16 @@ private slots:
     QVERIFY(instructions.contains(id));
     QVERIFY(
         !instructions.contains(QRegularExpression(QStringLiteral("\\p{Han}"))));
+    // The conversation is told which objects it has, that nothing runs them
+    // and that a change is proposed only on request. A subtask is given its
+    // one object by name instead.
+    QCOMPARE(instructions.contains("Objects: [{\"id\":\"" + id +
+                                   "\",\"name\":\"" +
+                                   project->Objects.first().Name + "\"}]"),
+             !delegate);
+    QVERIFY(instructions.contains("Analysis is static"));
+    QVERIFY(instructions.contains("Use propose_change only when asked"));
+    QVERIFY(!instructions.contains("Propose changes for review"));
     QStringList names;
     for (const auto &entry : server.Requests[step]["tools"].toArray())
       names.append(entry.toObject()["name"].toString());
@@ -715,6 +1197,79 @@ private slots:
     QVERIFY(text.startsWith(delegate ? "Reviewed signature"
                                      : "Signature verified"));
     QVERIFY(text.contains("nd-evidence://" + digestId));
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+  }
+  // A proposal cites records the way every other tool does and needs no
+  // list it has nothing to put in. Without a worker the request then stops at
+  // the missing writer, after its arguments were accepted.
+  void changeProposalsTakeRecordLabelsAndOmittedLists() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Review", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("Log\nobserved A\n");
+    notes.close();
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(notes.fileName()), error));
+    const auto id = project->Objects.first().Id;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Comment the entry", id,
+                           {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0,
+                   response({toolCall("read_file_bytes", "r", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto label = output(1, "r")["research_source"].toString();
+    QVERIFY2(label.startsWith('R'), qPrintable(label));
+    const auto proposal = [&](const QString &callId, const QString &citation) {
+      return toolCall("propose_change", callId,
+                      {{"object_id", id},
+                       {"kind", "comment"},
+                       {"address", "0x0"},
+                       {"after", "Entry"},
+                       {"rationale", "Read the first bytes"},
+                       {"evidence_ids", citation}});
+    };
+    server.respond(
+        1, response({proposal("label", "[\"" + label + "\"]"),
+                     proposal("unknown", "[\"R99\"]"), proposal("none", "")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 15000);
+    for (const auto *accepted : {"label", "none"})
+      QVERIFY2(
+          output(2, accepted)["error"].toString().contains("neverd-worker"),
+          QJsonDocument(output(2, accepted)).toJson().constData());
+    QCOMPARE(output(2, "unknown")["error"].toString(),
+             "Unknown evidence reference: R99");
+    server.respond(2,
+                   response({submission(
+                       "final", "No writer is configured.",
+                       {QJsonObject{{"claim", "Read the first bytes"},
+                                    {"evidence_ids", QJsonArray{label}}}})}));
+    QTRY_COMPARE(finished.size(), 1);
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
   }
@@ -2557,12 +3112,13 @@ private slots:
         send(toolCall("submit_result", "unsupported-stop",
                       {{"result", insufficient}}));
         QVERIFY(server.waitForRequest(step));
-        QCOMPARE(runtime.execution()
-                     .last()
-                     .toMap()["result"]
-                     .toMap()["error_code"]
-                     .toString(),
-                 "invalid_result");
+        const auto refusal =
+            runtime.execution().last().toMap()["result"].toMap();
+        QCOMPARE(refusal["error_code"].toString(), "invalid_result");
+        // The refusal names both ways out: the obstacle, or no blocker.
+        QVERIFY2(refusal["error"].toString().contains(
+                     "Omit blocker when nothing stopped the work"),
+                 qPrintable(refusal["error"].toString()));
       }
       proposal["unresolved"] =
           QJsonArray{"The user excluded the other report."};
@@ -2780,9 +3336,10 @@ private slots:
     else if (scenario == "replacement")
       submit(true);
     else
+      // A status that is not worth sending again: the request itself failed.
       server.respond(
           step, {{"error", QJsonObject{{"message", "review interrupted"}}}},
-          503);
+          400);
     QTRY_COMPARE(finished.size(), 1);
     const bool recovered =
         scenario == "structured" || scenario == "chat" || unrelated;
@@ -2803,7 +3360,7 @@ private slots:
       QCOMPARE(receipt["unlinked_note_ids"].toArray(), QJsonArray{"initial"});
     const auto text = finished[0][0].toString();
     QCOMPARE(receipt["status"].toString(), recovered ? "partial" : "complete");
-    QCOMPARE(receipt["review_error"].toString().contains("HTTP 503"),
+    QCOMPARE(receipt["review_error"].toString().contains("HTTP 400"),
              recovered);
     if (recovered) {
       QVERIFY(receipt["unresolved"].toArray().contains("Check the caller"));
@@ -2819,7 +3376,7 @@ private slots:
     } else {
       QVERIFY(text.contains("Saved count"));
       QVERIFY(text.contains("Check the caller"));
-      QVERIFY(text.contains("HTTP 503"));
+      QVERIFY(text.contains("HTTP 400"));
       QVERIFY(text.contains("nd-evidence://" + source));
     }
   }
@@ -2972,8 +3529,38 @@ private slots:
              script("count", merge, "joined", rows, {{"count", 4}}),
              script("overwrite", "print('[]')", "a"),
              script("compare", "print('[4]')", "small", {{"x", "@a"}},
-                    {{"equals", "x"}})}));
+                    {{"equals", "x"}}),
+             script("unknown", "print(0)", {},
+                    {{"x", "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"}}),
+             script("bare", "print(x)", {}, {{"x", "@a"}}),
+             toolCall(
+                 "run_python", "input",
+                 {{"code", "print(k)"}, {"inputs", QJsonObject{{"k", 1}}}}),
+             script("own", "print(y)", {}, {{"x", "@a"}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    // A key passed in sources or inputs and read as a variable of its own
+    // name: the error says where the value is.
+    const auto bare = output("bare")["error"].toString();
+    QVERIFY2(bare.contains("NameError: name 'x' is not defined") &&
+                 bare.endsWith(" x is a key of sources: read it as "
+                               "sources['x']."),
+             qPrintable(bare));
+    QVERIFY2(output("input")["error"].toString().endsWith(
+                 " k is a key of inputs: read it as inputs['k']."),
+             qPrintable(output("input")["error"].toString()));
+    QVERIFY2(output("own")["error"].toString().contains("name 'y'") &&
+                 !output("own")["error"].toString().contains("is a key of"),
+             qPrintable(output("own")["error"].toString()));
+    // An ID that names no record comes back as that ID and a way out. The
+    // project's place on this machine is not the model's to know.
+    const auto unknown = output("unknown")["error"].toString();
+    QCOMPARE(output("unknown")["error_code"].toString(), "python_sources");
+    QVERIFY2(unknown.contains("No evidence has the ID "
+                              "0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"),
+             qPrintable(unknown));
+    QVERIFY2(unknown.contains("label, such as R"), qPrintable(unknown));
+    QVERIFY2(!unknown.contains(directory.path()) && !unknown.contains('/'),
+             qPrintable(unknown));
     for (const auto *id :
          {"miss", "dup", "bad", "count", "overwrite", "compare"}) {
       QVERIFY2(output(id).contains("error"), id);
@@ -3025,6 +3612,186 @@ private slots:
     QVERIFY2(done[0][1].toString().isEmpty(),
              qPrintable(done[0][1].toString()));
   }
+  // Each row is a script against one record. The slips are from recorded
+  // conversations: a byte changed while a constant, a key word or a table
+  // was retyped. The rows without one are copies and near values that are
+  // not copies at all.
+  void literalsAreComparedWithRecords_data() {
+    QTest::addColumn<QString>("record");
+    QTest::addColumn<QString>("code");
+    QTest::addColumn<QString>("slip");
+    const QString compare =
+        "if (s198 == 0x7F3CEAAF9C031684 && s1A0 == 0x64700769C624688C) {";
+    QTest::newRow("integer retyped as bytes")
+        << compare
+        << "ct = bytes([0x8C,0x68,0x24,0xC6,0x69,0x07,0x70,0x64,\n"
+           "            0x84,0x16,0x03,0x9C,0xAF,0xAA,0x3C,0x7F, 0xD3])"
+        << "84 16 03 9c af aa 3c 7f here, 84 16 03 9c af ea 3c 7f in R1 "
+           "(0x7F3CEAAF9C031684)";
+    QTest::newRow("integer retyped")
+        << compare << "want = [0x7F3CEAAF9C031684, 0x64700769C624688D]"
+        << "0x64700769C624688D here, 0x64700769C624688C in R1";
+    QTest::newRow("integer copied in either order")
+        << compare
+        << "a = 0x7f3ceaaf9c031684\nb = 0x8c6824c669077064\n"
+           "c = bytes.fromhex('8416039cafea3c7f 8c6824c669077064')"
+        << QString();
+    const QString key = "{\"address\":\"0x2060\",\"bytes_read\":16,"
+                        "\"data\":\"ca2ffcd624a88c239cbb3fcd5dfa25fe\"}";
+    QTest::newRow("word read from bytes")
+        << key << "keyw = [0xd6fc2fca, 0x238ca824, 0xcd3fbb9c, 0xfe25fc5d]"
+        << "0xfe25fc5d here, 0xfe25fa5d in R1 (5d fa 25 fe)";
+    QTest::newRow("words copied from bytes")
+        << key << "keyw = [0xd6fc2fca, 0x238ca824, 0xcd3fbb9c, 0xfe25fa5d]"
+        << QString();
+    const QString table =
+        "{\"address\":\"0x2040\",\"data\":\"8c6824c6690770648416039cafea3c7f"
+        "574e9355874bdf0184c9566506f6a78ad3000000\"}";
+    const QString slipped =
+        "df 01 84 c9 57 65 06 f6 a7 here, df 01 84 c9 56 65 06 f6 a7 in R1";
+    QTest::newRow("table retyped")
+        << table
+        << "t = bytes.fromhex('8c6824c6690770648416039cafea3c7f"
+           "574e9355874bdf0184c9576506f6a78ad3')"
+        << slipped;
+    QTest::newRow("table retyped with escapes")
+        << table
+        << "t = b'\\x87\\x4b\\xdf\\x01\\x84\\xc9\\x57\\x65\\x06\\xf6\\xa7"
+           "\\x8a\\xd3'"
+        << slipped;
+    QTest::newRow("table copied")
+        << table
+        << "t = bytes.fromhex('8c6824c6690770648416039cafea3c7f"
+           "574e9355874bdf0184c9566506f6a78ad3')\n"
+           "u = [0x57, 0x4e, 0x93, 0x55, 0x87, 0x4b, 0xdf, 0x01, 0x84]\n"
+           "v = b'\\x87\\x4b\\xdf\\x01\\x84\\xc9\\x56\\x65\\x06'"
+        << QString();
+    // A compiler stores a 26-byte array as two overlapping 16-byte loads.
+    // The array joined from both has one side in common with either.
+    QTest::newRow("table joined from overlapping reads")
+        << "{\"data\":\"9134390236a1146de38213ac5d03c6b0"
+           "13ac5d03c6b0f82ed4e448fda99107a4011b033b\"}"
+        << "c = bytes.fromhex("
+           "'9134390236a1146de38213ac5d03c6b0f82ed4e448fda99107a4')"
+        << QString();
+    QTest::newRow("neighbouring address")
+        << "{\"address\":\"0x1400085bb\"}\n0x1400085bb  call 0x140008a10\n"
+        << "site = 0x1400085a9\ntarget = 0x140008a18" << QString();
+    QTest::newRow("mask beside a mask")
+        << "v = x & 0xFFFFFFFF00000000;" << "low = 0xFFFFFFFF00000001"
+        << QString();
+    QTest::newRow("unrelated values")
+        << compare
+        << "delta = 0x9E3779B9\nseed = 0x0123456789ABCDEF\n"
+           "sbox = [0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30]"
+        << QString();
+  }
+  void literalsAreComparedWithRecords() {
+    QFETCH(QString, record);
+    QFETCH(QString, code);
+    QFETCH(QString, slip);
+    const auto slips = miscopiedLiterals(code, {{"R1", record}});
+    QStringList described;
+    for (const auto &found : slips)
+      described.append(found.describe());
+    QCOMPARE(described, slip.isEmpty() ? QStringList{} : QStringList{slip});
+  }
+
+  // The refusal comes before the run, so no result of the miscopied value
+  // becomes evidence. The same code sent again is the model's decision.
+  void scriptsWithMiscopiedValuesAreRefusedOnce() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Data", error);
+    QVERIFY2(project, qPrintable(error));
+    QFile file(directory.filePath("sample.txt"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("hello");
+    file.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(file.fileName()), error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Recover the input",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    int step = 0;
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[step]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    const auto script = [](const QString &id, const QString &code) {
+      return toolCall("run_python", id, {{"code", code}});
+    };
+    server.respond(
+        step++,
+        response({script("read", "print('s198 == 0x7F3CEAAF9C031684')")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto label = output("read")["research_source"].toString();
+    QVERIFY(!label.isEmpty());
+    const QString wrong =
+        "print(bytes([0x84,0x16,0x03,0x9C,0xAF,0xAA,0x3C,0x7F]).hex())";
+    const QString right =
+        "print(bytes([0x84,0x16,0x03,0x9C,0xAF,0xEA,0x3C,0x7F]).hex())";
+    server.respond(step++,
+                   response({script("slip", wrong), script("copy", right)}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto slip = output("slip");
+    QCOMPARE(slip["error_code"].toString(), "python_literal");
+    QVERIFY2(slip["error"].toString().contains(
+                 "84 16 03 9c af aa 3c 7f here, 84 16 03 9c af ea 3c 7f in " +
+                 label + " (0x7F3CEAAF9C031684)"),
+             qPrintable(slip["error"].toString()));
+    QVERIFY(!slip.contains("evidence_id"));
+    QCOMPARE(output("copy")["stdout"].toString(), "8416039cafea3c7f\n");
+    server.respond(step++, response({script("again", wrong)}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto again = output("again");
+    QVERIFY2(!again.contains("error"), qPrintable(again["error"].toString()));
+    QCOMPARE(again["stdout"].toString(), "8416039cafaa3c7f\n");
+    // More differences than one refusal names are still raised by it: the
+    // same code sent again runs.
+    QString table = "print('table ";
+    QString copied = "print(len([";
+    for (int i = 0; i < kLiteralReportedSlips + 2; ++i) {
+      const auto word = QString("0x9%1A7C3E5B1D2F461").arg(i);
+      table += word + ' ';
+      copied += QString("0x9%1A7C3E5B1D2F462, ").arg(i);
+    }
+    server.respond(step++, response({script("many", table + "')")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    QVERIFY(!output("many").contains("error"));
+    server.respond(step++, response({script("slips", copied + "]))")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    const auto slips = output("slips")["error"].toString();
+    QCOMPARE(slips.count(" here, "), int(kLiteralReportedSlips));
+    QVERIFY2(slips.contains("; and 2 more."), qPrintable(slips));
+    server.respond(step++, response({script("resent", copied + "]))")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), step + 1, 20000);
+    QCOMPARE(output("resent")["stdout"].toString(),
+             QString::number(kLiteralReportedSlips + 2) + "\n");
+    server.respond(
+        step++,
+        response({submission(
+            "ok", "Recovered",
+            QJsonArray{QJsonObject{{"claim", "The compared constant"},
+                                   {"evidence_ids", QJsonArray{label}}}})}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+  }
+
   void scriptByteOperations() {
     const QString code = QStringLiteral(
         "raw = bytes([0, 128, 255])\n"
@@ -3114,6 +3881,83 @@ private slots:
     QCOMPARE(result["stdout"].toString(), QString("ok\n"));
   }
 
+  // Building bytes is as common in a decoder as reading them: a key or a
+  // table is written back with int.to_bytes or struct.pack. Values match
+  // CPython; a number outside its field is an error, never a truncation.
+  void scriptPacksIntegersAndStructs() {
+    const QString code = QStringLiteral(
+        "import struct\n"
+        "assert (1).to_bytes(2, 'little') == b'\\x01\\x00'\n"
+        "assert (0x1234).to_bytes(2) == b'\\x12\\x34'\n"
+        "assert (255).to_bytes() == b'\\xff' and (0).to_bytes(0, 'big') == "
+        "b''\n"
+        "assert (-2).to_bytes(2, 'little', signed=True) == b'\\xfe\\xff'\n"
+        "assert (-128).to_bytes(1, 'big', signed=True) == b'\\x80'\n"
+        "assert (2**64 - 1).to_bytes(8, 'little') == b'\\xff' * 8\n"
+        "word = 0x64700769C624688C\n"
+        "assert word.to_bytes(8, 'little').hex() == '8c6824c669077064'\n"
+        "assert int.from_bytes(word.to_bytes(8, 'big'), 'big') == word\n"
+        "assert (2**70).to_bytes(9, 'big')[0] == 64\n"
+        "assert (-(2**70)).to_bytes(10, 'little', signed=True)[-1] == 255\n"
+        "for value, length, signed in [(256, 1, False), (-1, 1, False), "
+        "(128, 1, True), (-129, 1, True), (1, 0, False)]:\n"
+        " try:\n  value.to_bytes(length, 'big', signed=signed)\n"
+        " except OverflowError:\n  pass\n"
+        " else:\n  raise AssertionError('overflow')\n"
+        "try:\n (1).to_bytes(-1, 'big')\nexcept ValueError:\n pass\n"
+        "else:\n raise AssertionError('length')\n"
+        "assert struct.pack('<I', 0xdeadbeef) == b'\\xef\\xbe\\xad\\xde'\n"
+        "assert struct.pack('>hB?', -2, 255, True) == b'\\xff\\xfe\\xff\\x01'\n"
+        "assert struct.pack('<QQQQB', word, 0x8AA7F6066556C984, "
+        "0x01DF4B8755934E57, 0x7F3CEAAF9C031684, 0xD3).hex() == "
+        "'8c6824c66907706484c9566506f6a78a574e9355874bdf018416039cafea3c7fd3'\n"
+        "assert struct.pack('<2xH', 1) == b'\\x00\\x00\\x01\\x00'\n"
+        "assert struct.pack('<f', 1.0) == b'\\x00\\x00\\x80\\x3f'\n"
+        "assert struct.pack('>d', -2.5) == b'\\xc0\\x04' + bytes(6)\n"
+        "assert struct.unpack('<iq', struct.pack('<iq', -5, -2**63)) == "
+        "(-5, -2**63)\n"
+        "for fmt, args in [('<B', (256,)), ('<b', (-129,)), ('<I', (-1,)), "
+        "('<H', (1, 2)), ('<Q', (2**64,)), ('<H', ())]:\n"
+        " try:\n  struct.pack(fmt, *args)\n except ValueError:\n  pass\n"
+        " else:\n  raise AssertionError('range or count')\n"
+        "print('ok')");
+    QJsonObject result;
+    builtin::runPython(this, code, {}, QJsonValue::Null,
+                       [&](auto value) { result = value; });
+    QTRY_VERIFY_WITH_TIMEOUT(!result.isEmpty(), 15000);
+    QVERIFY2(!result.contains("error"), qPrintable(result["error"].toString()));
+    QCOMPARE(result["stdout"].toString(), QString("ok\n"));
+  }
+
+  // A checker's affine step or generator is undone with an inverse. The
+  // interpreter used to refuse the negative exponent that asks for one.
+  void scriptInvertsModulo() {
+    const QString code = QStringLiteral(
+        "assert pow(7, -1, 256) == 183 and 7 * pow(7, -1, 256) % 256 == 1\n"
+        "m = 1 << 64\n"
+        "a = 0x3cc6c7b7\n"
+        "assert pow(a, -1, m) * a % m == 1\n"
+        "assert pow(3, -1, -7) == -2 and pow(3, -2, 7) == 4\n"
+        "p = 2**255 - 19\n"
+        "assert pow(2**200 + 1, -1, p) * (2**200 + 1) % p == 1\n"
+        "state = 0x1234ABCD\n"
+        "step = (1664525 * state + 1013904223) % 2**32\n"
+        "assert (step - 1013904223) * pow(1664525, -1, 2**32) % 2**32 == "
+        "state\n"
+        "try:\n pow(2, -1, 4)\n"
+        "except ValueError as error:\n"
+        " assert str(error) == 'base is not invertible for the given "
+        "modulus'\n"
+        "else:\n raise AssertionError('inverse')\n"
+        "print('ok')");
+    QJsonObject result;
+    builtin::runPython(this, code, {}, QJsonValue::Null,
+                       [&](auto value) { result = value; });
+    QTRY_VERIFY_WITH_TIMEOUT(!result.isEmpty(), 15000);
+    QVERIFY2(!result.contains("error"), qPrintable(result["error"].toString()));
+    QCOMPARE(result["stdout"].toString(), QString("ok\n"));
+  }
+
   void scriptFailureAndCancellation() {
     QTemporaryDir directory;
     QFile privateFile(directory.filePath("private.txt"));
@@ -3128,18 +3972,31 @@ private slots:
                          QJsonValue::Null, [&](auto row) { result = row; });
       QTRY_VERIFY2(result.contains("error"), code);
     }
+    // A traceback goes to the model. It names the script and the line the
+    // model wrote, never the temporary folder the script ran in.
+    QJsonObject traced;
+    builtin::runPython(this, "x = 1\ny = x / 0\n", {}, QJsonValue::Null,
+                       [&](auto row) { traced = row; });
+    QTRY_VERIFY(traced.contains("error"));
+    const auto trace = traced["error"].toString();
+    QVERIFY2(trace.contains("File \"analysis.py\", line 2"), qPrintable(trace));
+    QVERIFY2(!trace.contains(QDir::tempPath()), qPrintable(trace));
     QJsonObject result;
     auto cancel =
         builtin::runPython(this, "while True:\n pass", {}, QJsonValue::Null,
                            [&](auto row) { result = row; });
     cancel();
     QTRY_VERIFY(result["cancelled"].toBool());
+    // The wall-time limit, shortened here from its minute.
     result = {};
-    builtin::runPython(this, "while True:\n pass", {}, QJsonValue::Null,
-                       [&](auto row) { result = row; });
+    builtin::runPython(
+        this, "while True:\n pass", {}, QJsonValue::Null,
+        [&](auto row) { result = row; }, {}, 1);
     QTRY_VERIFY_WITH_TIMEOUT(result.contains("error"), 15000);
     QVERIFY(!result["cancelled"].toBool());
     QCOMPARE(result["error_code"].toString(), "python_timeout");
+    QVERIFY2(result["error"].toString().contains("This call had 1 seconds"),
+             qPrintable(result["error"].toString()));
   }
   // A saved key belongs to its server, and no key crosses the network in
   // clear text: saving, testing and sending all hold to it.
@@ -3180,6 +4037,11 @@ private slots:
     // A key for a plain HTTP server on another machine is refused.
     auto settings = saved.toJson().toVariantMap();
     settings["url"] = remote.BaseUrl;
+    QSignalSpy listed(&controller, &HarnessController::modelListResolved);
+    controller.requestModelList(1, settings, "fixture", false);
+    QCOMPARE(listed.size(), 1);
+    QVERIFY(listed[0][1].toJsonArray().isEmpty());
+    QVERIFY(listed[0][2].toString().contains("HTTPS"));
     QVERIFY(!controller.updateModelSettings(settings, "sk-new-key-123456",
                                             false, ""));
     QVERIFY(errors.count() == 1 &&
@@ -3287,7 +4149,76 @@ private slots:
     QCOMPARE(reopened.sideChat()->inheritedMessages().size(), 1);
     QCOMPARE(reopened.sideChat()->messages().last().toMap()["text"].toString(),
              "side answer");
+    const auto usage =
+        reopened.sideChat()->messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(usage["input"].toLongLong(), 12);
+    QCOMPARE(usage["output"].toLongLong(), 7);
+    QVERIFY(usage.contains("elapsedMs"));
   }
+  // One dropped connection or a busy provider used to end a question. The
+  // request that got no answer is sent again unchanged, a bounded number of
+  // times; a request the provider rejects is not.
+  void requestWithoutAnAnswerIsSentAgain_data() {
+    QTest::addColumn<QList<int>>("failures");
+    QTest::addColumn<bool>("answers");
+    QTest::newRow("a dropped connection") << QList<int>{0} << true;
+    QTest::newRow("a busy provider") << QList<int>{503} << true;
+    QTest::newRow("a rate limit, then a dropped connection")
+        << QList<int>{429, 0} << true;
+    QTest::newRow("no answer three times") << QList<int>{0, 503, 0} << false;
+    QTest::newRow("a rejected request") << QList<int>{400} << false;
+    QTest::newRow("a refused key") << QList<int>{401} << false;
+  }
+  void requestWithoutAnAnswerIsSentAgain() {
+    QFETCH(QList<int>, failures);
+    QFETCH(bool, answers);
+    Server server;
+    QTemporaryDir directory;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    loop.TransientRetryDelayMs = 5;
+    QJsonArray retries;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      if (event["kind"] == "model_retry")
+        retries.append(event);
+      return true;
+    };
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", directory.filePath("context.json"));
+    int step = 0;
+    for (const int status : failures) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      // Every attempt is the same request.
+      QCOMPARE(server.Requests[step], server.Requests[0]);
+      if (status)
+        server.respond(step, {{"error", QJsonObject{{"message", "not now"}}}},
+                       status);
+      else
+        server.Sockets[step]->abort();
+      ++step;
+    }
+    if (answers) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      QCOMPARE(server.Requests[step], server.Requests[0]);
+      server.respond(step, response(answer("final answer")));
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY2(done[0][1].toString().isEmpty(),
+               qPrintable(done[0][1].toString()));
+      QCOMPARE(done[0][0].toString(), "final answer");
+      QCOMPARE(retries.size(), failures.size());
+    } else {
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY(!done[0][1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), failures.size());
+      QCOMPARE(retries.size(), failures.size() - 1);
+    }
+    for (qsizetype i = 0; i < retries.size(); ++i)
+      QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
+  }
+
   void sideChatSnapshotDoesNotReplayPendingTools() {
     Server server;
     QTemporaryDir directory;
@@ -3407,7 +4338,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "session", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QList<std::shared_ptr<neverd::plugin::ActionCall>> pending;
     int serial = 0;
     QString error;
@@ -3512,6 +4443,8 @@ private slots:
     server.respond(6, response(answer("Complete")));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toString(), "Complete");
+    QCOMPARE(runtime.turnUsage()["cached"].toInteger(), 4140000);
+    QVERIFY(runtime.turnUsage()["cacheIncomplete"].toBool());
     QVERIFY(done[0][1].toString().isEmpty());
   }
 
@@ -3551,6 +4484,9 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toString(), "Reviewed");
     QCOMPARE(runtime.progress().size(), 2);
+    QCOMPARE(runtime.turnUsage()["input"].toInteger(), 36);
+    QCOMPARE(runtime.turnUsage()["output"].toInteger(), 21);
+    QVERIFY(!runtime.turnUsage().contains("cached"));
   }
 
   void subtasksQueueWithoutStarvingTheCaller_data() {
@@ -3658,6 +4594,163 @@ private slots:
 #endif
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
+  }
+  // A project file and a project-level calculation leave no evidence record.
+  // The delivery tool says where their results belong, and a model that cites
+  // them anyway is told once how to deliver instead of looping on citations.
+  void resultsWithoutRecordsAreDeliveredInTheAnswer() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Files", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.md"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("The service listens on port 8443.\n");
+    notes.close();
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(
+        runtime.start(*project, profile, "", "", "Which port?", "", {}, error),
+        qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(
+        !server.Requests[0]["instructions"].toString().contains("Objects:"));
+    QJsonObject draft;
+    for (const auto &entry : server.Requests[0]["tools"].toArray())
+      if (entry.toObject()["name"] == "submit_result")
+        draft = entry.toObject()["parameters"]
+                    .toObject()["properties"]
+                    .toObject()["result"]
+                    .toObject()["properties"]
+                    .toObject();
+    QVERIFY(draft["findings"].toObject()["description"].toString().contains(
+        "without research_source goes in answer"));
+    QVERIFY(draft["unresolved"].toObject()["description"].toString().contains(
+        "limit of method, belongs in caveats"));
+    server.respond(0, response({toolCall("read_project_file", "notes",
+                                         {{"path", "notes.md"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 10000);
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &entry : server.Requests[request]["input"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return QJsonDocument::fromJson(row["output"].toString().toUtf8())
+              .object();
+      }
+      return QJsonObject{};
+    };
+    QVERIFY(!output(1, "notes").contains("research_source"));
+    // Neither an invented label nor a description of the read can resolve.
+    server.respond(
+        1, response({submission(
+               "cited", "The port is 8443.",
+               {QJsonObject{{"claim", "notes.md names port 8443"},
+                            {"evidence_ids", QJsonArray{"R1"}}},
+                QJsonObject{{"claim", "The file is in the project root"},
+                            {"evidence_ids", QJsonArray{"notes.md"}}}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 10000);
+    const auto rejected = output(2, "cited");
+    QCOMPARE(rejected["error_code"].toString(), "invalid_result");
+    const auto guidance = rejected["error"].toString();
+    QVERIFY2(guidance.contains("findings: []") && guidance.contains("answer"),
+             qPrintable(guidance));
+    QVERIFY2(!guidance.contains("findings[0]") && guidance.count('\n') == 0,
+             qPrintable(guidance));
+    QCOMPARE(done.size(), 0);
+    server.respond(2, response({submission("plain", "The port is 8443.", {})}));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(server.Requests.size(), 3);
+    QCOMPARE(done[0][0].toString(), "The port is 8443.");
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+    QCOMPARE(runtime.resultStatus(), "succeeded");
+  }
+  // A limit of method is not a missing fact. Filed as a caveat it is shown
+  // with a complete delivery; the same sentence under unresolved makes the
+  // delivery partial, as any unknown does.
+  void caveatsLeaveADeliveryComplete_data() {
+    QTest::addColumn<bool>("caveat");
+    QTest::newRow("caveat") << true;
+    QTest::newRow("unresolved") << false;
+  }
+  void caveatsLeaveADeliveryComplete() {
+    QFETCH(bool, caveat);
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Review", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile notes(QDir(project->Directory).filePath("notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("Log\nobserved A\n");
+    notes.close();
+    auto mcp = QDir(QCoreApplication::applicationDirPath())
+                   .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    mcp += ".exe";
+#endif
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(notes.fileName()), error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", mcp, "Read the signature",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QJsonObject draft;
+    for (const auto &entry : server.Requests[0]["tools"].toArray())
+      if (entry.toObject()["name"] == "submit_result")
+        draft = entry.toObject()["parameters"]
+                    .toObject()["properties"]
+                    .toObject()["result"]
+                    .toObject()["properties"]
+                    .toObject();
+    QVERIFY(draft["caveats"].toObject()["description"].toString().contains(
+        "leave the answer complete"));
+    QVERIFY(draft["blocker"].toObject()["description"].toString().startsWith(
+        "Omit unless"));
+    server.respond(0,
+                   response({toolCall("read_file_bytes", "r", {{"size", 4}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    QString label;
+    for (const auto &entry : server.Requests[1]["input"].toArray()) {
+      const auto row = entry.toObject();
+      if (row["type"] == "function_call_output" && row["call_id"] == "r")
+        label = QJsonDocument::fromJson(row["output"].toString().toUtf8())
+                    .object()["research_source"]
+                    .toString();
+    }
+    QVERIFY(!label.isEmpty());
+    const QString limit = "Derived without running the sample.";
+    // A blank or repeated caveat adds nothing to the delivery.
+    const QJsonArray stated{limit, "  ", limit};
+    QJsonObject result{
+        {"answer", "The file begins with Log."},
+        {"findings",
+         QJsonArray{QJsonObject{{"claim", "Read the first bytes"},
+                                {"evidence_ids", QJsonArray{label}}}}},
+        {"unresolved", caveat ? QJsonArray{} : QJsonArray{limit}}};
+    if (caveat)
+      result["caveats"] = stated;
+    server.respond(1, response({toolCall("submit_result", "final",
+                                         {{"result", result}})}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+    const auto text = finished[0][0].toString();
+    QCOMPARE(text.count(limit), 1);
+    QCOMPARE(text.contains("Notes\n- " + limit), caveat);
+    QCOMPARE(text.contains("Open questions\n- " + limit), !caveat);
+    QCOMPARE(runtime.resultStatus(), caveat ? "succeeded" : "partial");
   }
   void subtasksQueueWithoutStarvingTheCaller() {
     QFETCH(bool, cancel);
@@ -3855,6 +4948,12 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 76);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+    for (int round : {1, 2}) {
+      const auto usage =
+          controller.messages().at(round).toMap()["turnUsage"].toMap();
+      QCOMPARE(usage["input"].toLongLong(), 24);
+      QCOMPARE(usage["output"].toLongLong(), 14);
+    }
     QCOMPARE(controller.draft(), "unrelated draft");
     QCOMPARE(controller.messages().size(), 3);
     QJsonObject saved;
@@ -3886,6 +4985,11 @@ private slots:
     QCOMPARE(controller.goal()["status"].toString(), "paused");
     const auto spent = controller.goal()["usedTokens"].toLongLong();
     QVERIFY(spent > 0);
+    const auto stopped =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QVERIFY(stopped["incomplete"].toBool());
+    QCOMPARE(stopped["input"].toLongLong(), 0);
+    QCOMPARE(stopped["output"].toLongLong(), 0);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     QCOMPARE(server.Requests.size(), 1);
     QVERIFY(controller.updateGoal("Test pause", 120000, 6));
@@ -3896,6 +5000,11 @@ private slots:
     QTRY_COMPARE(controller.goal()["status"].toString(), "blocked");
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), spent + 19);
+    const auto resumed =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QVERIFY(!resumed["incomplete"].toBool());
+    QCOMPARE(resumed["input"].toLongLong(), 12);
+    QCOMPARE(resumed["output"].toLongLong(), 7);
     QCOMPARE(server.Requests.size(), 2);
   }
   void goalBudgetStopsBeforeNetwork() {
@@ -3972,7 +5081,8 @@ private slots:
     QVERIFY(resumed.Estimated);
     QJsonObject malformed = resumed.toJson();
     malformed["tokenBudget"] = -1;
-    const auto path = directory.filePath("project/.nd-harness/router/goal.json");
+    const auto path =
+        directory.filePath("project/.nd-harness/router/goal.json");
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
     QJsonObject untouched;
@@ -4004,16 +5114,28 @@ private slots:
                   request);
     QCOMPARE(usage.Tokens, 160);
     QCOMPARE(usage.Input, 140);
+    QVERIFY(usage.CacheReported);
+    QCOMPARE(usage.Cached, 100);
     QCOMPARE(usage.uncachedReplay(50), 40);
     QCOMPARE(usage.uncachedReplay(120), 20);
     usage.observe(
         ModelProtocol::ChatCompletions,
         {{"prompt_tokens", 200},
          {"completion_tokens", 10},
+         {"prompt_cache_hit_tokens", 150},
          {"prompt_tokens_details", QJsonObject{{"cached_tokens", 150}}}},
         request);
+    QCOMPARE(usage.Cached, 150);
     QCOMPARE(usage.Tokens, 210); // Not 160 + 210, and cache not counted twice.
     QCOMPARE(usage.uncachedReplay(50), 0);
+    usage.observe(ModelProtocol::ChatCompletions,
+                  {{"prompt_tokens", 200},
+                   {"completion_tokens", 10},
+                   {"prompt_cache_hit_tokens", 125},
+                   {"prompt_cache_miss_tokens", 75}},
+                  request);
+    QCOMPARE(usage.Cached, 125);
+    QCOMPARE(usage.Tokens, 210);
     ContextUsage resumed;
     QVERIFY(resumed.restore(usage.toJson(profile)));
     QCOMPARE(resumed.Tokens, usage.Tokens);
@@ -4022,6 +5144,7 @@ private slots:
     QVERIFY(!resumed.restore(malformed));
     usage.observe(ModelProtocol::Responses, {}, request);
     QVERIFY(usage.Estimated);
+    QVERIFY(!usage.CacheReported);
     QCOMPARE(usage.uncachedReplay(50), 0);
     usage.observe(ModelProtocol::Responses,
                   {{"input_tokens", 500},
@@ -4035,6 +5158,16 @@ private slots:
                    {"input_tokens_details", QJsonObject{{"cached_tokens", 0}}}},
                   request);
     QCOMPARE(usage.uncachedReplay(50), 450);
+    QVERIFY(usage.CacheReported);
+    QCOMPARE(usage.Cached, 0);
+    usage.observe(ModelProtocol::ChatCompletions,
+                  {{"prompt_tokens", 10},
+                   {"completion_tokens", 1},
+                   {"prompt_cache_hit_tokens", 11}},
+                  request);
+    QVERIFY(usage.Measured);
+    QVERIFY(!usage.CacheReported);
+    QCOMPARE(usage.Cached, 0);
     usage.reset(request);
     QCOMPARE(usage.uncachedReplay(50), 0);
   }
@@ -4156,7 +5289,8 @@ private slots:
     QCOMPARE(saved["usage"].toObject()["retainedTurns"].toInteger(), 2);
     QCOMPARE(saved["usage"].toObject()["preservedRequests"].toInteger(), 1);
     QVERIFY(!audit.isEmpty());
-    HarnessLoop resumed("p", "next", profile, "", std::make_shared<RunBudget>());
+    HarnessLoop resumed("p", "next", profile, "",
+                        std::make_shared<RunBudget>());
     QSignalSpy resumedDone(&resumed, &HarnessLoop::finished);
     resumed.start("Object sample.dll", "What remains?", path);
     QTRY_COMPARE(server.Requests.size(), i + 2);
@@ -4190,7 +5324,7 @@ private slots:
                                     error));
     profile.Protocol = ModelProtocol::Messages;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QSignalSpy finished(&loop, &HarnessLoop::finished);
     loop.start("system", "Continue with the caller", path);
     QTRY_COMPARE(server.Requests.size(), 1);
@@ -4219,7 +5353,7 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QSignalSpy finished(&loop, &HarnessLoop::finished);
     QString error;
     int calls = 0;
@@ -4272,7 +5406,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4335,7 +5469,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     QVERIFY(loop.tools().add(
         "inspect", "Read a report", {},
@@ -4389,7 +5523,7 @@ private slots:
     profile.ContextTokens = 32000;
     profile.OutputTokens = 2000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4469,7 +5603,7 @@ private slots:
     profile.ContextTokens = 12000;
     profile.OutputTokens = 1000;
     HarnessLoop loop("project", "analyst", profile, "",
-                   std::make_shared<RunBudget>());
+                     std::make_shared<RunBudget>());
     QString error;
     int calls = 0;
     QVERIFY(loop.tools().add(
@@ -4748,6 +5882,87 @@ private slots:
       QCOMPARE(server.Requests.size(), reason == "max_output_tokens" ? 2 : 1);
     }
   }
+  // A reasoning model's allowance covers its reasoning, so one long thought
+  // cuts a reply off before any call or answer. That used to end the task.
+  void replyCutOffAtTheOutputLimitIsAskedForAgain_data() {
+    QTest::addColumn<QStringList>("reasons");
+    QTest::addColumn<bool>("answers");
+    QTest::newRow("one cut-off") << QStringList{"max_output_tokens"} << true;
+    QTest::newRow("a cut-off after a tool round")
+        << QStringList{"", "max_output_tokens"} << true;
+    QTest::newRow("a cut-off, a tool round, another cut-off")
+        << QStringList{"max_output_tokens", "", "max_output_tokens"} << true;
+    QTest::newRow("two cut-offs in a row")
+        << QStringList{"max_output_tokens", "max_output_tokens"} << false;
+    QTest::newRow("another incomplete reason")
+        << QStringList{"content_filter"} << false;
+  }
+  void replyCutOffAtTheOutputLimitIsAskedForAgain() {
+    QFETCH(QStringList, reasons);
+    QFETCH(bool, answers);
+    Server server;
+    QTemporaryDir directory;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ReasoningEffort = "high";
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    QString error;
+    QVERIFY(loop.tools().add(
+        "look", "Return a fact", {},
+        [](auto call) { NphTools::succeed(call, {{"fact", "seen"}}); }, error));
+    loop.start("Test", "Question", directory.filePath("context.json"));
+    int step = 0;
+    const auto text = [&](int request) {
+      return QString::fromUtf8(
+          QJsonDocument(server.Requests[request]["input"].toArray()).toJson());
+    };
+    for (const auto &reason : reasons) {
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      if (reason.isEmpty()) {
+        server.respond(
+            step,
+            response({QJsonObject{{"type", "function_call"},
+                                  {"call_id", "c" + QString::number(step)},
+                                  {"name", "look"},
+                                  {"arguments", "{}"}}}));
+      } else {
+        server.respond(
+            step,
+            QJsonObject{{"status", "incomplete"},
+                        {"incomplete_details", QJsonObject{{"reason", reason}}},
+                        {"output", answer("discarded fragment")},
+                        {"usage", QJsonObject{{"input_tokens", 10},
+                                              {"output_tokens", 5}}}});
+      }
+      ++step;
+      if (!answers && step == reasons.size())
+        break;
+      QTRY_COMPARE(server.Requests.size(), step + 1);
+      // Nothing of a cut-off reply reaches the next request, and only the
+      // request that follows one reasons with less effort.
+      QVERIFY(!text(step).contains("discarded fragment"));
+      QCOMPARE(text(step).count("reached the output limit"),
+               reasons.mid(0, step).count("max_output_tokens"));
+      QCOMPARE(
+          server.Requests[step]["reasoning"].toObject()["effort"].toString(),
+          reason.isEmpty() ? "high" : "low");
+    }
+    if (answers) {
+      server.respond(step, response(answer("final answer")));
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY2(done[0][1].toString().isEmpty(),
+               qPrintable(done[0][1].toString()));
+      QCOMPARE(done[0][0].toString(), "final answer");
+    } else {
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY(!done[0][1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), reasons.size());
+    }
+  }
+
   void failedCompactionPreservesHistory_data() {
     QTest::addColumn<bool>("cancel");
     QTest::newRow("empty-summary") << false;
@@ -4879,8 +6094,8 @@ private slots:
   void nativeCredentialsRoundTrip() {
 #ifndef Q_OS_WIN
     if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_KEYRING_TESTS"))
-      QSKIP(
-          "Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native keyring.");
+      QSKIP("Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native "
+            "keyring.");
 #endif
     QTemporaryDir directory;
     Credentials credentials(directory.path());
@@ -4915,8 +6130,8 @@ private slots:
   void modelSettingsWaitForCredentialCommitAndReload() {
 #ifndef Q_OS_WIN
     if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_KEYRING_TESTS"))
-      QSKIP(
-          "Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native keyring.");
+      QSKIP("Set NEVERD_HARNESS_KEYRING_TESTS=1 with an unlocked native "
+            "keyring.");
 #endif
     QTemporaryDir directory;
     QString error;
@@ -4983,6 +6198,7 @@ private slots:
     const auto result = codec.finish(true, {});
     QVERIFY2(result.Error.isEmpty(), qPrintable(result.Error));
     QCOMPARE(text, QStringLiteral("中文"));
+    QCOMPARE(codec.streamedBytes(), 6);
     QCOMPARE(result.Output, output);
     QCOMPARE(result.Calls[0].Id, "call-identity");
     QJsonArray history = result.Output;
@@ -5022,6 +6238,9 @@ private slots:
     QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
     QCOMPARE(turn.Calls[0].Arguments["x"].toInt(), 7);
     QVERIFY(turn.Output[0].toObject().contains("reasoning_content"));
+    QCOMPARE(
+        codec.streamedBytes(),
+        QByteArray("private provider continuationinspect{\"x\":7}").size());
   }
   void anthropicThinkingSignatureAndResults() {
     ProviderCodec codec(ModelProtocol::Messages);
@@ -5053,6 +6272,8 @@ private slots:
         {{"type", "message_stop"}}};
     for (const auto &e : events)
       QVERIFY(codec.feed(sseEvent(e), [](auto) {}));
+    QCOMPARE(codec.streamedBytes(),
+             QByteArray("opaque continuationinspect{\"path\":\"one\"}").size());
     auto turn = codec.finish(true, {});
     QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
     QCOMPARE(turn.Output[0]
@@ -5320,6 +6541,14 @@ private slots:
       return controller.messages().last().toMap()["text"].toString();
     };
     QVERIFY(text().isEmpty());
+    const auto withCache = [](const QJsonArray &items, int hits) {
+      auto reply = response(items);
+      reply["usage"] = QJsonObject{
+          {"input_tokens", 12},
+          {"output_tokens", 7},
+          {"input_tokens_details", QJsonObject{{"cached_tokens", hits}}}};
+      return reply;
+    };
     auto output = answer("A result.");
     output.append(toolCall("list_objects", "two"));
     auto *socket = server.Sockets[1].data();
@@ -5328,20 +6557,25 @@ private slots:
     socket->write(
         sseEvent({{"type", "response.output_text.delta"}, {"delta", "A "}}));
     socket->write(sseEvent(
-        {{"type", "response.completed"}, {"response", response(output)}}));
+        {{"type", "response.completed"}, {"response", withCache(output, 0)}}));
     socket->disconnectFromHost();
     QVERIFY(server.waitForRequest(2));
     QCOMPARE(text().trimmed(), "A result.");
     output = answer("Second update.");
     output.append(toolCall("list_objects", "three"));
-    server.respond(2, response(output));
+    server.respond(2, withCache(output, 7));
     QVERIFY(server.waitForRequest(3));
     QCOMPARE(text().trimmed(), "A result.\n\nSecond update.");
     QCOMPARE(controller.contextUsage()["run"].toMap()["tokens"].toLongLong(),
              1215 + 2 * 19);
-    server.respond(3, response(answer("Final answer.")));
+    server.respond(3, withCache(answer("Final answer."), 11));
     QTRY_VERIFY(!controller.running());
     QCOMPARE(text(), "Final answer.");
+    const auto totals =
+        controller.messages().last().toMap()["turnUsage"].toMap();
+    QCOMPARE(totals["input"].toLongLong(), 1236);
+    QCOMPARE(totals["cached"].toLongLong(), 1018);
+    QVERIFY(!totals["cacheIncomplete"].toBool());
   }
 
   void crossProjectStreamingDoesNotOverwriteDraft() {
@@ -5398,7 +6632,7 @@ private slots:
     QVERIFY(items.last().toObject()["content"].toString().contains(
         "Unfinished task"));
     HarnessLoop resumed("p", "resumed", profile, "",
-                      std::make_shared<RunBudget>());
+                        std::make_shared<RunBudget>());
     QSignalSpy resumedDone(&resumed, &HarnessLoop::finished);
     resumed.start("system", "continue", context);
     QTRY_COMPARE(server.Requests.size(), 2);

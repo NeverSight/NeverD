@@ -54,7 +54,7 @@ struct Token {
   /// Ordinary spelling borrows the parse input; generated spelling belongs
   /// to that parse's arena. Both outlive all tokens, including macro copies.
   llvm::StringRef Text;
-  uint64_t Value = 0;
+  uint32_t ValueIndex = 0;
   TokenKind Kind = TokenKind::End;
   /// A quoted literal's prefix; a character constant's type follows it.
   Encoding Quoted = Encoding::Plain;
@@ -73,6 +73,24 @@ struct Token {
 // SmallVector's trivial relocation path rather than moving each token during
 // vector growth. Zero inline elements keep the complete stream off the stack.
 using TokenList = llvm::SmallVector<Token, 0>;
+
+// Integers and pragma payloads are rare in declaration streams. Keep
+// their full width in one table shared by the source and its macro
+// lexers. Index zero also covers floating and zero-initialized tokens.
+class TokenValues {
+public:
+  uint32_t add(uint64_t Value) {
+    if (!Value)
+      return 0;
+    Values.push_back(Value);
+    return Values.size() - 1;
+  }
+  uint64_t operator[](const Token &T) const { return Values[T.ValueIndex]; }
+
+private:
+  // For a uint64_t element SmallVector bounds its size to 32 bits.
+  llvm::SmallVector<uint64_t, 1> Values{0};
+};
 
 /// What a #pragma pack asks, kept in a pragma token's value.
 enum class PackAction : uint8_t { Set, Reset, Push, PushSet, Pop, PopSet };
@@ -101,14 +119,26 @@ bool sameLayout(const RecordDef &A, const RecordDef &B) {
 class Lexer {
 public:
   Lexer(llvm::StringRef Source, std::vector<SourceProblem> &Problems,
-        llvm::StringSaver &Spellings)
-      : Source(Source), Problems(Problems), Spellings(Spellings) {}
+        llvm::StringSaver &Spellings, TokenValues &Values)
+      : Source(Source), Problems(Problems), Spellings(Spellings),
+        Values(Values) {}
 
   TokenList run() {
     TokenList Tokens;
     Tokens.reserve(Source.size() /
                    ::neverd::limits::types::kCTypeParserSourceBytesPerToken);
-    bool LineStart = true;
+    readBatch(Tokens, 0);
+    return Tokens;
+  }
+
+  // Stop at a complete declaration. Scan delimiters in the expanded
+  // stream, including any tokens supplied by macros. Never split a record
+  // or a prototype, even when one declaration exceeds the capacity hint.
+  bool readBatch(TokenList &Tokens, size_t Limit) {
+    Tokens.clear();
+    bool LineStart = At == 0;
+    size_t Scanned = 0;
+    int64_t Depth = 0;
     while (At < Source.size()) {
       const char C = Source[At];
       if (C == '\n') {
@@ -159,12 +189,34 @@ public:
         }
       if (Next.Kind == TokenKind::End)
         Tokens.pop_back();
+      else if (Limit && Tokens.size() >= Limit &&
+               Next.Kind == TokenKind::Punct && Next.Text == ";") {
+        for (; Scanned < Tokens.size(); ++Scanned) {
+          const Token &T = Tokens[Scanned];
+          if (T.Kind != TokenKind::Punct || T.Text.size() != 1)
+            continue;
+          switch (T.Text.front()) {
+          case '(':
+          case '[':
+          case '{':
+            ++Depth;
+            break;
+          case ')':
+          case ']':
+          case '}':
+            --Depth;
+            break;
+          }
+        }
+        if (!Depth)
+          break;
+      }
     }
     Token End;
     End.Line = Line;
     End.Column = Column;
     Tokens.push_back(End);
-    return Tokens;
+    return At >= Source.size();
   }
 
 private:
@@ -272,9 +324,12 @@ private:
       }
       Result.Kind = TokenKind::Number;
       Result.Text = Text;
-      if (Digits.getAsInteger(Radix, Result.Value))
+      uint64_t V = 0;
+      if (Digits.getAsInteger(Radix, V))
         problem(Result.Line, Result.Column,
                 "'" + Text.str() + "' is no integer this reads");
+      else
+        Result.ValueIndex = Values.add(V);
       return;
     }
     if (C == '"' || C == '\'') {
@@ -365,7 +420,7 @@ private:
     advance();
     if (Quote == '\'') {
       Result.Kind = TokenKind::Number;
-      Result.Value = Text.empty() ? 0 : uint8_t(Text.front());
+      Result.ValueIndex = Values.add(Text.empty() ? 0 : uint8_t(Text.front()));
       Result.Character = true;
     } else {
       Result.Kind = TokenKind::String;
@@ -434,7 +489,7 @@ private:
       Token Pragma;
       Pragma.Kind = TokenKind::Pragma;
       Pragma.Text = Arguments.trim();
-      Pragma.Value = DefaultConventionPragma;
+      Pragma.ValueIndex = Values.add(DefaultConventionPragma);
       Pragma.Line = L;
       Pragma.Column = Col;
       Tokens.push_back(std::move(Pragma));
@@ -456,7 +511,7 @@ private:
       Token Pragma;
       Pragma.Kind = TokenKind::Pragma;
       Pragma.Text = Arguments;
-      Pragma.Value = HeaderPragma;
+      Pragma.ValueIndex = Values.add(HeaderPragma);
       Pragma.Line = L;
       Pragma.Column = Col;
       Tokens.push_back(std::move(Pragma));
@@ -481,7 +536,7 @@ private:
         if (Macro != Macros.end() && Macro->second.size() == 1 &&
             Macro->second.front().Kind == TokenKind::Number &&
             !Macro->second.front().Floating)
-          return Macro->second.front().Value;
+          return Values[Macro->second.front()];
         return std::nullopt;
       };
       for (llvm::StringRef &Part : Parts)
@@ -528,7 +583,7 @@ private:
       Token Pragma;
       Pragma.Kind = TokenKind::Pragma;
       Pragma.Text = Label;
-      Pragma.Value = packToken(Action, Value);
+      Pragma.ValueIndex = Values.add(packToken(Action, Value));
       Pragma.Line = L;
       Pragma.Column = Col;
       Tokens.push_back(std::move(Pragma));
@@ -542,7 +597,7 @@ private:
       if (Macro.empty() || Body.starts_with("("))
         return;
       std::vector<SourceProblem> BodyProblems;
-      Lexer Inner(Body, BodyProblems, Spellings);
+      Lexer Inner(Body, BodyProblems, Spellings, Values);
       TokenList Replacement = Inner.run();
       Replacement.pop_back();
       if (!BodyProblems.empty()) {
@@ -571,6 +626,7 @@ private:
   llvm::StringRef Source;
   std::vector<SourceProblem> &Problems;
   llvm::StringSaver &Spellings;
+  TokenValues &Values;
   size_t At = 0;
   unsigned Line = 1;
   unsigned Column = 1;
@@ -724,19 +780,28 @@ bool declspecWord(llvm::StringRef Word) {
   return Word == "__declspec" || Word == "_declspec";
 }
 
+// Bundled declarations repeat a small set of immutable scalar and named
+// types. Share only the unqualified references, for the lifetime of one
+// header parse. The published library owns the references it actually uses.
+struct HeaderReferences {
+  std::vector<TypeExprRef> Builtins;
+  std::vector<TypeExprRef> Named;
+};
+
 class Parser {
 public:
-  Parser(TokenList Tokens, TypeLibrary &Library, const ParseOptions &Options,
-         ParseResult &Result, bool ReportNames = true)
-      : Parser(std::move(Tokens), Library, &Library, Options, Result,
-               ReportNames) {}
+  Parser(const TokenList &Tokens, const TokenValues &Values,
+         TypeLibrary &Library, const ParseOptions &Options, ParseResult &Result,
+         HeaderReferences *Refs = nullptr)
+      : Parser(Tokens, Values, Library, &Library, Options, Result, Refs) {}
   struct ReadOnly {};
   /// A parse that reads \p Library and changes nothing in it: the prototypes
   /// the text declares are the parse's own (readPrototypes()), and one that
   /// would define a type says so (definesTypes()).
-  Parser(TokenList Tokens, const TypeLibrary &Library, ReadOnly,
-         const ParseOptions &Options, ParseResult &Result)
-      : Parser(std::move(Tokens), Library, nullptr, Options, Result, true) {}
+  Parser(const TokenList &Tokens, const TokenValues &Values,
+         const TypeLibrary &Library, ReadOnly, const ParseOptions &Options,
+         ParseResult &Result)
+      : Parser(Tokens, Values, Library, nullptr, Options, Result, nullptr) {}
 
   const llvm::StringMap<std::shared_ptr<const FunctionDef>> &
   readPrototypes() const {
@@ -744,7 +809,10 @@ public:
   }
   bool definesTypes() const { return DefinesTypes; }
 
-  void run() {
+  // Position is local to this batch. Packing, macros, overloads and name
+  // resolution persist until the end of the source.
+  void run(bool Final = true) {
+    Pos = 0;
     while (peek().Kind != TokenKind::End) {
       const size_t Start = Pos;
       Failed = false;
@@ -752,6 +820,8 @@ public:
       if (Failed)
         recover(Start);
     }
+    if (!Final)
+      return;
     // A record a typedef of its name names, wherever it is defined.
     for (const auto &Entry : SameNamed)
       if (const LocalType *Named = Library.find(Entry.getKey());
@@ -765,10 +835,12 @@ public:
   }
 
 private:
-  Parser(TokenList Tokens, const TypeLibrary &Library, TypeLibrary *Writes,
-         const ParseOptions &Options, ParseResult &Result, bool ReportNames)
-      : Tokens(std::move(Tokens)), Library(Library), Writes(Writes),
-        Options(Options), Result(Result), ReportNames(ReportNames),
+  Parser(const TokenList &Tokens, const TokenValues &Values,
+         const TypeLibrary &Library, TypeLibrary *Writes,
+         const ParseOptions &Options, ParseResult &Result,
+         HeaderReferences *Refs)
+      : Tokens(Tokens), Values(Values), Library(Library), Writes(Writes),
+        Options(Options), Result(Result), Refs(Refs),
         Cpp(Options.Lang == Language::Cpp) {}
 
   void defineType(LocalType Type) {
@@ -950,19 +1022,19 @@ private:
   // The names `typedef struct X X` gives a record, enumeration or union.
   llvm::StringSet<> SameNamed;
   void pragma(const Token &Pragma) {
-    if (Pragma.Value == HeaderPragma) {
+    if (Values[Pragma] == HeaderPragma) {
       Header = Pragma.Text;
       return;
     }
-    if (Pragma.Value == DefaultConventionPragma) {
+    if (Values[Pragma] == DefaultConventionPragma) {
       DefaultConvention = conventionWord(Pragma.Text);
       if (!Pragma.Text.empty() && !DefaultConvention)
         fail(Pragma,
              "unknown default calling convention '" + Pragma.Text + "'");
       return;
     }
-    const auto Action = PackAction(Pragma.Value >> 32);
-    const auto Value = uint32_t(Pragma.Value);
+    const auto Action = PackAction(Values[Pragma] >> 32);
+    const auto Value = uint32_t(Values[Pragma]);
     const auto pop = [&] {
       if (!Pragma.Text.empty()) {
         for (size_t I = PackStack.size(); I; --I) {
@@ -1035,7 +1107,7 @@ private:
   };
 
   void noteType(const std::string &Name) {
-    if (ReportNames && NotedTypes.insert(Name).second)
+    if (!Refs && NotedTypes.insert(Name).second)
       Result.Types.push_back(Name);
   }
 
@@ -1065,7 +1137,7 @@ private:
     if (!Alias)
       Entry->second = true;
     declarePrototype(Name, std::move(Function));
-    if (ReportNames && First)
+    if (!Refs && First)
       Result.Prototypes.push_back(Name);
     return true;
   }
@@ -1353,6 +1425,31 @@ private:
     noteType(Name);
   }
 
+  TypeExprRef builtinReference(Builtin Kind) {
+    if (!Refs)
+      return makeBuiltin(Kind);
+    const size_t Index = static_cast<size_t>(Kind);
+    if (Refs->Builtins.size() <= Index)
+      Refs->Builtins.resize(Index + 1);
+    auto &Ref = Refs->Builtins[Index];
+    if (!Ref)
+      Ref = makeBuiltin(Kind);
+    return Ref;
+  }
+
+  TypeExprRef namedReference(const LocalType &Type) {
+    if (!Refs || !Type.Ordinal || Type.Ordinal > Library.size())
+      return makeNamed(Type.Name, Type.Kind);
+    if (Refs->Named.size() < Type.Ordinal)
+      Refs->Named.resize(Type.Ordinal);
+    // Replacing a forward declaration retains the ordinal. Only reuse
+    // an expression that would spell and classify this declaration alike.
+    auto &Ref = Refs->Named[Type.Ordinal - 1];
+    if (!Ref || Ref->NamedKind != Type.Kind || Ref->Name != Type.Name)
+      Ref = makeNamed(Type.Name, Type.Kind);
+    return Ref;
+  }
+
   /// Reads a declaration's specifiers into \p Spec; false when none name a
   /// type.
   bool specifiers(Specifiers &Spec) {
@@ -1381,7 +1478,7 @@ private:
           fail(T, "'" + Name + "' names no unambiguous catalog type");
           return false;
         }
-        Spec.Type = makeNamed(Found->Name, Found->Kind);
+        Spec.Type = namedReference(*Found);
         Spec.TypeName = true;
         continue;
       }
@@ -1515,7 +1612,7 @@ private:
         // Resolve the word and its kind together; ordinary typedefs need
         // only one lookup in the library.
         if (auto Found = builtinWords().find(W); Found != builtinWords().end())
-          Spec.Type = makeBuiltin(Found->second);
+          Spec.Type = builtinReference(Found->second);
         else if (const std::optional<unsigned> Bytes =
                      exactLongDoubleBytes(W)) {
           // The long double C's prelude declares exactly so large, which
@@ -1530,11 +1627,11 @@ private:
                         std::to_string(Own));
             return false;
           }
-          Spec.Type = makeBuiltin(Builtin::LongDouble);
+          Spec.Type = builtinReference(Builtin::LongDouble);
         } else if (const LocalType *Named = findTypeName(W)) {
           // A typedef the declarations made, such as glibc's size_t, keeps
           // its name, including va_list when the header defines it.
-          Spec.Type = makeNamed(Named->Name, Named->Kind);
+          Spec.Type = namedReference(*Named);
           Spec.TypeName = true;
         } else if (vaListWord(W)) {
           // Windows and i386 pass the variable arguments' address; other
@@ -1547,13 +1644,14 @@ private:
                     "types do not know");
             return false;
           }
-          Spec.Type = makePointer(makeBuiltin(Builtin::Char), pointerSize());
+          Spec.Type =
+              makePointer(builtinReference(Builtin::Char), pointerSize());
         } else if (W == "size_t" || W == "uintptr_t")
-          Spec.Type = makeBuiltin(pointerSize() == 8 ? Builtin::ULongLong
-                                                     : Builtin::UInt);
+          Spec.Type = builtinReference(pointerSize() == 8 ? Builtin::ULongLong
+                                                          : Builtin::UInt);
         else if (W == "ptrdiff_t" || W == "intptr_t" || W == "ssize_t")
-          Spec.Type = makeBuiltin(pointerSize() == 8 ? Builtin::LongLong
-                                                     : Builtin::Int);
+          Spec.Type = builtinReference(pointerSize() == 8 ? Builtin::LongLong
+                                                          : Builtin::Int);
         else
           break;
         take();
@@ -1605,7 +1703,7 @@ private:
         }
         Type = Words.Float ? Builtin::ComplexFloat : Builtin::ComplexDouble;
       }
-      Spec.Type = makeBuiltin(Type);
+      Spec.Type = builtinReference(Type);
     }
     if (!Spec.Type) {
       // The word that ended the specifiers is the one no type has.
@@ -2544,7 +2642,7 @@ private:
         fail(At, "'" + At.Text + "' is a floating constant, not an integer");
         return std::nullopt;
       }
-      return int64_t(take().Value);
+      return int64_t(Values[take()]);
     }
     if (isPunct("(")) {
       // A cast to an integer type keeps the value's bits in its width.
@@ -2754,7 +2852,7 @@ private:
           Named && Named->Kind == TypeKind::Typedef && Named->Target)
         Pointer = Named->Target;
     if (Pointer->Kind != TypeExprKind::Pointer || !Pointer->Element ||
-        peek().Kind != TokenKind::Number || peek().Value != 0) {
+        peek().Kind != TokenKind::Number || Values[peek()] != 0) {
       fail(peek(), "expected a null pointer to a record");
       return std::nullopt;
     }
@@ -2843,7 +2941,8 @@ private:
                                : "a static assertion fails: " + Message);
   }
 
-  TokenList Tokens;
+  const TokenList &Tokens;
+  const TokenValues &Values;
   size_t Pos = 0;
   const TypeLibrary &Library;
   /// The library definitions go to; none where the parse only reads.
@@ -2854,7 +2953,7 @@ private:
   bool DefinesTypes = false;
   const ParseOptions &Options;
   ParseResult &Result;
-  const bool ReportNames;
+  HeaderReferences *const Refs;
   llvm::StringSet<> NotedTypes;
   /// Each routine seen in this source, and whether it has its own declaration.
   llvm::StringMap<bool> RoutineNames;
@@ -2877,7 +2976,8 @@ std::string cTypeNameKey(llvm::StringRef Name) {
   std::vector<SourceProblem> Problems;
   llvm::BumpPtrAllocator Storage;
   llvm::StringSaver Spellings(Storage);
-  const auto Tokens = Lexer(Name, Problems, Spellings).run();
+  TokenValues Values;
+  const auto Tokens = Lexer(Name, Problems, Spellings, Values).run();
   if (!Problems.empty())
     return {};
   std::string Key;
@@ -2945,21 +3045,21 @@ ParseResult parseTypes(llvm::StringRef Source, TypeLibrary &Library,
 
 static ParseResult readCDeclarations(llvm::StringRef Source,
                                      TypeLibrary &Library,
-                                     const ParseOptions &Options,
-                                     bool ReportNames) {
+                                     const ParseOptions &Options) {
   ParseResult Result;
   llvm::BumpPtrAllocator Storage;
   llvm::StringSaver Spellings(Storage);
-  TokenList Tokens = Lexer(Source, Result.Problems, Spellings).run();
+  TokenValues Values;
+  TokenList Tokens = Lexer(Source, Result.Problems, Spellings, Values).run();
   if (Result.Problems.empty())
-    Parser(std::move(Tokens), Library, Options, Result, ReportNames).run();
+    Parser(Tokens, Values, Library, Options, Result).run();
   return Result;
 }
 
 ParseResult parseCTypes(llvm::StringRef Source, TypeLibrary &Library,
                         const ParseOptions &Options) {
   TypeLibrary::Trial Trial(Library);
-  ParseResult Result = readCDeclarations(Source, Library, Options, true);
+  ParseResult Result = readCDeclarations(Source, Library, Options);
   if (Result.ok() || Options.KeepGoing)
     Trial.keep();
   return Result;
@@ -2970,7 +3070,33 @@ std::optional<SourceProblem> readFreshHeader(llvm::StringRef Source,
   assert(!Library.size() && Library.prototypes().empty());
   ParseOptions Options;
   Options.Origin = TypeOrigin::Header;
-  ParseResult Result = readCDeclarations(Source, Library, Options, false);
+  // Retain the parser and preprocessor state, but reuse token storage
+  // after the last declaration in each batch. Lexical errors retain their
+  // original priority over errors from parsing an earlier declaration.
+  constexpr auto Batch = ::neverd::limits::types::kFreshHeaderBatchTokens;
+  ParseResult Result;
+  llvm::BumpPtrAllocator Storage;
+  llvm::StringSaver Spellings(Storage);
+  TokenValues Values;
+  TokenList Tokens;
+  Tokens.reserve(
+      std::min<size_t>(
+          Batch, Source.size() /
+                     ::neverd::limits::types::kCTypeParserSourceBytesPerToken) +
+      1);
+  std::vector<SourceProblem> Lexical;
+  Lexer Input(Source, Lexical, Spellings, Values);
+  HeaderReferences Refs;
+  Parser Reader(Tokens, Values, Library, Options, Result, &Refs);
+  for (;;) {
+    const bool Final = Input.readBatch(Tokens, Batch);
+    if (!Lexical.empty())
+      return std::move(Lexical.front());
+    if (Result.ok())
+      Reader.run(Final);
+    if (Final)
+      break;
+  }
   if (!Result.ok())
     return std::move(Result.Problems.front());
   return std::nullopt;
@@ -2988,14 +3114,15 @@ FunctionDeclaration parseFunctionDeclaration(llvm::StringRef Source,
     Text += ";";
   llvm::BumpPtrAllocator Storage;
   llvm::StringSaver Spellings(Storage);
-  TokenList Tokens = Lexer(Text, Result.Problems, Spellings).run();
+  TokenValues Values;
+  TokenList Tokens = Lexer(Text, Result.Problems, Spellings, Values).run();
   if (Result.Problems.empty()) {
     ParseOptions One = Options;
     One.KeepGoing = false;
     // A declaration that only uses types reads against the library itself;
     // one that would define a type reads again on a copy of its own, for the
     // same problems as always.
-    Parser Reading(Tokens, Library, Parser::ReadOnly{}, One, Result);
+    Parser Reading(Tokens, Values, Library, Parser::ReadOnly{}, One, Result);
     Reading.run();
     const llvm::StringMap<std::shared_ptr<const FunctionDef>> *Declares =
         &Reading.readPrototypes();
@@ -3003,7 +3130,7 @@ FunctionDeclaration parseFunctionDeclaration(llvm::StringRef Source,
     if (Reading.definesTypes()) {
       Result = ParseResult();
       Scratch.emplace(Library);
-      Parser(std::move(Tokens), *Scratch, One, Result).run();
+      Parser(Tokens, Values, *Scratch, One, Result).run();
       Declares = &Scratch->prototypes();
     }
     if (Result.Problems.empty()) {

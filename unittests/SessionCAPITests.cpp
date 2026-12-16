@@ -4067,10 +4067,12 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   ASSERT_TRUE(View);
   EXPECT_TRUE(View->Complete);
   const auto *Read = View->Pages.Output.Functions.data();
-  const auto Index = View->ByEntry.find(Entry);
-  ASSERT_NE(Index, View->ByEntry.end());
-  ASSERT_LT(Index->second, View->Pages.Maps.size());
-  EXPECT_FALSE(View->Pages.Maps[Index->second].Positions.empty());
+  EXPECT_TRUE(View->ByEntry.empty());
+  EXPECT_TRUE(View->LineStarts.empty());
+  ASSERT_FALSE(View->Pages.Output.Functions.empty());
+  EXPECT_EQ(Read->Entry, Entry);
+  ASSERT_FALSE(View->Pages.Maps.empty());
+  EXPECT_FALSE(View->Pages.Maps.front().Positions.empty());
   // The bounded page, which needs the whole read without it
   // (BoundedFastMissLeavesTheWholeImageReadAvailable), is paged from what
   // was read, as the whole read's page is.
@@ -4083,6 +4085,7 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
   EXPECT_EQ(Page,
             takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  EXPECT_EQ(View->LineStarts.size(), 1u);
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
@@ -4093,6 +4096,7 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
   EXPECT_TRUE(neverd::sdk::toSession(Session)->FastView->Complete);
+  EXPECT_TRUE(neverd::sdk::toSession(Session)->FastView->LineStarts.empty());
   EXPECT_NE(
       takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 0, 8))
           .find("renamed_entry"),
@@ -4129,6 +4133,7 @@ TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   EXPECT_FALSE(View.Complete);
   EXPECT_EQ(View.ByEntry.size(), Capacity);
   EXPECT_FALSE(View.ByEntry.count(First));
+  EXPECT_EQ(View.LineStarts.size(), Capacity);
   EXPECT_EQ(page(First), FirstPage);
 }
 
@@ -13742,9 +13747,14 @@ TEST_F(SessionCAPITest, SymbolicSourceKeepsTheLocalVariadicImportContract) {
   }
 }
 
+// Both ordinary source routes already fold (x ^ y) + 2 * (x & y).
+// Keep a sum that still exercises the optional symbolic simplifier:
+// 2 * (x | y) - (x ^ y) + 7 == x + y + 7 modulo 2^32.
+static constexpr std::string_view
+    SymbolicSum("\x89\xf8\x09\xf0\x01\xc0\x31\xf7\x29\xf8\x83\xc0\x07\xc3", 14);
+
 TEST_F(SessionCAPITest, SourceOptionsKeepOrdinaryAndEnhancedPagesIndependent) {
-  // (x ^ y) + 2 * (x & y), followed by a separately named constant function.
-  std::string Body("\x89\xf8\x31\xf0\x21\xf7\x01\xff\x01\xf8\xc3", 11);
+  std::string Body(SymbolicSum);
   Body.resize(16, '\x90');
   Body.append("\xb8\x07\x00\x00\x00\xc3", 6);
   const auto Path =
@@ -13752,7 +13762,8 @@ TEST_F(SessionCAPITest, SourceOptionsKeepOrdinaryAndEnhancedPagesIndependent) {
   ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
   const auto Entry = neverd_session_entry_addr(Session);
   auto &State = *neverd::sdk::toSession(Session);
-  State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry, 11));
+  State.Img.Symbols.push_back(
+      neverd::Symbol::makeFunc(Entry, SymbolicSum.size()));
   State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry + 16, 6));
   neverd::sdk::SessionTestAccess::resetFunctions(State);
   const auto Ordinary = takeString(neverd_decompile(Session, Entry));
@@ -15249,14 +15260,8 @@ TEST_F(SessionCAPITest, UserFunctionAttributesDecideHowCallsEndAndPersist) {
 }
 
 TEST_F(SessionCAPITest, WholeProgramSourceSimplifiesSymbolicallyOnRequest) {
-  // entry: return (a ^ b) + 2 * (a & b), the mixed Boolean-arithmetic
-  // spelling of a + b.
   const auto Input =
-      write("mba.elf",
-            makeNativeELF(false, 0x400000, {},
-                          std::string_view("\x89\xf8\x31\xf0\x89\xf9\x21\xf1"
-                                           "\x01\xc9\x01\xc8\xc3",
-                                           13)));
+      write("mba.elf", makeNativeELF(false, 0x400000, {}, SymbolicSum));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
   const auto keepsMBA = [&](int UseLlvmRoute) {
     const std::string Program =

@@ -752,6 +752,49 @@ private:
     });
   }
 
+  /// The number \p E is, under integer conversions and views of its bits:
+  /// none for an address. Every view it takes reads its first operand.
+  static std::optional<uint64_t> numberValue(const HighExpr &E,
+                                             unsigned Depth = 0) {
+    if (Depth > ::neverd::limits::ir::kHighDemandedBytesMaxConstantMaskDepth ||
+        !E.Type || E.Type->Kind != NdTypeKind::Int || !E.Type->Size ||
+        E.Type->Size > 8)
+      return std::nullopt;
+    const uint64_t Mask = E.Type->Size == 8
+                              ? ~uint64_t{0}
+                              : (uint64_t{1} << (E.Type->Size * 8)) - 1;
+    if (E.Kind == ExprKind::Const) {
+      if (!E.Operands.empty() || E.AddressOwnerVA != InvalidVA ||
+          isAddressProvenance(E.ConstProvenance))
+        return std::nullopt;
+      return E.ConstVal & Mask;
+    }
+    if (E.Operands.empty() || !E.Operands[0])
+      return std::nullopt;
+    const HighExpr &In = *E.Operands[0];
+    const auto Value = numberValue(In, Depth + 1);
+    if (!Value)
+      return std::nullopt;
+    const unsigned InBits = In.Type->Size * 8;
+    const auto Widened = [&](bool Signed) {
+      if (!Signed || InBits == 64)
+        return *Value & Mask;
+      const uint64_t Sign = uint64_t{1} << (InBits - 1);
+      return ((*Value ^ Sign) - Sign) & Mask;
+    };
+    if (E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast)
+      return Widened(E.Kind == ExprKind::Cast && In.Type->IsSigned);
+    if (E.Kind == ExprKind::UnaryOp &&
+        (E.Op == NdOp::INT_ZEXT || E.Op == NdOp::INT_SEXT))
+      return Widened(E.Op == NdOp::INT_SEXT);
+    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::SUBBYTES &&
+        E.Operands.size() == 2 && E.Operands[1] &&
+        E.Operands[1]->Kind == ExprKind::Const &&
+        E.Operands[1]->ConstVal < In.Type->Size)
+      return (*Value >> (E.Operands[1]->ConstVal * 8)) & Mask;
+    return std::nullopt;
+  }
+
   void projectDefinitions() {
     walkStmts(Func.Body, [&](HighStmt &S) {
       if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
@@ -765,6 +808,22 @@ private:
       const auto Mask = At->second & allBytes(exprBytes(*S.Val));
       if (Mask == allBytes(exprBytes(*S.Val)))
         return;
+      // A number reads nothing: projecting away bits it sets drops no work
+      // and only prints another number, which is what no use reads of it.
+      // Such a definition keeps the number it writes, its views taken.
+      if (const auto Number = numberValue(*S.Val);
+          Number && (*Number & Mask.getZExtValue()) != *Number) {
+        if (S.Val->Kind != ExprKind::Const) {
+          const HighExpr *Leaf = S.Val.get();
+          while (Leaf->Kind != ExprKind::Const)
+            Leaf = Leaf->Operands.front().get();
+          auto Written = std::make_shared<HighExpr>(*Leaf);
+          Written->ConstVal = *Number;
+          Written->Type = S.Val->Type;
+          S.Val = std::move(Written);
+        }
+        return;
+      }
       S.Val = projectHighIntegerBits(S.Val, Mask.getZExtValue());
     });
   }

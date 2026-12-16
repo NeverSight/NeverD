@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "BuiltinTools.h"
 #include "Config.h"
+#include "LiteralCheck.h"
 #include "ResearchRuntime.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
@@ -340,17 +341,21 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    limits::binary_tools::kToolsPagePageLimitIntegerMaximum),
            revision},
           inspect("list_functions"), {"list_functions"});
+    // The exact source can carry inline assembly where C cannot say what an
+    // instruction does. The engine's reading pseudocode is the plain view of
+    // the same function, so both are offered and the engine decides which
+    // it has.
     add("read_decompilation",
-        "Read source or IR. Continue at next_offset or skip declarations with "
-        "body_offset.",
+        "Read exact source, fast pseudocode for reading, or IR. Continue at "
+        "next_offset or skip declarations with body_offset.",
         {objectId, param("address", "Function name or hex VA"),
          QJsonObject{
              {"id", "representation"},
              {"type", "choice"},
-             {"title", "Pseudocode or IR representation"},
+             {"title", "Exact source, reading pseudocode (fast) or IR"},
              {"default", "source"},
-             {"choices", QJsonArray{"source", "c", "rust", "go", "llvmc", "low",
-                                    "med", "high", "llvm"}}},
+             {"choices", QJsonArray{"source", "fast", "c", "rust", "go",
+                                    "llvmc", "low", "med", "high", "llvm"}}},
          offset,
          integer("limit", "Maximum output lines", 50, 1,
                  limits::binary_tools::
@@ -472,10 +477,13 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       {"read_decompilation", "list_xrefs"});
   add("run_python",
       QStringLiteral(
-          "Fresh Monty Python (%1 s, %2 MiB). Print results. inputs is a dict, "
-          "evidence is JSON, text or None. Read saved data via sources['x']. "
-          "Supports bytes, Latin-1 and scalar struct unpacking. No host files, "
-          "processes or external packages.")
+          "Fresh Monty Python (%1 s, %2 MiB). Print results. Load record "
+          "data instead of retyping it: evidence_id gives one record as "
+          "evidence, sources maps your keys to records, read as "
+          "sources[key]. A JSON record is parsed (a byte read is a dict with "
+          "hex 'data'), any other is text. inputs is a dict. Supports bytes, "
+          "int.to_bytes/from_bytes, Latin-1, re and scalar struct "
+          "pack/unpack. No host files, processes or external packages.")
           .arg(kScriptSeconds)
           .arg(kScriptMemoryMiB),
       {param("code", {}, model_limits::kMaxToolTextCharacters),
@@ -484,7 +492,8 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                    {"type", "object"},
                    {"default", QJsonObject{}}},
        param("evidence_id", "Evidence ID or research_source"),
-       param("save_as", "Print one JSON array or object to save as @name."),
+       param("save_as", "Keep one printed JSON array or object as @name for "
+                        "later sources, in place of the output."),
        QJsonObject{
            {"id", "sources"},
            {"title",
@@ -514,9 +523,6 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     return;
   const QHash<QString, QStringList> aliases{
       {"project_metadata", {"binary metadata", "文件概况", "文件信息"}},
-      {"read_disassembly", {"assembly", "instructions", "汇编", "反汇编"}},
-      {"read_bytes",
-       {"mapped bytes", "virtual address", "地址字节", "内存数据"}},
       {"read_cfg", {"cfg", "control flow graph", "控制流", "基本块", "流程图"}},
       {"read_cfg_summary",
        {"cfg summary", "block count", "控制流摘要", "基本块数量"}},
@@ -540,9 +546,13 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     const auto name = QString::fromStdString(definition.name());
     if (registered.contains(name))
       continue;
+    // Instructions and mapped bytes are what a doubtful decompilation is
+    // checked against. A model that has to discover them falls back on
+    // decoding raw file bytes by hand, so they are offered from the start.
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
-        name == "read_decompilation" || name == "search";
+        name == "read_decompilation" || name == "read_disassembly" ||
+        name == "read_bytes" || name == "search";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
@@ -942,6 +952,26 @@ const AnalysisObject *ResearchRuntime::objectForTool(const QString &bound,
       requested.isEmpty() ? (bound.isEmpty() ? SelectedId : bound) : requested;
   if (id.isEmpty() && ProjectValue.Objects.size() == 1)
     id = ProjectValue.Objects.first().Id;
+  const auto known = [&](const QString &candidate) {
+    return std::any_of(
+        ProjectValue.Objects.cbegin(), ProjectValue.Objects.cend(),
+        [&](const AnalysisObject &object) { return object.Id == candidate; });
+  };
+  if (!requested.isEmpty() && !known(requested)) {
+    // The instructions and list_objects show each object's name beside its
+    // ID, and a model sends either. A name that one object in scope answers
+    // to is that object; the runtime does not choose between several.
+    QStringList named;
+    for (const auto &candidate : ProjectValue.Objects)
+      if (candidate.Name == requested && objectInScope(bound, candidate.Id))
+        named.append(candidate.Id);
+    if (named.size() > 1) {
+      error = "Several objects are named " + requested + ". Use an object_id.";
+      return nullptr;
+    }
+    if (named.size() == 1)
+      id = named.first();
+  }
   if (!objectInScope(bound, id)) {
     error = "Object is outside this agent's analysis scope.";
     return nullptr;
@@ -1000,8 +1030,16 @@ struct ScriptInputs {
       QString error;
       const auto id = loop.resolveEvidence(ref.toString(), error);
       QJsonObject source;
-      if (!error.isEmpty() || !EvidenceStore::read(project, id, source, error))
+      if (!error.isEmpty())
         return error;
+      // An ID is long to copy and a label is not. Say so where an ID failed.
+      if (!EvidenceStore::read(project, id, source, error))
+        return ref.toString() == id && !loop.records().isEmpty()
+                   ? error +
+                         " A record read in this task also goes by its "
+                         "label, such as " +
+                         loop.records().first().first + "."
+                   : error;
       if ((!Object.isEmpty() && Object != source["objectId"]) ||
           !source["successful"].toBool() || !source["complete"].toBool() ||
           source["nextOffset"].toInteger() != -1)
@@ -1111,7 +1149,61 @@ QString checkScriptOutput(const QJsonObject &check, const QJsonObject &sources,
     result["checked"] = check;
   return {};
 }
+
+// Models often read a key they passed in sources or inputs as a variable of
+// that name. Say where the value is; the script stays as written.
+QString passedKeyHint(const QString &error, const QJsonObject &args) {
+  static const QRegularExpression undefined(QStringLiteral(
+      R"(NameError: name '([A-Za-z_][A-Za-z0-9_]*)' is not defined)"));
+  const auto match = undefined.match(error);
+  if (!match.hasMatch())
+    return {};
+  const auto name = match.captured(1);
+  for (const auto &table :
+       {QStringLiteral("sources"), QStringLiteral("inputs")})
+    if (args[table].toObject().contains(name))
+      return QStringLiteral(" %1 is a key of %2: read it as %2['%1'].")
+          .arg(name, table);
+  return {};
+}
 } // namespace
+
+QString ResearchRuntime::literalIssue(const HarnessLoop &loop,
+                                      const QString &code) {
+  QList<LiteralRecord> records;
+  qsizetype characters = 0;
+  for (const auto &[label, id] : loop.records()) {
+    if (characters >= kLiteralRecordCharacters)
+      break;
+    QJsonObject record;
+    QString error;
+    if (!EvidenceStore::read(ProjectValue, id, record, error))
+      continue;
+    records.append({label, record["text"].toString()});
+    characters += records.last().Text.size();
+  }
+  // Every difference found is raised by this refusal, also one the text has
+  // no room to name: the same code sent again must run.
+  QStringList fresh;
+  qsizetype unnamed = 0;
+  for (const auto &slip : miscopiedLiterals(code, records)) {
+    const QString key = slip.Typed + '\n' + slip.Expected;
+    if (ReportedSlips.contains(key))
+      continue;
+    ReportedSlips.insert(key);
+    if (fresh.size() < kLiteralReportedSlips)
+      fresh.append(slip.describe());
+    else
+      ++unnamed;
+  }
+  if (fresh.isEmpty())
+    return {};
+  return "Not run: a value in the code is one byte away from a record. " +
+         fresh.join("; ") +
+         (unnamed ? QString("; and %1 more").arg(unnamed) : QString{}) +
+         ". Correct it, or load the record through sources. Send the same "
+         "code again if the difference is intended.";
+}
 
 void ResearchRuntime::runScript(const HarnessLoop &loop, const QString &bound,
                                 Call call) {
@@ -1144,11 +1236,20 @@ void ResearchRuntime::runScript(const HarnessLoop &loop, const QString &bound,
     }
     target = *object;
   }
+  // A script with a miscopied value would save a wrong result as evidence.
+  if (const auto issue = literalIssue(loop, args["code"].toString());
+      !issue.isEmpty()) {
+    reply(call, {{"error_code", "python_literal"}, {"error", issue}});
+    return;
+  }
   call->onCancel(builtin::runPython(
       this, args["code"].toString(), args["inputs"].toObject(), input.Evidence,
       [this, call, target, args, input, name](QJsonObject result) {
         if (plugin::terminal(call->snapshot().Phase))
           return;
+        if (result.value("error_code") == "python_failed")
+          result["error"] = result["error"].toString() +
+                            passedKeyHint(result["error"].toString(), args);
         if (!result.contains("error")) {
           const auto error = checkScriptOutput(args["check"].toObject(),
                                                input.Sources, name, result);

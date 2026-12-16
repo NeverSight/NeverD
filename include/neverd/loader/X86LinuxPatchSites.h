@@ -11,6 +11,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 
+#include <utility>
 #include <vector>
 
 namespace llvm::object {
@@ -66,29 +67,52 @@ struct X86LinuxPatchSites {
     uint64_t Size;
   };
   llvm::DenseMap<va_t, ColdPart> ColdParts;
-  // _printk and __warn_printk have identical fixed parameters but
-  // different result contracts. The format is the last fixed parameter.
+  // A format's position, grammar and the fixed ABI are separate facts.
+  // In particular alloc_workqueue takes the format before two integers.
   struct Logger {
     uint8_t FixedCount;
     bool ReturnsValue;
-    // The final fixed argument is the format. Earlier arguments are
-    // not necessarily pointers even when their carriers are pointer-sized.
     enum class Prefix : uint8_t {
       Context,
-      Bounded,    // buffer, size_t
-      Allocating, // optional context, gfp_t; returns a string
-      ModuleLine, // module, u32 line, optional acpi_status
-      ContextInt, // context, signed error or offset
-      WaitFlag    // bool wait
+      Bounded,       // buffer, size_t
+      Allocating,    // optional context, gfp_t; returns a string
+      ModuleLine,    // module, u32 line, optional acpi_status
+      ContextInt,    // context, signed error or offset
+      WaitFlag,      // bool wait
+      Workqueue,     // format, unsigned flags, int max_active
+      Thread,        // function, data, int node, format
+      LogLevel,      // log, prefix, char level, format
+      TypeDetail,    // verifier, type, bool details, format
+      MemberDetail,  // verifier, type, member or section info, format
+      LeadingWord,   // xenbus transaction id or gfp_t, pointers, format
+      ContextOffset, // verifier, u32 offset, format
+      Device         // class, parent, dev_t, data, format
     };
     Prefix Form = Prefix::Context;
+    bool Scan = false;
+
+    unsigned formatIndex() const {
+      return Form == Prefix::Workqueue ? 0 : FixedCount - 1;
+    }
   };
   llvm::DenseMap<va_t, Logger> Loggers;
+  // The linker-proved prefix of a mixed .rodata preceding __ro_after_init.
+  std::pair<va_t, va_t> LogData;
   bool isVoidLogger(va_t Entry) const {
     const auto It = Loggers.find(Entry);
     return It != Loggers.end() && !It->second.ReturnsValue;
   }
 };
+
+/// Linker range, also available before construction of the patch index.
+std::pair<va_t, va_t> x86LinuxLogData(const BinaryImage &Image);
+
+/// Require every byte (including the terminator) to be stable at runtime.
+bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size);
+
+/// Known fixed-arity kernel interfaces that consume a pathname by content.
+bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
+                            unsigned Arity, unsigned Index);
 
 /// Read once before discovery; consumers must check byte-patch invalidation.
 void readX86LinuxPatchSites(

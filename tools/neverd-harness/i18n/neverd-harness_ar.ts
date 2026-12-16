@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>سيظهر هنا عدد رموز الإخراج في الثانية عند توفر البيانات.</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>العدد التقديري لرموز الإخراج خلال الثانية الأخيرة في جميع التدفقات النشطة.</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>متوسط عدد رموز الإخراج في الثانية للرد الأخير. يشمل وقت طلبات النموذج انتظار الرمز الأول ويستثني تنفيذ الأدوات وانتظار الموافقات.</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>بيانات التخزين المؤقت غير متاحة</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>من الذاكرة المؤقتة %1 (جزئي)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>من الذاكرة المؤقتة %1 (%2٪)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 وارد / %2 صادر · المدة %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -905,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>ستُحذف المحادثة ومحادثاتها الجانبية نهائيًا مع المسودات والسياق والخطط والأهداف. ستبقى ملفات المشروع وعناصر التحليل والذاكرة والأدلة وسجلات التشغيل.</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>أوضاع دوال ARM/Thumb…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>أوضاع دوال ARM/Thumb</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -1053,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>البحث عن نماذج</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>لا توجد نماذج مطابقة</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1097,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>معرّف النموذج لدى الخادم</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>اختيار نموذج</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>جارٍ الجلب…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>جلب النماذج</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2061,9 +2126,25 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>أوقف التحليل في هذه المحادثة أو في المحادثة الجانبية أولًا.</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>لا يزال تحليل أو دردشة جانبية أو استعلام أدلة قيد التشغيل لهذا الكائن. أكمله أو أوقفه قبل تغيير طريقة تحميل الكائن.</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>أدخل كل عنوان دالة ست عشري مرة واحدة، متبوعًا بـ :arm أو :thumb. افصل بين الإدخالات بفواصل.</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>حُفظت أوضاع الدوال. تقرأ التحليلات الجديدة الكائن بها.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>لم تستجب خدمة النموذج. إعادة المحاولة (%1 من %2)</translation>
+    </message>
     <message>
         <source>Thinking · step %1</source>
         <translation>جارٍ التفكير · الخطوة %1</translation>
@@ -2135,6 +2216,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open questions</source>
         <translation>الأسئلة المفتوحة</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>ملاحظات</translation>
     </message>
     <message>
         <source>Review interrupted. Partial results saved.</source>
@@ -2332,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>تتجاوز استجابة النموذج حد الحجم المُكوَّن.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>تعذّر جلب النماذج (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>تعذّر جلب النماذج. تحقّق من عنوان URL لواجهة API أو أدخل اسم النموذج يدويًا.</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>لم يُرجع الخادم أي نماذج. أدخل اسم النموذج يدويًا.</translation>
     </message>
 </context>
 <context>
@@ -2670,6 +2770,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>إعدادات مساحة العمل</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>قد لا تسجّل صورة ARM ذات 32 بت ما إذا كانت الدالة شيفرة ARM أم Thumb، ولا يفكّ NeverD ترميز دالة كهذه. أدخل وضع كل دالة منها. يفكّ NeverD الترميز كما حُدِّد، فتحقّق بعد الحفظ ممّا تبدأ به الدوال. تُحفظ الأوضاع بجوار الملف وتسري في مساحة العمل أيضًا.</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>جارٍ قراءة طريقة تحميل NeverD للكائن…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>جارٍ الحفظ…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>تم الحفظ. تبدأ الدوال الآن بما يلي:</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>تم الحفظ. لا يوجد وضع دالة محدَّد.</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>الدوال غير المعروضة: %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>أوضاع الدوال</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>تنطبق أوضاع دوال ARM/Thumb على صورة ARM ذات 32 بت يحمّلها NeverD وفق تنسيقها الخاص. هذا الكائن ليس كذلك.</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>لم يُجب NeverD.</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>لم يحتفظ NeverD بأوضاع الدوال كما أُدخلت.</translation>
     </message>
 </context>
 </TS>

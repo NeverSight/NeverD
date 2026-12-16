@@ -1,4 +1,4 @@
-//===- WorkspaceClient.h - QML frontend to the Harness CLI --------*- C++ -*-===//
+//===- WorkspaceClient.h - QML frontend to the Harness CLI ------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -40,7 +40,7 @@ public:
   QVariantList inheritedMessages() const {
     return State.value("inheritedMessages").toArray().toVariantList();
   }
-#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                                \
+#define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                              \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
 #include "WorkspaceProtocol.def"
 #undef HARNESS_SIDE_PROPERTY
@@ -121,6 +121,8 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(bool reviewBusy READ reviewBusy NOTIFY reviewChanged)
   Q_PROPERTY(QVariantList changes READ changes NOTIFY reviewChanged)
   Q_PROPERTY(
+      QVariantMap functionModes READ functionModes NOTIFY functionModesChanged)
+  Q_PROPERTY(
       QVariantList draftContext READ draftContext NOTIFY conversationChanged)
   Q_PROPERTY(
       QString connectionStatus READ connectionStatus NOTIFY connectionChanged)
@@ -129,7 +131,8 @@ class WorkspaceClient final : public QObject {
 
 public:
   explicit WorkspaceClient(const QString &directory, QObject *parent = nullptr);
-  bool initialize(const QString &project, QString &error);
+  bool initialize(const QString &project, QString &error,
+                  bool automaticTitles = false);
   QString dataDirectory() const { return Directory; }
   SideChatClient *sideChat() const { return Side; }
   Q_INVOKABLE bool prepareClose();
@@ -137,7 +140,7 @@ public:
   void setLanguage(const QString &language);
   Q_INVOKABLE QString pathFromUrl(const QString &url) const;
   Q_INVOKABLE QString shortcutText(const QString &sequence) const;
-#define HARNESS_PROPERTY(Type, Name, Signal)                                     \
+#define HARNESS_PROPERTY(Type, Name, Signal)                                   \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
@@ -166,6 +169,11 @@ public:
   Q_INVOKABLE bool resolveAnalysisObjectApproval(const QString &id, bool allow);
   Q_INVOKABLE void relocateObject(const QString &projectId,
                                   const QString &objectId, const QString &path);
+  Q_INVOKABLE void readFunctionModes(const QString &projectId,
+                                     const QString &objectId);
+  Q_INVOKABLE void applyFunctionModes(const QString &projectId,
+                                      const QString &objectId,
+                                      const QString &text);
   Q_INVOKABLE void setDraft(const QString &text);
   Q_INVOKABLE bool saveRequest(const QString &objectId);
   Q_INVOKABLE void refreshFiles();
@@ -196,9 +204,13 @@ public:
   Q_INVOKABLE void testConnection(const QVariantMap &settings,
                                   const QString &key, bool clearKey);
   Q_INVOKABLE void cancelConnectionTest();
-  Q_INVOKABLE void requestModelContext(int requestId, const QVariantMap &settings,
+  Q_INVOKABLE void requestModelContext(int requestId,
+                                       const QVariantMap &settings,
                                        const QString &key, bool clearKey);
   Q_INVOKABLE void cancelModelContext();
+  Q_INVOKABLE void requestModelList(int requestId, const QVariantMap &settings,
+                                    const QString &key, bool clearKey);
+  Q_INVOKABLE void cancelModelList();
   Q_INVOKABLE bool sendRequest(const QString &objectId);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
@@ -246,12 +258,15 @@ signals:
   void goalChanged();
   void evidenceChanged();
   void reviewChanged();
+  void functionModesChanged();
   void connectionChanged();
   void sideChatChanged();
   void operationError(const QString &message);
   void notice(const QString &message);
   void modelSettingsSaved();
   void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelListResolved(int requestId, const QVariantList &models,
+                         const QString &error);
   void evidenceOpened(const QString &id, const QString &title);
   void sideChatOpened();
 

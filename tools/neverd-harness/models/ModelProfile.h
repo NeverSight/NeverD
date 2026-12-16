@@ -81,6 +81,12 @@ inline constexpr int kCompactOutputDivisor = 8;
 inline constexpr int kEstimatedBytesPerToken = 3;
 inline constexpr int kRunAutosaveMs = 1000;
 inline constexpr int kStreamUiUpdateMs = 40;
+inline constexpr int kOutputRateSampleMs = 500;
+// A request that got no answer is sent again this many times, after a pause
+// that doubles from the first and never exceeds the last.
+inline constexpr int kTransientRetries = 2;
+inline constexpr int kTransientRetryDelayMs = 2000;
+inline constexpr int kTransientRetryMaxDelayMs = 30000;
 inline constexpr int kProcessExitWaitMs = 1000;
 inline constexpr int kMaxToolTextCharacters = 65536;
 inline constexpr int kToolSearchResultCount = 4;

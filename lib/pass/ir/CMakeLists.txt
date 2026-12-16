@@ -19,6 +19,7 @@ add_neverd_component_library(NeverDPassIR
   simplify/common/SymSimplifyFinite.cpp
   simplify/common/SymSimplifyPredicates.cpp
   simplify/common/SymSimplifyTranslator.cpp
+  simplify/common/WordIdentityPass.cpp
   safety/RuntimeBoundsSanitizer.cpp
 
   LINK_COMPONENTS

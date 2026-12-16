@@ -1,4 +1,4 @@
-//===- main.cpp - Standalone NeverD Harness desktop -------------------------===//
+//===- main.cpp - Standalone NeverD Harness desktop -----------------------===//
 //
 // NeverD Decompiler
 //
@@ -12,9 +12,9 @@
 #include "Config.h"
 #include "app/MarkdownDocument.h"
 #include "client/WorkspaceClient.h"
+#include "platform/AppPaths.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/HarnessWindowFrame.h"
-#include "platform/AppPaths.h"
 #include "platform/OfflineQml.h"
 
 #include <QCommandLineParser>
@@ -155,7 +155,8 @@ int main(int argc, char **argv) {
                             : parser.isSet("show-settings") ? "model-settings"
                                                             : "activate";
 
-  const QString directory = neverd::harness::harnessHome(parser.value("data-dir"));
+  const QString directory =
+      neverd::harness::harnessHome(parser.value("data-dir"));
   // One window per data directory: a second start brings the first one
   // forward instead of failing on the directory's lock.
   const QString instanceName =
@@ -188,7 +189,8 @@ int main(int argc, char **argv) {
   neverd::harness::HarnessAppearance appearance(directory, uiFont);
   appearance.refresh();
   neverd::harness::WorkspaceClient controller(directory);
-  controller.initialize(parser.value("project"), startupError);
+  controller.initialize(parser.value("project"), startupError,
+                        /*automaticTitles=*/true);
 
   const QString panel = parser.value("show-panel");
   if (!panel.isEmpty() && panel != "files" && panel != "progress" &&
@@ -198,7 +200,7 @@ int main(int argc, char **argv) {
                    "evidence, review or research.";
   neverd::harness::HarnessWindowFrame frame;
   qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
-                                                   "MarkdownDocument");
+                                                     "MarkdownDocument");
   // Declared before the engine, which asks it for a manager while it lives.
   neverd::harness::OfflineAccessFactory offline;
   QQmlApplicationEngine engine;
@@ -246,8 +248,8 @@ int main(int argc, char **argv) {
                        appearance.refresh();
                    });
   QObject::connect(&appearance,
-                   &neverd::harness::HarnessAppearance::languageChanged, &engine,
-                   [&engine, &controller, &appearance, mirror] {
+                   &neverd::harness::HarnessAppearance::languageChanged,
+                   &engine, [&engine, &controller, &appearance, mirror] {
                      engine.retranslate();
                      mirror();
                      controller.setLanguage(appearance.language());

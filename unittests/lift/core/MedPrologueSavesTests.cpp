@@ -239,7 +239,7 @@ TEST(ARMSourceFrames, FormattedForwardingReadsOnlyTheProvenArgumentWords) {
     // exactly the same optional words, without changing any supplied value.
     std::vector<MedFunc> Selected{Outer};
     const auto Support = llvm::ArrayRef<MedFunc>(Funcs).drop_back();
-    med_calling_conv_detail::bindARMOmittedPrintWords(Image, Selected, Support);
+    med_calling_conv_detail::bindOmittedPrintWords(Image, Selected, Support);
     const bool Optional =
         S == Shape::Forward || S == Shape::Extra || S == Shape::Plain;
     const auto Padding = MedVar::makeConst(0, sizeof(uint32_t),
@@ -248,11 +248,11 @@ TEST(ARMSourceFrames, FormattedForwardingReadsOnlyTheProvenArgumentWords) {
               Optional ? Padding : Left);
     EXPECT_EQ(Selected.front().CallInfos.back().Args[2], Word(91));
     Selected.front() = Outer;
-    med_calling_conv_detail::bindARMOmittedPrintWords(Image, Selected,
-                                                      Support.drop_back());
+    med_calling_conv_detail::bindOmittedPrintWords(Image, Selected,
+                                                   Support.drop_back());
     EXPECT_EQ(Selected.front().CallInfos.front().Args[2], Left);
 
-    med_calling_conv_detail::boundARMSourcePrintCalls(Image, Funcs);
+    med_calling_conv_detail::boundSourcePrintCalls(Image, Funcs);
     finalizeVariadicCallees(Funcs, Image.Arch, Image.Format, {}, &Image);
     ASSERT_GE(Use.Args.size(), 4u);
     EXPECT_EQ(Use.Args[1], Word(37));

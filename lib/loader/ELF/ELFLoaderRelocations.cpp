@@ -32,6 +32,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -70,6 +71,7 @@ bool hasObjectRelocationWriters(Arch Target) {
   if (Target == Arch::TargetArch)                                              \
     return true;
 #include "ELFObjectRelocationWriters.def"
+
   return false;
 }
 
@@ -711,8 +713,13 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
 
     const Elf_Shdr *SymSH2 = getShdr<ELFT>(Sections, SH.sh_link);
     llvm::StringRef SymStrTab;
-    if (SymSH2 &&
-        (!Externs.SymbolSlots.empty() || !Externs.CommonSlots.empty())) {
+    // An undefined symbol of a relocatable object that the object also
+    // defines, global or weak, is that definition (definedGlobalsByName).
+    std::unordered_map<std::string, uint32_t> DefinedHere;
+    if (SymSH2 && IsRelocatable)
+      DefinedHere = definedGlobalsByName(ELF, *SymSH2);
+    if (SymSH2 && (IsRelocatable || !Externs.SymbolSlots.empty() ||
+                   !Externs.CommonSlots.empty())) {
       if (auto TabOr = ELF.getStringTableForSymtab(*SymSH2))
         SymStrTab = *TabOr;
       else
@@ -757,7 +764,17 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
         if (!SymsOr) {
           llvm::consumeError(SymsOr.takeError());
         } else if (RSym < SymsOr->size()) {
-          const Elf_Sym &Sym = (*SymsOr)[RSym];
+          const Elf_Sym *Named = &(*SymsOr)[RSym];
+          if (Named->st_shndx == SHN_UNDEF && !DefinedHere.empty() &&
+              !SymStrTab.empty())
+            if (auto NameOr = Named->getName(SymStrTab)) {
+              if (const auto It = DefinedHere.find(NameOr->str());
+                  It != DefinedHere.end() && It->second < SymsOr->size())
+                Named = &(*SymsOr)[It->second];
+            } else {
+              llvm::consumeError(NameOr.takeError());
+            }
+          const Elf_Sym &Sym = *Named;
           SymVal = Sym.st_value;
           SymIsFunction =
               Sym.getType() == STT_FUNC || Sym.getType() == STT_GNU_IFUNC;

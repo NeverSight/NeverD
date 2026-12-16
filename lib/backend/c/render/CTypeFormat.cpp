@@ -25,6 +25,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/StringScan.h"
 #include "neverd/types/LocalTypes.h"
@@ -300,8 +301,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   }
   // printk prefixes a log level with KERN_SOH. Three octal digits keep
   // the following level digit separate from the escape in both C views.
-  const bool LogPrefix = Img->AArch64LinuxKernel && Remain >= 3 &&
-                         Base[0] == 1 &&
+  const bool LogPrefix = (Img->AArch64LinuxKernel || Img->X86LinuxSites) &&
+                         Remain >= 3 && Base[0] == 1 &&
                          ((Base[1] >= '0' && Base[1] <= '7') || Base[1] == 'c');
   // UTF-8 text keeps its bytes: the narrow execution character set C
   // compilers default to spells them as the source does.
@@ -310,10 +311,16 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
   for (size_t I = LogPrefix ? 1 : 0; I < Remain; ++N) {
     const uint8_t Ch = Base[I];
     if (Ch == 0) {
-      if (!HasStableBytes(I + 1) ||
-          (LogPrefix && (!Img->readOnlyAfterRelocations(Addr, I + 1) ||
-                         Img->hasBytePatchIn(Addr, I + 1))))
+      if (!HasStableBytes(I + 1))
         return std::nullopt;
+      if (LogPrefix) {
+        const bool Stable = Img->X86LinuxSites
+                                ? isX86LinuxLogData(*Img, Addr, I + 1)
+                                : Img->readOnlyAfterRelocations(Addr, I + 1) &&
+                                      !Img->hasBytePatchIn(Addr, I + 1);
+        if (!Stable)
+          return std::nullopt;
+      }
       if (N == 0)
         return AllowEmpty ? std::optional<std::string>("\"\"") : std::nullopt;
       return "\"" + Body + "\"";
@@ -571,6 +578,27 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
   const auto Bytes = readableDataBytes(
       Img, Addr, ::neverd::limits::backend::kCTypeFormatStringWindow);
   return Bytes ? bytesStringComment(*Bytes) : std::nullopt;
+}
+
+std::optional<std::string>
+imageCountedStringComment(const BinaryImage *Img, va_t Addr, uint64_t Count) {
+  if (!Count || Count > ::neverd::limits::backend::kCTypeFormatStringWindow)
+    return std::nullopt;
+  const auto Bytes = readableDataBytes(Img, Addr, Count);
+  if (!Bytes || Bytes->size() != Count)
+    return std::nullopt;
+  const llvm::StringRef Text(reinterpret_cast<const char *>(Bytes->data()),
+                             Bytes->size());
+  // Text, not a record that a number follows: no zero byte, and no control
+  // byte but the tab, line and escape ones text holds.
+  for (const unsigned char Ch : Text)
+    if ((Ch < 0x20 && Ch != '\t' && Ch != '\n' && Ch != '\r' && Ch != 0x1B) ||
+        Ch == 0x7F)
+      return std::nullopt;
+  const auto *Cursor = reinterpret_cast<const llvm::UTF8 *>(Bytes->data());
+  if (!llvm::isLegalUTF8String(&Cursor, Cursor + Bytes->size()))
+    return std::nullopt;
+  return quotedStringText(strings::Encoding::UTF8, Text);
 }
 
 std::optional<std::string>

@@ -2275,7 +2275,8 @@ void FunctionPrinter::carriedTemp(const Assignment &A) {
   temp(A.Temp);
 }
 
-void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
+void FunctionPrinter::statement(const Statement &S, uint32_t Index,
+                                size_t &NextUsedResult) {
   // A branch and a computed jump are written where the block ends.
   if (S.Kind == StatementKind::Gap && S.hasUnknownSuccessor())
     return; // Written after the register assignments at the end of the path.
@@ -2289,14 +2290,19 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     for (const Assignment &A : Pending)
       if (A.V == NoValue && A.Statement == Index && A.Temp != 0)
         ResultTemp[std::min<uint32_t>(A.Number, 2)] = A.Temp;
-    for (const auto &[Owner, V] : ResultsUsed)
-      if (Owner == Index) {
-        const uint32_t Number = std::min<uint32_t>(Values.node(V).B, 2);
-        if (ResultTemp[Number] == 0)
-          ResultTemp[Number] = newTemp();
-        TempOf[V] = ResultTemp[Number];
-        ResultValue[Number] = V;
-      }
+    while (NextUsedResult < ResultsUsed.size()) {
+      const auto [Owner, V] = ResultsUsed[NextUsedResult];
+      if (Owner > Index)
+        break;
+      ++NextUsedResult;
+      if (Owner != Index)
+        continue;
+      const uint32_t Number = std::min<uint32_t>(Values.node(V).B, 2);
+      if (ResultTemp[Number] == 0)
+        ResultTemp[Number] = newTemp();
+      TempOf[V] = ResultTemp[Number];
+      ResultValue[Number] = V;
+    }
   };
   auto Assign = [&](unsigned Size) {
     if (ResultTemp[0]) {
@@ -2456,8 +2462,15 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     indent();
     const auto &Gap = Function->Gaps.find(S.Address)->second;
     if (Gap.OpaqueFloating) {
-      Out->append(Gap.Reason);
-      Out->append(" // x87/MMX state and memory effects unknown.\n");
+      if (Gap.Reason.empty()) {
+        Out->append("// Skipped x87/MMX instruction at 0x");
+        hex(S.Address);
+        Out->append(". ");
+      } else {
+        Out->append(Gap.Reason);
+        Out->append(" // ");
+      }
+      Out->append("x87/MMX state and memory effects unknown.\n");
     } else {
       Out->append("// Skipped ");
       Out->append(Gap.Reason);
@@ -2583,7 +2596,15 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   }
   llvm::sort(Stale);
 
-  size_t NextStale = 0;
+  // References need not visit results in the order of the calls. Group
+  // them by producer for a single forward scan, preserving the order in
+  // which outputs of the same statement receive their temporary names.
+  const auto ByProducer = [](const auto &L, const auto &R) {
+    return L.first < R.first;
+  };
+  if (!std::is_sorted(ResultsUsed.begin(), ResultsUsed.end(), ByProducer))
+    llvm::stable_sort(ResultsUsed, ByProducer);
+  size_t NextUsedResult = 0, NextStale = 0;
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
     if (Saves[B.FirstStatement + I])
@@ -2601,7 +2622,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Statements[I - 1].Kind == StatementKind::Branch &&
         Survivor[Id] == NoBlock)
       continue;
-    statement(S, B.FirstStatement + I);
+    statement(S, B.FirstStatement + I, NextUsedResult);
   }
 
   const Statement *End = endOf(Id);

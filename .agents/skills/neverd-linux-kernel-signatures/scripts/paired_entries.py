@@ -14,10 +14,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "signatures/scripts"), str(ROOT / "pluginsdk/python")]
 from build_mapped_kernel import verify_matches
-from build_vmlinux import ImageCheck, digest, load, reason, sha
+from build_vmlinux import ImageCheck, digest, is_type_marker, load, reason, sha
 from check_vmlinux_matches import score
 from mapped_alternatives import AlternativeTable
-from mapped_branches import branch_counts, branch_target, check_body
+from mapped_branches import branch_counts, branch_target, check_body, linkage_counts
+from mapped_exports import read_versions
 from mapped_references import ReferenceIndex
 from neverd_plugin.ffi import HostAPI
 
@@ -29,6 +30,27 @@ def paired_table(receipt, data, section, base):
     if not section or section[0] != base + start or section[1] != data[start:end]:
         raise ValueError("alternative table differs from the paired ELF")
     return AlternativeTable.from_image(data, (start, end))
+
+
+def paired_versions(receipt, path):
+    if ("export_versions_sha256" in receipt) != (path is not None):
+        raise ValueError("supply --export-versions exactly when recorded in the profile")
+    if path is not None:
+        versions, fingerprint = read_versions(path)
+        if fingerprint != receipt["export_versions_sha256"]:
+            raise ValueError("export versions digest mismatch")
+        return versions
+    return None
+
+
+def verify_export_sections(sections, data, base):
+    for section in sections:
+        if section.name not in ("__ksymtab", "__ksymtab_gpl", "__ksymtab_strings",
+                                "__kcrctab", "__kcrctab_gpl"):
+            continue
+        pos = section.address - base
+        if pos < 0 or not data.startswith(section.data, pos):
+            raise ValueError("export table differs from the paired ELF")
 
 
 def paired_references(proof, data, address, size, references):
@@ -49,7 +71,18 @@ def paired_references(proof, data, address, size, references):
         if not item:
             return None
         identity, raw = item
-        if "object" in identity:
+        if "export" in identity:
+            if dst < 0 or not data.startswith(bytes(8), dst):
+                return None
+        elif (src, dst) in markers:
+            # The paired ELF proves the slot and landing, not donor visibility.
+            # Do not accept a marker as a target alias or a callee name.
+            marker = markers[src, dst]
+            if ("slot" not in identity or identity["slot"] != identity["callee"] + ".cfi_jt"
+                    or not isinstance(marker, str) or not is_type_marker(marker)):
+                return None
+            identity = {**identity, "donor_marker": marker}
+        elif "object" in identity:
             start = dst - identity["field"]
             if start < 0 or not data.startswith(raw, start):
                 return None
@@ -61,6 +94,8 @@ def paired_references(proof, data, address, size, references):
                 identity["links"] = links
         return identity
 
+    markers = {(int(r["donor_va"], 16), int(r["image_offset"], 16)): r["donor_marker"]
+               for r in proof["references"] if "donor_marker" in r}
     linked = {(int(r["donor_va"], 16), int(r["image_offset"], 16))
               for r in proof["references"] if "links" in r}
     entries = {}
@@ -81,6 +116,15 @@ def check_branches(sites, receipt, data, code, *, table=None, references=None):
     if (count != receipt.get("reference_check", {"sites": 0})["sites"] or
             ("reference_check" in receipt) != ("reference_map_sha256" in receipt)):
         raise ValueError("inconsistent reference site count")
+    counts = linkage_counts(linked, linked)
+    versions = "export_versions_sha256" in receipt
+    markers = receipt.get("verify_cfi_markers") is True
+    if (counts["marked_slots"] and not markers or counts["export_loads"] and not versions
+            or ("verify_cfi_markers" in receipt) != markers
+            or ("linkage_check" in receipt) != (versions or markers)
+            or (versions or markers) and ("reference_check" not in receipt
+                                         or counts != receipt["linkage_check"])):
+        raise ValueError("inconsistent linkage evidence")
     if not linked:
         return
 
@@ -192,7 +236,7 @@ def verify_replay(original, assisted, sites):
     return sorted(after.keys() - before.keys())
 
 
-def audit(image, vmlinux, profile, sdk):
+def audit(image, vmlinux, profile, sdk, *, export_versions=None):
     receipt = json.loads((profile / "receipt.json").read_text())
     data = image.read_bytes()
     image_hash = sha(data)
@@ -203,6 +247,8 @@ def audit(image, vmlinux, profile, sdk):
     patterns = (profile / name).read_bytes()
     if sha(patterns) != receipt["pattern_sha256"]:
         raise ValueError("PAT digest mismatch")
+
+    versions = paired_versions(receipt, export_versions)
 
     # Keep sidecars out of both sessions. No save, symbol import or rename.
     with tempfile.TemporaryDirectory() as folder:
@@ -226,7 +272,11 @@ def audit(image, vmlinux, profile, sdk):
             if linked and section.is_code(offset, size):
                 code[key] = names
         table = paired_table(receipt, data, target.alternatives, base)
-        references = (ReferenceIndex.from_source(target), base) if has_refs else None
+        references = None
+        if has_refs:
+            if versions is not None:
+                verify_export_sections(target.objects[0].values(), data, base)
+            references = ReferenceIndex.from_source(target, versions=versions), base
         sites = checked_sites(profile / "sites.jsonl", receipt, data, functions,
                               code=code, table=table, references=references)
         symbols = subprocess.check_output(["llvm-nm", "--defined-only", "--no-sort", "-S",
@@ -247,6 +297,8 @@ def audit(image, vmlinux, profile, sdk):
         raise ValueError(f"independent ELF verification failed: {stats}")
     if digest(vmlinux) != target.metadata["vmlinux_sha256"]:
         raise ValueError("target ELF changed during verification")
+    if export_versions is not None and digest(export_versions) != receipt["export_versions_sha256"]:
+        raise ValueError("export versions changed during verification")
     return {"image_sha256": image_hash, "pattern_sha256": receipt["pattern_sha256"],
             "vmlinux_sha256": target.metadata["vmlinux_sha256"],
             "build_id": target.metadata["build_id"], "sdk_sha256": digest(sdk),
@@ -260,5 +312,8 @@ if __name__ == "__main__":
     parser.add_argument("vmlinux", type=Path)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True, help="trusted local libneverd shared library")
+    parser.add_argument("--export-versions", type=Path, metavar="MODULE_SYMVERS",
+                        help="the vmlinux version table bound to this profile, if any")
     args = parser.parse_args()
-    print(json.dumps(audit(args.image, args.vmlinux, args.profile, args.sdk), indent=2))
+    print(json.dumps(audit(args.image, args.vmlinux, args.profile, args.sdk,
+                           export_versions=args.export_versions), indent=2))

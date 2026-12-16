@@ -846,9 +846,10 @@ and the provider stores that function there, as the tests' provider does,
 whose harness translates the local ones, so a Rust payload's vtable a
 translated panic hands the runtime calls the functions. Go code is left
 out: it calls through its own closure words. HighC ordinarily defines such
-an object with its slots naming the functions. Selected Rust functions on
-Intel and arm64 macOS instead share the original Mach-O storage across
-translation units. Vtable entries bind to the corresponding translated
+an object with its slots naming the functions. Selected Rust functions of a
+Mach-O image (Intel and arm64 macOS) or a COFF one instead share the original
+image storage across translation units: a unit's own copy of the bytes would
+define a symbol another unit defines too, as MinGW's `.refptr.__xc_a`. Vtable entries bind to the corresponding translated
 functions by their distinct linker symbols. A slot the loader binds to a symbol,
 which the program can change after it did and so reads from the storage,
 LLVM C names likewise, for each such slot its code reads
@@ -4596,6 +4597,12 @@ Borland's MAPs without an Rva+Base column, and names made up from an address
 dialects the output sections' addresses and sizes, and most functions outside
 the image's code mean another layout. Discovery passes over a MAP that
 mismatches; a named one fails the load unless the request takes it unchecked.
+An IDA 9 database the caller names (`neverd_session_set_ida_database_path`,
+the command line's `--ida-database`) is read last and never found beside the
+image (`debug/IDADatabaseNames`): its function names, where the image maps
+code, fill what the image, a PDB or DWARF and a MAP leave unnamed. It must
+record its input's SHA-256, and that must be the loaded file's; otherwise the
+load fails.
 
 DWARF companions are found in GDB's order (`DWARFLocation.def`): the image's own
 sections, a `.dSYM` beside a Mach-O image, the file a debug directory keeps under
@@ -4636,6 +4643,28 @@ in rank order (`reloadDebugInformation`), so the result is the one a load that
 named the file gives: a PDB loaded after a MAP replaces the MAP's names. User
 names, comments and edits are kept, and the session is left as it was when the
 input changed or a file fails to load.
+
+## IDA databases
+
+`loader/IDA/IDADatabase` reads an IDA 9 database (`.i64`, header version 910)
+without IDA: the records of its ID0 B-tree in key order, from pages of
+prefix-compressed keys, and from them the names of addresses, regular and
+repeatable comments, the ranges of the functions and segments, and the MD5 and
+SHA-256 of the input file the database describes. Another header version, a
+packed (compressed) database, or a tree whose pages, entries or keys do not fit
+where they are fails clearly. A record of a known kind that does not unpack is
+reported with the reason, and its list is marked partial.
+`neverd_ida_database_json` pages through what a database states, one kind at a
+time, without a session. A load can read a database's function names as debug
+information of names alone (see Debug information files), which saves nothing. `neverd_ida_import_json` gives a session's image the
+database's function names, or all of its names, and its comments, and only
+once the database's SHA-256 of its input is the loaded file's. A name the
+image's name check refuses, or one at an address the image does not map, is
+listed with the reason and not applied. A database most of whose functions lie
+where the image maps nothing, such as a rebased one, is refused. A dry run
+reports the same without changing the session. The import is saved with the
+image's names and annotations, or, when the options ask, held for the session
+alone.
 
 ## Local types boundary
 
@@ -4710,10 +4739,19 @@ The API's `btf` origin distinguishes these records from header defaults.
 The x86-64 kernel call solver also uses this table index, without building
 the local type library. Only a unique BTF definition with one unambiguous
 ELF function binding can supply a fixed, register-only scalar signature.
+For a SysV AMD64 parameter, an unpadded struct with a single integer,
+enum or pointer occupying the entire object has the member's carrier.
+This does not classify aggregate results, bitfields or unions.
 Legacy producers may mark every definition static. Reject external
-declarations, aggregates, variadic tails, patched images and conflicting
+declarations, other aggregates, variadic tails, patched images and conflicting
 names. An empty parameter list can be an assembly placeholder, not a
 zero-arity proof. A BTF ellipsis is not an imported variadic header.
+For an indirect call, trace the dispatch value back through full-width
+copies and pointer loads. All reaching definitions must agree on the
+incoming register and the path of byte offsets. Resolve each field by
+BTF type ID, not by struct tag or offset alone. A complete scalar
+callback prototype binds the argument registers without fixing a
+target: the program still reads and calls the current function pointer.
 A kernel log call needs a complete constant format to bound its operands.
 For mixed-permission read-only data, the terminating byte must precede
 the linker-proved start of the boot-writable interval.
@@ -7124,7 +7162,15 @@ arm64 code keeps its frame pointer's word there too, mimicking x86), whether
 the function calls recover() or is a
 wrapper the toolchain generated (`GoModuleInfo::WrapperEntries`, internal/abi's
 FuncIDWrapper, the last FuncID), and why the flow has no C form where it has
-none. LLVM C lowers it as it emits the function (`emitSourceGo`,
+none. A call of Go assembly returns its results in its argument words, which
+the views store (`storeGoStackCallResults`); a call of compiled Go code,
+which NeverD gives Go's registers, returns none there. A flow that reads a
+word such a call left there with no value refuses
+(`goUnreturnedCallWordRead`), as a cgo call's result does, which its C
+function writes through the address of the `_Cfunc_` wrapper's argument
+words. Go compiles that wrapper, as it compiles the Darwin runtime's libc
+calls (`runtime.nanotime1`), under the stack ABI (`cgo_unsafe_args`) without
+the pclntab's assembly flag, so NeverD takes it for register-ABI code. LLVM C lowers it as it emits the function (`emitSourceGo`,
 `MedLLVMSourceGo.cpp`), HighC from the HighIR function MedToHigh gives it
 (`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
 form can say, with the routines' names both read (`GoSupportRoutines.h`).
@@ -7626,7 +7672,18 @@ runtime_mapaccess2(...); if (!(uint8_t)t.field_1)`, beside a definition that
 returns `{zeroVal, 0}` and `{elem, 1}`. A function whose return hands back
 what a call it makes returns (`CALL g; RET`) reads those results of that call,
 until no count grows. A run of some functions alone shapes the callees it
-calls from its own calls. A read that only keeps the bytes a byte write leaves
+calls from its own calls. Where the image's DWARF gives each result of a
+function registers by Go's register assignment (x86-64 ELF,
+`resolveGoRegisterResults`: an integer or pointer takes a register, a float a
+floating one, a string, slice or interface its words, a struct the fields its
+DWARF lists and an array of at most one element its element; Go lists the
+results of a function that defers twice, and a repeat is the same result),
+every call of the function
+returns them all, and so does the function, whichever its callers in the run
+read: a unit translating `func split(n int) (int, error)` alone returned the
+count without the error, and a unit translating a caller now declares the
+record the callee's own unit returns. Without that DWARF, a function a run
+translates alone returns only what its callers in the run read. A read that only keeps the bytes a byte write leaves
 (`t = R[1:]; concat(t, v)` as well as `R & ~0xff | v`) reads no result, also
 where copy propagation dropped the merge's copy back into the register: `setg
 r9b; movzx r9d, r9b` in `runtime.traceStack` gave `callers` seven results, and
@@ -8628,6 +8685,15 @@ decompilation takes symbolic simplification as an explicit session choice
 then simplify every function with whole-program evidence such as the wide
 returns its callers observe, which one function's view lacks. Source options
 never change the lifting, patching or general module optimizer defaults.
+Without the switch, both C routes still fold the exact word identities of
+one pair: (x ^ y) + 2 * (x & y) and (x | y) + (x & y) are x + y,
+(x | y) - (x & y) is x ^ y, (x | y) - (x ^ y) is x & y and
+(x | y) & (x ^ y) is x ^ y. HighC applies them in its expression rules,
+which, while names are still SSA, read through a local that one assignment
+sets to an AND, OR or XOR of leaves nothing else writes (`HighSSAWords`), so
+an AND a register doubles in place or two identities share folds too.
+LLVM-to-C runs `WordIdentityPass` after each InstCombine of a source view,
+never of lifting or patching.
 
 The explicit source `symbolic` switch enables exact MBA derivations and
 proof-gated semantic synthesis in both HighC and LLVM-to-C. HighC tries
@@ -10140,11 +10206,33 @@ cannot be told covered or not, or where the body prints no label for a pad, as
 when the pad is a loop's head; a copy of the call the body does not print, as
 one after a call that never returns, runs nowhere and needs none. The translated C is compiled with
 unwind tables (`-funwind-tables`) and linked with `neverd_eh_itanium.cpp`,
-built against the program's C++ runtime, and the trampoline of the target:
-`neverd_eh_x86_64.S` for x86-64 System V, `neverd_eh_aarch64.S` for AArch64
-ELF and Mach-O; C for any other target, as ARM's EHABI or x86-32, keeps its
-landing pads as described above, since nothing implements the calls into them
-there (`hasCExceptionSupport`). `__gcc_personality_v0`, which C compiled with
+built against the program's C++ runtime, and the trampoline of the target
+(`cExceptionTrampoline`): `neverd_eh_x86_64.S` for x86-64 System V,
+`neverd_eh_aarch64.S` for AArch64 ELF and Mach-O, `neverd_eh_i386.S` for
+i386 System V ELF, `neverd_eh_arm.S` for 32-bit ARM ELF and
+`neverd_eh_mingw_x86_64.S` for MinGW-w64 on x64 Windows. On ARM, EHABI's
+unwinder calls the personality with its own state; the personality unwinds
+its frame itself where it takes nothing, keeps the search's answer in the
+exception's barrier cache, where `__cxa_begin_catch` reads the catch object,
+and enters a C++ cleanup after `__cxa_begin_cleanup`, as the C++ runtimes do
+there. EHABI's `_Unwind_Resume` resumes from the frame the unwinder entered the
+pad in, with the registers of the frame that calls it, while translated C runs
+a pad in its function's own frame: both views make a pad's `_Unwind_Resume` and
+a C++ cleanup's `__cxa_end_cleanup` calls of `neverd_eh_resume` and
+`neverd_eh_end_cleanup`, which make them from a frame laid out as
+`neverd_eh_invoke`'s at its protected call (`cExceptionResumeRoutine`). On x64
+Windows GCC's SEH-based unwinder reaches `__gxx_personality_v0`'s rules
+through `__gxx_personality_seh0` (and `rust_eh_personality` on windows-gnu):
+the trampoline's language handler, `neverd_eh_seh_handler`, reads the pad from
+the home slot it came in and hands the dispatch to libgcc's
+`_GCC_specific_handler` with `neverd_eh_personality`, as the program's own
+handler does with its own; which rules a personality's pads follow on which
+target is `cExceptionPersonalityProfile`. C for any other target, or of a
+personality whose unwinder has no trampoline, as i386 Mach-O, MIPS or
+setjmp/longjmp-based tables, cannot enter a landing pad: the function keeps
+its readable form, marked analysis-only with the reason
+(`cExceptionSupportGap`), and LLVM C leaves it out with that reason where the
+unit names what it leaves out. `__gcc_personality_v0`, which C compiled with
 `-fexceptions` has, reads no action: it takes nothing in the search phase and
 enters every pad as a cleanup, a catch of any exception too, which clang gives
 a cleanup's own calls, and the C lowers its pads so. `rust_eh_personality`
@@ -14411,6 +14499,21 @@ value and the immediate are scalars, so the target-role and displaced-base
 proofs accept the scalar GOT address besides an address constant, and still
 prove that the register holds it on every path. An object file keeps its
 relocation-authenticated GOT-base model instead.
+HighIR reads a value an authenticated get-PC rooted at data the image holds as
+that data, and one at the exact entry of a function the image authenticates
+(`hasAuthenticatedFunctionEntryAt`) as that function, as an x86-64 PC-relative
+address of either is (`i386PcRootedConstant`): C++ hands `__cxa_throw` its
+destructor this way. The PC itself, other code and the GOT address stay
+numbers.
+
+On 32-bit x86, ARM and MIPS a C record of two words returns through a hidden
+pointer, while the code returns two words in EDX:EAX, r0:r1 or v0:v1, as a Rust
+function returns a fat pointer. LLVM C declares and defines such a routine, and
+calls one through a pointer, as returning the `uint64_t` that occupies the
+pair, whose bytes are the record's in either byte order
+(`pairResultCarrier`, `returnsIntegerRegisterPair`). Native callers and
+callees then agree with the C. A header's, the runtime tables' or the user's
+declaration keeps its own type.
 
 For 32-bit ARM Mach-O, the loader seeds exact Thumb entries from executable
 `N_ARM_THUMB_DEF` symbols, including object address zero, then follows direct
@@ -16802,7 +16905,8 @@ intrinsics, since it sees the flags they raise in their order: on RISC-V by
 `fflags`, `frm` or `fcsr`, on MIPS by `CFC1` or `CTC1` of anything but the
 condition codes a branch reads, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
 of the whole floating state, or a read or write of MXCSR outside such an
-instruction. x87's environment is apart: a function that leaves it alone
+instruction, and on any of them by a call of a routine of the environment,
+`<fenv.h>`'s among them. x87's environment is apart: a function that leaves it alone
 starts with x87's control word as C's environment has it, `0x037F`, its
 waits for pending exceptions are nothing and `FLD1` and `FLDZ` are their
 constants; one with `FLDCW`, `FNSTCW`, `FNINIT`, `FLDENV`, `FNSTENV`,
@@ -18015,8 +18119,10 @@ republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
 A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
-and R11. A known selector loaded immediately before the call can establish
+and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
+Register copies and unrelated scheduled stores need not be adjacent to
+the call. A clobber or an unknown byte invalidates the selector proof.
 Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
 payload registers can still be clobbered. `__stack_chk_fail` and
 `kernel_fpu_end` consume no arguments. Two constant formats selected
@@ -18108,6 +18214,27 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
+ELF local, untyped absolute equates do not name image storage. A number
+that falls within a zero-based per-CPU template remains a number.
+For ordered LLVM pointer comparisons (including kernel error pointers),
+LLVMC compares full-width address bits as `uintptr_t` or `intptr_t`,
+not as C `unsigned int` or as pointers into unrelated objects.
+
+The format position need not be the last fixed argument:
+`alloc_workqueue` has a format, unsigned flags and a signed worker limit;
+`kthread_create_on_node` has a signed node before its format. Both
+return pointers. For `sscanf` and `xenbus_scanf`, each conversion takes
+one destination pointer, independent of the destination width. A
+suppressed conversion or literal percent takes none. Invalid conversions
+and incomplete or unbounded scansets do not establish an argument count.
+On i386 a printed long or size_t occupies one word; a long long does not.
+A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
+only if the format alternatives agree on that argument, and resolve it
+like a fixed pointer rather than printing a linked address as an int.
+For an LLVM register slot initialized with unknown entry state, a full
+integer write can also define a narrower read at the same address. It
+must dominate every read; a partial write, escaping slot, volatile access
+or bypass edge cannot discharge the incoming value.
 The ACPICA table operations `acpi_tb_resize_root_table_list`,
 `acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
 status without reading arguments, even after a logging call.
@@ -18134,12 +18261,80 @@ not evidence for dropping operands. For a verified Xen static-call trampoline th
 word in R10, not CX. A dynamic operation retains all five payload words.
 An inferred callee arity cannot shorten a validated operand list.
 
+A linked i386 IRQ helper can call a callback on a different stack.
+Both C routes keep the exchange, indirect call and restoration in one
+assembly statement only after proving the complete sequence and the
+callee-save epilogue. The interrupt path reads the live ESP for the stack
+test and the saved cursor. The in-place call keeps its descriptor input.
+An intervening store is not padding. A name alone cannot prove the switch.
+On amd64 the IRQ boundary includes the RCU entry, vector handler and RCU
+exit. Require the same targets on the ordinary path, a saved RSP at the
+alternate stack top and a matching pop. Each indirect call keeps its own
+prototype; unrelated slots do not declare a shared external function.
+
+A linked `void(void)` helper also takes no arguments on a sibling jump.
+At a split i386 cdecl call, a spill through the incoming EBP can be
+distinguished from a pushed argument only with a proved frame distance.
+An independently selected amd64 cold partition can read a byte or word
+at the parent's stack pointer. Require a direct branch with a consistent
+allocated frame before exposing this first word as a continuation input.
+A call pushes its own return address and is not such a branch.
+For amd64 loggers, GPR spills are not extra named parameters when they
+form a private integer-only SysV register save area. The fixed prefix,
+every unnamed register, the GP offset and both pointers must agree before
+using native `va_start` and `va_end`. A guarded list needs one consumer on the
+initialization path. End the list there, not after the paths merge. A
+merge of saved inputs and call clobbers is removable only if unused.
+Accesses to a fixed field of the incoming context remain in place. A
+read there can interleave the initializer stores, but a pointer escaping
+the register save area cannot. For a literal format, bind those operands
+before inferring forwarded parameters. A separately selected cold part
+inherits its parent's register bank when the selected definition still
+uses a physical save area. For `logfc`, an indexed access to the message
+array needs a pointer-sized stride and an index proved below eight on
+every path. A stack clear cannot overwrite an initialized list field.
+When emitting a recovered logger alongside its caller, keep the format
+parameter pointer-typed even if the wrapper merely forwards it. Otherwise
+optimizing the call can turn a relocatable string into an integer literal
+from the original image.
+An independent cleanup call may follow a guarded consumer. Keep it
+after `va_end`, and reject a second use of the list address, including
+a low-word view. Check all incoming definitions of a guarded address or
+message index; a dead register view is not an escape. Only the BTF
+detail loggers accept an explicitly null message instead of a format.
+An entry-block initializer can save `&args` in a separate frame word
+for `struct va_format` before the last field is set. Keep that store.
+An unused join of the save-area base and a call clobber does not
+expose the base; a use of the joined value still blocks recovery.
+The linker bounds used for format recovery also limit x86 printk
+level literals, including their NUL. In LLVMC a scalar PHI or select can spell
+an incoming address as a string only for an exclusive full-width
+pointer conversion to a verified `%s` argument, not `%p` or a scan
+destination. Do not change unrelated scalar uses of the same bits.
+The second word of a verified four-argument ACPI object or integer
+evaluation is a pathname, even when the declaration carries integers.
+The two trailing storage arguments are not strings.
+
+LLVMC can merge consecutive tests that skip to the same destination
+only if each false edge falls through in the printed order and no
+edge copies are lost. Check this before consuming the test: a late
+block can jump back to earlier code on the last false edge.
+
+An i386 dispatch thunk can otherwise lose the EAX setup before argument
+recovery. Keep local writes until the register prefix, the pointer into
+the current frame and any stack tail can be checked. An initialized
+local whose address is passed to the callback is not another stack word.
+A fixed register prefix requires a prototyped indirect call in C.
+
 HighC prints factors and masks inside an FS/GS offset as integers, even
 when their values coincide with image addresses. A nested flat load still
 uses its own image object. A linked kernel may also initialize a per-CPU
 cursor with LEA before a loop. After SSA construction, follow the uses
 through PHIs, low-word views and constant strides. Only an exclusively
 segmented offset into writable `.data..percpu` keeps the raw displacement.
+A template linked at zero is not a flat image object: matching a field
+displacement or a stored size to one of its offsets does not make it an
+address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
 
@@ -18193,8 +18388,21 @@ preserve those registers. A verified void call with no result register
 uses a void declaration on both C routes. Its clobber can reach a return
 through a join; an intervening EAX write establishes a new result. An
 unused call result alone does not prove void.
-For a callee-save vCPU predicate the thunk must
-save and restore the complete register set around the named native call.
+For a callee-save vCPU predicate or queued spin unlock, the thunk must
+save and restore the complete register set around the matching native
+call. Unlock consumes DI and keeps DX live across the call. AX is scratch,
+not a result. On i386 the third PCI configuration argument in ECX is a
+pointer for reads and a byte, word or dword for writes, including when
+that input was set before the frame pointer.
+For a page-table conversion, verify the patch record, slot, linked
+`_paravirt_ident_64` body and return. The call takes DI and writes AX;
+the slot remains mutable, so never fold the call to its input.
+For a page-table setter with a verified word store from SI to [DI] and
+return, the slot takes two words and returns void. Unlike the conversion,
+it has ordinary call clobbers. A helper name alone proves neither contract.
+For static preemption calls, only a verified save, call and restore
+sequence can keep register saves out of the caller's C parameter list.
+The trampoline still reads and writes those physical registers.
 The i386 APIC ICR callback
 uses the linked table initializer to prove its field and EDX:EAX result;
 both mutable pointer loads remain. Stack argument joins require every
@@ -19366,6 +19574,51 @@ active lane, and an unknown stepped-over call invalidates imported MXCSR
 evidence. Its configured reset environment remains the concrete starting
 profile. Generic external FLOAT operations and remaining x87 control/TOP/tag
 semantics retain their separate contracts.
+
+`ir/X86/X86FloatingEnvironment.h` decides which instructions read or set the
+floating environment for the program and which routines do. The
+instructions are `LDMXCSR`, `STMXCSR`, a read or write of MXCSR outside a
+floating instruction's own effect, the x87 control-word writes and
+environment loads, saves and resets, and the saves and restores of the whole
+floating state. The routines are `<fenv.h>`'s, MSVC's `<float.h>` control and
+status routines, and `<ieeefp.h>`'s. A source view reads the scalar SSE
+instructions of a function that does neither as C's operations
+(`readX86FloatingAsC`, which LowToMed runs for both C routes). That covers
+arithmetic, square root, x86's minimum and maximum as selections, conversions,
+truncation through the x86-indefinite conversion, rounding to an integral
+value, and comparisons, whose flags become the comparisons they hold for. A
+compare mask (`CMPSD`, `CMPSS` and their VEX forms, every predicate) is its
+comparison choosing all ones or zero, so the mask anded with one, or read
+through a narrower view, is the comparison. Such an operation computes the
+instruction's number in every rounding mode, with denormals flushed or not,
+where the recompiled function runs as code of its own; a compiler that
+inlines it into code that changes the environment may move or fold it, as
+C's default `FENV_ACCESS OFF` allows. It keeps no more of the instruction
+than C's operation promises:
+
+- The status flags the function leaves its caller are the recompiled code's.
+  An operation nothing reads is gone; `MINSD` and `MAXSD` raise invalid for a
+  quiet NaN where the comparison they print as may not (C's Annex F makes `<`
+  signaling, as GCC does; Clang makes it quiet unless its floating
+  environment is strict); a conversion's range test can raise denormal; and
+  an optimizing compiler may compute on lanes the instruction left alone.
+- A NaN result is a NaN, but its sign and payload are the compiler's: which
+  operand's NaN a sum of two NaNs returns, and the sign of a NaN from a
+  difference the compiler computes as a sum with the negated operand.
+- Square root and rounding to an integral value call C's `sqrt` and
+  `roundeven` families, so the recompiled unit links the math library, and
+  where the compiler reports math errors in `errno`, a square root of a
+  negative number may set it.
+
+The instruction's MXCSR read and write go with it. Lifting, patching and
+analysis keep the completion scope above, and so does every function that
+touches the environment itself. A source view built with
+`PipelineOptions::ExactFloatingEnvironment` keeps it in every function, for
+recompiled C that must reproduce the flags and NaN bits of each
+instruction. HighIR folds a boolean combination of
+comparisons of one floating pair into the fewest comparisons that hold for
+the same orderings (`foldFloatRelation`). FAST reads the instructions by the
+same rules.
 
 Legacy/VEX ADD/SUB/MUL/DIV/SQRT/MIN/MAX scalar and packed forms, plus packed
 HADD/HSUB and ADDSUB, extend this
@@ -22315,9 +22568,13 @@ contracts. Symbolic execution depends on neither an emulator nor a loader.
 Both C views state C++ exceptions, Rust panics and Go's defer, panic and
 recover as executable C control flow. In a function with Itanium
 (`__gxx_personality_v0`) or Rust (`rust_eh_personality`) landing pads, each
-call that may unwind goes through `neverd_eh_invoke`; Microsoft C++ FH3/FH4
-tables go through `neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*`
-routines in place of the runtime's defer, panic and recover entries. A unit
+call that may unwind goes through `neverd_eh_invoke`, on x86-64 and AArch64
+ELF and Mach-O, i386 and 32-bit ARM (EHABI) ELF, and MinGW-w64's x64 Windows
+(`__gxx_personality_seh0`); Microsoft C++ FH3/FH4 tables go through
+`neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*` routines in place
+of the runtime's defer, panic and recover entries, for Go's register-based ABI
+on x86-64 and arm64. Elsewhere such a function keeps its readable form,
+marked analysis-only with why (`cExceptionSupportGap`, `goSourceFlow`). A unit
 names the files of NeverD's C support library it calls into in a `/*
 neverd.support: ... */` note, which `neverd decompile --support-dir DIR`, the
 SDK's `neverd_c_support_file` and the workbench's Create C file write. A Go
@@ -24594,6 +24851,14 @@ Ladders ending in a PHI-only return remain local guards, so a terminal arm
 without a common postdominator cannot consume an enclosing continuation.
 
 Scalar regions also admit internal exits sharing a destination in a loop with a unique latch. An explicit `while (1)` retains the header and body instructions at their original iteration points; exit-edge parallel PHI copies precede the conditional `break`, and continuing-edge copies remain on their own edge. Nested header and internal exits compose without moving observer calls. The complete block/edge plan must still succeed within the existing limits before any output is published. PHI-only return sinks may be repeated after the incoming edge's parallel copies, allowing local failure guards within loops without duplicating effects. Other distinct exit destinations and incomplete early-continuation regions keep the complete fallback. This adds no LLVM rewrite or native ABI evidence.
+
+In the LLVMC statement writer, folding the second test of a short-circuit
+condition must preserve stores and values needed outside that test. When
+two store arms meet at a block with no printed statements, its outgoing
+edge still selects the next block's PHI inputs. A call that names a frame
+field cannot cancel an existing assignment to its address temporary.
+A remainder that outlives a frame update must use the original operand,
+not a later read of the slot.
 
 `LLVMCScalarExpressions` tracks LLVM bit width separately from the C expression type and operator precedence within admitted scalar regions. It removes redundant unsigned casts while preserving narrow wrap, signed interpretation, widened arithmetic and full-width shifts. Integer promotions, including byte/word multiplication and wide-to-boolean truncation, remain explicit when needed. Rendering is bounded to 128 visited values and 32 recursive levels; unsupported expressions use the existing writer. Debug, image and composed-text projections require separate type evidence and do not use this path. Caller IR and ABI contracts remain unchanged.
 

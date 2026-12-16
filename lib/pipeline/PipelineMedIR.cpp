@@ -46,9 +46,11 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/ARM64UnwindFrame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
@@ -57,6 +59,7 @@
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1304,6 +1307,14 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
   med_calling_conv_detail::settleARMSourceSpills(Image, Result.MedFuncs,
                                                  Callees, Originals);
   med_calling_conv_detail::exposeARMHandlerInputs(Image, Result.MedFuncs);
+  if (Image.Arch == Arch::X86 && Image.Format == BinaryFormat::COFF)
+    for (auto &F : Result.MedFuncs)
+      settleWindowsStartupCalls(Image, F, Complete);
+  med_calling_conv_detail::settleI386OnexitInputs(Image, Result.MedFuncs);
+  if (Image.Arch == Arch::X64 && Image.X86LinuxSites &&
+      !Image.X86LinuxSites->Loggers.empty())
+    for (auto &F : Result.MedFuncs)
+      recoverX64LinuxVaList(F, Image);
   if (!HasCallerBatch)
     return;
   // What preparation reads of each callee it may follow: kept with the
@@ -1612,7 +1623,9 @@ struct ARM64SourceFrames {
   std::map<va_t, std::optional<uint64_t>> Funclets;
   std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
 
-  void collect(const BinaryImage &Image) {
+  std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
+
+  void collect(const BinaryImage &Image, bool OnlyNested) {
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
       if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
           !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
@@ -1620,11 +1633,18 @@ struct ARM64SourceFrames {
               coff_loader::MsvcCxxRole::Parent ||
           !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
         continue;
+      const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
+      if (OnlyNested && !Plan)
+        continue;
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
       const uint64_t Bytes = *Frame->FramePointerBytes;
       Parents.emplace(EH.CodeRange.Begin, *Frame);
+      if (Plan) {
+        Nested.emplace(Plan->Catch, *Plan);
+        Nested.emplace(Plan->Parent, *Plan);
+      }
       auto Add = [&](va_t Entry) {
         const auto [It, New] = Funclets.emplace(Entry, Bytes);
         if (!New && It->second != Bytes)
@@ -1661,11 +1681,22 @@ struct ARM64SourceFrames {
         ++Boundary.FirstOp;
     };
     auto Result = std::make_unique<LowFunc>(Low);
+    const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
       if (!Child->second || Parent != Parents.end())
         throw std::runtime_error("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
            TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+      // Recreate the address in the successor, after the void constructor.
+      // X29 is nonvolatile. The constructor and its base were both proved
+      // to leave the object address in X0. Keep the call and its EH state.
+      if (Group != Nested.end()) {
+        const auto &Plan = Group->second;
+        for (auto &B : Result->Blocks)
+          if (B.StartAddr == Plan.AfterConstructor && B.Preds.size() == 1)
+            Seed(B, TRI.integerParamRegs(BinaryFormat::COFF)[0],
+                 TRI.FramePointer, Plan.ObjectBelowFP, -1);
+      }
       // Project the proven ABI value, not the LR used to transfer control.
       if (Low.CxxContinuationExitAnalysisComplete) {
         std::map<std::pair<va_t, int>, va_t> Returns;
@@ -1685,8 +1716,13 @@ struct ARM64SourceFrames {
         Entries.insert(Entry.Target);
       for (auto &B : Result->Blocks)
         if (Entries.count(B.StartAddr)) {
-          if (!B.Preds.empty())
+          if (!B.Preds.empty()) {
+            // MedSSA restores the incoming-frame coordinate at the join.
+            if (Group != Nested.end() &&
+                B.StartAddr == Group->second.SharedReturn)
+              continue;
             throw std::runtime_error("shared ARM64 C++ continuation entry");
+          }
           // Both registers are relative to the incoming SP. Prepend the
           // FP definition last so it reads SP before the stack allocation.
           Seed(B, TRI.StackPointer, TRI.StackPointer, Parent->second.StackBytes,
@@ -1770,8 +1806,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
   }
   ARM64SourceFrames CxxFrames;
-  if (!Opts.usesMachineMedIR() && Img.Arch == Arch::AArch64 && Img.isCOFF())
-    CxxFrames.collect(Img);
+  if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
+      Img.isCOFF())
+    CxxFrames.collect(Img, Opts.usesMachineMedIR());
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.
@@ -2000,6 +2037,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setGoSupportLowering(Opts.usesSourceDeclarations() &&
                                Opts.allowsAnalysisRecovery());
     Local.setConstantDivisionRecovery(Opts.usesSourceDeclarations());
+    Local.setPlainX86Floating(Opts.usesSourceDeclarations() &&
+                              !Opts.ExactFloatingEnvironment);
     Local.setSEHRuntimeMemory(&SEHRuntimeMemory);
     Local.setObjCBlockCaptureCallFields(&Opts.ObjCBlockCaptureFields);
     Local.setObjCBlockParameterReceivers(&Opts.ObjCBlockParameterReceivers);
@@ -2357,6 +2396,40 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           if (const auto Site = sourceCallOccurrenceKey(Op);
               Site && Site->Opcode == NdOp::CALL && Site->StaticTarget)
             CallTargets[I].emplace(*Site, *Site->StaticTarget);
+    }
+    // A separately selected cold continuation inherits the parent's
+    // registers. If a co-selected logger still has a physical register
+    // save area rather than va_start, retain those words before SSA.
+    // Ordinary C callers have no such inherited bank: a spill in the
+    // logger is not evidence of more arguments at a literal format.
+    if (Img.Arch == Arch::X64 && Img.X86LinuxSites &&
+        !Result.FormattedCalls.empty()) {
+      llvm::DenseMap<va_t, bool> Variadic;
+      llvm::SmallDenseSet<va_t, 8> PhysicalSites;
+      for (size_t I = 0; I < Total; ++I) {
+        if (!Img.X86LinuxSites->ColdParts.contains(Result.LowFuncs[I].Entry))
+          continue;
+        for (const auto &[Site, Target] : CallTargets[I]) {
+          if (!Img.X86LinuxSites->Loggers.contains(Target) ||
+              !Result.FormattedCalls.contains(Site.Instruction))
+            continue;
+          const auto Body = SourceCalleeFunctions.find(Target);
+          if (Body == SourceCalleeFunctions.end())
+            continue;
+          auto [It, First] = Variadic.try_emplace(Target);
+          if (First) {
+            auto Probe = Result.MedFuncs[Body->second - Result.LowFuncs.data()];
+            recoverX64LinuxVaList(Probe, Img);
+            It->second = Probe.IsVariadic;
+          }
+          if (!It->second) {
+            PhysicalSites.insert(Site.Instruction);
+            Affected.insert(I);
+          }
+        }
+      }
+      for (va_t Site : PhysicalSites)
+        Result.FormattedCalls.erase(Site);
     }
     std::set<va_t> OmittedTargets;
     for (const auto &Calls : CallTargets)

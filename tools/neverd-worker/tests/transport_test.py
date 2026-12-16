@@ -194,6 +194,9 @@ def run(executable):
         assert disasm["next_address"] == "0xffff800012340002"
         assert disasm["items"][0]["mnemonic"] == "nop"
         assert client.call("resolve", {"query": "function_0"})["payload"]["address"] == BASE
+        # Digits without the prefix are a name, and the answer says how an address is written.
+        assert client.call("resolve", {"query": "12340003"})["error"]["message"].endswith("An address starts with 0x.")
+        assert client.call("resolve", {"query": "no_such_name"})["error"]["message"].endswith("that symbol")
         assert client.call("resolve", {"query": "0xffff800012340003"})["payload"]["function_address"] == BASE
         assert client.call("strings", {"offset": 599, "limit": 4})["payload"]["complete"]
 
@@ -446,6 +449,12 @@ def run(executable):
         assert all(row["function"] == "function_7" for row in refs["items"]), refs
         assert client.call("string_references", {"filter": "WIDE"})["payload"]["total"] == 1
         assert client.call("string_references", {"filter": "340073"})["payload"]["total"] == 1
+        # The string's own address finds its references as well: it is what a
+        # strings listing gives the reader to ask with.
+        wide = next(row for row in refs["items"] if row["text"] == "Wide")
+        assert wide["string_address"] != wide["address"], wide
+        by_string = client.call("string_references", {"filter": wide["string_address"]})["payload"]
+        assert [row["address"] for row in by_string["items"]] == [wide["address"]], by_string
         assert client.call("string_references", {"sort": "size"})["error"]["code"] == "invalid_request"
         by_text = client.call("string_references", {"sort": "text", "descending": True})["payload"]["items"]
         assert [row["text"] for row in by_text] == ["\u4e2d\u6587", "Wide"], by_text

@@ -1,5 +1,6 @@
 #include "../../../lib/ir/high/lower/CompareTreeSwitch.h"
 #include "../../../lib/ir/high/lower/VariadicStackArguments.h"
+#include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "../../../lib/ir/high/structure/HighCFSimplifyDetail.h"
 #include "gtest/gtest.h"
 
@@ -23,7 +24,12 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -51,7 +57,7 @@ void postRenameCleanup(std::vector<HighStmt> &);
 void renameVars(std::vector<HighStmt> &);
 void eliminateUnusedValues(std::vector<HighStmt> &);
 void eliminateUnusedValues(HighFunc &);
-void narrowUnreadRegisterBytes(HighFunc &, Arch Architecture = Arch::Unknown);
+void narrowUnreadRegisterBytes(HighFunc &, Arch Architecture);
 } // namespace neverd
 using namespace neverd;
 
@@ -258,6 +264,15 @@ std::optional<uint64_t> execute(const HighFunc &F, uint64_t Condition,
     }
     if (E->Kind == ExprKind::Load)
       return Memory.at(Value(E->Operands.at(0)));
+    // A record of up to eight bytes holds its fields in its value's bytes.
+    if (E->Kind == ExprKind::Field) {
+      const auto &Record = E->Operands.at(0);
+      const auto &Layout = Record->Type;
+      return llvm::APInt(Layout->Size * 8, Value(Record))
+          .lshr(Layout->FieldOffsets.at(E->ConstVal) * 8)
+          .zextOrTrunc(E->Type->Size * 8)
+          .getZExtValue();
+    }
     if (E->Kind == ExprKind::Cast)
       return Value(E->Operands.at(0));
     if (E->Kind == ExprKind::Call && E->CallTarget == "observe")
@@ -4445,6 +4460,82 @@ TEST(HighControlFlowSemantics, EarlyReturnKeepsTransferPastOtherBranchEntries) {
     for (uint64_t Input : {0U, 1U, 2U, 3U})
       EXPECT_EQ(execute(Structured, Input), execute(F, Input)) << Passes;
   }
+}
+
+TEST(HighControlFlowSemantics, ATestOfOneFieldDoesNotDecideATestOfAnother) {
+  // A call returns {ok, err} in one record. `err == 0` says nothing about
+  // ok's low byte, so the inner test keeps both of its arms.
+  auto Layout = NdType::makeStruct(
+      {NdType::makeInt(4, false), NdType::makeInt(4, false)});
+  MedVar V;
+  V.Kind = MedVar::Temp;
+  V.Id = 0;
+  V.Size = 8;
+  auto Record = HighExpr::makeVar(V, Layout);
+  auto Ok = HighExpr::makeRecordField(Record, 0, 4);
+  auto Err = HighExpr::makeRecordField(Record, 4, 4);
+  ASSERT_EQ(Ok->Kind, ExprKind::Field);
+  ASSERT_EQ(Err->Kind, ExprKind::Field);
+  auto OkByte =
+      HighExpr::makeBinop(NdOp::SUBBYTES, Ok, HighExpr::makeConst(0, 4));
+  OkByte->Type = NdType::makeInt(1, false);
+
+  HighStmt Inner;
+  Inner.Kind = StmtKind::IfElse;
+  Inner.Addr = 0x1004;
+  Inner.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, OkByte,
+                                   HighExpr::makeConst(0, 1));
+  Inner.Body = {result(0x1008, HighExpr::makeConst(1, 8))};
+  Inner.ElseBody = {result(0x1010, HighExpr::makeConst(2, 8))};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::IfElse;
+  Outer.Addr = 0x1000;
+  Outer.Cond =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, Err, HighExpr::makeConst(0, 4));
+  Outer.Body = {Inner};
+  Outer.ElseBody = {result(0x1020, HighExpr::makeConst(3, 8))};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Body = {Outer};
+
+  const std::array<std::pair<uint64_t, uint64_t>, 4> Cases{
+      {{1, 1}, {0, 2}, {0x100, 2}, {UINT64_C(0x100000001), 3}}};
+  for (const auto &[Input, Expected] : Cases)
+    ASSERT_EQ(execute(F, Input, true), Expected) << Input;
+  invertSkipGotos(F);
+  for (const auto &[Input, Expected] : Cases)
+    EXPECT_EQ(execute(F, Input, true), Expected) << Input;
+}
+
+TEST(HighControlFlowSemantics, ATestOfAWordDoesNotDecideATestOfItsLowByte) {
+  // A nonzero word can have a zero low byte, so `x != 0` does not make
+  // `(uint8_t)x != 0` hold. The reverse implication is sound but unneeded.
+  auto LowByte =
+      HighExpr::makeBinop(NdOp::SUBBYTES, local(0), HighExpr::makeConst(0, 4));
+  LowByte->Type = NdType::makeInt(1, false);
+  HighStmt Inner;
+  Inner.Kind = StmtKind::If;
+  Inner.Addr = 0x1004;
+  Inner.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, LowByte,
+                                   HighExpr::makeConst(0, 1));
+  Inner.Body = {result(0x1008, HighExpr::makeConst(1, 8))};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::If;
+  Outer.Addr = 0x1000;
+  Outer.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, local(0),
+                                   HighExpr::makeConst(0, 8));
+  Outer.Body = {Inner};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Body = {Outer, result(0x1020, HighExpr::makeConst(3, 8))};
+
+  const std::array<std::pair<uint64_t, uint64_t>, 3> Cases{
+      {{0, 3}, {1, 1}, {0x100, 3}}};
+  for (const auto &[Input, Expected] : Cases)
+    ASSERT_EQ(execute(F, Input, true), Expected) << Input;
+  invertSkipGotos(F);
+  for (const auto &[Input, Expected] : Cases)
+    EXPECT_EQ(execute(F, Input, true), Expected) << Input;
 }
 
 TEST(HighControlFlowSemantics, NearbyNestedFallthroughKeepsExactGotoTarget) {
@@ -13989,4 +14080,380 @@ TEST(HighControlFlowSemantics, StatementIndexRetainsSyntheticReturnLabels) {
   const std::vector<std::pair<va_t, size_t>> Labels{
       {InvalidVA - 3, 0}, {InvalidVA - 2, 1}, {InvalidVA - 1, 2}};
   EXPECT_EQ(Index.Sorted, Labels);
+}
+
+TEST(HighControlFlowSemantics, WordIdentitiesReadThroughSSALocals) {
+  // t = x & c, read twice, the way a register an instruction doubles in
+  // place (add r, r) or two identities share is: (x ^ c) + (t + t) is
+  // x + c, and ((x | c) + t) * ((x ^ c) + t * 2) is (x + c) * (x + c).
+  // A second write of t or of a leaf, t's address, a phi copy of t, or no
+  // SSA reading at all keeps t.
+  enum Form {
+    Doubled,
+    Shared,
+    WrittenTwice,
+    LeafWrittenTwice,
+    Addressed,
+    PhiCopy,
+    NoReading
+  };
+  for (const Form Shape : {Doubled, Shared, WrittenTwice, LeafWrittenTwice,
+                           Addressed, PhiCopy, NoReading}) {
+    SCOPED_TRACE(int(Shape));
+    const auto Word = NdType::makeInt(8, false);
+    const auto Typed = [&](ExprPtr V) {
+      V->Type = Word;
+      return V;
+    };
+    const auto Binary = [&](NdOp Op, ExprPtr L, ExprPtr R) {
+      return Typed(HighExpr::makeBinop(Op, std::move(L), std::move(R)));
+    };
+    ExprPtr X = Typed(local(0));
+    ExprPtr C = Typed(HighExpr::makeConst(0xA5, 8));
+    if (Shape == LeafWrittenTwice)
+      C = Typed(local(3));
+    const auto T = [&] { return Typed(local(2)); };
+    HighFunc F;
+    if (Shape == LeafWrittenTwice)
+      for (const uint64_t Value : {0x5Au, 0xA5u})
+        F.Body.push_back(assign(0x8, 3, Value));
+    HighStmt Define = setLocal(0x10, 2, Binary(NdOp::INT_AND, X, C));
+    Define.Dst->Type = Word;
+    Define.IsPhiCopy = Shape == PhiCopy;
+    F.Body.push_back(Define);
+    if (Shape == WrittenTwice)
+      F.Body.push_back(Define);
+    if (Shape == Addressed) {
+      HighStmt Escape;
+      Escape.Kind = StmtKind::ExprStmt;
+      Escape.Addr = 0x18;
+      auto Address = std::make_shared<HighExpr>();
+      Address->Kind = ExprKind::Addr;
+      Address->Type = NdType::makePtr();
+      Address->Operands = {T()};
+      Escape.Val = HighExpr::makeCall("keep", 0x4000, {Address});
+      F.Body.push_back(Escape);
+    }
+    const ExprPtr Sum = Binary(NdOp::INT_XOR, X, C);
+    ExprPtr Root =
+        Shape == Shared
+            ? Binary(NdOp::INT_MULT,
+                     Binary(NdOp::INT_ADD, Binary(NdOp::INT_OR, X, C), T()),
+                     Binary(NdOp::INT_ADD, Sum,
+                            Binary(NdOp::INT_MULT, T(),
+                                   Typed(HighExpr::makeConst(2, 8)))))
+            : Binary(NdOp::INT_ADD, Sum, Binary(NdOp::INT_ADD, T(), T()));
+    F.Body.push_back(result(0x20, Root));
+    simplifyAllExprs(F.Body);
+    if (Shape != NoReading)
+      foldWordIdentities(F.Body, HighSSAWords(F.Body));
+    // Whether the returned value still reads t.
+    bool ReadsT = false;
+    std::vector<ExprPtr> Work{F.Body.back().RetVal};
+    while (!Work.empty()) {
+      const ExprPtr E = Work.back();
+      Work.pop_back();
+      if (!E)
+        continue;
+      ReadsT |= E->Kind == ExprKind::Var && E->Var.Id == 2;
+      Work.insert(Work.end(), E->Operands.begin(), E->Operands.end());
+    }
+    EXPECT_EQ(ReadsT, Shape != Doubled && Shape != Shared)
+        << F.Body.back().RetVal->str();
+    if (Shape != Doubled && Shape != Shared)
+      continue;
+    EXPECT_EQ(F.Body.back().RetVal->Op,
+              Shape == Shared ? NdOp::INT_MULT : NdOp::INT_ADD);
+    for (uint64_t Input = 0; Input < 256; ++Input) {
+      const uint64_t XValue = Input * UINT64_C(0x0101010101010101);
+      const uint64_t Expected =
+          Shape == Shared ? (XValue + 0xA5) * (XValue + 0xA5) : XValue + 0xA5;
+      ASSERT_EQ(execute(F, XValue), Expected);
+    }
+  }
+}
+
+TEST(HighControlFlowSemantics, WordIdentitiesReadExtendedPairsThroughLocals) {
+  // A 32-bit AND an x86-64 register holds zero-extended, t = (u64)(x & c),
+  // read at 32 bits: (u32)t + (x | c), and (u32)((u64)(x ^ c) + t * 2) as
+  // `lea edx, [rcx + rax*2]` sums at 64 bits. Both are x + c at 32 bits.
+  for (const bool Lea : {false, true}) {
+    SCOPED_TRACE(Lea);
+    const auto Word = NdType::makeInt(4, false);
+    const auto Wide = NdType::makeInt(8, false);
+    const auto As = [](const TypeRef &Type, ExprPtr V) {
+      V->Type = Type;
+      return V;
+    };
+    ExprPtr X = local(0);
+    X->Var.Size = 4;
+    X->Type = Word;
+    const ExprPtr C = As(Word, HighExpr::makeConst(0xA5, 4));
+    const ExprPtr Both = As(Word, HighExpr::makeBinop(NdOp::INT_AND, X, C));
+    HighStmt Define =
+        setLocal(0x10, 2, As(Wide, HighExpr::makeUnary(NdOp::INT_ZEXT, Both)));
+    Define.Dst->Type = Wide;
+    const auto T = [&] { return As(Wide, local(2)); };
+    const auto Low = [&](ExprPtr V) {
+      auto Cast = std::make_shared<HighExpr>();
+      Cast->Kind = ExprKind::Cast;
+      Cast->Type = Cast->CastTo = Word;
+      Cast->Operands = {std::move(V)};
+      return Cast;
+    };
+    ExprPtr Root;
+    if (Lea) {
+      const ExprPtr Sum =
+          As(Wide, HighExpr::makeUnary(
+                       NdOp::INT_ZEXT,
+                       As(Word, HighExpr::makeBinop(NdOp::INT_XOR, X, C))));
+      const ExprPtr Carries =
+          As(Wide, HighExpr::makeBinop(NdOp::INT_MULT, T(),
+                                       As(Wide, HighExpr::makeConst(2, 8))));
+      Root = Low(As(Wide, HighExpr::makeBinop(NdOp::INT_ADD, Sum, Carries)));
+    } else {
+      Root = As(Word, HighExpr::makeBinop(
+                          NdOp::INT_ADD, Low(T()),
+                          As(Word, HighExpr::makeBinop(NdOp::INT_OR, X, C))));
+    }
+    HighFunc F;
+    F.Body = {Define, result(0x20, Root)};
+    simplifyAllExprs(F.Body);
+    foldWordIdentities(F.Body, HighSSAWords(F.Body));
+    const ExprPtr &Folded = F.Body.back().RetVal;
+    ASSERT_EQ(Folded->Kind, ExprKind::BinOp) << Folded->str();
+    EXPECT_EQ(Folded->Op, NdOp::INT_ADD) << Folded->str();
+    for (const ExprPtr &Operand : Folded->Operands)
+      EXPECT_TRUE(Operand->Kind == ExprKind::Const ||
+                  (Operand->Kind == ExprKind::Var && Operand->Var.Id == 0))
+          << Folded->str();
+    for (uint64_t Input = 0; Input < 256; ++Input) {
+      const uint64_t XValue = Input * UINT64_C(0x01010101);
+      const auto Value = execute(F, XValue);
+      ASSERT_TRUE(Value.has_value());
+      EXPECT_EQ(*Value & 0xFFFFFFFFu, (XValue + 0xA5) & 0xFFFFFFFFu);
+    }
+  }
+}
+
+TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
+  // UCOMISD's flags are the orderings they hold for: CF less or unordered,
+  // ZF equal or unordered, PF unordered. `ja` (!CF && !ZF) is `a > b`, `jae`
+  // (!CF) is `a >= b`, `je` past `jp` (ZF && !PF) is `a == b`, and `jne` or
+  // `jp` (!ZF || PF) is `a != b`. Each folds to one comparison that holds for
+  // the same orderings, NaN included; a value compared with itself, a NaN
+  // test. Tests of another pair stay apart.
+  auto floating = [](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.Id = Id;
+    V.Size = 8;
+    auto E = HighExpr::makeVar(V);
+    E->Type = NdType::makeFloat(8);
+    return E;
+  };
+  auto truth = [](ExprPtr E) {
+    E->Type = NdType::makeInt(1, false);
+    return E;
+  };
+  auto both = [&](NdOp Op, ExprPtr A, ExprPtr B) {
+    return truth(HighExpr::makeBinop(Op, std::move(A), std::move(B)));
+  };
+  auto one = [&](NdOp Op, ExprPtr A) {
+    return truth(HighExpr::makeUnary(Op, std::move(A)));
+  };
+  // The flags of comparing Left with Right, as the lifter's reading of
+  // UCOMISD writes them.
+  struct Flags {
+    ExprPtr Carry, Zero, Parity;
+  };
+  auto flags = [&](int Left, int Right) {
+    return Flags{
+        one(NdOp::BOOL_NOT,
+            both(NdOp::FLOAT_LESSEQUAL, floating(Right), floating(Left))),
+        one(NdOp::BOOL_NOT,
+            both(NdOp::BOOL_OR,
+                 both(NdOp::FLOAT_LESS, floating(Left), floating(Right)),
+                 both(NdOp::FLOAT_LESS, floating(Right), floating(Left)))),
+        both(NdOp::BOOL_OR, one(NdOp::FLOAT_ISNAN, floating(Left)),
+             one(NdOp::FLOAT_ISNAN, floating(Right)))};
+  };
+  std::function<bool(const ExprPtr &, double, double, double)> holds =
+      [&](const ExprPtr &E, double A, double B, double C) -> bool {
+    const auto Number = [&](const ExprPtr &X) {
+      if (X->Kind == ExprKind::Const) {
+        double Value;
+        std::memcpy(&Value, &X->ConstVal, sizeof Value);
+        return Value;
+      }
+      EXPECT_EQ(X->Kind, ExprKind::Var) << X->str();
+      return X->Var.Id == 0 ? A : X->Var.Id == 1 ? B : C;
+    };
+    if (E->Kind == ExprKind::Const)
+      return E->ConstVal != 0;
+    if (E->Kind == ExprKind::Cast)
+      return holds(E->Operands[0], A, B, C);
+    switch (E->Op) {
+    case NdOp::BOOL_NOT:
+      return !holds(E->Operands[0], A, B, C);
+    case NdOp::INT_ZEXT:
+      return holds(E->Operands[0], A, B, C);
+    case NdOp::BOOL_AND:
+    case NdOp::INT_AND:
+      return holds(E->Operands[0], A, B, C) && holds(E->Operands[1], A, B, C);
+    case NdOp::BOOL_OR:
+    case NdOp::INT_OR:
+      return holds(E->Operands[0], A, B, C) || holds(E->Operands[1], A, B, C);
+    case NdOp::BOOL_XOR:
+    case NdOp::INT_XOR:
+      return holds(E->Operands[0], A, B, C) != holds(E->Operands[1], A, B, C);
+    case NdOp::FLOAT_ISNAN:
+      return std::isnan(Number(E->Operands[0]));
+    case NdOp::FLOAT_LESS:
+      return Number(E->Operands[0]) < Number(E->Operands[1]);
+    case NdOp::FLOAT_LESSEQUAL:
+      return Number(E->Operands[0]) <= Number(E->Operands[1]);
+    case NdOp::FLOAT_EQUAL:
+      return Number(E->Operands[0]) == Number(E->Operands[1]);
+    case NdOp::FLOAT_NOTEQUAL:
+      return Number(E->Operands[0]) != Number(E->Operands[1]);
+    default:
+      ADD_FAILURE() << E->str();
+      return false;
+    }
+  };
+  const double NaN = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::array<double, 3>> Orderings{
+      {1, 2, 3},   {2, 1, 3},   {1, 1, 3},      {NaN, 1, 3},
+      {1, NaN, 3}, {1, 2, NaN}, {-0.0, 0.0, 3}, {2, 1, 1}};
+  struct Case {
+    const char *Name;
+    ExprPtr Cond;
+    NdOp Folded;
+  };
+  const Flags F = flags(1, 0);
+  std::vector<Case> Cases;
+  Cases.push_back({"ja",
+                   both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, F.Carry),
+                        one(NdOp::BOOL_NOT, F.Zero)),
+                   NdOp::FLOAT_LESS});
+  Cases.push_back({"jae", one(NdOp::BOOL_NOT, F.Carry), NdOp::FLOAT_LESSEQUAL});
+  Cases.push_back({"je past jp",
+                   both(NdOp::BOOL_AND, F.Zero, one(NdOp::BOOL_NOT, F.Parity)),
+                   NdOp::FLOAT_EQUAL});
+  Cases.push_back({"jne or jp",
+                   both(NdOp::BOOL_OR, one(NdOp::BOOL_NOT, F.Zero), F.Parity),
+                   NdOp::FLOAT_NOTEQUAL});
+  // Go's `==` reads ZF && !PF, which the simplifier may write with each NaN
+  // test apart, or as SETE and SETNP bytes ANDed as integers.
+  auto integer = [](ExprPtr E, uint16_t Bytes, bool Cast) {
+    if (!Cast) {
+      auto Wide = HighExpr::makeUnary(NdOp::INT_ZEXT, std::move(E));
+      Wide->Type = NdType::makeInt(Bytes, false);
+      return Wide;
+    }
+    auto View = std::make_shared<HighExpr>();
+    View->Kind = ExprKind::Cast;
+    View->Type = View->CastTo = NdType::makeInt(Bytes, false);
+    View->Operands = {std::move(E)};
+    return ExprPtr(View);
+  };
+  Cases.push_back(
+      {"go == apart",
+       both(NdOp::BOOL_AND,
+            both(NdOp::BOOL_AND,
+                 both(NdOp::BOOL_AND,
+                      one(NdOp::BOOL_NOT,
+                          both(NdOp::FLOAT_LESS, floating(1), floating(0))),
+                      one(NdOp::BOOL_NOT,
+                          both(NdOp::FLOAT_LESS, floating(0), floating(1)))),
+                 one(NdOp::BOOL_NOT, one(NdOp::FLOAT_ISNAN, floating(1)))),
+            one(NdOp::BOOL_NOT, one(NdOp::FLOAT_ISNAN, floating(0)))),
+       NdOp::FLOAT_EQUAL});
+  {
+    const Flags Go = flags(1, 0);
+    auto Bytes = HighExpr::makeBinop(
+        NdOp::INT_AND, integer(integer(Go.Zero, 8, false), 4, true),
+        integer(integer(one(NdOp::BOOL_NOT, Go.Parity), 8, false), 4, true));
+    Bytes->Type = NdType::makeInt(4, false);
+    Cases.push_back(
+        {"go == bytes", integer(std::move(Bytes), 1, true), NdOp::FLOAT_EQUAL});
+  }
+  // A constant is no NaN: testing it adds nothing.
+  {
+    auto Zero = HighExpr::makeConst(0, 8);
+    Zero->Type = NdType::makeFloat(8);
+    Cases.push_back({"a constant's NaN test",
+                     both(NdOp::BOOL_OR, one(NdOp::FLOAT_ISNAN, floating(0)),
+                          one(NdOp::FLOAT_ISNAN, std::move(Zero))),
+                     NdOp::FLOAT_ISNAN});
+  }
+  // A value compared with itself is equal unless it is a NaN.
+  const Flags Self = flags(0, 0);
+  Cases.push_back(
+      {"self je past jp",
+       both(NdOp::BOOL_AND, Self.Zero, one(NdOp::BOOL_NOT, Self.Parity)),
+       NdOp::BOOL_NOT});
+  Cases.push_back({"self jp", Self.Parity, NdOp::FLOAT_ISNAN});
+  // Another pair's test stays its own.
+  const Flags G = flags(2, 0);
+  Cases.push_back({"two pairs",
+                   both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, F.Carry),
+                        one(NdOp::BOOL_NOT, G.Zero)),
+                   NdOp::BOOL_AND});
+  for (Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    std::vector<bool> Expected;
+    for (const auto &[A, B, X] : Orderings)
+      Expected.push_back(holds(C.Cond, A, B, X));
+    HighFunc Func;
+    Func.Body = {result(0x10, C.Cond)};
+    simplifyAllExprs(Func.Body);
+    const ExprPtr &Folded = Func.Body[0].RetVal;
+    EXPECT_EQ(Folded->Op, C.Folded) << Folded->str();
+    for (size_t I = 0; I < Orderings.size(); ++I) {
+      const auto &[A, B, X] = Orderings[I];
+      EXPECT_EQ(holds(Folded, A, B, X), Expected[I])
+          << Folded->str() << " at " << A << ", " << B << ", " << X;
+    }
+  }
+
+  // Flags a SETA and a JBE both test live in locals of their own. While names
+  // are SSA, each test reads through them to the one comparison it is; a
+  // local read alone stays its name, which is no longer.
+  auto flag = [](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Flag;
+    V.Id = Id;
+    V.Size = 1;
+    auto E = HighExpr::makeVar(V);
+    E->Type = NdType::makeInt(1, false);
+    return E;
+  };
+  auto define = [&](va_t Address, int Id, ExprPtr Value) {
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Addr = Address;
+    S.Dst = flag(Id);
+    S.Val = std::move(Value);
+    return S;
+  };
+  const Flags H = flags(1, 0);
+  HighFunc Func;
+  Func.Body = {define(0x10, 5, H.Carry), define(0x11, 6, H.Zero),
+               result(0x20, both(NdOp::BOOL_AND, one(NdOp::BOOL_NOT, flag(5)),
+                                 one(NdOp::BOOL_NOT, flag(6))))};
+  HighFunc Alone;
+  Alone.Body = {define(0x10, 5, H.Carry), result(0x20, flag(5))};
+  ASSERT_TRUE(foldWordIdentities(Func.Body, HighSSAWords(Func.Body)));
+  const ExprPtr &Seta = Func.Body.back().RetVal;
+  EXPECT_EQ(Seta->Op, NdOp::FLOAT_LESS) << Seta->str();
+  for (size_t I = 0; I < Orderings.size(); ++I) {
+    const auto &[A, B, X] = Orderings[I];
+    // `ja` holds where the right operand is greater: no NaN, no equality.
+    EXPECT_EQ(holds(Seta, A, B, X), A < B) << Seta->str() << " at " << A;
+  }
+  foldWordIdentities(Alone.Body, HighSSAWords(Alone.Body));
+  EXPECT_EQ(Alone.Body.back().RetVal->Kind, ExprKind::Var)
+      << Alone.Body.back().RetVal->str();
 }

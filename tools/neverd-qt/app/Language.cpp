@@ -24,6 +24,12 @@ constexpr LanguageEntry LanguageTable[] = {
 #include "Languages.def"
 };
 
+// Some qtbase catalogs still have only the labels without access keys.
+// Keep the new keys in lupdate input; Qt's own translation wins when present.
+[[maybe_unused]] constexpr const char *FileDialogLabels[] = {
+    QT_TRANSLATE_NOOP("QFileDialog", "&Look in:"),
+    QT_TRANSLATE_NOOP("QFileDialog", "Files of &type:")};
+
 QTranslator &applicationTranslator() {
   static QTranslator translator;
   return translator;

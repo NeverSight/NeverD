@@ -684,7 +684,7 @@ personality 인식이나 native lowering에서 추론하면 안 됩니다.
 
 ## C의 실행 가능한 예외 흐름
 
-두 C 뷰 모두 C++ 예외, Rust panic, Go의 defer·panic·recover를 실행 가능한 C 제어 흐름으로 표현합니다. Itanium(`__gxx_personality_v0`)과 Rust(`rust_eh_personality`) landing pad가 있는 함수의 되감기 가능한 각 호출은 `neverd_eh_invoke`를 거칩니다. Microsoft C++의 FH3/FH4 테이블은 `neverd_eh_msvc_invoke`를 거치며, Go 함수는 런타임의 defer·panic·recover 진입점 대신 `neverd_go_*` 루틴을 호출합니다. 단위는 호출하는 NeverD C 지원 라이브러리 파일을 `/* neverd.support: ... */` 주석에 나열하고, `neverd decompile --support-dir DIR`, SDK의 `neverd_c_support_file`, 워크벤치의 'C 파일 만들기'가 이 파일들을 씁니다. Go 단위는 `/* neverd.callable: c (...) */`로 함수가 플랫폼 C 호출 규약을 따르므로 네이티브 Go 호출자에게는 래퍼가 필요함을 밝힙니다. 뷰가 표현할 수 없는 부분은 읽을 수 있는 형태로 남고 이유와 함께 analysis-only로 표시됩니다. OS, 컴파일러, 런타임별 실행 검증은 [testing.md](testing.md)에 기록되어 있습니다.
+두 C 뷰 모두 C++ 예외, Rust panic, Go의 defer·panic·recover를 실행 가능한 C 제어 흐름으로 표현합니다. Itanium(`__gxx_personality_v0`)과 Rust(`rust_eh_personality`) landing pad가 있는 함수의 되감기 가능한 각 호출은 `neverd_eh_invoke`를 거칩니다(x86-64와 AArch64의 ELF 및 Mach-O, i386과 32비트 ARM(EHABI)의 ELF, MinGW-w64의 x64 Windows(`__gxx_personality_seh0`)). Microsoft C++의 FH3/FH4 테이블은 `neverd_eh_msvc_invoke`를 거치며, Go 함수는 런타임의 defer·panic·recover 진입점 대신 `neverd_go_*` 루틴을 호출합니다(x86-64와 arm64에서 Go의 레지스터 기반 ABI). 그 밖의 대상에서는 이런 함수가 읽을 수 있는 형태로 남고 이유와 함께 analysis-only로 표시됩니다(`cExceptionSupportGap`, `goSourceFlow`). 단위는 호출하는 NeverD C 지원 라이브러리 파일을 `/* neverd.support: ... */` 주석에 나열하고, `neverd decompile --support-dir DIR`, SDK의 `neverd_c_support_file`, 워크벤치의 'C 파일 만들기'가 이 파일들을 씁니다. Go 단위는 `/* neverd.callable: c (...) */`로 함수가 플랫폼 C 호출 규약을 따르므로 네이티브 Go 호출자에게는 래퍼가 필요함을 밝힙니다. 뷰가 표현할 수 없는 부분은 읽을 수 있는 형태로 남고 이유와 함께 analysis-only로 표시됩니다. OS, 컴파일러, 런타임별 실행 검증은 [testing.md](testing.md)에 기록되어 있습니다.
 
 ## 구성 요소 맵
 

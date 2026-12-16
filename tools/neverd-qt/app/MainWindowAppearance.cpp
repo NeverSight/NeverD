@@ -11,11 +11,13 @@
 #include "CodeView.h"
 #include "DevicePixels.h"
 #include "DisassemblyView.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "SettingsKeys.h"
 #include "ThemePalette.h"
+#include "WorkbenchStyle.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -34,7 +36,6 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
-#include <QStyle>
 #include <QStyleHints>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -232,14 +233,11 @@ QVBoxLayout *optionSection(QDialog &dialog, const QString &glyph,
   auto *section = new QVBoxLayout;
   section->setSpacing(config::kWorkbenchStyleDialogSpacing);
   auto *heading = new QHBoxLayout;
-  auto *mark = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  mark->setPixmap(icon(glyph).pixmap(side, side));
   auto *label = new QLabel(title, &dialog);
   auto font = label->font();
   font.setWeight(QFont::DemiBold);
   label->setFont(font);
-  heading->addWidget(mark);
+  heading->addWidget(new IconLabel(icon(glyph), &dialog));
   heading->addWidget(label, 1);
   section->addLayout(heading);
   return section;
@@ -270,6 +268,7 @@ void MainWindow::chooseFont() {
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
     auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
+    styleCommandButton(*restore, QStringLiteral("undo"));
     connect(restore, &QPushButton::clicked, &dialog, [&dialog] {
       dialog.setCurrentFont(Theme::defaultCodeFont());
     });

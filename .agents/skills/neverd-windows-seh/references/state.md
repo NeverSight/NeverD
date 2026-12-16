@@ -3,6 +3,504 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## ARM64 nested reference catches on a shared FH3 frame (2026-12-15)
+
+The last two optimized sites in the 1,017-site ledger throw a second
+object at FP minus 40. Match the complete state graph, all four unwind
+ranges, both constructors and their X0 behavior, descriptors, cleanup
+targets and continuations. Keep the leaf destructor named only by the
+throw record. Resume a local catch inside its owner. For a constructor
+exception escaping that catch, give the enclosing catch-all its own
+search frame and a single owner of the remaining cleanup.
+
+[Windows ARM64 run 49612152303](https://github.com/gmh5225/test_mac_intel/actions/runs/49612152303)
+passed 16 runs of the two original images. Both C writers, both
+optimization modes and both selections produced 16 groups of parent,
+catch and helper bodies. The 32 /Od and /O2 builds passed 1,536 trials
+with real exception delivery, observed throw addresses and types, and
+cleanup values 10 then 1. Input 31 returned 42. Other inputs returned
+-200. An additional injected constructor escape returned -300. These
+are instrumented function groups, with independent whole-image
+diagnostics outside their scope. All 168 broken variants declined the
+projection and 16 controls retained it.
+
+Across 384 images, 8 of 1,536 files changed from the startup fix.
+Only 48 separate ARM32 guards remain in optimized output. Raw LLVM C
+also reports 122 Win32 stack writes in 50 functions. All 536 tracked
+IR and object checks passed. The regression groups passed 12,097
+tests with 62 skips, plus 36 i386 call contract tests.
+
+## Windows startup reports that return (2026-12-15)
+
+The MSVC startup error paths share exit with the normal return from
+main. Keep the public entry parameterless. A stackless tail transfer
+forwards ESI on Win32 and RBX on Win64 to the C body. An initializer
+failure leaves the full low word intact. A successful lock overwrites
+only BL on Win64. Match both error edges, the UCRT exit thunk, state
+storage and exception tables. The EH4 report has two registration
+levels. The Win64 cold range protects the second report and exit,
+including direct entry from main. No assumption about the initializer
+or termination of the reporter is needed.
+
+[Windows run 49604704189](https://github.com/gmh5225/test_mac_intel/actions/runs/49604704189)
+checked both selections, both writers and both optimization modes for
+144 original programs. The 1,152 selections yielded 856 distinct
+bodies per input, compiled at /Od and /O2. The 296,000 trials used
+controlled CRT calls, actual Windows exception search and unwind,
+and checked register inputs, partial writes, report counts, filters
+and exit arguments. Whole-module specialization of TLS getter addresses
+and constant main results was checked against the callee bodies.
+These are tests of the translated startup functions with controlled
+dependencies. They do not run an entire rebuilt CRT. All 1,152
+negative projections rejected a changed register, argument, report
+reason or import. The optimized corpus lost 484 missing-value
+diagnostics, including 378 guards now covered by defined register
+inputs. Keep the 48 independent ARM32 guards.
+
+## Win32 onexit breakpoint continuation (2026-12-15)
+
+Six initializers save the incoming ESI. If report(5) returns and INT3
+continues, a second frame exposes that save, the original EBP and the
+caller's return PC. Match both frames, all 187 bytes including resolved
+calls, the guard pointer, the data storage and both UCRT imports. Keep
+the three-argument entry, the original guard and the filter. The proof
+for normal callers remains independent of this longer match.
+
+Across 384 images only 24 outputs changed. Both writers, whole and
+selected, optimized and raw, rebuilt at O0 and O2 matched all 65
+instructions after relocation and 13,824 machine comparisons. This
+includes 2,304 continuations and 1,152 table failures. All 216 changed
+inputs declined the native form. Windows run 49593759386 passed 1,440
+normal calls, 288 breakpoint continuations and 72 guarded callbacks
+across 24 builds. The test query and report are controlled. The test
+filter records its inputs and raises a private exception before the
+invalid final return. Only the emulator checks its stack up to RET.
+The optimized ledger has 486 sites left, including 484 startup uses
+and two ARM64 object throws. The 378 open guards are unchanged.
+
+## ARM64 frame loads at the end of a protected range (2026-12-15)
+
+The xcpt4 handler reads two pointers at X29 minus 16 and minus 8.
+Its final protected instruction is the epilogue's non-writeback LDP
+of X29 and X30. A fault there sees the old frame. On success the next
+PC is outside the scope. Keep the scope intact, including the legacy
+one-byte end. Check the actual pair, unwind operation and frame slot
+before using that fact in handler and filter SSA. A longer scope
+disallows it. All 48 negative selections retained both diagnostics.
+Eight equivalent aligned-end selections recovered both pointers.
+
+Windows ARM64 run 49590127439 passed 5,120 checks of 16 generated
+variants at Od and O2. LLVM C supplied its own __try and filter call.
+HighC still describes an unstructured region. Its harness supplied
+the dispatch, with the two emitted slots and filter. Both used a
+controlled call in place of the original empty routine to raise the
+test exception. A separate case passed a null second argument and
+faulted before the protected range, as at the original call site.
+The original binaries stopped at Test5 before reaching that site.
+Do not count this as a complete recompiled-program comparison.
+
+Only 8 of 1,536 outputs changed from fe92be5ef9, one definition per
+file. Both modes lost 8 diagnostics. Of 1,017 sites, 492 remain, 440
+conditional and 52 behind earlier stops. The 378 of 414 guards and the
+48 ARM32 guards remain. All 536 transfer IR and object checks passed.
+The local suite passed 12,092 with 62 skips and 36 extra i386 passes.
+
+Run 49587963628 also passed 16 executions of the two unmodified ARM64
+C++ probes. Their second throw remains unresolved in generated source.
+In six x86 initializers both direct calls pass 0 or 1. Standalone
+inputs greater than 1 still need the saved ESI on a resumed error path.
+
+## An interior finally call returning a preserved pointer (2026-12-15)
+
+On six optimized x86 xcpt4 inputs the body of Test65 and the alternate
+handler both reload ESI. A store through the pointer can change its own
+frame slot. Capture the word on the normal path before the local call
+only with a proven common reload and no earlier overlapping write.
+Publish it on return. Keep the handler's own load. All 30 edits to the
+two loads, destination or preceding stores kept the checks in both modes.
+
+Compared with 3b492ca88a, 24 of 1,536 outputs changed. There were 12
+HighC and 12 LLVM C parent changes and 240 LLVM C filters with only
+local renames. Optimized and raw outputs each lost 12 diagnostics.
+Of 1,017 tracked sites, 500 remain, including 378 of 414 guards.
+The separate 48 ARM32 guards stayed in place. The local test groups
+passed 12,091 with 62 skipped, plus 36 i386 contract tests.
+
+Windows run 49585855168 replayed the EH3 and EH4 LLVM C suites at O0
+and O2. All 24 transcripts matched the corresponding 90 original lines,
+including five skips. Test82 and Test90 retained C++ dependencies.
+Run 49586796569 exercised Test65 through Test67 from 24 HighC outputs
+in extracted frames. MSVC Od and O2, clang-cl Od, and clang-cl O2 with
+16-byte stack alignment and function inlining disabled passed 1,152
+checks each. In the aligned clang-cl 20.1.8 O2 control with inlining,
+both old and new Test67 counted 3 instead of 2 on the nested fault.
+With default alignment that compiler rejected the O2 extracted frame.
+Keep these limitations separate from the successful full parent IR and
+object checks. Neither control demonstrates end-to-end HighC execution.
+
+## Shared returns and Win64 print calls after a local unwind (2026-12-15)
+
+At an ARM64 return owned by a parent exit and a handler, move the
+certified return word to their common entry. A normal predecessor or
+an independently named target disqualifies it. Windows ARM64 run
+49576839560 observed X0 on 128 real CRT transfers. In a separate test
+it ran 96 emitted variants 3,072 times. The generated transfer test
+intercepts the handler's CRT request and executes the parent's context
+restore. Selected LLVM C parents declare an external integer result for
+void cleanup bodies. The test supplied a nonzero unused result there.
+Adding a normal predecessor retained its original X0 on all 12 inputs.
+
+Win64 can reuse the first outgoing stack slot for a count. A handler
+can skip its last store. Both arms after the resume use the count
+reloaded into RDX, with a format consuming at most one anonymous word.
+Match both forwarding routines and the options lookup before dropping
+the speculative third argument. The store remains. Windows x64 run
+49575164459 passed 2,048 checks of emitted statements from the resume
+point, with MSVC and clang-cl. All 32 mutated outputs retained a stop.
+
+Against 94aabbde43 the 1,536-file sweep changed 40 definitions in 40
+files. The optimized outputs lost 16 diagnostics and the raw ones 20.
+Of the 1,017 tracked sites, 512 remain. Of 414 conditional checks, 390
+remain. The separate 48 ARM32 checks are unchanged. There were 12,090
+local passes and 62 skips, plus 36 i386 contract passes.
+
+## ARM64 empty callback tables and split cleanups (2026-12-15)
+
+A BL after a void call can still have an unobserved register input.
+Require the complete pair of table boundaries, the actual loop, spills
+and reloads, and a caller that overwrites W0 before any use. Only fill
+that source argument. The call and its potential unwind stay in place.
+
+The first Windows replay found 16 HighC variants missing both cleanup
+clauses on the returning branch of four parents. The same two handlers
+cover a separate non-returning block. Recover those ranges before early
+return folding. A callback fault must run the inner release before the
+outer one. A fault on the normal release belongs to the outer scope only.
+
+Against a658e38abc the 1,536 outputs changed in 64 functions across 64
+files. Sixteen diagnostics disappeared in each mode. The original calls
+ran 1,120 times with varied registers and 288 mutations kept the fallback.
+Windows ARM64 run 49568426696 passed 8,192 checks over 128 source
+variants with controlled imports, including five fault positions. The
+rebuild on the refreshed base produced identical sources in all 1,536
+files and the standalone table, cookie and leaf checks.
+
+The optimized 1,017-site ledger still has 528 entries. All 432 startup
+entries depend on an external contract. Reversing the assumed low-byte
+return brought back every one of the 184 modeled exclusions. In 10,368
+runs of the original startup and reporting instructions with controlled
+imports, 5,184 reached the interrupt and 5,184 reached the exit argument.
+Its upper bytes can depend on the entry register. Preserve these checks.
+
+## ARM64 stack cookie calls and failure code (2026-12-15)
+
+The caller reserves its cookie through a BL. Its matching check reloads
+the slot from SP+8, decodes it relative to SP, and compares it against
+the current global. On success it preserves X0. On mismatch it passes
+the decoded value to the second comparison. Require both helper bodies,
+the inverse epilogue, the only normal return and the whole reporting
+chain. Even a direct branch to a candidate entry proved insufficient.
+A self-call in the reporter passed that test. Match the final routine
+and keep W0 equal to 2 at the fast-fail BRK.
+
+Expand the pair only for source projection. Keep the physical BL for
+the unwind convention or it will count the 16-byte allocation twice.
+An analysis-only flag added to every projection also reintroduced
+entry-register reads in LLVM C. Preserve the original flag instead.
+
+Against 167cae29ef the 1,536-file sweep changed 92 files. Of the 1,920
+changed definitions, 64 are parents, 40 are memory helpers, 92 are
+failure routines and 1,724 move a handler's offsets by 16. The latter
+cover 431 callbacks. Four parent frame placements and two optimization
+levels checked 14,752 compiled address expressions. All 1,698 mutations
+kept ordinary call handling. The 16 parents lost 102 diagnostics in
+each mode.
+
+[Windows ARM64 run 49562776862](https://github.com/gmh5225/test_mac_intel/actions/runs/49562776862)
+ran the extracted pairs and their comparisons with controlled frame
+storage and an observed reporting call. All 101,376 checks passed.
+With the emitted terminal routine enabled, all 256 children exited
+with 0xc0000409. The linked images contain the W0 setup next to BRK.
+The same run repeated the leaf, filter and cleanup drivers. The full
+128 parent bodies compiled to verified IR and objects at /Od-equivalent
+and /O2. This does not establish whole-program equivalence.
+
+544 sites remain in the original 1,017-site ledger. There are 472
+conditional paths, 70 behind stops or without a usable edge and two
+dispatch edges. None is locally direct in the current model. The
+throw object in two ARM64 catch funclets is live on input 31. Do not
+classify them as dead. Keep the 406 remaining guards under open call
+contracts. A fixed AL result removes 184 of them in an experiment,
+but the opposite result brings them back.
+
+## Win32 catch paths and ARM64 register leaves (2026-12-15)
+
+340a674774 recovers the Win32 nested reference, rethrow and cleanup
+paths and the UCRT diagnostic arguments. Standalone analysis of a
+frameless printf wrapper also needs the lifted argument list and the
+stdout provider. Otherwise the diagnostic call acquires spurious
+parameters and six Win32 /O2 objects fail register allocation. Use
+plain C to test the original EBP slots. The structured C++ tests
+exercise the emitted exceptions, including destructor order.
+
+[Windows x86 run 49548828504](https://github.com/gmh5225/test_mac_intel/actions/runs/49548828504)
+checked 42 functions under both writers, both selections and both
+engine modes with cl and clang-cl at /Od and /O2. All 1,344 function
+cases passed. The diagnostic drivers checked 384 normal outcomes and
+1,536 failures across 16 builds. For the 67 former IR failures all
+536 compile cases now produce verified IR and objects. The six priority
+sites retain the same 24 bodies exercised in
+[run 49485641254](https://github.com/gmh5225/test_mac_intel/actions/runs/49485641254).
+
+Three ARM64 leaves use X25 or X27 without a scope owner. Require the
+entire body, its unwind data and absence of a referring scope before
+emitting their original ABI. Both source writers require Windows ARM64
+Clang for these leaves.
+[Windows ARM64 run 49555210534](https://github.com/gmh5225/test_mac_intel/actions/runs/49555210534)
+checked 48 builds, 384 register and memory cases and 288 virtual unwinds.
+The text and unwind bytes match. The parent driver also ran 24 filter
+and 112 cleanup sequences per build in eight builds.
+
+Against 9bf30bffc4, 112 of 1,536 files and 288 definitions changed.
+Optimized output lost 153 diagnostics and raw output lost 156.
+The cumulative 1,017-site ledger now has 646 entries left, including
+102 at paired ARM64 cookie calls. Keep the failure edge. Only eight of
+414 guards were proven redundant. The 48 ARM32 guards are separate.
+
+## Win32 onexit initialization and breakpoint resumption (2026-12-15)
+
+In six clang-cl probes the initializer continues into a filter wrapper
+if INT3 resumes. Keep that edge, the three-word signature and the ESI
+save on the failure path. For a checked call with a literal one the
+normal initializer never consumes the last two slots. Require both
+table calls and the storage and provider of the CRT imports. The E8 of
+the commode accessor must be a lifted call. A MOV whose displacement
+and immediate spell out that call fooled a byte-only trial. The test
+`Win32OnexitInitializationSkipsResumedInputs` covers that counterexample.
+
+Against ff2818692c, 24 of 1,536 files changed, two functions in each.
+Both modes lost 24 diagnostics. The six remaining ESI reads are now
+conditional on an uninitialized table and an invalid argument. All 132
+mutated inputs kept the call diagnostics. In 432 controlled instruction
+traces, 72 simulated resumptions consumed the last two words. Six of
+them also read the saved ESI. The invalid path still stops in generated
+source. Do not treat the breakpoint as a return.
+
+Across both source writers and selections, 6,912 emulated comparisons
+checked the normal returns, state changes and invalid-input stops.
+[Windows x86 run 49493737021](https://github.com/gmh5225/test_mac_intel/actions/runs/49493737021)
+ran 96 builds with the system UCRT. All 1,152 checks passed. These
+tests used extracted initializers and caller prefixes, controlled
+startup state and separate backing storage.
+
+799 optimized sites remain. Three standalone ARM64 leaves have only
+their own runtime function entries. Six instructions add two to a word
+through X25 or X27 in 72 controlled executions. No scope identifies
+an owner. There are 530 conditional sites, 220 behind an earlier stop,
+four with no SSA edge and 42 in the initial block of a C++ try.
+
+The last 42 require no exception to reach. In the 14 original Win32
+C++ probes the success message follows three direct calls.
+[Windows x86 run 49494955684](https://github.com/gmh5225/test_mac_intel/actions/runs/49494955684)
+checked the unmodified programs. Both builds of every extracted LLVM C
+prefix stop saving EBX before the ESI and EDI saves. Clang reports a
+missing catch in all 84 complete body extracts. The prefixes use a
+test-only catch. They do not prove whole-body C++ dispatch. Keep all
+three inputs per frame until catch continuations and cleanup semantics
+can be verified together.
+
+## ARM64 filters using a parent stack word (2026-12-14)
+
+Three leaf filters read the same protected word as the nine cleanups
+below. Keep the owner and scope kind together. Reject conflicting kinds
+and ordinary calls. The first argument is the exception pointers for a
+filter. The second may name the one proven saved GPR. HighC still folds
+the filter value into the same parent expression. LLVM C now emits the
+parent's scopes and its resume edges in both selections and both modes.
+
+Four of 1,536 files changed from e6090a2901. Each mode lost three
+diagnostics. The optimized ledger retains 823 sites (15 direct, 530
+conditional, 42 exceptional, 232 behind a stop and four without an SSA
+edge). All 406 and 48 guards remain. Of the 15 direct sites, three
+read saved registers in bodies with no matching owner in the scope
+tables. Do not infer one from adjacent addresses. Twelve are paired
+Win32 caller diagnostics in six programs. The ARM64 parent still has
+a separate unavailable call input.
+
+[Windows ARM64 run 49490115048](https://github.com/gmh5225/test_mac_intel/actions/runs/49490115048)
+checked the original public program (87 passes, skips 58, 61 and 62)
+and eight MSVC builds of controlled tests using the generated callbacks.
+Windows dispatched 192 filter checks and the driver checked 896 normal
+and abnormal cleanup sequences. This is not a whole recompiled parent
+run. The first attempt used a parser that missed indented test names.
+The full parent passed all 16 IR and object checks. The instruction
+comparison passed 3,840 callback and 784 extracted sequence cases.
+All 78 negative checks declined the unproven binding. The same 31
+test groups and 36 separate i386 checks passed with 62 skips overall.
+
+## ARM64 local unwinds using a saved register (2026-12-14)
+
+The nine xcpt4 cleanups reached from seven local unwinds use X25 at
+entry SP minus 464. X29 is 384 bytes higher. A selected parent's second
+argument recovery could replace an already bound call's operands in the
+call table only. Match the synthetic call and handler to a certified exit,
+prove the saved register against both the protected ranges and the entry
+definition, and update the operation and call table together. Any ordinary
+call vetoes the change. A selected leaf names its single inherited input.
+
+Compared with 632dd0e4da, four of 1,536 files changed. Optimized output
+lost nine diagnostics and raw output lost 18. Of the 826 open sites, 18
+are direct, 530 conditional, 42 exceptional, 232 behind other stops and
+four lack an SSA edge. Both sets of guards are unchanged. HighC kept the
+same parent body. LLVM C now passes the right word for these calls but
+still reports missing exception scopes in this parent.
+
+The 72 callback views matched the original instructions in 2,304 ARM64
+comparisons. Seven extracted sequences passed 784 frame comparisons.
+These runs emulate the code and supply dispatch inputs. They do not test
+Windows dispatch. All 54 negative selections declined the extra binding.
+The 16 parent IR and object checks passed, as did 12,057 tests across
+31 groups (62 skipped) and all 36 separate i386 tests. The 24 Windows
+EH3/EH4 transcript comparisons from run 49485641254 still match by hash.
+
+## Win32 reports with local CONTEXT storage (2026-12-14)
+
+The two stack layouts in the CRT report preserve ESI (36 functions) or
+EBX (24). Both save the register state just after memset. Require both
+memset calls to use one verified import thunk, both reset calls to use
+one verified helper and all four system calls to match. Keep the reset
+instruction in the assembly body so it cannot clobber a volatile register.
+An isolated selection without a local backing names the same original
+image storage as LLVM C. Reject an absent or ambiguous storage binding.
+
+Compared with 92a24683b1, 240 of 1,536 outputs changed. Exactly one
+function changed per file. Each mode lost 120 diagnostics, leaving
+835 in optimized output (27 direct, 530 branch, 42 exception, 232
+after another stop, four without an SSA edge). All 406 conditional
+and 48 independent ARM32 guards remain. The two C writers passed 148
+negative inputs. At two compilation levels the 240 whole-file bodies
+and 120 selected bodies matched the machine code in 10,080 controlled
+comparisons, including the two exits, saved context, global writes,
+stack, call arguments and returned registers. These checks emulate the
+import boundaries.
+
+[Windows run 49485641254](https://github.com/gmh5225/test_mac_intel/actions/runs/49485641254)
+rechecked the 12 Win32 EH3 and EH4 programs with the new declarations.
+All 24 comparisons matched, including the original five skips per run.
+The 90-test driver does not execute the CRT failure report. Its C++
+dependencies are still built from the original sources. The local
+31-group run passed 12,056 tests and skipped 62, plus 36 i386 passes.
+
+## Win64 literal print arguments (2026-12-14)
+
+Two clang-cl nested exception programs forward register homes to UCRT
+even for a literal without conversions. Check the wrapper, list pointer,
+both imports, security cookie, helper and options leaf. For a caller
+outside the selected body require the forwarded entry word to have no
+other use. Both the call operation and its recovered arguments must
+agree. Keep supplied values and reject a changed home, import, consuming
+format or exceptional input to the recovered literal.
+
+Relative to 5754c40499, only eight of 1,536 outputs changed. Five
+functions per backend and optimization mode lost 18 diagnostics in
+each mode. Both writers passed 24 negative decompilations and the
+standalone checks. Eight Win64 executables under Wine compared return
+values and output for two literal strings and a three-integer control
+with three input vectors at O0 and O2. This executes the generated
+forwarders with UCRT and controlled cookie and options leaves. It does
+not exercise platform exception dispatch. Of the 955 remaining sites
+27 stop from entry, 650 require branches, 42 need exception edges,
+232 follow another stop and four have no recovered SSA edge. The 406
+conditional guards and separate 48 ARM32 guards are unchanged.
+
+## Nested Win32 cleanup and filter frames (2026-12-14)
+
+The six candidate EH3 chains in xcpt4 now run the cleanup inside its
+enclosing cleanup. Each invocation owns the normal-completion flags.
+Keep the physical EBP in the original jump buffer. On Clang i386, pass
+a private copy with the compiler's frame base to the CRT unwind callback
+and use the compiler's active registration level. Check EH3 and EH4
+separately. A C++ jump retains its own callback. Preserve the registers
+across mixed filter and cleanup bodies and give a faulting indirect
+read its own call edge in the affected functions.
+
+[Windows run 49477216688](https://github.com/gmh5225/test_mac_intel/actions/runs/49477216688)
+matched all 90 lines for each of six EH3 and six EH4 inputs at both
+Clang optimization levels. This checks all three C suites with the
+original C++ dependencies for Test82 and Test90 and an output harness.
+Tests 29, 58, 61, 87 and 89 also skipped in the originals. The twelve
+optimized LLVM C input files match the tested files byte for byte.
+These results cover neither independent MSVC recompilation nor PE patching.
+
+Keep the captured parent frame intact. Remove private writes only from
+the outlined filter clone after checking its machine sequence, stores
+and call argument. Twelve filters matched the original instructions for
+eight inputs and two optimization levels at controlled helper boundaries.
+Eight repeated guards after a same-width pointer round trip passed 320
+checks including missing inputs. All 48 separate ARM32 guards match
+across 88 individual outputs. All 67 earlier transfer functions pass IR
+verification and object generation at both optimization levels.
+
+Of 1,536 outputs across 384 images, 80 optimized and 56 unoptimized
+LLVM C files changed. Optimized diagnostics fell from 1,017 to 973
+(18 nested cleanup, 18 filter, 8 guard). Raw diagnostics fell by 80.
+Of the remaining sites, 29 stop from the local entry, 658 depend on
+branches, 42 require dispatch, 240 follow another stop and four have
+no recovered SSA edge. Do not infer whole-process reachability from
+these counts. Of 406 remaining guards, 94 fold under normal-return ABI
+assumptions. Inverting the initialization result restores those paths.
+
+## Win32 context reports and caller-owned registration frames (2026-12-14)
+
+Both C writers now recognize the complete instruction sequences for
+120 Win32 CRT report functions and 60 caller-owned registration helpers.
+Keep the entry registers and the values left by the feature query. Only
+use the registration helper when the handler, data word, callbacks and
+import all agree. The 5,760 report and 2,880 registration comparisons
+check the machine state at controlled runtime boundaries across both
+writers, raw and optimized output, and two compiler optimization levels.
+They do not establish the behavior of a complete Windows dispatcher.
+
+The first access in a read-modify-write can prove its own store address.
+A checked store can likewise prove the identical SSA argument of the
+immediately following call. The 12 HighC and 44 LLVM C sites passed 960
+and 1,760 comparisons respectively, including missing inputs. All 48
+previously retained ARM32 guards still match in 88 standalone outputs.
+
+The 384-image sweep against a4901cfd25 changed 248 of 1,536 files.
+Optimized output lost 840 report diagnostics, 180 registration
+diagnostics and 56 repeated checks. Of 1,017 remaining sites, 47 are
+locally direct, 666 conditional, 42 exceptional, 258 behind another
+stop and four without an SSA edge. For 444 sites the actual initializer
+and its constant-return leaves were compiled into the caller. Under
+ordinary ABI returns 146 markers disappeared, including 94 guards.
+Changing the leaf result to zero brought all 146 back. Retain the
+checks when emitting the caller independently.
+
+The interior entry of a cleanup may consume the preceding call's EAX.
+Record the producer and the skipped load separately. Only the ordinary
+copy can take that SSA value. A definition that determines the held
+words locally avoids a whole-function fixed point. In 126 paired runs
+the output hashes matched. The second run saved 5.9 to 6.4 percent of
+median CPU time on the three optimized xcpt4 inputs. The other three
+were within one percent. Peak RSS rose 2.6 to 3.0 percent in that run.
+
+The six full nested projections remain open. In the separate Windows
+experiment the parent must own the inner completion flag. A flag in
+the outer cleanup led to an inconsistent count in test 67. With the
+parent flag and the original UCRT math bindings, all 12 builds matched
+the 66 transcript lines outside tests 25 and 26, including three skips.
+These checks cover the first 68 cases only, with logging substituted
+and the two later suites excluded. In the uninterrupted run, all 12
+failed test 25 and four terminated in test 26. Tracing showed a 16 to
+28 byte difference in the frame address during nonlocal unwind. The
+nested projection is withheld. See the [Windows experiment](https://github.com/gmh5225/test_mac_intel/actions/runs/49463150281).
+
+Local checks passed 12,051 tests in 31 groups with 62 skips, plus all
+36 i386 call-contract tests. The 67 functions covering 309 cross-scope
+transfers passed IR verification and object compilation at O0 and O2.
+There is no new hosted CI verdict at commit time.
+
 ## Win32 locals initialized by a fixed import (2026-12-14)
 
 A scratch push below the saved frame pointer can allocate a local

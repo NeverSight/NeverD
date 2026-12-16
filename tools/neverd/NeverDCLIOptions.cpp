@@ -797,6 +797,25 @@ cl::opt<std::string> MapFile(
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(SymbolicCmd), cl::sub(ScanCmd));
 
+cl::opt<std::string> IDADatabaseFile(
+    "ida-database",
+    cl::desc("Name functions from this IDA 9 database (.i64), read without "
+             "IDA, once its record of its input's SHA-256 is this file's.  A "
+             "PDB, DWARF or MAP outranks its names, which fill only what they "
+             "leave unnamed; nothing is saved"),
+    cl::init(""), cl::value_desc("file"), cl::sub(LiftCmd),
+    cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
+    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+    cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
+    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
+    cl::sub(SegmentsCmd), cl::sub(ExportCmd), cl::sub(BookmarksCmd),
+    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
+    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
+    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
+    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
+    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+
 cl::opt<bool> MapUnchecked(
     "map-unchecked",
     cl::desc("Load the --map file even when what it records contradicts the "

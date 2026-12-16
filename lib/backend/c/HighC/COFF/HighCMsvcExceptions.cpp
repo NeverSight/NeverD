@@ -76,6 +76,7 @@ typedef struct neverd_eh_msvc_function {
     intptr_t states;
     const neverd_eh_msvc_try *tries;
     intptr_t try_count;
+    intptr_t terminates;
 } neverd_eh_msvc_function;
 int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_msvc_function *function,
@@ -415,7 +416,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
             E.IntrinsicId == Intrinsic::None && !E.IsTailCall) {
           if (!E.CallSiteAddr)
             refuse("a call no instruction makes cannot be told in a state");
-          if (EH.GSCookie || StateAt(CallStateIP(E.CallSiteAddr)) >= 0)
+          if (EH.GSCookie || Cxx.IsNoExcept ||
+              StateAt(CallStateIP(E.CallSiteAddr)) >= 0)
             refuse("the call at " + hex(E.CallSiteAddr) +
                    " is part of an expression");
         }
@@ -437,7 +439,9 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     if (!Call->CallSiteAddr)
       refuse("a call no instruction makes cannot be told in a state");
     const int32_t State = StateAt(CallStateIP(Call->CallSiteAddr));
-    if (State < 0 && !EH.GSCookie)
+    // A call in no state passes the frame plainly, unless the frame checks
+    // its cookie or, noexcept, ends the program at what reaches it.
+    if (State < 0 && !EH.GSCookie && !Cxx.IsNoExcept)
       return;
     std::vector<va_t> Continuations =
         ContinuationsOf(State, Call->CallSiteAddr);
@@ -619,7 +623,7 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
   OS << "static const neverd_eh_msvc_function " << Table << " = {" << Table
      << "_unwind, " << Cxx.UnwindMap.size() << ", "
      << (Cxx.TryBlocks.empty() ? std::string("0") : Table + "_tries") << ", "
-     << Cxx.TryBlocks.size() << "};\n";
+     << Cxx.TryBlocks.size() << ", " << (Cxx.IsNoExcept ? 1 : 0) << "};\n";
 }
 
 void HighCWriter::writeMsvcInvokeCall(const HighStmt &Stmt,

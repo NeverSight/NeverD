@@ -1546,6 +1546,26 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       return;
     }
     const uint64_t Count = Cases.empty() ? *Bound - First + 1 : Cases.size();
+    // A mapped but unproved PE32 slot can still supply the original
+    // runtime destination. Never carry a partial case list across a
+    // failed read. For a table in code require independent work or a
+    // verified reference to its base from the dispatch instruction.
+    const auto CanKeepRuntimeSlot = [&](va_t At, unsigned Width) {
+      if (S.A == NoValue || Image.Arch != Arch::X86 ||
+          Image.Format != BinaryFormat::COFF || Image.Bits != Bitness::Bits32 ||
+          Image.IsRelocatable || !Width || At > UINT32_MAX - (Width - 1))
+        return false;
+      const auto *Section = Image.getSectionFor(At);
+      const auto End = Image.mappedObjectOwnerEnd(At);
+      const Block &B = Graph.Blocks[S.Block];
+      const auto &Last = Function.Instructions[B.First + B.Count - 1];
+      return Section && Section->isReadable() && End && At < *End &&
+             Width <= *End - At &&
+             ((!Section->isExecutable() && !Image.isCodeRange(At, 1)) ||
+              Body.hasIndependentEffect(Values, true) ||
+              (Last.Address == S.Address &&
+               hasRelocatedX86TableBase(Image, Last, Shape)));
+    };
     Jump.Targets.reserve(Count);
     for (uint64_t J = 0; J < Count; ++J) {
       const uint64_t I = Cases.empty() ? First + J : Cases[J];
@@ -1561,6 +1581,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
             offsetEntry(From, Indices.EntryBytes);
         if (!Picked) {
           Jump.Targets.clear();
+          Jump.OpenTarget = CanKeepRuntimeSlot(From, Indices.EntryBytes);
+          if (Jump.OpenTarget) {
+            Jump.Why =
+                "unverified jump table index at 0x" + llvm::utohexstr(From);
+            return;
+          }
           Jump.Why = "an entry of the indices into its jump table at 0x" +
                      llvm::utohexstr(From) +
                      " is not in memory that is read-only once loaded";
@@ -1620,6 +1646,11 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       }
       if (!Target) {
         Jump.Targets.clear();
+        Jump.OpenTarget = CanKeepRuntimeSlot(At, Shape.EntryBytes);
+        if (Jump.OpenTarget) {
+          Jump.Why = "unverified jump table entry at 0x" + llvm::utohexstr(At);
+          return;
+        }
         Jump.Why = "an entry of its jump table at 0x" + llvm::utohexstr(At) +
                    " is not in memory that is read-only once loaded";
         return;

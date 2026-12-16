@@ -3162,6 +3162,16 @@ target_compile_definitions(NeverDByteCellScalarizationTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
 )
 
+# The exact word identities a source view folds after InstCombine.
+add_neverd_unittest(NeverDWordIdentityPassTests
+  pipeline/WordIdentityPassTests.cpp
+  LINK_COMPONENTS Pipeline
+)
+target_include_directories(NeverDWordIdentityPassTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${LLVM_INCLUDE_DIRS}
+)
+
 # Exact overlapping byte accesses before ordinary scalar promotion.
 add_neverd_unittest(NeverDByteMemoryForwardingTests
   pipeline/ByteMemoryForwardingTests.cpp

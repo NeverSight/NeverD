@@ -18,8 +18,12 @@ public:
   using Done = std::function<void(QJsonObject)>;
   explicit WorkerSession(QObject *parent = nullptr);
   ~WorkerSession() override;
+  /// Opens \p object in a new worker. \p choice is how the file is to be
+  /// loaded where that differs from the choice saved beside it; a writing
+  /// session saves it there.
   void start(const QString &program, const AnalysisObject &object,
-             bool readOnly, int timeoutSeconds, Done ready);
+             bool readOnly, int timeoutSeconds, Done ready,
+             const QJsonObject &choice = {});
   void request(const QString &operation, const QJsonObject &payload,
                bool mutation, Done done);
   void stop(std::function<void()> done);
@@ -38,6 +42,7 @@ private:
   QString Revision, ProjectId, RequestId;
   QStringList Capabilities;
   AnalysisObject Object;
+  QJsonObject Choice;
   Done Current, Ready;
   std::function<void()> Stopped;
   qint64 NextId = 0;

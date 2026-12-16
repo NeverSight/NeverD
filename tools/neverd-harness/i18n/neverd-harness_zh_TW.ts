@@ -65,6 +65,40 @@
     </message>
 </context>
 <context>
+    <name>OutputRateLabel</name>
+    <message>
+        <source>Output tokens per second will appear here when available.</source>
+        <translation>有資料時，這裡會顯示每秒輸出的 Token 數。</translation>
+    </message>
+    <message>
+        <source>Estimated output tokens per second over the last second, across active streams.</source>
+        <translation>最近一秒的估算輸出速度，合計所有正在生成的模型請求。</translation>
+    </message>
+    <message>
+        <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
+        <translation>上一輪平均每秒輸出的 Token 數。依模型請求總耗時計算，包含等待首個 Token 的時間，扣除工具執行與等待核准的時間。</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>Cache unavailable</source>
+        <translation>快取未回報</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>快取命中 %1（部分）</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>快取命中 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 in / %2 out · 耗時 %3</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -905,6 +939,14 @@ Analysis revision %3 · %4</source>
         <source>This permanently deletes the conversation and its side chats, including drafts, context, plans and goals. Project files, analysis objects, memory, evidence and run logs are kept.</source>
         <translation>這會永久刪除這段對話及其側邊聊天，包括草稿、上下文、計畫和目標。專案檔案、分析物件、記憶、證據和執行記錄會保留。</translation>
     </message>
+    <message>
+        <source>ARM/Thumb function modes…</source>
+        <translation>ARM/Thumb 函式模式…</translation>
+    </message>
+    <message>
+        <source>ARM/Thumb function modes</source>
+        <translation>ARM/Thumb 函式模式</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -1053,6 +1095,17 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>搜尋模型</translation>
+    </message>
+    <message>
+        <source>No matching models</source>
+        <translation>沒有符合的模型</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Model and analysis settings</source>
@@ -1097,6 +1150,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model ID used by the server</source>
         <translation>伺服器使用的模型 ID</translation>
+    </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>選擇模型</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>正在取得…</translation>
+    </message>
+    <message>
+        <source>Fetch models</source>
+        <translation>取得模型清單</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -2061,9 +2126,25 @@ Notes, scripts and reports appear here.</source>
         <source>Stop the analysis in this conversation or its side chat first.</source>
         <translation>請先停止這段對話或側邊聊天中正在進行的分析。</translation>
     </message>
+    <message>
+        <source>An analysis, side chat or evidence query is still running for this object. Finish or stop it before changing how the object is loaded.</source>
+        <translation>此物件仍有分析、側邊聊天或證據查詢正在執行。請先完成或停止，再變更物件的載入方式。</translation>
+    </message>
+    <message>
+        <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
+        <translation>每個十六進位函式位址填寫一次，後接 :arm 或 :thumb。各項之間以逗號分隔。</translation>
+    </message>
+    <message>
+        <source>Function modes saved. New analysis reads the object with them.</source>
+        <translation>函式模式已儲存。新的分析將依這些模式讀取物件。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>No answer from the model service. Retrying (%1 of %2)</source>
+        <translation>模型服務未回應，正在重試（%1/%2）</translation>
+    </message>
     <message>
         <source>Thinking · step %1</source>
         <translation>正在思考 · 第 %1 步</translation>
@@ -2135,6 +2216,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open questions</source>
         <translation>待確認事項</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>說明</translation>
     </message>
     <message>
         <source>Review interrupted. Partial results saved.</source>
@@ -2332,6 +2417,21 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Model response exceeds the configured size limit.</source>
         <translation>模型回應超過設定的大小上限。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ModelMetadataLookup</name>
+    <message>
+        <source>Could not fetch models (HTTP %1).</source>
+        <translation>無法取得模型清單（HTTP %1）。</translation>
+    </message>
+    <message>
+        <source>Could not fetch models. Check the API URL or enter a model name manually.</source>
+        <translation>無法取得模型清單，請檢查 API 網址或手動輸入模型名稱。</translation>
+    </message>
+    <message>
+        <source>No models returned. Enter a model name manually.</source>
+        <translation>伺服器未傳回可用模型，請手動輸入模型名稱。</translation>
     </message>
 </context>
 <context>
@@ -2670,6 +2770,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>工作區設定</translation>
+    </message>
+</context>
+<context>
+    <name>FunctionModesEditor</name>
+    <message>
+        <source>A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.</source>
+        <translation>32 位元 ARM 映像不一定記錄某個函式是 ARM 程式碼還是 Thumb 程式碼，NeverD 不會解碼這樣的函式。請填寫每個此類函式的模式。NeverD 依填寫的模式解碼，因此儲存後請核對各函式開頭的指令。模式儲存在檔案旁邊，在工作台中同樣生效。</translation>
+    </message>
+    <message>
+        <source>Reading how NeverD loads the object…</source>
+        <translation>正在讀取 NeverD 載入此物件的方式…</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>正在儲存…</translation>
+    </message>
+    <message>
+        <source>Saved. The functions now begin with:</source>
+        <translation>已儲存。各函式現在的開頭為：</translation>
+    </message>
+    <message>
+        <source>Saved. No function mode is asserted.</source>
+        <translation>已儲存。未指定任何函式模式。</translation>
+    </message>
+    <message>
+        <source>Functions not shown: %1</source>
+        <translation>未顯示的函式：%1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Function modes</source>
+        <translation>函式模式</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ArmFunctionModes</name>
+    <message>
+        <source>ARM/Thumb function modes apply to a 32-bit ARM image that NeverD loads by its own format. This object is not one.</source>
+        <translation>ARM/Thumb 函式模式適用於 NeverD 依其自身格式載入的 32 位元 ARM 映像。此物件不是。</translation>
+    </message>
+    <message>
+        <source>NeverD did not answer.</source>
+        <translation>NeverD 沒有回應。</translation>
+    </message>
+    <message>
+        <source>NeverD did not keep the function modes as entered.</source>
+        <translation>NeverD 沒有依填寫的內容保留函式模式。</translation>
     </message>
 </context>
 </TS>

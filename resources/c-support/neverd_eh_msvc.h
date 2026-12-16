@@ -112,6 +112,11 @@ typedef struct neverd_eh_msvc_function {
   /* The try blocks, innermost first, as the original's table orders them. */
   const neverd_eh_msvc_try *tries;
   intptr_t try_count;
+  /* Nonzero for a function whose tables say noexcept (FH3's
+     FI_EHNOEXCEPT_FLAG, FH4's isNoExcept): a C++ exception that reaches it
+     and none of its try blocks takes ends the program, by terminate(), before
+     any frame below unwinds. */
+  intptr_t terminates;
 } neverd_eh_msvc_function;
 
 /* Calls thunk(context) in state \p state of \p function, whose frame is
@@ -119,7 +124,9 @@ typedef struct neverd_eh_msvc_function {
    catch block returned in *continuation, when a catch of a try of
    \p function whose states begin at \p floor or above takes the exception
    it raises. Anything else unwinds on past the caller, after the function's
-   unwind actions from \p state down to \p floor. */
+   unwind actions from \p state down to \p floor, unless \p function
+   terminates and \p floor is below its states. A C++ exception that leaves
+   an unwind action ends the program, as the runtime's unwind does. */
 int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_msvc_function *function,
                           intptr_t state, intptr_t floor, void *frame,

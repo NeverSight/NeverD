@@ -177,6 +177,51 @@ int main(void) {
     compileAndRun(Source, Optimization);
 }
 
+TEST(LLVMCValues, FoldedStoreArmsKeepTheBridgeToAReturnPhi) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define i32 @try_store(i32 %mode, ptr %out) {
+entry:
+  %fail = icmp eq i32 %mode, 0
+  br i1 %fail, label %error, label %choose
+choose:
+  %one = icmp eq i32 %mode, 1
+  br i1 %one, label %left, label %right
+right:
+  store i32 53, ptr %out
+  br label %bridge
+bridge:
+  br label %done
+done:
+  %result = phi i32 [ 17, %bridge ], [ 42, %error ]
+  ret i32 %result
+left:
+  store i32 31, ptr %out
+  br label %bridge
+error:
+  store i32 19, ptr %out
+  br label %done
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+int main(void) {
+  uint32_t out = 0;
+  if (try_store(0, &out) != 42 || out != 19) return 1;
+  if (try_store(1, &out) != 17 || out != 31) return 2;
+  if (try_store(2, &out) != 17 || out != 53) return 3;
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
 TEST(LLVMCValues, LoopPhiCopiesUseTheTakenEdgeAndPreserveParallelAssignments) {
   llvm::LLVMContext Context;
   llvm::Module Module("loop-phi-copies", Context);

@@ -7,6 +7,7 @@
 #ifndef NEVERD_IR_MED_X86_X86LINUXCALL_H
 #define NEVERD_IR_MED_X86_X86LINUXCALL_H
 
+#include "neverd/Common.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
@@ -25,16 +26,32 @@ struct MedBlock;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
+struct NdVar;
+
+/// Dispatch register of a verified direct call to an i386 kernel thunk.
+std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
+                                                  const MedOp &Call);
+
+/// Restore a kernel integer-only SysV va_list with its named arguments.
+void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image);
+
+/// Frame depth on a direct transfer into a separately selected cold part.
+/// Measured from EBP on i386 or from the parent's entry RSP on amd64.
+std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
+                                         const MedFunc &Func);
 
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
-std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name);
+std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
+                                               Arch TheArch);
 
 /// Machine operands of an assembly helper, not a C regparm prefix.
 struct X86LinuxCall {
   FixedIntegerCallArguments Arguments;
   uint32_t Preserved = 0;
   std::optional<uint64_t> Result;
+  enum class Stack : uint8_t { None, Callback, Interrupt, SoftIRQ };
+  Stack Transfer = Stack::None;
   uint16_t ResultBytes = 4;
 };
 
@@ -45,10 +62,9 @@ struct X86LinuxCalls {
   llvm::DenseSet<va_t> Pairs;
   std::optional<va_t> XenTrampoline;
   llvm::DenseSet<va_t> TaskPrinters;
-  std::optional<X86LinuxCall> siteCall(const BinaryImage &Image,
-                                       const MedFunc &Caller,
-                                       const MedBlock &Block,
-                                       const MedOp &Call) const;
+  std::optional<X86LinuxCall>
+  siteCall(const MedFunc &Caller, const MedBlock &Block, const MedOp &Call,
+           std::optional<uint64_t> XenSelector) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *
@@ -57,19 +73,32 @@ struct X86LinuxCalls {
   struct Paravirt {
     va_t Slot;
     va_t Native;
-    enum class Contract { CalleeSaveVoid, Flags, VcpuPreempted, Void, VoidDI };
+    enum class Contract {
+      CalleeSaveVoid,
+      Flags,
+      PageWord,
+      PageStore,
+      VcpuPreempted,
+      SpinUnlock,
+      Void,
+      VoidDI
+    };
     Contract ABI;
 
     bool returnsVoid() const {
-      return ABI == Contract::CalleeSaveVoid || ABI == Contract::Void ||
-             ABI == Contract::VoidDI;
+      return ABI == Contract::CalleeSaveVoid || ABI == Contract::SpinUnlock ||
+             ABI == Contract::Void || ABI == Contract::VoidDI ||
+             ABI == Contract::PageStore;
     }
+
+    llvm::ArrayRef<uint64_t> argumentRegisters() const;
 
     // PVOP_VCALL uses the ordinary caller-saved set. A native initializer
     // that happens to preserve more registers is not a slot-wide guarantee.
     bool calleeSave() const {
       return ABI == Contract::CalleeSaveVoid || ABI == Contract::Flags ||
-             ABI == Contract::VcpuPreempted;
+             ABI == Contract::PageWord || ABI == Contract::VcpuPreempted ||
+             ABI == Contract::SpinUnlock;
     }
   };
   llvm::DenseMap<va_t, Paravirt> ParavirtSites;
@@ -81,6 +110,15 @@ struct X86LinuxCalls {
   };
   std::optional<Member> WideMember;
 
+  /// The target stays indirect. Only a proven path from a typed caller
+  /// parameter to a function pointer supplies a register signature.
+  struct CallbackIndex;
+  std::shared_ptr<CallbackIndex> Callbacks;
+  std::optional<X86LinuxCall> callback(const BinaryImage &Image,
+                                       const LowFunc &Func,
+                                       const LowBlock &Block, size_t Index,
+                                       const NdVar &Target, size_t &Work) const;
+
   /// An indirect call keeps its actual target. Only the carrier contract
   /// belongs to the storage from which the pointer was loaded.
   const FixedIntegerCallArguments *
@@ -91,12 +129,19 @@ struct X86LinuxCalls {
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 
-/// A direct, fixed void(void) helper, including when the selected
-/// module has no name or call-argument pass for the omitted body.
+/// A checked linked declaration. This excludes thunks with a separate ABI.
+bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target);
+
+/// An exact linked void helper, including when the selected module has
+/// no call-argument pass for the omitted body.
 bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op);
+
+/// The register widths of a verified void contract own its C declaration.
+TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
 /// Publish proved void results after the last call-operand recovery.
 void bindX86LinuxVoidCalls(const BinaryImage &Image,
+                           llvm::ArrayRef<LowFunc> LowFunctions,
                            llvm::MutableArrayRef<MedFunc> Functions);
 
 /// Bind only the machine inputs of a proved Linux exchange. Unknown protocols

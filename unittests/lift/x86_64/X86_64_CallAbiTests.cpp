@@ -1035,7 +1035,10 @@ TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
     EXPECT_NE(Body.find("va_start(arguments, arg0);"), std::string::npos) << C;
     EXPECT_NE(Body.find("va_end(arguments);"), std::string::npos) << C;
   }
-  const std::string Caller = C.substr(C.find(" forward(int32_t arg0) {"));
+  const size_t Forward = C.find(" forward(int32_t arg0) {");
+  ASSERT_NE(Forward, std::string::npos) << C;
+  const std::string Caller =
+      C.substr(Forward, C.find("\n}\n", Forward) - Forward);
   EXPECT_NE(Caller.find("sum(0)"), std::string::npos) << C;
   EXPECT_EQ(Caller.find("0.0"), std::string::npos) << C;
   EXPECT_EQ(Caller.find(", (uint64_t)0, (uint64_t)0)"), std::string::npos) << C;
@@ -1068,7 +1071,10 @@ TEST_F(X86_64_CallAbi, AVariadicCallInARunOfRecoveryPassesNoFilledRegister) {
   const std::string C((std::istreambuf_iterator<char>(Input)),
                       std::istreambuf_iterator<char>());
   ASSERT_NE(C.find(" apply("), std::string::npos) << C;
-  const std::string Caller = C.substr(C.find(" forward(int32_t arg0) {"));
+  const size_t Forward = C.find(" forward(int32_t arg0) {");
+  ASSERT_NE(Forward, std::string::npos) << C;
+  const std::string Caller =
+      C.substr(Forward, C.find("\n}\n", Forward) - Forward);
   EXPECT_NE(Caller.find("dsum(2, 1.5, "), std::string::npos) << C;
   EXPECT_NE(Caller.find("dsum(1, "), std::string::npos) << C;
   EXPECT_EQ(Caller.find("(uint64_t)0, (uint64_t)0"), std::string::npos) << C;

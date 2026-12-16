@@ -10,6 +10,8 @@
 
 #include "X86SystemState.h"
 
+#include "../../X86/WindowsStartup.h"
+
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/backend/llvm/X86/X86SystemRegisterAsm.h"
 #include "neverd/ir/high/HighIR.h"
@@ -617,11 +619,19 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     }
     throw std::invalid_argument("invalid x86 physical boot jump");
   }
-  if (const auto Register = x86LinuxEntryRegister(TargetArch, Call))
+  if (const auto Register = x86LinuxEntryRegister(TargetArch, Call)) {
+    if (Call.getFunction()->hasFnAttribute(WindowsStartupAttribute))
+      return ResultLive ? Result + " = " +
+                              c_stub::startupValue(
+                                  TargetArch, *Register,
+                                  Call.getType()->getIntegerBitWidth() / 8) +
+                              ";\n"
+                        : std::string();
     return (ResultLive ? Result + " = " : "") +
            renderX86LinuxEntry(TargetArch, *Register,
                                Call.getType()->getIntegerBitWidth() / 8) +
            ";\n";
+  }
   if (Asm && llvm::StringRef(Asm->getAsmString()).starts_with("# x86 MSR: "))
     return renderMsrCall(TargetArch, Call, *Asm, Result, ResultLive, Arguments);
   if (!Asm || (TargetArch != Arch::X86 && TargetArch != Arch::X64))

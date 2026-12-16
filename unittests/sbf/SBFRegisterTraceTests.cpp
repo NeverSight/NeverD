@@ -21,10 +21,14 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::sbf;
@@ -604,6 +608,146 @@ TEST_F(SBFRegisterTraceTest, RouteKeepsStackWordPastFixedPointCellBudget) {
   EXPECT_FALSE(Prove({0x72, 0x0a, 0x07, 0xf0, 0, 0, 0, 0}));
   // stxdw [r3+0], r4 may alias the stack word.
   EXPECT_FALSE(Prove({0x7b, 0x43, 0, 0, 0, 0, 0, 0}));
+}
+
+// A target word spilled to the frame, an unresolved callback passed over, the
+// word reloaded and called. Middle holds the instructions between the spill
+// and the callback; the route lists every slot.
+class SBFFrameDisciplineRouteTest : public SBFRegisterTraceTest {
+protected:
+  std::optional<size_t> prove(std::vector<std::array<uint8_t, 8>> Middle,
+                              bool AssumeFrameDiscipline) {
+    std::vector<uint8_t> Code{
+        0x18, 0x01, 0,    0,    0, 0, 0, 0, // 0: lddw r1, target
+        0,    0,    0,    0,    0, 0, 0, 0,
+        0x7b, 0x1a, 0xf8, 0xff, 0, 0, 0, 0}; // 2: [r10-8] = r1
+    for (const auto &I : Middle)
+      Code.insert(Code.end(), I.begin(), I.end());
+    const size_t Callback = 3 + Middle.size();
+    const std::array<uint8_t, 8> Tail[] = {
+        {0x8d, 0, 0, 0, 5, 0, 0, 0},       // callx r5 (unresolved)
+        {0x79, 0xa2, 0xf8, 0xff, 0, 0, 0, 0}, // r2 = [r10-8]
+        {0x8d, 0, 0, 0, 2, 0, 0, 0},       // callx r2
+        {0x95, 0, 0, 0, 0, 0, 0, 0},
+        {0x95, 0, 0, 0, 0, 0, 0, 0}};      // the target
+    for (const auto &I : Tail)
+      Code.insert(Code.end(), I.begin(), I.end());
+    load(Version::V0, Code);
+    const uint64_t Address =
+        Program.Low.TextAddress + (Callback + 4) * kInstructionSize;
+    llvm::support::endian::write32le(Code.data() + 4,
+                                     static_cast<uint32_t>(Address));
+    llvm::support::endian::write32le(Code.data() + 12,
+                                     static_cast<uint32_t>(Address >> 32));
+    load(Version::V0, Code);
+    std::vector<unsigned> Path{0, 2};
+    for (size_t Slot = 3; Slot <= Callback + 2; ++Slot)
+      Path.push_back(Slot);
+    return llvm::cantFail(proveCallXRoute(Program, Path, nullptr, std::nullopt,
+                                          AssumeFrameDiscipline));
+  }
+};
+
+TEST_F(SBFFrameDisciplineRouteTest, UnexposedFrameSurvivesPassedOverCallback) {
+  EXPECT_FALSE(prove({}, false));
+  EXPECT_EQ(prove({}, true), 7U);
+  // A store through an unknown pointer without frame provenance reaches only
+  // exposed frames: stxdw [r4+0], r0.
+  EXPECT_FALSE(prove({{0x7b, 0x04, 0, 0, 0, 0, 0, 0}}, false));
+  EXPECT_EQ(prove({{0x7b, 0x04, 0, 0, 0, 0, 0, 0}}, true), 8U);
+}
+
+TEST_F(SBFFrameDisciplineRouteTest, ExposedFrameIsForgotten) {
+  // The callback receives a frame pointer: r1 = r10.
+  EXPECT_FALSE(prove({{0xbf, 0xa1, 0, 0, 0, 0, 0, 0}}, true));
+  // A frame-derived pointer in a callee-saved register is handed over too.
+  EXPECT_FALSE(prove({{0xbf, 0xa6, 0, 0, 0, 0, 0, 0}, // r6 = r10
+                      {0x07, 0x06, 0, 0, 0xf0, 0xff, 0xff, 0xff}}, // r6 -= 16
+                     true));
+  // A frame pointer stored through an unknown pointer leaves the frame:
+  // r3 = r10; [r4+0] = r3.
+  EXPECT_FALSE(prove({{0xbf, 0xa3, 0, 0, 0, 0, 0, 0},
+                      {0x7b, 0x34, 0, 0, 0, 0, 0, 0}},
+                     true));
+  // Moved into the frame and back out again, it still escapes:
+  // r3 = r10; [r10-16] = r3; r3 = 0; r1 = [r10-16].
+  EXPECT_FALSE(prove({{0xbf, 0xa3, 0, 0, 0, 0, 0, 0},
+                      {0x7b, 0x3a, 0xf0, 0xff, 0, 0, 0, 0},
+                      {0xb7, 0x03, 0, 0, 0, 0, 0, 0},
+                      {0x79, 0xa1, 0xf0, 0xff, 0, 0, 0, 0}},
+                     true));
+  // A spilled frame pointer that stays in its own frame is not handed over.
+  EXPECT_EQ(prove({{0xbf, 0xa3, 0, 0, 0, 0, 0, 0},
+                   {0x7b, 0x3a, 0xf0, 0xff, 0, 0, 0, 0},
+                   {0xb7, 0x03, 0, 0, 0, 0, 0, 0}},
+                  true),
+            10U);
+}
+
+TEST_F(SBFFrameDisciplineRouteTest, FrameDerivedStoreForgetsOnlyItsFrame) {
+  // r3 = r10; r3 += r4 (unknown); [r3+0] = r0 may overwrite the spilled word.
+  EXPECT_FALSE(prove({{0xbf, 0xa3, 0, 0, 0, 0, 0, 0},
+                      {0x0f, 0x43, 0, 0, 0, 0, 0, 0},
+                      {0x7b, 0x03, 0, 0, 0, 0, 0, 0}},
+                     true));
+}
+
+TEST_F(SBFFrameDisciplineRouteTest, CalleeSpillExposesCallerFrame) {
+  // The caller spills the target and passes r10 to a guest the route enters,
+  // which stores it in its own frame and passes over a callback: the caller's
+  // word is forgotten. If the guest instead drops the pointer before the
+  // callback, the word survives the call and the return.
+  std::vector<uint8_t> Code{
+      0x18, 0x01, 0,    0,    0, 0, 0, 0, // 0: lddw r1, target
+      0,    0,    0,    0,    0, 0, 0, 0,
+      0x7b, 0x1a, 0xf8, 0xff, 0, 0, 0, 0, // 2: [r10-8] = r1
+      0xbf, 0xa1, 0,    0,    0, 0, 0, 0, // 3: r1 = r10
+      0x85, 0x10, 0,    0,    4, 0, 0, 0, // 4: call 9
+      0x79, 0xa2, 0xf8, 0xff, 0, 0, 0, 0, // 5: r2 = [r10-8]
+      0x8d, 0,    0,    0,    2, 0, 0, 0, // 6: callx r2
+      0x95, 0,    0,    0,    0, 0, 0, 0, // 7
+      0x95, 0,    0,    0,    0, 0, 0, 0, // 8: the target
+      0x7b, 0x1a, 0xf8, 0xff, 0, 0, 0, 0, // 9: [r10-8] = r1
+      0x8d, 0,    0,    0,    5, 0, 0, 0, // 10: callx r5 (unresolved)
+      0x95, 0,    0,    0,    0, 0, 0, 0}; // 11
+  load(Version::V0, Code);
+  const uint64_t Address = Program.Low.TextAddress + 8 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V0, Code);
+  const unsigned Path[] = {0, 2, 3, 4, 9, 10, 11, 5, 6};
+  EXPECT_FALSE(llvm::cantFail(
+      proveCallXRoute(Program, Path, nullptr, std::nullopt, true)));
+  const uint8_t Drop[] = {0xb7, 0x01, 0, 0, 0, 0, 0, 0}; // 9: r1 = 0
+  std::copy(std::begin(Drop), std::end(Drop), Code.begin() + 9 * 8);
+  load(Version::V0, Code);
+  EXPECT_FALSE(llvm::cantFail(
+      proveCallXRoute(Program, Path, nullptr, std::nullopt, false)));
+  EXPECT_EQ(llvm::cantFail(
+                proveCallXRoute(Program, Path, nullptr, std::nullopt, true)),
+            8U);
+}
+
+TEST_F(SBFFrameDisciplineRouteTest, RequiresGappedFramesAndAPlainRoute) {
+  load(Version::V3, {0x8d, 0x05, 0, 0, 0, 0, 0, 0, // 0: callx r5
+                     0x95, 0,    0, 0, 0, 0, 0, 0});
+  auto Contiguous =
+      proveCallXRoute(Program, {0}, nullptr, std::nullopt, true);
+  ASSERT_FALSE(Contiguous);
+  llvm::consumeError(Contiguous.takeError());
+  load(Version::V0, {0x8d, 0, 0, 0, 3, 0, 0, 0, // 0: callx r3
+                     0x8d, 0, 0, 0, 4, 0, 0, 0, // 1: callx r4
+                     0x95, 0, 0, 0, 0, 0, 0, 0});
+  MachineState Origin;
+  auto WithOrigin =
+      proveCallXRoute(Program, {0, 1}, &Origin, std::nullopt, true);
+  ASSERT_FALSE(WithOrigin);
+  llvm::consumeError(WithOrigin.takeError());
+  auto WithCallback = proveCallXRoute(Program, {0, 1}, nullptr, 0, true);
+  ASSERT_FALSE(WithCallback);
+  llvm::consumeError(WithCallback.takeError());
 }
 
 } // namespace

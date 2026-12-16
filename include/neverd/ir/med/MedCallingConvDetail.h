@@ -141,15 +141,19 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
     llvm::ArrayRef<uint64_t> Regs, const BinaryImage *Image,
     const std::map<va_t, const LowFunc *> *Bodies);
 
+/// Check the Win64 printf register homes and their transfer through the
+/// local va_list helper to a UCRT stdio import.
+bool win64PrintForwarder(const BinaryImage &Image, va_t Entry);
+
 /// Bound recovered source arguments before sizing variadic overflow.
-void boundARMSourcePrintCalls(const BinaryImage &Image,
-                              std::vector<MedFunc> &Funcs);
+void boundSourcePrintCalls(const BinaryImage &Image,
+                           std::vector<MedFunc> &Funcs);
 
 /// Check optional forwarded words against recovered bodies outside a
 /// source selection. Never change a selected wrapper's own signature.
-void bindARMOmittedPrintWords(const BinaryImage &Image,
-                              std::vector<MedFunc> &Funcs,
-                              llvm::ArrayRef<MedFunc> Omitted);
+void bindOmittedPrintWords(const BinaryImage &Image,
+                           std::vector<MedFunc> &Funcs,
+                           llvm::ArrayRef<MedFunc> Omitted);
 
 /// Supply an absent ARM word only when the settled source body has no
 /// observer for the register it pushed. Keep explicit arguments and every
@@ -163,6 +167,11 @@ void settleARMSourceSpills(const BinaryImage &Image,
 /// runtime's EstablisherFrame parameter, only in source projections.
 void bindARMSourceHandlerFrames(const BinaryImage &Image,
                                 std::vector<MedFunc> &Funcs);
+
+/// Project the Win32 onexit initializer's stack inputs onto the paths
+/// that observe them, retaining the continuation after a breakpoint.
+void settleI386OnexitInputs(const BinaryImage &Image,
+                            std::vector<MedFunc> &Funcs);
 
 /// Name the inherited GPRs read by standalone Microsoft funclets,
 /// after ordinary call arguments have been recovered for source output.

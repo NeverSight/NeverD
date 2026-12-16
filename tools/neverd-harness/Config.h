@@ -1,4 +1,4 @@
-//===- Config.h - Harness application storage policy --------------*- C++ -*-===//
+//===- Config.h - Harness application storage policy ------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -25,20 +25,62 @@ inline constexpr int kFunctionContextPreviewLines = 10;
 inline constexpr qsizetype kFunctionContextPreviewCharacters = 1200;
 inline constexpr int kFunctionContextReferenceRows = 12;
 inline constexpr int kMaxFunctionContexts = 8;
+// A conversation's instructions name the objects of a project this small;
+// a larger one is listed on request.
+inline constexpr int kObjectRosterSize = 8;
+inline constexpr int kObjectRosterNameCharacters = 80;
+// After a person asserts ARM or Thumb function modes, the window shows what
+// the first of those functions now begin with.
+inline constexpr int kFunctionModePreviewFunctions = 16;
+inline constexpr int kFunctionModePreviewInstructions = 3;
 // Keep the total row allowance of one eight-filter group. Larger requests
 // share that allowance across at most four groups on the same revision.
 inline constexpr int kStringFilterGroupSize = 8;
 inline constexpr int kMaxStringFilterTerms = 4 * kStringFilterGroupSize;
 inline constexpr int kProjectSearchPage = 80;
 inline constexpr int kProjectSearchExcerpt = 320;
-inline constexpr int kScriptSeconds = 10;
+// Brute-force checks that ran into a 10 s limit in recorded analysis runs
+// finished in 11 to 37 s when replayed; a few never finish.
+inline constexpr int kScriptSeconds = 60;
 inline constexpr int kScriptMemoryMiB = 64;
 inline constexpr int kScriptOutputBytes = 48 * 1024;
+// Copy check of a script's literals against the records of its task. An
+// integer literal counts as data from four bytes, a leading zero digit aside,
+// and a typed table from eight bytes.
+inline constexpr qsizetype kLiteralMinHexDigits = 7;
+inline constexpr qsizetype kLiteralMinRunBytes = 8;
+// A compared value holds at least this many different bytes, and at least
+// half its length: padding, masks and counters resemble each other.
+inline constexpr qsizetype kLiteralMinDistinctBytes = 3;
+// Equal bytes required on each side of a differing byte, and around it in
+// all, before a typed run counts as a copy of a recorded one.
+inline constexpr qsizetype kLiteralSideBytes = 3;
+inline constexpr qsizetype kLiteralMatchBytes = 7;
+// Bytes shown on each side of a differing byte.
+inline constexpr qsizetype kLiteralShownSideBytes = 4;
+// Alignments tried for one three-byte sequence that a record repeats.
+inline constexpr qsizetype kLiteralAnchorPlaces = 64;
+// Work bounds: record text and typed data compared for one script.
+inline constexpr qsizetype kLiteralRecordCharacters = 256 * 1024;
+inline constexpr qsizetype kLiteralScriptBytes = 16 * 1024;
+inline constexpr qsizetype kLiteralScriptIntegers = 256;
+// An integer this close to an address a record names is itself an address.
+inline constexpr quint64 kLiteralAddressSlack = 1024 * 1024;
+// Differences named in one refusal.
+inline constexpr qsizetype kLiteralReportedSlips = 4;
 inline constexpr int kDraftSaveDelayMs = 500;
+// Windows caption drag starts after one logical pixel of click jitter.
+inline constexpr int kTitleDragThresholdPx = 2;
 inline constexpr int kCaptureSettleMs = 200;
 // How long a second start waits to reach the window already running.
 inline constexpr int kInstanceProbeMs = 500;
 inline constexpr int kChatTitleCharacters = 24;
+// A single optional request labels each new desktop conversation. Its output
+// allowance covers a reasoning model's thought as well as the title: such a
+// model spent several hundred tokens before writing 24 characters.
+inline constexpr int kTitleQuestionCharacters = 4096;
+inline constexpr int kTitleOutputTokens = 1024;
+inline constexpr int kTitleTimeoutSeconds = 20;
 inline constexpr qint64 kDefaultGoalTokens = 100000;
 inline constexpr int kDefaultGoalRounds = 20;
 // Memory maintenance waits for an idle interaction, outside foreground work.

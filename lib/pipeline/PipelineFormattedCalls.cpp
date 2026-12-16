@@ -23,6 +23,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
@@ -100,9 +101,7 @@ TypeRef fixedType(std::string_view Type) {
   return nullptr;
 }
 
-/// A printf-family routine a call reaches, and the integer register family
-/// its format arrives in: the last fixed parameter, an integer register
-/// argument since every fixed parameter here is one.
+/// A formatted routine and the integer register family carrying its format.
 struct PrintfCallee {
   const libc::LibCPrintfFormat *Routine = nullptr;
   unsigned FormatFamily = 0;
@@ -115,7 +114,7 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
       const auto Registers =
           getTargetRegInfo(Img.Arch).integerParamRegs(Img.abiFormat());
       if (const auto Family =
-              formatRegister(Img.Arch, Registers[Logger->FixedCount - 1]))
+              formatRegister(Img.Arch, Registers[Logger->formatIndex()]))
         return PrintfCallee{nullptr, *Family, Logger};
       return std::nullopt;
     }
@@ -164,10 +163,13 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
   // Each conversion names one promoted argument; a format the strict parser
   // cannot read whole (%n, long double, a wide string) binds nothing.
   const std::optional<std::vector<uint16_t>> Units =
-      constantFormat(Img, Format, KernelLog);
+      x86LinuxNullMessage(KernelLog, Format)
+          ? std::vector<uint16_t>{}
+          : constantFormat(Img, Format, KernelLog);
   const std::optional<std::vector<TypeRef>> Named =
       !Units      ? std::nullopt
-      : KernelLog ? linuxPrintfArgumentTypes(*Units)
+      : KernelLog ? linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
+                                             KernelLog->Scan)
                   : objcFormatArgumentTypes(
                         *Units, SourceCallTypeHint::FormatSyntax::Printf);
   if (!Named || Signature.Parameters.size() + Named->size() >
@@ -462,24 +464,12 @@ void collectFormattedCalls(const BinaryImage &Img,
   for (size_t I = 0; I < Blocks.size(); ++I)
     IndexOf.emplace(Blocks[I].Id, I);
   std::vector<std::optional<FamilyConstants>> Out(Blocks.size());
-  // Whether \p Edge unwinds from the call that ends its block, whose
-  // preserved registers the unwinder restores for the pad: the call it
-  // names, or for an Itanium pad, whose exceptions only calls raise, the
-  // call each block of a call-site row ends with (CFGBuilder ends a block
-  // at each call into a pad). A protected range names no one call.
+  // Whether \p Edge unwinds from the call that ends its block
+  // (unwindsFromBlockEndCall).
   const auto UnwindsFromBlockEnd = [&](const ExceptionalEdge &Edge) {
     const auto It = IndexOf.find(Edge.BlockId);
-    if (It == IndexOf.end())
-      return false;
-    const LowBlock &From = Blocks[It->second];
-    if (From.Ops.empty() || (From.Ops.back().Opcode != NdOp::CALL &&
-                             From.Ops.back().Opcode != NdOp::INDIR_CALL))
-      return false;
-    if (Edge.SourceVA != InvalidVA)
-      return From.Ops.back().Addr == Edge.SourceVA;
-    return Edge.Kind == ExceptionalEdgeKind::ItaniumCleanupPad ||
-           Edge.Kind == ExceptionalEdgeKind::ItaniumCatchPad ||
-           Edge.Kind == ExceptionalEdgeKind::ItaniumSpecPad;
+    return It != IndexOf.end() &&
+           unwindsFromBlockEndCall(Blocks[It->second], Edge);
   };
   // None for a block no predecessor of which is scanned yet: it joins once
   // one is, so a loop's header sees what its back edge leaves.

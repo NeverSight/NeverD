@@ -25,6 +25,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -52,6 +53,8 @@ namespace {
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
 constexpr char FileDialogDetails[] = "treeView";
+/// A user can resize the places pane after its first fit.
+constexpr char FittedPlaces[] = "neverdFittedPlaces";
 /// Marks a detail view whose columns already follow its folders.
 constexpr char FittedColumns[] = "neverdFittedColumns";
 /// Marks a header whose columns keep their headings whole.
@@ -63,6 +66,29 @@ constexpr char QuickStartAction[] = "quickStartAction";
 constexpr char PatchEditor[] = "patchEditor";
 constexpr char LoadProgressCard[] = "loadProgressCard";
 constexpr char CommandPalette[] = "commandPalette";
+
+/// Give common folder names room without letting a long favorite take
+/// over the file list. Change the initial split, not the pane's minimum.
+void fitFilePlaces(QFileDialog &dialog) {
+  auto *places =
+      dialog.findChild<QAbstractItemView *>(QLatin1String(FileDialogPlaces));
+  if (!places || places->property(FittedPlaces).toBool())
+    return;
+  auto *split = qobject_cast<QSplitter *>(places->parentWidget());
+  if (!split || split->count() != 2 || split->widget(0) != places)
+    return;
+  places->setProperty(FittedPlaces, true);
+  const auto sizes = split->sizes();
+  const int room = sizes.front() + sizes.back();
+  const int frame = places->width() - places->viewport()->width();
+  const int wanted = places->sizeHintForColumn(0) + frame +
+                     ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+  const int width = std::min(
+      {wanted, room / 2,
+       ::neverd::limits::gui_config::kWorkbenchStyleFileColumnMaximumWidth});
+  if (sizes.front() > 0 && sizes.front() < width)
+    split->setSizes({width, room - width});
+}
 
 /// Lets a file dialog's names take the width its size, type and date leave.
 /// Qt sizes those three from samples narrower than what it shows ("128.88
@@ -711,6 +737,10 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
     if (qobject_cast<const QDialog *>(widget))
       return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
     break;
+  // Keep list rows and one-line prompts on the same grid as Functions.
+  // A message box uses the standard glyph beside the text, not as artwork.
+  case PM_MessageBoxIconSize:
+  case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
   // A tab's padding is its room (CT_TabBarTab), and its label stays put when
@@ -1303,6 +1333,16 @@ void WorkbenchStyle::polish(QWidget *widget) {
     widget->setAttribute(Qt::WA_Hover);
     widget->setMouseTracking(true);
   }
+  // A button box's minimum counts the style sheet's floor for each
+  // button, not its translated caption. Keep the row's natural width,
+  // including when Qt changes Show Details to Hide Details.
+  if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget);
+      buttons && buttons->orientation() == Qt::Horizontal &&
+      buttons->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding) {
+    auto policy = buttons->sizePolicy();
+    policy.setHorizontalPolicy(QSizePolicy::MinimumExpanding);
+    buttons->setSizePolicy(policy);
+  }
   if (auto *menus = qobject_cast<QMenuBar *>(widget))
     menus->setNativeMenuBar(false);
   if (widget->isWindow() && (widget->windowType() == Qt::Popup ||
@@ -1391,21 +1431,36 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
     if (heldByMenu_ && qobject_cast<QMenu *>(watched))
       QTimer::singleShot(0, this, &WorkbenchStyle::releaseAfterMenu);
     break;
-  case QEvent::Show:
+  case QEvent::Show: {
+    auto *dialog = qobject_cast<QDialog *>(watched);
+    if (!dialog || event->spontaneous())
+      break;
+    // The message icon can still be empty when its label is polished.
+    // Center the glyph on the first line, even with a large interface font.
+    if (auto *box = qobject_cast<QMessageBox *>(dialog);
+        box && box->icon() != QMessageBox::NoIcon) {
+      auto *text = box->findChild<QLabel *>(QStringLiteral("qt_msgbox_label"));
+      auto *glyph =
+          box->findChild<QLabel *>(QStringLiteral("qt_msgboxex_icon_label"));
+      if (text && glyph) {
+        glyph->setMinimumHeight(text->fontMetrics().height());
+        glyph->setAlignment(Qt::AlignCenter);
+      }
+    }
     // Before the dialog centers itself on its parent at its new size.  A
     // file dialog's detail view has its columns only once it shows.
-    if (auto *dialog = qobject_cast<QDialog *>(watched);
-        dialog && !event->spontaneous() &&
-        (qobject_cast<QFileDialog *>(dialog) ||
-         qobject_cast<QFontDialog *>(dialog))) {
+    if (qobject_cast<QFileDialog *>(dialog) ||
+        qobject_cast<QFontDialog *>(dialog)) {
       openWithRoom(*dialog);
-      auto *files = qobject_cast<QFileDialog *>(dialog);
-      if (auto *details = files ? files->findChild<QTreeView *>(
-                                      QLatin1String(FileDialogDetails))
-                                : nullptr)
-        fitFileColumns(*files, *details);
+      if (auto *files = qobject_cast<QFileDialog *>(dialog)) {
+        fitFilePlaces(*files);
+        if (auto *details =
+                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails)))
+          fitFileColumns(*files, *details);
+      }
     }
     break;
+  }
   case QEvent::Move:
   case QEvent::Resize:
   case QEvent::LayoutDirectionChange:

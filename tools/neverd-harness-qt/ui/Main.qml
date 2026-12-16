@@ -464,6 +464,12 @@ ApplicationWindow {
                 relocateFileDialog.open()
             }
         }
+        ThemedMenuItem {
+            text: qsTr("ARM/Thumb function modes…")
+            visible: window.menuObject.length > 0
+            enabled: !backend.reviewBusy
+            onTriggered: functionModesDialog.show(backend.activeId, window.menuObject)
+        }
         ThemedMenuItem { text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
         ThemedMenuItem { text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
         ThemedMenuItem { text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
@@ -611,6 +617,29 @@ ApplicationWindow {
             }
         }
     }
+    // How NeverD reads the functions of a 32-bit ARM object whose image
+    // does not say whether they are ARM or Thumb code. The sheet stays open
+    // after saving: it then shows what the functions begin with.
+    Sheet {
+        id: functionModesDialog
+        property string projectId
+        property string objectId
+        title: qsTr("ARM/Thumb function modes")
+        function show(project, object) {
+            projectId = project
+            objectId = object
+            modesEditor.text = ""
+            backend.readFunctionModes(project, object)
+            open()
+        }
+        contentItem: FunctionModesEditor {
+            id: modesEditor
+            modes: backend.functionModes
+            current: modes.projectId === functionModesDialog.projectId && modes.objectId === functionModesDialog.objectId
+            onSaveRequested: text => backend.applyFunctionModes(functionModesDialog.projectId, functionModesDialog.objectId, text)
+            onCloseRequested: functionModesDialog.close()
+        }
+    }
     Sheet {
         id: createDialog
         title: qsTr("New project")
@@ -733,7 +762,7 @@ ApplicationWindow {
         closePolicy: startupError ? Popup.NoAutoClose : Popup.CloseOnEscape
         contentItem: ColumnLayout {
             spacing: 16
-            Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+            Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
             ActionButton {
                 text: startupError ? qsTr("Quit") : qsTr("OK")
                 primary: true

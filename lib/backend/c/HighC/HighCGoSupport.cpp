@@ -104,7 +104,9 @@ bool HighCWriter::statesGoRuntime() const {
 bool HighCWriter::readsRustOriginalImageStorage() const {
   return Opts.Image && !Opts.StructuredExceptionSyntax &&
          Opts.LinkDefinitionsByImageSymbol && !Opts.WholeProgram &&
-         !Opts.Image->IsRelocatable && Opts.Format == BinaryFormat::MachO &&
+         !Opts.Image->IsRelocatable &&
+         (Opts.Format == BinaryFormat::MachO ||
+          Opts.Format == BinaryFormat::COFF) &&
          (Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::AArch64) &&
          !Opts.Image->isArm64e() &&
          Opts.Image->ExceptionMetadata.Runtime.Runtime ==
@@ -211,10 +213,12 @@ bool HighCWriter::lowersGoExceptions(const HighFunc &Func) const {
 void HighCWriter::collectGoExceptionReferences(
     const std::vector<HighFunc> &Funcs) {
   GoRefusals.clear();
-  if (!statesGoRuntime())
+  if (!Opts.Image || Opts.StructuredExceptionSyntax)
     return;
   // A flow with no C form keeps its readable form, saying why
-  // (writeAnalysisOnlyFunction).
+  // (writeAnalysisOnlyFunction), on a target the support library states no
+  // Go runtime for too (goSourceFlow).
+  const bool States = statesGoRuntime();
   for (const HighFunc &Func : Funcs) {
     if (!Func.GoSource)
       continue;
@@ -222,6 +226,8 @@ void HighCWriter::collectGoExceptionReferences(
       GoRefusals.emplace(&Func, Func.GoSource->Refusal);
       continue;
     }
+    if (!States)
+      continue;
     try {
       (void)planGoLowering(Func);
     } catch (const std::invalid_argument &Refusal) {

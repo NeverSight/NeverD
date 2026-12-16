@@ -96,6 +96,22 @@ for which evidence exists. Replay exactly those settings in the gap audit.
   For a CFI slot check the BTI and actual branch destination; never infer a
   function size from that slot. Unproved data, aliases or registers veto
   the reference, not just the one word.
+- `--export-versions "$versions"` **also requires the reference map**.
+  Use an independent vmlinux-only, five-column `Module.symvers` with
+  nonzero CRCs. Do not substitute its export list for the image map.
+  Check both PREL32 export records, their name and namespace strings,
+  export class and corresponding absolute CRCs. Require a uniquely
+  named, aligned eight-byte donor object and the same unique next label
+  at +8 on both sides. Only repeated, separately proved 64-bit loads
+  from the exact exported start can use this address evidence. An
+  unchanged independent 64-bit SP/FP load without writeback can separate
+  these pairs. Zeroes do not prove a size or a pointer destination.
+- `--verify-cfi-markers` **also requires the reference map**. Only for
+  a direct ADD, allow a single hidden local one-byte donor function
+  marker of the compiler's type-ID form on the exact `<callee>.cfi_jt`
+  slot. Recheck the marker in the donor ELF, both slot names, BTI c,
+  the branch and its named destination. Never accept an extra target
+  spelling, use the marker as a name or infer a function from a slot.
 
 Record alias edges, replacements and address pairs separately: all can occur
 at the same address. Change one setting at a time when attributing gains.
@@ -109,7 +125,7 @@ Drop each optional check lacking its required evidence:
   # Repeat --source for all donors, including the baseline donors.
   set -- "$image" "$map" --source "$donor" --run "$cli" --verify-branches \
     --verify-callee-aliases --alternatives "$start_hex" "$end_hex" \
-    --reference-map "$data_vas"
+    --reference-map "$data_vas" --export-versions "$versions" --verify-cfi-markers
   python3 -B signatures/scripts/build_mapped_kernel.py "$@" --output "$work/extended"
   python3 -B "$skill/scripts/mapped_gaps.py" "$@" --catalog "$catalog" \
     --output "$work/extended.jsonl" > "$work/extended-summary.json"
@@ -149,6 +165,9 @@ sites inside the selected catalog; the receipt covers the entire map.
 Optional `alias_edges`, `replacement_records` and `reference_pairs` count
 evidence within one site, not extra hits. With a reference map, compare
 `reference_map_sha256` and the catalog subset of `reference_check` too.
+When enabled, match `export_versions_sha256` and/or `verify_cfi_markers`
+and compare `linkage_check` with the catalog's distinct sites and per-row
+`export_loads` and `marked_slots`. Count a site using both only once.
 `branch_words` then counts all changed words, not just branches. Reconcile
 `matched` plus all missed categories to the denominator. The
 temporary PAT is discarded. Keep the per-offset JSONL local.
@@ -217,7 +236,14 @@ without that ELF. Keep the report private.
 For profiles with `reference_check`, the paired audit reconstructs the
 donor instruction stream from recorded changes and checks its hash,
 then replays the pairs against the paired ELF's own objects, code and
-slots before allowing entry hints.
+slots before allowing entry hints. If and only if the receipt contains
+`export_versions_sha256`, append `--export-versions "$versions"` to
+`paired_entries.py` with the very same file. The audit compares the
+paired export sections to the raw bytes and checks the target's real
+object extent, not just the distance to the next symbol. It checks the
+target slot and callee but cannot establish donor marker visibility from
+the target ELF. Reproduce that part with the original donor set. Treat a
+mismatch as a failure; do not retry without the failed check to count it.
 
 ## When changing the public library
 

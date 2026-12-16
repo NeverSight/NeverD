@@ -13,6 +13,7 @@
 
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
+#include "../render/X86/X86ReturnTransfer.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
 
@@ -1611,6 +1612,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
   case StmtKind::Call:
     if (!Stmt.CallExpr)
       return;
+    // An x86 RET's jump to a word other than its return address, which C
+    // reaches only in assembly; nothing runs after it.
+    if (const HighExpr &Call = *Stmt.CallExpr;
+        Call.IntrinsicId == Intrinsic::X86ReturnTransfer &&
+        Call.Operands.size() == 2 && Call.Operands[0] && Call.Operands[1] &&
+        Call.Operands[1]->Kind == ExprKind::Const) {
+      writeCIndentedSnippet(
+          OS,
+          renderX86ReturnTransfer(
+              Stmt.sourceAddress(),
+              static_cast<int64_t>(Call.Operands[1]->ConstVal),
+              exprStr(*Call.Operands[0])),
+          Indent);
+      emitIndent(Indent);
+      OS << "__builtin_unreachable();\n";
+      break;
+    }
     if (isCxxThrowExpr(Stmt.CallExpr.get())) {
       emitIndent(Indent);
       writeCxxThrowExpr(Stmt, *Stmt.CallExpr);
@@ -2447,6 +2465,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
   if (End > Stmts.size())
     End = Stmts.size();
+  const HighStmt *CheckedStore = nullptr;
+  std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
   bool AfterNoReturn = false;
   auto SoleLiveGoto = [&](const std::vector<HighStmt> &Body) -> va_t {
@@ -2990,7 +3010,57 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     }
     if (S.Kind == StmtKind::SEHTry)
       NextTryLeaveTargets = tryLeaveTargets(Stmts, I);
+    // A single read-modify-write can be two statements. Only a load
+    // through the entire guarded address can justify its immediately
+    // following store, and only along the unbroken path between them.
+    const bool Reuse = CheckedStore == &S && !EmittedLabel &&
+                       !DeferredFlagsProvedOne.count(CheckedFlag);
+    if (Reuse)
+      DeferredFlagsProvedOne.insert(CheckedFlag);
+    const bool Observe =
+        !DeferredUnknownFlags.empty() && !SourceRecorder &&
+        !ReadingDeferredPayload && Opts.TheArch == Arch::X86 &&
+        Opts.Format == BinaryFormat::COFF && I + 1 < End &&
+        S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+        S.Dst->Var.Kind == MedVar::Temp && S.Val &&
+        S.Val->Kind == ExprKind::Load && S.Val->Operands.size() == 1 &&
+        S.sourceAddress() &&
+        S.Val->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        S.Val->MemoryOrdering == NdMemoryOrdering::None &&
+        !Analysis.DeadVars.count(varName(S.Dst->Var)) &&
+        !SubstitutedVarNames.count(S.Dst->Var.Id) &&
+        S.sourceAddress() == Stmts[I + 1].sourceAddress() &&
+        Stmts[I + 1].Kind == StmtKind::Store &&
+        !IsGotoTarget(Stmts[I + 1].Addr);
+    const auto Before = Observe ? OS.tell() : 0;
     writeStmt(S, Indent);
+    if (Reuse)
+      DeferredFlagsProvedOne.erase(CheckedFlag);
+    CheckedStore = nullptr;
+    if (Observe && OS.tell() != Before) {
+      const auto Address = [](const ExprPtr &E) -> const HighExpr * {
+        if (!E || E->Kind != ExprKind::BitCast || E->Operands.size() != 1 ||
+            !E->Operands[0] || E->Operands[0]->Kind != ExprKind::Var)
+          return nullptr;
+        return E->Operands[0].get();
+      };
+      const auto *Read = Address(S.Val->Operands[0]);
+      const auto *Write = Address(Stmts[I + 1].StoreAddr);
+      if (Read && Write && Read->Var == Write->Var && Read->Var != S.Dst->Var &&
+          (Read->Var.Kind != MedVar::Temp ||
+           !SubstitutedVarNames.count(Read->Var.Id)) &&
+          Read->Var.Size == pointerBytes(Opts.TheArch) &&
+          !DeferredUnknownFlags.count(varName(S.Dst->Var))) {
+        const auto Name = varName(Read->Var);
+        if (auto Flag = DeferredUnknownFlags.find(Name);
+            Flag != DeferredUnknownFlags.end() &&
+            !DeferredPartialWidths.count(Name) &&
+            printedForwardedVar(Name, 0) == Name) {
+          CheckedFlag = Flag->second;
+          CheckedStore = &Stmts[I + 1];
+        }
+      }
+    }
     // The source call can name this unit's _Noreturn definition through
     // a PLT stub. Its C declaration precludes a fallthrough result even
     // though the machine call retains its interposable target.
@@ -3705,7 +3775,10 @@ bool HighCWriter::incrementBaseMatchesAddr(const HighExpr &Base,
   auto Assigned = AssignedValuesByName.find(Name);
   if (Assigned == AssignedValuesByName.end())
     return false;
-  return llvm::any_of(Assigned->second, MatchesLoad);
+  // A later reload (or a different arm of a join) can reuse the same
+  // printed name. That does not establish a read of the destination
+  // before this store. Keep the actual base when definitions disagree.
+  return Assigned->second.size() == 1 && MatchesLoad(Assigned->second.front());
 }
 
 const HighExpr *HighCWriter::asAndWithConst(const HighExpr &Val,

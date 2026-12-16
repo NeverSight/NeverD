@@ -187,19 +187,40 @@ static char *adjust(char *Object, neverd_pmd Displacement) {
   return Result;
 }
 
-/* The function's unwind actions from state From down to state To. */
-static void unwindStates(const neverd_eh_msvc_function *Function, char *Frame,
-                         intptr_t From, intptr_t To) {
-  for (intptr_t State = From;
-       State != To && State >= 0 && State < Function->states;) {
-    const neverd_eh_msvc_unwind *Action = &Function->unwind[State];
-    State = Action->to_state;
+/* vcruntime's end of the program for C++ code, which calls the terminate
+   handler in effect. */
+__declspec(noreturn) void __cdecl __std_terminate(void);
+unsigned long __cdecl _exception_code(void);
+
+/* As __FrameUnwindFilter: a C++ exception that leaves an unwind action ends
+   the program; any other passes on. */
+static int unwindActionFilter(unsigned long Code) {
+  if (Code == 0xE06D7363)
+    __std_terminate();
+  return 0; /* EXCEPTION_CONTINUE_SEARCH */
+}
+
+static void runUnwindAction(const neverd_eh_msvc_unwind *Action, char *Frame) {
+  __try {
     if (Action->kind == NEVERD_EH_MSVC_FUNCLET)
       ((void (*)(uintptr_t, uintptr_t))Action->action)(0, (uintptr_t)Frame);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY)
       ((void (*)(void *))Action->action)(Frame + Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY_POINTER)
       ((void (*)(void *))Action->action)(*(void **)(Frame + Action->object));
+  } __except (unwindActionFilter(_exception_code())) {
+  }
+}
+
+/* The function's unwind actions from state From down to state To, as
+   __FrameUnwindToState runs them. */
+static void unwindStates(const neverd_eh_msvc_function *Function, char *Frame,
+                         intptr_t From, intptr_t To) {
+  for (intptr_t State = From;
+       State != To && State >= 0 && State < Function->states;) {
+    const neverd_eh_msvc_unwind *Action = &Function->unwind[State];
+    State = Action->to_state;
+    runUnwindAction(Action, Frame);
   }
 }
 
@@ -330,6 +351,12 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
       return __CxxFrameHandler3(Record, NativeFrame, Context, &Generic);
     }
   }
+  /* A noexcept function's tables end the program at a C++ exception none of
+     its try blocks takes, before the frames below unwind (FindHandler). A
+     catch block's invoke leaves that to the function's invoke around it,
+     whose try blocks may still take the exception. */
+  if (Function->terminates && Floor < 0)
+    __std_terminate();
   return NeverdContinueSearch;
 }
 
@@ -412,6 +439,34 @@ void *neverd_eh_msvc_throw_info(neverd_eh_msvc_throw *Info) {
   return Built;
 }
 
+#if defined(_M_ARM64) || defined(__aarch64__)
+/* An FH3 catch runs in the trampoline's native catch funclet. It cannot
+   re-enter the try that selected it. When its own caller has an enclosing
+   catch-all, give that scope a separate search frame while preserving the
+   original establisher address and the live exception object. */
+typedef struct {
+  const neverd_eh_msvc_handler *handler;
+  uintptr_t parent, result;
+} neverd_arm64_catch_call;
+
+static void arm64CatchBody(void *Opaque) {
+  neverd_arm64_catch_call *Call = (neverd_arm64_catch_call *)Opaque;
+  Call->result = Call->handler->block(0, Call->parent);
+}
+
+static int arm64EnclosingCatch(const neverd_eh_msvc_function *Function,
+                               const neverd_eh_msvc_try *Inner) {
+  for (intptr_t I = 0; I < Function->try_count; ++I) {
+    const neverd_eh_msvc_try *Outer = &Function->tries[I];
+    if (Outer->low == 0 && Inner->low > Outer->low &&
+        Inner->catch_high <= Outer->high && Outer->count == 1 &&
+        !Outer->handlers[0].type && !Outer->handlers[0].continuation_count)
+      return 1;
+  }
+  return 0;
+}
+#endif
+
 /* The catch funclet of the trampoline's FuncInfo: runs the translated catch
    block the handler chose, and resumes past the trampoline's call. */
 uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
@@ -430,8 +485,23 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
           ? Try->low
           : Try->high + 1;
   NEVERD_SLOT(Frame, SlotActiveTry) = NEVERD_SLOT(Frame, SlotTry) + 1;
-  uintptr_t Continuation =
-      Handler->block(0, (uintptr_t)parentOf((void *)Frame));
+  uintptr_t Continuation;
+#if defined(_M_ARM64) || defined(__aarch64__)
+  const neverd_eh_msvc_function *Function = functionOf((void *)Frame);
+  if (NEVERD_SLOT(Frame, SlotFloor) == -1 && !Handler->continuation_count &&
+      !(Handler->adjectives & NEVERD_EH_MSVC_INDEPENDENT_CATCH_STATES) &&
+      arm64EnclosingCatch(Function, Try)) {
+    neverd_arm64_catch_call Call = {Handler, (uintptr_t)parentOf((void *)Frame),
+                                    0};
+    /* Only the new frame owns the rest of the unwind during this call. */
+    NEVERD_SLOT(Frame, SlotState) = -1;
+    NEVERD_SLOT(Frame, SlotActiveTry) = 0;
+    if (!neverd_eh_msvc_enter(arm64CatchBody, &Call, Function, Try->high + 1,
+                              -1, (void *)Call.parent, &Continuation, 0))
+      Continuation = Call.result;
+  } else
+#endif
+    Continuation = Handler->block(0, (uintptr_t)parentOf((void *)Frame));
   /* A handler that lists its continuations takes the one whose index the
      block returned, as __CxxFrameHandler4 does. */
   if (Continuation < (uintptr_t)Handler->continuation_count)

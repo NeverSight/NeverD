@@ -104,7 +104,7 @@ In logical pixels, which Qt scales for the screen.
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
-| Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24 | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
+| Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24; About's brand mark matches the height of the two build lines | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
 | Qt's file and font dialogs | At least 860 by 540 and 600 by 460 | `kWorkbenchStyleFileDialogSize`, `kWorkbenchStyleFontDialogSize` |
 
 ### Rules every window keeps
@@ -261,6 +261,11 @@ judge each change in the real window.
   the lists left after those took the same rule.
 - Use `rowIcon()` for repeated glyphs in lists, type pickers, jump results
   and waypoints. It shares the command's SVG, not its pixmap cache key.
+  Set the Jump anywhere list's icon size explicitly to
+  `kWorkbenchStyleSmallIconSize` (16 logical pixels), as in Functions.
+  A list view can default to larger icons even with the same SVG. Compare
+  two recent addresses and two search rows at 1× and 2×. Change the local
+  icon slot, not the shared history glyph, toolbar, or text size.
   Judge the first screen beside Functions: two columns of quiet teal read
   as one. Keep that teal for ordinary function cubes. Use blue for imports
   and cross references, amber for exports, cyan for segments and data, and
@@ -1108,9 +1113,9 @@ The user's condition for the audit: what works here must not break there.
 - Do not compare a widget's picture before and after an event on a real
   window; activation can fall between the two. Take both once it has
   settled (the heading check selects a row, then clears the selection).
-- `QFileDialog::getOpenFileName` is native on both. A test that expects no
-  chooser sets `Qt::AA_DontUseNativeDialogs` for its length, so a regression
-  fails there instead of holding the run until it times out.
+- NeverD sets `Qt::AA_DontUseNativeDialogs` in
+  `WindowFrame::prepareNativeWindows`. A standalone test without that setup
+  should opt into Qt widgets too, or a native chooser may block the run.
 - A test that presses a key in a dialog opened over the workbench waits for
   `dialog->isActiveWindow()`, not for `activeModalWidget()` or `isVisible()`.
   Return in a code view is "Jump to operand" (`Actions.def`), and a key sent
@@ -1301,6 +1306,18 @@ replacement and deletion with Cancel as the default.
 
 ### Quick Start and About
 
+- Treat the logo as artwork, not a status icon. In About, measure the
+  version and runtime together, including their spacing, and request the
+  pixmap at that logical size and the dialog's pixel ratio. Changing
+  the size of message-box symbols should have no effect here.
+- Check the Quick Start version against the side pane and the shortcut
+  letters against every enabled action state. The keycap has an outline,
+  not a fill. Composite the default, hover and pressed colors over the
+  side pane first. Require 4.5:1 for the text in all four themes.
+- Polish Quick Start before the desktop places its first native window.
+  Check a screen smaller than the minimum dialog at 175% and 200% as
+  well as a wide screen. The frame stays single even if the platform
+  cannot recenter the window. Minimize and restore without size drift.
 - A missing path is not a disabled row. Keep the filename and folder legible,
   use the themed question-mark badge and a written **Missing** status, and
   offer **Choose file…** only for that selection. Reserve its header space so
@@ -1406,6 +1423,15 @@ replacement and deletion with Cancel as the default.
   responses before the typing delay, including on clear. Check ↓ then ↑,
   both arrival orders of name and preview replies, and a saved jump.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
+  Do not repeat it below a history list. Keep the full key help on the field
+  (tooltip and accessible description) and in the footer when history is
+  empty. On selection show the recent position / total, not the instructions.
+  Clear it when stepping back. A typed filter still shows the search total,
+  not the number of rows fetched. Keep the address and count together above
+  the button pair when they cannot all share a row.
+  A preview reduced to its gutter is not usable. When two list widths
+  no longer fit, stack the same panes instead of recreating them. Check
+  the address, focus and selected row after widening the dialog again.
   With no history or name matches, hide the unused list and give the
   preview its width. Distinguish an empty history, a miss, and a resolved
   expression without suggestions. Keep the user's divider position when
@@ -1420,9 +1446,11 @@ replacement and deletion with Cancel as the default.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
-  switching. Lead with the filter, put the list-priority note in the
-  wrapping footer beside the count and keep scope in secondary ink. Let
-  the action name take the extra width, not the scope.
+  switching. Let **Assigned only** wrap before squeezing the filter.
+  Give the list-priority note a full row above the count and Close when
+  space is tight. Return to one row as space permits. Use the reading
+  direction for the trailing group, not a spacer with a fixed width.
+  Keep scope in secondary ink and give extra width to the action name.
   Paint a quiet dash for a missing key but keep the localized word
   **Unassigned** in the model, filter and tooltip. Check a narrow window,
   RTL and zero results.
@@ -1446,6 +1474,15 @@ replacement and deletion with Cancel as the default.
 
 ### Opening a file and answering load questions
 
+- In the Qt file chooser, measure the places column with its actual delegate,
+  font and viewport, not a sample string. Widen a narrow initial split just
+  enough, bounded like the other file columns. Keep the file list usable.
+  Do not shrink a wider sidebar or impose a minimum that prevents dragging.
+  Check List, Details, a long favorite, RTL and a large font.
+- Check the location and file type labels in a translated Open and Save As
+  dialog. Qt catalogs can lag a change to an access key. Supply the exact
+  missing Qt keys in the application catalogs; let Qt translations take
+  priority and leave custom labels and keyboard buddies intact.
 - Put the file name above its quieter parent folder. Elide the lines
   independently, keep the full path on the name, and put the access key on
   **Load as**, never on a string assembled from the path. Check long names,
@@ -1461,6 +1498,60 @@ replacement and deletion with Cancel as the default.
   **No** as its default. Paths elide in the middle, sample names at the end.
   Keep full details accessible. Never leave an empty path line in a PDB
   question when only the file name is available.
+- Switch the theme while the question is visible. Its `IconLabel` should
+  match a fresh window. Check the focused button and what Return activates,
+  not just the fill. Restyling a button box must not change the answer,
+  including when the user has moved focus away from the initial default.
+
+### Resizable forms and translated actions
+
+- Use `WrappingDialog` when the layout owns the dialog's minimum height
+  and a form, explanation or command row can wrap. Measure after Qt
+  handles show, resize and layout requests. Compare the total layout
+  minimum with the minimum height for the current width. Both include
+  the custom frame. Never retain a previous narrow height as the floor
+  for a wider window. Keep the extra space in the list or preview.
+- Try Export data at its minimum with a long format name. Filter
+  Shortcuts to zero results and keep the count and Close fully inside
+  the footer. In the plugin manager check every command row and its
+  status. In plugin menu settings check Restore Defaults, Cancel and OK.
+  Use the translated button box's natural width rather than adding up
+  the style sheet minima. Do not change the default or Return behavior.
+- Drag past the reported minimum size. An explicit minimum width on a
+  framed dialog can defeat layout constraints, even for a correctly
+  measured button box. Keep room for a line of empty feedback below
+  a tree header with a horizontal scroll bar visible. Check both an
+  empty filter result and a populated list. Also wait for the first
+  destination in a location chooser: the address may arrive after the
+  initial layout. On a narrow window it belongs above the action row.
+- In the plugin manager measure the empty, polished header before loading
+  the catalog. Give long names an ellipsis, not a missing column title.
+- At a narrow width, give variable data a scrollbar rather than clipping
+  the labels or collapsing the controls. In a function list, reserve the
+  name in measured digits. A fixed pixel width is not evidence that an
+  address should be hidden. Check the actual headers and copy the same
+  row before and after its address column disappears.
+
+### Confirmation dialogs and their child windows
+
+- Keep a standard `QMessageBox` status glyph on the same 16 logical pixel
+  grid as a command. Set `PM_MessageBoxIconSize` once in `WorkbenchStyle`.
+  Keep Qt's question, information, warning and error roles and the theme's
+  own icons. Center the glyph on the first line, not the paragraph, even
+  with large fonts. Do not resize artwork or add a glyph to plain text.
+- Leave a replace or delete question open while switching themes. Compare
+  with a fresh dialog in the destination theme: check the entire sentence
+  below the title bar, the bottom buttons inside the frame and the default
+  answer. On macOS, Qt can restore the bare message margins when rebuilding
+  the layout. Keep the title and shadow insets in `WindowFrame`, not QSS.
+- In an error dialog, expand and collapse **Show Details**. Let the row fit
+  both translated captions, not just the minimum for **OK**. Try German,
+  Chinese at a larger font and a right-to-left locale. Never test width by
+  counting characters or matching a localized button name.
+- In **Options → Font**, **Restore Defaults** changes the preview, not the
+  saved choice. Use the flat `undo` command like the other reset controls.
+  Check the minimum window size in both regular and both high contrast
+  themes. Cancel must discard the preview; OK must apply it.
 
 ## Hierarchy and proportion
 
@@ -1489,6 +1580,14 @@ be read. Inspect the whole window before adjusting individual colors.
   Give related title/description pairs less space than separate action groups.
 
 ## Icon family
+
+Use `IconLabel` for small, non-interactive command or status glyphs in
+dialog headings and footers. Keep the `QIcon` rather than only a rendered
+pixmap. A theme change must redraw the current glyph, not reopen the
+window or replay the action. For changing status use `setIcon()`.
+Check a Jump target and a changed status across all four themes; compare
+with a freshly opened window, including System transitions. Leave
+artwork, color swatches and already live item delegates alone.
 
 On 2026-12-02 the user found the violet icons (the views' `#7A55C8` with its
 lavender tint, beginning with the pseudocode window's braces) ugly, out of
@@ -1601,10 +1700,16 @@ navigation band's cursor.
   check box marks at 14, toolbar grips at 6 by 16). A whole-number multiple
   keeps a snapped icon crisp, so message box icons, drawn at 32, stay crisp
   even where a 16-pixel source line is not. A size that is no whole multiple
-  blurs any grid: Qt's file dialog drew its places pane at 24, so
-  `WorkbenchStyle` draws it at 16 like the file list. Sizes that cannot be
-  snapped, such as the 40-pixel drop glyph or a 150% scale, only need to stay
-  no worse.
+  blurs any grid. Sizes that cannot be snapped, such as the 40-pixel drop
+  glyph or a 150% scale, only need to stay no worse.
+- Check the command palette beside Functions, then compare the file dialog's
+  list, details, places, folder dropdown and filename completions. Fusion
+  can give a plain list a 24-pixel icon where a tree uses 16. The workbench
+  sets `PM_ListViewIconSize` to `kWorkbenchStyleSmallIconSize` in all four
+  themes. Let ordinary lists inherit it. Honor explicit sizes and leave
+  icon grids and Quick Start artwork alone. When `iconSize()` is unset, read
+  the delegate's `decorationSize` and check the rendered rows. Do not force a
+  fixed row height: larger fonts and other scripts still need room.
 - A symmetric shape with a 1-pixel line on its axis cannot be both centered and
   crisp. Move it half a pixel off center, or give the axis line 2 pixels, in an
   icon drawn for NeverD. Codicons are kept as Microsoft publishes them, and the

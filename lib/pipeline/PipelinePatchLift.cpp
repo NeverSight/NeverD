@@ -309,7 +309,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   modelWideIntReturns(Img, Result, medStackProjection(Opts));
 
-  materializeGoCallResults(Img, Result);
+  materializeGoCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
   materializeGoStackResults(Img, Result,
                             Opts.SourceProjection && !Opts.PatchMode,
                             Opts.SourceProjection && !Opts.PatchMode);
@@ -349,7 +349,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // every call to that arity.  The emitter spills these into the frame headroom
   // so the unchanged va_arg walk reads the caller's overflow arguments.
   if (medStackProjection(Opts) == MedStackProjection::Source)
-    med_calling_conv_detail::boundARMSourcePrintCalls(Img, Result.MedFuncs);
+    med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
   finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                           Img.Exports, &Img, &Result.callArgumentSources());
   if (Img.Arch == Arch::ARM)

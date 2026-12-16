@@ -130,6 +130,21 @@ existing argument and memory facts. The premise supplies no value for the
 callback register. The selected edge and reachability remain unproven.
 Keep these results separate from entry bounds and trace observations.
 
+A route that passes over a guest call or stores through an address it does not
+determine normally forgets every scratch fact. With
+`--assume-frame-discipline`, the replay adds a premise about the code it does
+not enter: a pointer derived from a stack frame by arithmetic stays inside that
+frame, and no code names a stack address by constant. It tracks which route
+frames each register and stored word may address. A frame becomes exposed once
+a pointer into it is stored outside it, copied by a host call that reads and
+writes memory, or held in r0-r9 at a passed-over call. Such a call, or a store
+through an undetermined address, then keeps the facts of every unexposed route
+frame. A store through a frame-derived address of unknown offset forgets only
+the frames it may address. The option requires gapped automatic frames (SBF
+v0), and it does not combine with a trace origin or an assumed callback. A
+result has scope `conditional_on_frame_discipline_and_call_route`. Check the
+premise on recorded executions before relying on it for a program.
+
 For an origin taken from a verified LiteSVM invocation, supply
 `--trace-registers`, `--trace-program-id`, `--origin-step` and
 `--origin-register` with the route. For example, `--origin-register=2,6` takes

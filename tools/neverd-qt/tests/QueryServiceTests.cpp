@@ -1,5 +1,7 @@
 #include "QueryService.h"
 #include "ResourceLimits.h"
+#include "common/binary/Tools.h"
+#include "mcp/SharedReads.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -109,6 +111,46 @@ class QueryServiceTests final : public QObject {
   }
 
 private slots:
+  // A client of the shared session is offered each of these reads as a
+  // tool. One the service did not admit was refused when called: the image's
+  // layout and the bytes of its file were.
+  void everySharedSessionReadIsAdmitted() {
+    Harness h;
+    establish(h);
+    auto reads = neverd::gui::sharedSessionReads().values();
+    std::sort(reads.begin(), reads.end());
+    QVERIFY(reads.contains("binary_layout") && reads.contains("file_bytes"));
+    for (const auto &operation : std::as_const(reads)) {
+      QJsonObject answer;
+      const auto sent = h.sent.size();
+      h.service.subscribe(
+          {operation, {{"address", "0xffff000000000001"}}}, &h.owner,
+          [&](const QJsonObject &response) { answer = response; });
+      QTRY_VERIFY2(h.sent.size() == sent + 1 || !answer.isEmpty(),
+                   qPrintable(operation));
+      QVERIFY2(h.sent.size() == sent + 1,
+               qPrintable(operation + ": " + errorCode(answer)));
+      QCOMPARE(h.sent.last().operation, operation);
+      h.reply(h.sent.size() - 1);
+      QTRY_COMPARE(answer["status"].toString(), QString("ok"));
+    }
+  }
+
+  // An attached client is offered every project tool of the shared
+  // catalog, and the broker forwards only shared reads: a tool whose
+  // operation is not one was refused when called. The register trace, the
+  // C++ classes and the call arguments were.
+  void everyProjectToolIsASharedRead() {
+    // The catalog composes the overview from other reads.
+    const QSet<QString> composed{"binary_overview"};
+    const auto &reads = neverd::gui::sharedSessionReads();
+    for (const auto &tool : neverd::binary_tools::projectTools()) {
+      const auto operation = QString::fromStdString(tool.Operation);
+      QVERIFY2(composed.contains(operation) || reads.contains(operation),
+               qPrintable(operation));
+    }
+  }
+
   void sourcePageKeptAcrossAReadContextIsNamed() {
     // A replica's dispatcher starts its read context anew at every change of
     // its owner's (AnalysisService::reset): the page it kept is named still,

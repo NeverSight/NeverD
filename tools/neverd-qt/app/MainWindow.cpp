@@ -20,6 +20,7 @@
 #include "ExtensionsView.h"
 #include "FilePathEdit.h"
 #include "FindInViewDialog.h"
+#include "FlowLayout.h"
 #include "FocusSidebar.h"
 #include "FunctionEditDialog.h"
 #include "GnomeWindowEdges.h"
@@ -29,6 +30,7 @@
 #include "HighlightLocks.h"
 #include "IRHelpText.h"
 #include "IRReferenceDialog.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "ItemViewActivation.h"
@@ -72,6 +74,7 @@
 #include "WindowActivation.h"
 #include "WindowFrame.h"
 #include "WorkbenchStyle.h"
+#include "WrappingDialog.h"
 #include "X87CapabilitiesDialog.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -416,10 +419,7 @@ std::optional<QString> bookmarkDescription(QWidget *parent, Address address,
   auto *label = new QLabel(MainWindow::tr("Description:"), &dialog);
   heading->addWidget(label);
   heading->addStretch();
-  auto *glyph = new QLabel(&dialog);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-  glyph->setPixmap(icon(QStringLiteral("bookmark")).pixmap(side, side));
-  heading->addWidget(glyph);
+  heading->addWidget(new IconLabel(icon(QStringLiteral("bookmark")), &dialog));
   auto *location = new QLabel(displayAddress(address), &dialog);
   location->setObjectName(QStringLiteral("bookmarkAddress"));
   location->setProperty("statusLine", true);
@@ -4860,8 +4860,7 @@ void MainWindow::showAbout() {
   auto *header = new QHBoxLayout;
   header->setSpacing(12);
   auto *logo = new QLabel(dialog);
-  logo->setPixmap(
-      windowIcon().pixmap(style()->pixelMetric(QStyle::PM_MessageBoxIconSize)));
+  logo->setObjectName(QStringLiteral("aboutLogo"));
   header->addWidget(logo);
   const QString version =
       QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
@@ -4906,6 +4905,10 @@ void MainWindow::showAbout() {
   header->addWidget(copied);
   header->addWidget(copy);
   layout->addLayout(header);
+  // The brand sits beside both version lines, not a one-line status glyph.
+  const int side = build->sizeHint().height();
+  logo->setPixmap(
+      windowIcon().pixmap(QSize(side, side), dialog->devicePixelRatioF()));
 
   auto *description = new QLabel(dialog);
   description->setWordWrap(true);
@@ -5230,7 +5233,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   const QPointer<DisassemblyView> assembly = disassembly_;
   const QPointer<CodeView> code = lastCodeView_;
   const bool hex = hexActive_;
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new WrappingDialog(commandView());
   dialog->setObjectName(QStringLiteral("locationChooser"));
   dialog->setWindowTitle(commandTitle(actions_.action(command)->text()));
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
@@ -5240,17 +5243,19 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(view);
-  auto *footer = new QHBoxLayout;
+  // A destination can appear after the chooser first opens. Give it a
+  // row above the commands if it no longer fits beside them.
+  auto *footer = new FlowLayout;
   auto *target = new JumpTarget(actions_.action(command)->icon(),
                                 session_.bitness(), dialog);
   footer->addWidget(target);
-  footer->addStretch();
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   auto *ok = buttons->button(QDialogButtonBox::Ok);
   ok->setText(JumpDialog::tr("Jump"));
   ok->setEnabled(false);
   footer->addWidget(buttons);
+  footer->setAlignment(buttons, Qt::AlignTrailing);
   layout->addLayout(footer);
   // The old row is still painted during the filter delay. Retire its
   // destination immediately, including for a double-click or Return.
@@ -5316,7 +5321,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
 }
 
 void MainWindow::showShortcuts() {
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new WrappingDialog(commandView());
   dialog->setObjectName(QStringLiteral("shortcutsDialog"));
   dialog->setWindowTitle(tr("Shortcuts"));
   dialog->resize(::neverd::limits::gui_config::kShortcutsDialogSize);
@@ -5328,9 +5333,10 @@ void MainWindow::showShortcuts() {
   filter->setAccessibleName(filter->placeholderText());
   auto *assigned = new QCheckBox(tr("Assigned only"), dialog);
   assigned->setObjectName(QStringLiteral("shortcutsAssignedOnly"));
-  auto *filters = new QHBoxLayout;
-  filters->addWidget(filter, 1);
+  auto *filters = new FlowLayout;
+  filters->addWidget(filter);
   filters->addWidget(assigned);
+  filters->setAlignment(assigned, Qt::AlignTrailing);
   layout->addLayout(filters);
   auto *tree = new QTreeWidget(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
@@ -5400,15 +5406,24 @@ void MainWindow::showShortcuts() {
   count->setObjectName(QStringLiteral("shortcutsCount"));
   count->setProperty("statusLine", true);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+  // Do not let the button box expand between the count and Close.
+  buttons->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
   auto *note = new QLabel(
       tr("List commands take priority while their list has focus."), dialog);
-  note->setWordWrap(true);
+  note->setObjectName(QStringLiteral("shortcutsNote"));
   note->setProperty("statusLine", true);
-  auto *footer = new QHBoxLayout;
-  footer->addWidget(note, 1);
-  footer->addWidget(count);
-  footer->addWidget(buttons);
+  note->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  note->setWordWrap(true);
+  // Give a long explanation the full row before squeezing it between
+  // the window edge and the count. Keep the count beside Close.
+  auto *footer = new FlowLayout;
+  footer->addWidget(note);
+  auto *actions = new QHBoxLayout;
+  actions->addWidget(count);
+  actions->addWidget(buttons);
+  footer->addLayout(actions);
+  footer->setAlignment(actions, Qt::AlignTrailing);
   layout->addLayout(footer);
 
   const auto applyFilter = [filter, assigned, tree, empty, count] {
@@ -6188,13 +6203,10 @@ void MainWindow::editDataPresentation(const QString &kind) {
   auto *identity = new QWidget(&dialog);
   auto *heading = new QHBoxLayout(identity);
   heading->setContentsMargins(0, 0, 0, 0);
-  auto *mark = new QLabel(identity);
-  const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
   const auto glyph = icon(kind == "array"       ? QStringLiteral("data_item")
                           : kind == "alignment" ? QStringLiteral("jump_segment")
                                                 : QStringLiteral("type_enum"));
-  mark->setPixmap(glyph.pixmap(side, side));
-  heading->addWidget(mark);
+  heading->addWidget(new IconLabel(glyph, identity));
   auto *target = new QLabel(hexAddress(*address), identity);
   target->setObjectName("dataPresentationAddress");
   target->setAccessibleName(tr("Address: %1").arg(target->text()));

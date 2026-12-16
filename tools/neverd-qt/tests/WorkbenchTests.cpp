@@ -3652,6 +3652,54 @@ private slots:
     QTRY_COMPARE(assembly->currentAddress(), std::optional<Address>(original));
   }
 
+  void shortcutsKeepTheCountAndCloseTogether() {
+    Theme::instance().apply();
+    Workbench bench;
+    bench.action(ActionId::OptionsShortcuts)->trigger();
+    QPointer<QDialog> dialog;
+    QTRY_VERIFY((dialog = visibleDialog("shortcutsDialog")));
+    const auto close = qScopeGuard([dialog] {
+      if (dialog)
+        dialog->reject();
+    });
+    auto *filter = dialog->findChild<QLineEdit *>("shortcutsFilter");
+    auto *tree = dialog->findChild<QTreeWidget *>("shortcutsList");
+    auto *count = dialog->findChild<QLabel *>("shortcutsCount");
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(filter && tree && count && box);
+    auto *button = box->button(QDialogButtonBox::Close);
+    QVERIFY(button);
+    auto *note = dialog->findChild<QLabel *>("shortcutsNote");
+    QVERIFY(note);
+    const auto center = [dialog](QWidget *w) {
+      return w->mapTo(dialog, w->rect().center()).y();
+    };
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog->setLayoutDirection(direction);
+      dialog->resize(325, 400);
+      QTRY_VERIFY(note->geometry().bottom() < count->geometry().top());
+      QVERIFY(note->width() >= tree->width());
+      QVERIFY(note->height() >= note->heightForWidth(note->width()));
+      QVERIFY(filter->width() >= filter->sizeHint().width());
+      QCOMPARE(box->width(), box->sizeHint().width());
+      QVERIFY(qAbs(center(count) - center(button)) <= 1);
+      filter->setText("no-such-shortcut");
+      QTRY_VERIFY(count->text().startsWith("0 / "));
+      dialog->resize(1, 1);
+      auto *empty = tree->viewport()->findChild<QLabel *>();
+      QVERIFY(empty && empty->property("emptyState").toBool());
+      QTRY_VERIFY(empty->isVisible() &&
+                  empty->height() >= empty->heightForWidth(empty->width()));
+      QVERIFY(dialog->contentsRect().contains(
+          button->mapTo(dialog, button->rect().bottomRight())));
+      QVERIFY(note->height() >= note->heightForWidth(note->width()));
+      dialog->resize(780, 400);
+      QTRY_VERIFY(qAbs(center(note) - center(button)) <= 1);
+      QVERIFY(qAbs(center(count) - center(button)) <= 1);
+      filter->clear();
+    }
+  }
+
   void shortcutsCanBeFoundByKeyAndScope() {
     Workbench bench;
     bool inspected = false;
@@ -15261,6 +15309,10 @@ private slots:
     auto *copy =
         dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
     QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    auto *logo = dialog->findChild<QLabel *>("aboutLogo");
+    QVERIFY(logo && !logo->pixmap().isNull());
+    QVERIFY(logo->pixmap().deviceIndependentSize().width() >
+            dialog->fontMetrics().height());
     QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
     QString links;
     for (auto *label : dialog->findChildren<QLabel *>())
@@ -15867,8 +15919,10 @@ private slots:
           larger.setPointSize(size);
           picker->setCurrentFont(larger);
           auto *buttons = picker->findChild<QDialogButtonBox *>();
-          QVERIFY(buttons && buttons->button(QDialogButtonBox::RestoreDefaults));
-          buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+          QVERIFY(buttons);
+          auto *reset = buttons->button(QDialogButtonBox::RestoreDefaults);
+          QVERIFY(reset && reset->isFlat() && !reset->icon().isNull());
+          reset->click();
           QVERIFY(picker->isVisible());
           const auto defaults = Theme::defaultCodeFont();
           QCOMPARE(picker->currentFont().family(), defaults.family());
@@ -20922,6 +20976,7 @@ private slots:
   }
 
   void jumpMatchesRetireWhenTheExpressionChanges() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     bench.window->openFile(
@@ -20944,6 +20999,9 @@ private slots:
     QVERIFY(input && matches);
     QCOMPARE(matches->count(), 1);
     QCOMPARE(matches->item(0)->text(), recent);
+    QVERIFY(bench.functions());
+    const auto rowIconSize = bench.functions()->table()->iconSize();
+    QCOMPARE(matches->iconSize(), rowIconSize);
     dialog.show();
     auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
     auto *target = dialog.findChild<QLabel *>("jumpTarget");
@@ -20951,14 +21009,50 @@ private slots:
     QTest::keyClick(input, Qt::Key_Down);
     QTRY_COMPARE(target->text(), displayAddress(Base + 0x40, 16));
     QVERIFY(!hint->isVisible());
+    auto *status = dialog.findChild<QLabel *>("jumpStatus");
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    auto *panes = dialog.findChild<QSplitter *>();
+    auto *preview = dialog.findChild<ListingView *>("jumpPreview");
+    QVERIFY(status && box && panes && preview);
+    QCOMPARE(status->text(), QStringLiteral("1 / 1"));
+    QVERIFY(!input->toolTip().isEmpty());
+    QCOMPARE(input->accessibleDescription(), input->toolTip());
+    // At the width of a small dock the address and its position stay
+    // legible, with both buttons together on the next row.
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      dialog.resize(340, 360);
+      QTRY_COMPARE(panes->orientation(), Qt::Vertical);
+      QTRY_COMPARE(preview->width(), panes->width());
+      QVERIFY(preview->height() > 0 && matches->height() > 0);
+      QTRY_VERIFY(status->geometry().bottom() < box->geometry().top());
+      QVERIFY(status->width() >=
+              status->fontMetrics().horizontalAdvance(status->text()));
+      QVERIFY(target->width() >=
+              target->fontMetrics().horizontalAdvance(target->text()));
+      QCOMPARE(target->layoutDirection(), Qt::LeftToRight);
+      dialog.resize(920, 400);
+      QTRY_COMPARE(panes->orientation(), Qt::Horizontal);
+      QCOMPARE(matches->currentRow(), 0);
+      QCOMPARE(target->text(), displayAddress(Base + 0x40, 16));
+      QTRY_VERIFY(qAbs(status->geometry().center().y() -
+                       box->geometry().center().y()) <= 1);
+    }
+    QTest::keyClick(input, Qt::Key_Up);
+    QTRY_VERIFY(!target->isVisible() && status->text().isEmpty());
     input->setText(QStringLiteral("function_1"));
     QTRY_VERIFY_WITH_TIMEOUT(matches->count() > 1, OpenTimeoutMs);
     QVERIFY(matches->item(0)->text().startsWith(QStringLiteral("function_1")));
+    QCOMPARE(matches->iconSize(), rowIconSize);
+    const auto count = status->text();
+    QVERIFY(!count.isEmpty() && count != "1 / 1");
     matches->setCurrentRow(0);
+    QCOMPARE(status->text(), count);
     input->clear();
     QTRY_COMPARE_WITH_TIMEOUT(matches->count(), 1, OpenTimeoutMs);
     QCOMPARE(matches->item(0)->text(), recent);
     QVERIFY(hint->isVisible() && !target->isVisible());
+    QVERIFY(status->text().isEmpty());
     input->setText(QStringLiteral("function_2"));
     QVERIFY2(!matches->currentItem(),
              "The previous expression kept its jump target.");

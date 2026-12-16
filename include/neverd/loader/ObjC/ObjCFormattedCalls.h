@@ -22,6 +22,12 @@ objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
 std::optional<std::vector<TypeRef>>
 linuxPrintfArgumentTypes(llvm::ArrayRef<uint16_t> Format);
 
+/// Linux kernel variadics. A scanning conversion consumes a destination
+/// pointer, not the promoted value used for printing the same letter.
+std::optional<std::vector<TypeRef>>
+linuxFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format, unsigned WordBytes,
+                         bool Scan);
+
 /// Complete a declared message or C call using its format-language contract.
 /// The caller supplies the independently validated fixed signature.
 std::optional<SourceCallTypeHint>

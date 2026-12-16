@@ -1,4 +1,4 @@
-//===- HarnessLoop.h - Stateful model and tool loop ---------------*- C++ -*-===//
+//===- HarnessLoop.h - Stateful model and tool loop -------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -20,6 +20,7 @@
 #include <QSet>
 #include <QStringList>
 #include <memory>
+#include <optional>
 
 namespace neverd::harness {
 class AnswerSchema;
@@ -29,12 +30,18 @@ struct RunBudget {
   // Only an explicitly configured goal supplies a positive token limit.
   qint64 TokenLimit = 0, Tokens = 0, Reserved = 0;
   bool Estimated = false, LimitReached = false;
+  // All loops in one reply share these counters. A goal can span replies.
+  struct {
+    qint64 Input = 0, Output = 0, ModelMs = 0;
+    std::optional<qint64> Cached;
+    bool Estimated = false, Incomplete = false, CacheIncomplete = false;
+  } Turn;
 };
 class HarnessLoop final : public QObject {
   Q_OBJECT
 public:
   HarnessLoop(QString projectId, QString id, ModelProfile profile, QString key,
-            std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
+              std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
   void start(QString system, QString prompt, QString sessionPath);
   void cancel();
   bool steer(const QString &inputId, const QString &text);
@@ -45,6 +52,7 @@ public:
   QString activity() const { return Activity; }
   int steps() const { return Steps; }
   bool running() const { return Running; }
+  double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
   QVariantMap contextUsage() const {
     return Usage.toJson(Profile).toVariantMap();
@@ -53,8 +61,13 @@ public:
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool ReviewAllGaps = false;
+  // The first pause before a request that got no answer is sent again.
+  int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
+  /// What the runtime still needs a submitted result to tell the user, or
+  /// nothing. The model is answered with it in place of a delivery.
+  std::function<QString(const QJsonObject &)> DeliveryRequest;
   QString submitResult(const plugin::Json &result, QJsonObject &response);
   QJsonObject submittedResult() const { return SubmittedResult; }
   QString reviewError() const {
@@ -70,6 +83,8 @@ public:
   QJsonArray evidenceIds() const {
     return QJsonArray::fromStringList(ObservedEvidence.values());
   }
+  // Records read in this task as label and evidence ID, the latest first.
+  QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
   void changed();
   void textDelta(const QString &text);
@@ -128,6 +143,8 @@ private:
   qint64 CompactBeforeEstimate = 0;
   qint64 RequestReservation = 0, RequestEstimate = 0;
   int Steps = 0, CompactRequests = 0;
+  // Requests sent again in a row because the last one got no answer.
+  int TransientRetries = 0;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
   bool ReplayCheckpoint = false, ReplayDeclined = false;
@@ -143,6 +160,8 @@ private:
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
+  // Set while the turn after a reply cut off at the output limit is awaited.
+  bool RequestedShorterReply = false;
   bool PendingSubmissionRepair = false, DeferredForRepair = false;
   // A review only applies until the next distinct successful operation.
   // Call IDs and plan edits do not identify work.

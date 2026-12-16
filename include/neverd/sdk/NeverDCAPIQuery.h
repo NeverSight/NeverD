@@ -214,6 +214,37 @@ NEVERD_API const char *neverd_xrefs_to_json(neverd_session_t Sess,
                                             neverd_va_t Addr);
 NEVERD_API const char *neverd_xrefs_from_json(neverd_session_t Sess,
                                               neverd_va_t Addr);
+/// What the code that refers to \p Callee passes it, as the decompiled C of
+/// each function holding a reference shows it: {"callee","callee_identity",
+/// "callers","complete","calls":[{"caller","caller_name","site","line"?,
+/// "call"?,"arguments"?,"mapping_status"?,"error"?}]}.  "line" is the C line
+/// the reference's instruction maps to, "call" the call of \p Callee on it
+/// and "arguments" its arguments, as the C spells them; a reference that is
+/// no direct call has no "call", and one no line keeps has
+/// "mapping_status":"unmapped".  At most \p MaxCallers (1-64) callers are
+/// decompiled, in address order; "complete" says whether that was all of
+/// them.  Returns NULL with a session error for no image or a count out of
+/// range.  Free with neverd_free_string.
+/// The classes the image's C++ run-time type information describes, read
+/// from the loaded image, so a stripped image keeps them: {"classes":
+/// [{"name","mangled_name","abi","typeinfo","bases":[{"name","typeinfo"?,
+/// "offset","virtual","public"}],"vtables":[{"address","offset","slots":
+/// [{"function"?,"name"?,"symbol"?}]}]}]}, by typeinfo address. "abi" is
+/// "itanium" or "microsoft" (Windows images). A vtable's "address" is what
+/// a virtual table pointer holds, its first slot, and its "offset" where
+/// the subobject that points to it lies in the complete object; a slot names
+/// its function, and the symbol a relocation binds it to where one does, as
+/// a pure virtual function's. Itanium lists a class's direct bases, and
+/// also classes without virtual functions whose typeinfo the image holds;
+/// Microsoft lists every base, and only classes with virtual functions. A
+/// table's slots end at the first word that is no function or where another
+/// object starts, as a data symbol or, once analysis has run, the code's
+/// references show. Returns NULL with a session error when no image is
+/// loaded. Free with neverd_free_string.
+NEVERD_API const char *neverd_cxx_classes_json(neverd_session_t Sess);
+NEVERD_API const char *neverd_call_arguments_json(neverd_session_t Sess,
+                                                  neverd_va_t Callee,
+                                                  int MaxCallers);
 
 // ===--------------------------------------------------------------------===//
 // Sections / Symbols / Relocations / Headers / Entry points / Dashboard
@@ -346,14 +377,17 @@ NEVERD_API const char *neverd_search_string(neverd_session_t Sess,
                                             int CaseSensitive, int MaxResults);
 /// Bounded search in address order. Options: kind (bytes/text/immediate),
 /// pattern, limit (1..4096), optional exclusive from address, backward and
-/// case_sensitive booleans. Returns owned JSON {items,complete,next_address};
-/// a non-null next_address resumes after the last item in the same direction.
-/// Immediate pages decode native executable ranges in bounded chunks. Repeat
-/// the same request while building is true. coverage and undecoded_ranges
-/// report skipped ranges; matches do not assert reachability or include memory
-/// displacements. Numeric values use the logical operand width.
-/// Matches stay within one segment's initialized bytes. Invalid options fail
-/// with null and a session error. Legacy search uses the same matcher.
+/// case_sensitive booleans. A bytes pattern is hexadecimal pairs, where `?`
+/// stands for a digit of any value: `48 8B ?? 24` and `4?` match any byte
+/// there and any byte 0x40-0x4F. Returns owned JSON
+/// {items,complete,next_address}; a non-null next_address resumes after the
+/// last item in the same direction. Immediate pages decode native executable
+/// ranges in bounded chunks. Repeat the same request while building is true.
+/// coverage and undecoded_ranges report skipped ranges; matches do not assert
+/// reachability or include memory displacements. Numeric values use the logical
+/// operand width. Matches stay within one segment's initialized bytes. Invalid
+/// options fail with null and a session error. Legacy search uses the same
+/// matcher.
 NEVERD_API const char *neverd_search_page(neverd_session_t Sess,
                                           const char *OptionsJSON);
 

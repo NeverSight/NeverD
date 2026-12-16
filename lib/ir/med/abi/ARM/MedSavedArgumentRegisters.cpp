@@ -45,12 +45,14 @@
 #include "neverd/loader/ExceptionEncoding.h"
 #include "neverd/loader/ExceptionPersonality.h"
 #include "neverd/loader/ExceptionWindowsEH.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -1874,6 +1876,124 @@ void projectNestedARMFinallyScopes(
     return !EH.CodeRange.contains(Row.GuardedRange);
   });
 }
+
+struct ARMHandlerOwner {
+  va_t Entry;
+  SEHScopeKind Kind;
+};
+
+struct ARMUnwindCall {
+  MedCallInfo *Call;
+  MedOp *Op;
+  MedVar Pointer;
+};
+using ARMUnwindCalls = std::map<va_t, llvm::SmallVector<ARMUnwindCall, 2>>;
+
+/// A synthetic local-unwind call is the one exception to the ordinary
+/// call signature rule. Its callee can take a saved register in place of
+/// the frame only if the same entry-stack address is proved throughout
+/// the protected range and available in the parent's entry block.
+void collectARMHandlerCalls(const BinaryImage &Image, MedFunc &F,
+                            const std::map<va_t, ARMHandlerOwner> &Owners,
+                            std::set<va_t> &Standalone,
+                            std::map<va_t, uint64_t> &Nested,
+                            ARMUnwindCalls &Unwinds) {
+  std::set<std::pair<va_t, va_t>> Dispatch;
+  if (Image.Arch == Arch::AArch64 && !F.SEHLocalUnwindExits.empty() &&
+      !Nested.empty() && F.CompleteLiftCoverage && !F.SkippedSSA &&
+      !F.Blocks.empty() && F.Blocks.front().StartAddr == F.Entry &&
+      F.Blocks.front().Preds.empty() &&
+      F.UnsafeIndirectBranchAddresses.empty() &&
+      !Image.functionHasBytePatch(F.Entry))
+    for (const auto &Exit : F.SEHLocalUnwindExits)
+      for (const auto &H : Exit.Handlers)
+        if (Nested.contains(H.Entry))
+          Dispatch.emplace(Exit.CallAddr, H.Entry);
+
+  std::optional<MedEntryStackOffsets> Stack;
+  llvm::DenseMap<std::pair<int, int>, MedCallInfo *> Calls;
+  auto Record = [&](MedBlock &Block, MedOp &Op, va_t Target, uint64_t Reg) {
+    if (!Dispatch.count({Op.Addr, Target}) || Op.OriginSeq != -1 || Op.Dead ||
+        Op.IsTailCall || Op.SourceCallHint || Op.IntegerCallSignature ||
+        Op.ScalarCallSignature || (Op.NumInputs != 1 && Op.NumInputs != 3) ||
+        &Block == &F.Blocks.front())
+      return false;
+    const auto Owner = Owners.find(Target);
+    const auto Inherited = F.SEHFuncletRegisters.find(Target);
+    if (Owner == Owners.end() || Owner->second.Entry != F.Entry ||
+        Owner->second.Kind != SEHScopeKind::Finally ||
+        Inherited == F.SEHFuncletRegisters.end())
+      return false;
+    const auto Value = Inherited->second.find(Reg);
+    if (Value == Inherited->second.end() ||
+        Value->second.ValueKind !=
+            SEHFuncletRegisterValue::Kind::EntryStackOffset)
+      return false;
+
+    if (!Stack) {
+      Stack.emplace(F, Image.Arch, Image.abiFormat());
+      for (auto &CI : F.CallInfos) {
+        auto [It, New] = Calls.try_emplace({CI.BlockId, CI.OpIdx}, &CI);
+        if (!New)
+          It->second = nullptr;
+      }
+    }
+    auto *Call =
+        Calls.lookup({Block.Id, static_cast<int>(&Op - Block.Ops.data())});
+    if (!Call || Call->TargetAddr != Target || Call->IsIndirect ||
+        Call->SourceCallHint || Call->ArgumentsFromPrototype ||
+        Call->IndirectResultArgument || Call->Args.size() + 1 != Op.NumInputs)
+      return false;
+    const auto &TRI = getTargetRegInfo(Image.Arch);
+    for (const auto &Def : F.Blocks.front().Ops) {
+      const auto &V = Def.Output;
+      if (Def.Dead || V.Kind != MedVar::Reg || V.Size != TRI.PointerSize ||
+          V.RegOff != Reg || Stack->query(V) != Value->second.Offset)
+        continue;
+      if (!Call->Args.empty()) {
+        // Call recovery can rebuild the argument list from the ABI
+        // without changing the already bound operands on the operation.
+        const auto &Flag = Call->Args[0];
+        const auto &Frame = Call->Args[1];
+        const bool Recovered =
+            Flag.Kind == MedVar::Reg && Flag.RegOff == a64reg::X0 &&
+            Frame.Kind == MedVar::Reg && Frame.RegOff == TRI.FramePointer;
+        if (!Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal != 1 ||
+            Op.Inputs[2] != V || Flag.Size != V.Size || Frame.Size != V.Size ||
+            (!Recovered && (Flag != Op.Inputs[1] || Frame != V)))
+          return false;
+      }
+      Unwinds[Target].push_back({Call, &Op, V});
+      return true;
+    }
+    return false;
+  };
+  for (auto &Block : F.Blocks)
+    for (auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()) {
+        const auto Target = Op.Inputs[0].ConstVal;
+        Standalone.erase(Target);
+        auto Child = Nested.find(Target);
+        if (Child != Nested.end() && !Record(Block, Op, Target, Child->second))
+          Nested.erase(Child);
+      }
+}
+
+void bindARMUnwindCalls(const ARMUnwindCalls &Unwinds, va_t Entry) {
+  const auto Sites = Unwinds.find(Entry);
+  if (Sites == Unwinds.end())
+    return;
+  for (const auto &[Call, Op, Pointer] : Sites->second) {
+    // The certified local unwind always requests abnormal termination.
+    Call->Args = {
+        MedVar::makeConst(1, Pointer.Size, ConstantAddressProvenance::Scalar),
+        Pointer};
+    Op->NumInputs = 1;
+    for (const auto &Arg : Call->Args)
+      Op->addInput(Arg);
+  }
+}
+
 } // namespace
 
 std::set<uint64_t> dropOnlySavedArgumentRegisters(
@@ -1893,10 +2013,123 @@ std::set<uint64_t> dropOnlySavedArgumentRegisters(
   return Registers;
 }
 
+namespace {
+/// An empty CRT callback table passes X0 straight back. The preceding
+/// call need not return a value. Keep both calls and their exception edges,
+/// and check that the caller overwrites X0 before any possible use.
+bool emptyArm64TableCall(const BinaryImage &Image, const MedOp &Op) {
+  const va_t Site = Op.Addr;
+  // STR WZR through a nonvolatile register, MOV W0 from another, BL.
+  auto PC = Image.readVA(Site, 16);
+  if (!PC || !Image.hasExecutableCodeOwnerRange(Site, 16) || Site % 4)
+    return false;
+  auto After = [&](unsigned I) { return readLE<uint32_t>(PC + 4 * I); };
+  if (!((After(1) == 0xb900d27f && After(2) == 0x2a1403e0) ||
+        (After(1) == 0xb90062bf && After(2) == 0x2a1303e0)) ||
+      (After(3) >> 26) != 0x25 || (After(0) >> 26) != 0x25)
+    return false;
+  const va_t Entry = Op.Inputs[0].ConstVal;
+  if (Entry != Site + llvm::SignExtend64<28>((After(0) & 0x03ffffffu) << 2) ||
+      Entry % 4 || !Image.hasExecutableCodeOwnerRange(Entry, 100))
+    return false;
+  const auto *B = Image.readVA(Entry, 100);
+  if (!B)
+    return false;
+  auto W = [&](unsigned I) { return readLE<uint32_t>(B + 4 * I); };
+  // ADRP and unshifted ADD form both bounds. Resolve each relative
+  // to its own page, and require equality after the sentinel word.
+  auto Address = [&](unsigned Pos, unsigned PageReg,
+                     unsigned Dest) -> std::optional<va_t> {
+    auto Adrp = W(Pos), Add = W(Pos + 1);
+    if ((Adrp & 0x9f00001fu) != (0x90000000u | PageReg) ||
+        (Add & 0xffc003ffu) != (0x91000000u | PageReg << 5 | Dest))
+      return std::nullopt;
+    int64_t Pages = llvm::SignExtend64<21>((((Adrp >> 5) & 0x7ffff) << 2) |
+                                           ((Adrp >> 29) & 3));
+    return ((Entry + 4 * Pos) & ~va_t(4095)) + Pages * 4096 +
+           ((Add >> 10) & 4095);
+  };
+  auto Empty = [&](unsigned Pos, unsigned R1, unsigned R2, unsigned R3) {
+    auto Base = Address(Pos, 8, R1), End = Address(Pos + 2, R2, R3);
+    return Base && End && *Base + 8 == *End;
+  };
+  // The comparison is after the saves. B.HS goes directly to the
+  // inverse restores, bypassing all loads and calls in the loop.
+  if (W(0) == 0xd503237f && W(1) == 0xa9bf53f3 && W(2) == 0xa9bf7bfd &&
+      W(3) == 0x910003fd)
+    return Empty(4, 9, 8, 20) && W(8) == 0x91002128 && W(9) == 0x91002133 &&
+           W(10) == 0xeb14011f && W(11) == 0x54000142 && W(21) == 0xa8c17bfd &&
+           W(22) == 0xa8c153f3 && W(23) == 0xd50323ff && W(24) == 0xd65f03c0;
+  if (W(0) == 0xa9be53f3 && W(1) == 0xa9015bf5 && W(2) == 0xa9bf7bfd &&
+      W(3) == 0x910003fd)
+    return Empty(4, 8, 9, 21) && W(8) == 0x91002113 && W(9) == 0x91002108 &&
+           W(10) == 0xeb15011f && W(11) == 0x54000142 && W(21) == 0xa8c17bfd &&
+           W(22) == 0xa9415bf5 && W(23) == 0xa8c253f3 && W(24) == 0xd65f03c0;
+  // With shrink wrapping the taken edge precedes even the saves.
+  auto Ret = Image.readVA(Entry + 100, 4);
+  return Empty(0, 9, 8, 1) && W(4) == 0x91002128 && W(5) == 0xeb01011f &&
+         W(6) == 0x54000262 && Ret &&
+         Image.hasExecutableCodeOwnerRange(Entry + 100, 4) &&
+         readLE<uint32_t>(Ret) == 0xd65f03c0;
+}
+
+void settleArm64EmptyTableInputs(
+    const BinaryImage &Image, std::vector<MedFunc> &Funcs,
+    const std::map<va_t, const MedFunc *> &Callees) {
+  if (Image.Format != BinaryFormat::COFF || Image.IsRelocatable ||
+      Image.Bits != Bitness::Bits64 || !Image.BytePatchRanges.empty())
+    return;
+  for (auto &F : Funcs) {
+    if (!F.CompleteLiftCoverage || F.SkippedSSA || F.AnalysisOnly ||
+        F.AnalystStackFrame || !F.UnsafeIndirectBranchAddresses.empty())
+      continue;
+    for (auto &Call : F.CallInfos) {
+      if (Call.IsIndirect || Call.SourceCallHint ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.FloatingRegisterArgCount > 0 ||
+          Call.IntegerRegisterArgCount != 1 || Call.Args.size() != 1 ||
+          Call.Args.front().Kind != MedVar::Reg ||
+          Call.Args.front().Size != 8 || !Call.StackArgumentOffsets.empty() ||
+          Call.BlockId < 0 || Call.OpIdx <= 0 ||
+          size_t(Call.BlockId) >= F.Blocks.size())
+        continue;
+      const auto &Block = F.Blocks[Call.BlockId];
+      if (Block.Id != Call.BlockId || size_t(Call.OpIdx) >= Block.Ops.size())
+        continue;
+      const auto &Op = Block.Ops[Call.OpIdx];
+      const auto &Prev = Block.Ops[Call.OpIdx - 1];
+      if (Prev.Opcode != NdOp::CALL || Prev.Addr + 4 != Op.Addr ||
+          Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst() || Op.IsTailCall || Op.SourceCallHint ||
+          Op.Inputs[0].ConstVal != Call.TargetAddr ||
+          !emptyArm64TableCall(Image, Op))
+        continue;
+      if (const auto It = Callees.find(Call.TargetAddr); It != Callees.end()) {
+        const auto &C = *It->second;
+        if (!C.CompleteLiftCoverage || C.SkippedSSA || C.AnalysisOnly ||
+            C.IsVariadic || C.HasUnresolvedSEHFrame || C.Params.size() != 1 ||
+            C.SourceTypeHint || C.SourceParametersBound ||
+            C.AnalystStackFrame || !C.MultiReturn.empty() ||
+            !C.UnsafeIndirectBranchAddresses.empty())
+          continue;
+      }
+      // Only the source-level argument is unobserved. Preserve the original
+      // callee's input and return contract for every other user.
+      Call.Args.front() =
+          MedVar::makeConst(0, 8, ConstantAddressProvenance::Scalar);
+    }
+  }
+}
+} // namespace
+
 void settleARMSourceSpills(const BinaryImage &Image,
                            std::vector<MedFunc> &Funcs,
                            const std::map<va_t, const MedFunc *> &Callees,
                            llvm::ArrayRef<LowFunc> Originals) {
+  if (Image.Arch == Arch::AArch64) {
+    settleArm64EmptyTableInputs(Image, Funcs, Callees);
+    return;
+  }
   if (Image.Arch != Arch::ARM || Image.abiFormat() != BinaryFormat::COFF)
     return;
   const auto Regs =
@@ -2145,7 +2378,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       Image.abiFormat() != BinaryFormat::COFF || (Arm64 && Image.IsRelocatable))
     return;
   std::set<va_t> Standalone;
-  std::map<va_t, va_t> FinallyOwners;
+  std::map<va_t, ARMHandlerOwner> Owners;
   for (const ExceptionFunction &EH : Image.ExceptionMetadata.Functions) {
     // A shared scope table can list the same nested range both on the
     // original function and on the funclet that actually covers it.
@@ -2153,13 +2386,17 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       for (const auto &Scope : EH.SEH->Scopes) {
         if (!Scope.FilterOrFinallyVA || !EH.ownsCode(Scope.GuardedRange))
           continue;
-        auto [It, New] =
-            FinallyOwners.emplace(Scope.FilterOrFinallyVA, EH.CodeRange.Begin);
-        if (Scope.Kind != SEHScopeKind::Finally ||
+        auto [It, New] = Owners.try_emplace(Scope.FilterOrFinallyVA,
+                                            EH.CodeRange.Begin, Scope.Kind);
+        // Sharing a body between a filter and a finally changes the
+        // first argument. Neither kind can establish a common signature.
+        if ((Scope.Kind != SEHScopeKind::Finally &&
+             (!Arm64 || Scope.Kind != SEHScopeKind::Filter)) ||
             EH.ParseStatus != ExceptionParseStatus::Complete ||
             Scope.ParseStatus != ExceptionParseStatus::Complete ||
-            (!New && It->second != EH.CodeRange.Begin))
-          It->second = InvalidVA;
+            (!New && (It->second.Entry != EH.CodeRange.Begin ||
+                      It->second.Kind != Scope.Kind)))
+          It->second.Entry = InvalidVA;
       }
     if (EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
         isCxxPersonality(EH.Personality)) {
@@ -2190,7 +2427,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
             ExceptionParseStatus::Complete &&
         Parent.Blocks.size() == 1 && Parent.CallInfos.size() == 1 &&
         !Parent.CallInfos.front().IsIndirect &&
-        !FinallyOwners.contains(Parent.Entry) &&
+        !Owners.contains(Parent.Entry) &&
         !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
         isLowSEHLocalUnwindImport(Image, Parent.CallInfos.front().TargetAddr))
       Standalone.insert(Parent.Entry);
@@ -2198,8 +2435,8 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1]))
       continue;
     for (const auto &[Entry, Values] : Parent.SEHFuncletRegisters) {
-      const auto It = FinallyOwners.find(Entry);
-      if (It == FinallyOwners.end() || It->second != Parent.Entry)
+      const auto It = Owners.find(Entry);
+      if (It == Owners.end() || It->second.Entry != Parent.Entry)
         continue;
       // A protected range can prove a single saved GPR without
       // proving X29. Use the GPR itself as the standalone source
@@ -2240,20 +2477,33 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
   // owner is in this selection. Ordinary calls below still take priority.
   if (Arm64) {
     for (const MedFunc &Leaf : Funcs) {
-      const auto Parent = FinallyOwners.find(Leaf.Entry);
-      if (Parent == FinallyOwners.end() || Parent->second == InvalidVA ||
-          Parent->second == Leaf.Entry || Nested.contains(Leaf.Entry) ||
+      const auto Parent = Owners.find(Leaf.Entry);
+      if (Parent == Owners.end() || Parent->second.Entry == InvalidVA ||
+          Parent->second.Entry == Leaf.Entry || Nested.contains(Leaf.Entry) ||
           !Leaf.CompleteLiftCoverage || Leaf.Blocks.empty() ||
           !Leaf.CallInfos.empty() || !Leaf.ExceptionMetadata ||
           Leaf.ExceptionMetadata->ParseStatus !=
               ExceptionParseStatus::Complete ||
           Leaf.ExceptionMetadata->SEH || Leaf.ExceptionMetadata->Cxx)
         continue;
-      const auto Outer = FinallyOwners.find(Parent->second);
-      if (Outer == FinallyOwners.end() || Outer->second == InvalidVA ||
-          Outer->second == Parent->second || Outer->second == Leaf.Entry ||
-          Image.functionHasBytePatch(Parent->second) ||
-          Image.functionHasBytePatch(Outer->second))
+      const auto Owner = Parent->second.Entry;
+      const auto Outer = Owners.find(Owner);
+      // A selected leaf can name the inherited register without assuming
+      // an offset in a frame outside the selection. Its owner must still
+      // be unambiguous in the complete scope table.
+      const bool Alone = Funcs.size() == 1 && Outer == Owners.end() &&
+                         Leaf.Blocks.size() == 1 && !Leaf.SkippedSSA &&
+                         Leaf.Params.empty() &&
+                         Leaf.UnsafeIndirectBranchAddresses.empty() &&
+                         !Leaf.HasUnresolvedSEHFrame;
+      if (Image.functionHasBytePatch(Owner) ||
+          (!Alone &&
+           (Parent->second.Kind != SEHScopeKind::Finally ||
+            Outer == Owners.end() ||
+            Outer->second.Kind != SEHScopeKind::Finally ||
+            Outer->second.Entry == InvalidVA || Outer->second.Entry == Owner ||
+            Outer->second.Entry == Leaf.Entry ||
+            Image.functionHasBytePatch(Outer->second.Entry))))
         continue;
       std::optional<uint64_t> Input;
       for (const MedOp &Seed : Leaf.Blocks.front().Ops) {
@@ -2276,31 +2526,49 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
   }
   if (Standalone.empty() && Nested.empty())
     return;
-  // A catch or cleanup called by ordinary code must keep that call's
-  // signature. Only a standalone runtime entry can take explicit inputs.
-  for (const auto &Func : Funcs)
-    for (const auto &Block : Func.Blocks)
-      for (const auto &Op : Block.Ops)
-        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()) {
-          Standalone.erase(Op.Inputs[0].ConstVal);
-          Nested.erase(Op.Inputs[0].ConstVal);
-        }
+  // Stage every use before changing either side of the signature. Even
+  // one ordinary call disqualifies the callback, regardless of scan order.
+  ARMUnwindCalls Unwinds;
+  for (auto &F : Funcs)
+    collectARMHandlerCalls(Image, F, Owners, Standalone, Nested, Unwinds);
   const uint16_t Word = TRI.PointerSize;
   for (auto &Callback : Funcs) {
     const auto Child = Nested.find(Callback.Entry);
-    if (Child != Nested.end()) {
-      if (Callback.Params.size() > 1 ||
-          (!Callback.Params.empty() &&
-           Callback.Params.front().RegOff != Args[0]))
-        continue;
-    } else if (!Standalone.contains(Callback.Entry)) {
-      continue;
-    }
-    if (Callback.Blocks.empty() || Image.functionHasBytePatch(Callback.Entry) ||
+    if ((Child == Nested.end() && !Standalone.contains(Callback.Entry)) ||
+        Callback.Blocks.empty() || Image.functionHasBytePatch(Callback.Entry) ||
         Callback.SourceTypeHint || Callback.SourceParametersBound ||
         Callback.IsVariadic ||
         Callback.TypedParams.size() != Callback.Params.size())
       continue;
+    if (Child != Nested.end()) {
+      if (Child->second == kNoParamReg ||
+          (!Callback.Params.empty() &&
+           Callback.Params.front().RegOff != Args[0]))
+        continue;
+      // Expose an inherited input on a filter only when it is a
+      // complete leaf. Its parent folds the same read into __except.
+      const auto Owner = Owners.find(Callback.Entry);
+      if (Owner != Owners.end() && Owner->second.Kind == SEHScopeKind::Filter &&
+          (!Callback.CompleteLiftCoverage || Callback.SkippedSSA ||
+           Callback.Blocks.size() != 1 || !Callback.CallInfos.empty() ||
+           !Callback.UnsafeIndirectBranchAddresses.empty() ||
+           !Callback.ExceptionMetadata ||
+           Callback.ExceptionMetadata->ParseStatus !=
+               ExceptionParseStatus::Complete ||
+           Callback.ExceptionMetadata->Cxx || Callback.ExceptionMetadata->SEH ||
+           Image.functionHasBytePatch(Owner->second.Entry)))
+        continue;
+      // Preparing a selected parent a second time can recover X0/X29
+      // again. Rebind those calls without appending another parameter.
+      if (Callback.Params.size() == 2 && Arm64 &&
+          Callback.Params[1].RegOff == Child->second &&
+          Callback.Params[1].Size == Word) {
+        bindARMUnwindCalls(Unwinds, Callback.Entry);
+        continue;
+      }
+      if (Callback.Params.size() > 1)
+        continue;
+    }
     for (const MedOp &Seed : Callback.Blocks.front().Ops) {
       const MedVar &V = Seed.Output;
       if (!isEntryLiveInCopy(Seed, V.RegOff))
@@ -2315,7 +2583,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
       if (!Reads(Callback, V))
         continue;
       if (Child != Nested.end() && Callback.Params.empty()) {
-        // The first slot still carries the runtime's abnormal-exit flag.
+        // Preserve the exception pointers or abnormal-exit flag in X0.
         MedVar Flag;
         Flag.Kind = MedVar::Param;
         Flag.TheArch = Image.Arch;
@@ -2325,6 +2593,8 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         Callback.Params.push_back(Flag);
         Callback.TypedParams.push_back({"arg0", NdType::makeInt(Word, false)});
       }
+      if (Child != Nested.end())
+        bindARMUnwindCalls(Unwinds, Callback.Entry);
       MedVar Param = V;
       Param.Kind = MedVar::Param;
       Callback.Params.push_back(Param);

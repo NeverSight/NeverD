@@ -307,6 +307,11 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                            : nullptr;
   if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)
     for (size_t K = 0; K < Args.size(); ++K) {
+      // A variadic pointer can be a zero-extended immediate too. Only
+      // use the carrier mask when all reaching formats agreed on it.
+      const bool PointerTail = Logger && K >= Logger->FixedCount &&
+                               CurOp.ExactArguments && K < 64 &&
+                               ((CurOp.ExactPointerInputs >> K) & 1);
       ExprPtr &Arg = Args[K];
       HighExpr *Constant = Arg.get();
       while (Constant && Constant->Operands.size() == 1 &&
@@ -318,7 +323,7 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           (Constant->ConstProvenance != ConstantAddressProvenance::Scalar &&
            Constant->ConstProvenance != ConstantAddressProvenance::Unknown) ||
           !(Logger
-                ? K + 1 == Logger->FixedCount
+                ? K == Logger->formatIndex() || PointerTail
                 : libc::isCStringParameter(Callee, static_cast<unsigned>(K))))
         continue;
       const Segment *Seg = Image->getSegmentFor(Constant->ConstVal);
@@ -344,11 +349,13 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Info->IndirectResultArgument &&
           CallExpr->Operands.size() == Info->Args.size();
     }
-  // A selected direct caller with no setup operands need not have a
-  // module call summary. Preserve the checked declaration in that path.
-  if (Image && !CallExpr->SourceCalleeType && CallExpr->Operands.empty() &&
+  // A selected direct caller need not have a module call summary.
+  // Preserve the checked declaration and its exact carrier widths.
+  if (Image && !CallExpr->SourceCalleeType && CurOp.IntegerCallSignature &&
+      CallExpr->Operands.size() ==
+          CurOp.IntegerCallSignature->Parameters.size() &&
       isX86LinuxBoundVoidHelper(*Image, CurOp))
-    CallExpr->SourceCalleeType = NdType::makeFunc(NdType::makeVoid(), {});
+    CallExpr->SourceCalleeType = x86LinuxVoidType(*CurOp.IntegerCallSignature);
   if (Logger && !CallExpr->SourceCalleeType &&
       CallExpr->Operands.size() >= Logger->FixedCount)
     CallExpr->SourceCalleeType =

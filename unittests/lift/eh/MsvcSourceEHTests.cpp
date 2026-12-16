@@ -160,7 +160,7 @@ std::optional<Lane> findLane(std::string &Missing) {
 /// Windows and Wine export them from.
 constexpr const char *Imports[][2] = {
     {"crt.def", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nputs\nexit\nabort\n"
-                "malloc\nfree\nmemcpy\nmemset\n"},
+                "malloc\nfree\nmemcpy\nmemset\nfflush\n"},
     {"vcruntime.def", "LIBRARY vcruntime140.dll\nEXPORTS\n__CxxFrameHandler3\n"
                       "_CxxThrowException\n__processing_throw\n"
                       "__std_terminate\n__std_type_info_destroy_list\n"
@@ -240,13 +240,20 @@ std::optional<std::string> imageStorage(const std::string &Image, uint64_t Base,
 struct MsvcFixture {
   const char *Source = nullptr;
   std::vector<std::string> Functions;
-  /// What the original prints, exiting 0.
+  /// What the original prints, exiting with Status.
   std::string Expected;
   /// What it prints built by cl and run with the Microsoft runtime where
   /// that differs, as the runtime counts an exception caught before it
   /// copies a catch parameter, which the standard (and Wine's runtime)
   /// counts uncaught until the copy is made.
   std::string NativeExpected = {};
+  /// How the original ends: 0, or the status of a program the runtime ends,
+  /// as terminate() does.
+  int Status = 0;
+  /// Why Wine's runtime cannot stand for Microsoft's in running the original,
+  /// if it cannot. The Wine lane then holds the translation to Expected and
+  /// Status, which the native lane checks against the original.
+  const char *WineDiffers = nullptr;
 };
 
 /// What a lane builds a translated program with: a C or assembly file to an
@@ -423,11 +430,11 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
     const int Status = Steps.Run(Program, Actual);
     // The C of each translated object, for a program that ends otherwise.
     std::string All;
-    if (Status != 0 || Actual != Want)
+    if (Status != F.Status || Actual != Want)
       for (const auto &[File, Text] : Units)
         All += "\n" + File + ":\n" + Text;
-    EXPECT_EQ(Status, 0) << Actual << All;
-    EXPECT_EQ(Actual, Want) << (Status == 0 ? All : std::string());
+    EXPECT_EQ(Status, F.Status) << Actual << All;
+    EXPECT_EQ(Actual, Want) << (Status == F.Status ? All : std::string());
   }
 }
 
@@ -512,7 +519,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
       const auto Capture = keepFailedOriginal(
           Dir, std::string(FH3 ? "FH3-" : "FH4-") + (Level + 1));
       std::string Want;
-      ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
+      ASSERT_EQ(Steps.Run(Original, Want), F.Status) << Want;
       ASSERT_EQ(Want, F.NativeExpected.empty() ? F.Expected : F.NativeExpected);
       const std::string Rest = Dir.file("rest.obj");
       Args = Options;
@@ -621,9 +628,11 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     ASSERT_EQ(Compile(Options, Source, Whole), 0);
     const std::string Original = Dir.file("original.exe");
     ASSERT_EQ(Link({Whole, Shim}, Original, true), 0) << Output;
-    std::string Want;
-    ASSERT_EQ(Steps.Run(Original, Want), 0) << Want;
-    ASSERT_EQ(Want, F.Expected);
+    std::string Want = F.Expected;
+    if (!F.WineDiffers) {
+      ASSERT_EQ(Steps.Run(Original, Want), F.Status) << Want;
+      ASSERT_EQ(Want, F.Expected);
+    }
     std::vector<std::string> RestOptions = Options;
     RestOptions.push_back("-DNEVERD_TRANSLATED");
     const std::string Rest = Dir.file("rest.obj");
@@ -672,6 +681,65 @@ TEST(MsvcSourceEH, AScalarCatchRunsAsTheOriginalDoes) {
       {ScalarFixture,
        {"exception_demo"},
        "cleanup\nnormal = 0\ncleanup\ncaught 42\nexception = 42\n"});
+}
+
+/// A destructor that throws while an exception unwinds its frame ends the
+/// program, as the runtime's unwind ends it (__FrameUnwindFilter): the
+/// translated frame's unwind action, run by the support library, throws
+/// out of it.
+constexpr const char *ThrowingCleanupFixture = R"cpp(
+extern "C" int printf(const char *, ...);
+extern "C" int fflush(void *);
+extern "C" void exit(int);
+
+struct Bad {
+    int id;
+    ~Bad() noexcept(false) {
+        printf("~bad %d\n", id);
+        fflush(0);
+        if (id == 1)
+            throw 7;
+    }
+};
+
+extern "C" __declspec(noinline) void native_throw(int value) {
+    if (value)
+        throw value;
+}
+
+extern "C" int unwind_into(int value);
+#ifndef NEVERD_TRANSLATED
+extern "C" __declspec(noinline) int unwind_into(int value) {
+    try {
+        Bad b{value};
+        native_throw(value);
+    } catch (int caught) {
+        printf("caught %d\n", caught);
+        return caught;
+    }
+    return 0;
+}
+#endif
+
+int main() {
+    printf("normal %d\n", unwind_into(0));
+    fflush(0);
+    printf("unwound %d\n", unwind_into(1));
+    fflush(0);
+    return 0;
+}
+extern "C" void mainCRTStartup() { exit(main()); }
+)cpp";
+
+TEST(MsvcSourceEH, ADestructorThrowingDuringUnwindEndsTheProgram) {
+  expectTranslatedRunsAsOriginal(
+      {ThrowingCleanupFixture,
+       {"unwind_into"},
+       "~bad 0\nnormal 0\n~bad 1\n",
+       {},
+       3,
+       "Wine's runtime runs the throwing destructor's unwind action again "
+       "instead of ending the program"});
 }
 
 /// An exception a native function throws passes a translated frame that

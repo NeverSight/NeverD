@@ -438,15 +438,20 @@ ExprPtr MedToHighConverter::i386PcRootedValue(const MedOp &Op) const {
 ExprPtr MedToHighConverter::i386PcRootedConstant(uint32_t Value,
                                                  uint16_t Size) const {
   // An address of data the image holds is that data's, as a GOT-relative one
-  // is in an object (i386GotRelativeAddress); the PC, code, the GOT address
-  // each such address is relative to, and any other value stay the numbers
-  // they are.
+  // is in an object (i386GotRelativeAddress), and the exact entry of a
+  // function the image authenticates is that function's, as a PC-relative
+  // address of one is on x86-64: C++ hands `__cxa_throw` its destructor so.
+  // The PC, other code, the GOT address each such address is relative to,
+  // and any other value stay the numbers they are.
   const Segment *Seg = Image ? Image->getSegmentFor(Value) : nullptr;
   const bool Data = Seg && Seg->isReadable() && !Seg->isExecutable() &&
                     Image->linkedI386GlobalOffsetTable() != Value;
+  const bool Code = Seg && Seg->isExecutable() &&
+                    Image->hasAuthenticatedFunctionEntryAt(Value);
   return HighExpr::makeConst(Value, Size,
-                             Data ? ConstantAddressProvenance::DataAddress
-                                  : ConstantAddressProvenance::Scalar);
+                             Data   ? ConstantAddressProvenance::DataAddress
+                             : Code ? ConstantAddressProvenance::CodeAddress
+                                    : ConstantAddressProvenance::Scalar);
 }
 
 std::optional<unsigned>

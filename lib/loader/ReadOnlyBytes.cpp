@@ -991,10 +991,15 @@ namespace {
 std::optional<std::vector<uint8_t>>
 readBudgetedPE32CodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size,
                           const std::vector<va_t> &AbsoluteOperands,
-                          size_t &Work, size_t Limit, bool RequireRelocations) {
+                          size_t &Work, size_t Limit, bool RequireRelocations,
+                          bool UseScopedFixups = false) {
   // The scalar storage charge already bounds mapping scans, all vector
   // inventories and the four-byte ordered slot windows used by code queries.
-  if (!chargeStorageQuery(Image, Size, false, Work, Limit))
+  const bool Indexed = UseScopedFixups && ActiveVectorFixups &&
+                       &ActiveVectorFixups->Records.Image == &Image;
+  if (!chargeStorageQuery(Image, Size, false, Work, Limit,
+                          Indexed ? std::optional<va_t>(Address)
+                                  : std::nullopt))
     return std::nullopt;
   const auto Charge = [&](size_t Amount) {
     if (Amount > Limit - std::min(Work, Limit)) {
@@ -1037,6 +1042,13 @@ std::optional<std::vector<uint8_t>> readRelocatedPE32CodeBytes(
     const std::vector<va_t> &AbsoluteOperands, size_t &Work, size_t Limit) {
   return readBudgetedPE32CodeBytes(Image, Address, Size, AbsoluteOperands, Work,
                                    Limit, true);
+}
+
+std::optional<std::vector<uint8_t>> readIndexedRelocatedPE32CodeBytes(
+    const BinaryImage &Image, va_t Address, uint32_t Size,
+    const std::vector<va_t> &AbsoluteOperands, size_t &Work, size_t Limit) {
+  return readBudgetedPE32CodeBytes(Image, Address, Size, AbsoluteOperands, Work,
+                                   Limit, true, true);
 }
 
 std::optional<std::vector<uint8_t>> readImmutablePE32CodeBytes(

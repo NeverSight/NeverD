@@ -117,6 +117,7 @@ add_neverd_component_library(NeverDIRLow
   CFGBuilderAnalysis.cpp
   CFGBuilderInsn.cpp
   CFGBuilderScalarBranch.cpp
+  LowStackOffsets.cpp
   LowScalarTargets.cpp
   LowScalarFiniteExpression.cpp
   LowScalarExpression.cpp
@@ -131,6 +132,7 @@ add_neverd_component_library(NeverDIRLow
   MachO/DarwinThreadLocalCalls.cpp
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
+  X86/CFGBuilderX86PushedReturn.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp

@@ -99,9 +99,19 @@ void discardOverwrittenMedLLVMSeeds(llvm::ArrayRef<llvm::StoreInst *> Seeds) {
         if (!Definition || Store->comesBefore(Definition))
           Definition = Store;
       } else if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(User)) {
+        // A single register result may have both AX and EAX readers.
+        // A whole-byte integer store to the slot defines every narrower
+        // integer view at that same address. All such reads must still be
+        // dominated by the full store below, including on exceptional edges.
+        const auto *Full = Slot->getAllocatedType();
+        const auto *View = Load->getType();
+        const bool Covered =
+            Full == View ||
+            (Full->isIntegerTy() && View->isIntegerTy() &&
+             Full->getIntegerBitWidth() % 8 == 0 &&
+             View->getIntegerBitWidth() < Full->getIntegerBitWidth());
         if (!Load->isSimple() || Load->hasMetadata() ||
-            Load->getPointerOperand() != Slot ||
-            Load->getType() != Slot->getAllocatedType()) {
+            Load->getPointerOperand() != Slot || !Covered) {
           Private = false;
           break;
         }

@@ -58,6 +58,7 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   // and never resume in the lifted function.  This grants no source ABI or
   // memory contract; it only records that control leaves here.
   case Intrinsic::X86FarJump32:
+  case Intrinsic::X86ReturnTransfer:
   case Intrinsic::Retf:
   case Intrinsic::Iret:
   case Intrinsic::Sysretq:

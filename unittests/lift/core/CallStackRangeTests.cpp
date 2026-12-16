@@ -647,6 +647,60 @@ TEST(CallStackRange, AFiniteIncomingPointerStillEscapesThroughACall) {
   EXPECT_TRUE(localRegisterEffect(image(), Function).UnknownStackReads);
 }
 
+TEST(CallStackRange, AnItaniumPadRunsInTheFrameOfTheCallThatThrew) {
+  // The shape of Rust's catch_unwind::cleanup on Windows GNU: a frame
+  // pointer the prologue sets, a call that unwinds into a landing pad, and
+  // the pad handing a frame address to a call of its own. The pad runs in
+  // this frame as that call left it, so the address reaches no incoming
+  // slot. A pad another edge enters, or one a block that does not end with
+  // its call enters, starts with a frame this summary does not know.
+  enum class Entry { ItaniumCall, SEHHandler, ItaniumAfterCall };
+  const auto FP = NdVar::reg(x86reg::RBP, 8);
+  const auto Result = NdVar::reg(x86reg::RAX, 8);
+  for (const Entry Into :
+       {Entry::ItaniumCall, Entry::SEHHandler, Entry::ItaniumAfterCall}) {
+    SCOPED_TRACE(static_cast<int>(Into));
+    LowFunc Function;
+    Function.Entry = 0x1000;
+    Function.Blocks.resize(3);
+    auto &Body = Function.Blocks[0];
+    Body.Id = 0;
+    Body.StartAddr = 0x1000;
+    Body.EndAddr = 0x1010;
+    append(Body, NdOp::INT_SUB, SP, {SP, NdVar::cst(0x38, 8)});
+    append(Body, NdOp::INT_ADD, FP, {SP, NdVar::cst(0x30, 8)});
+    append(Body, NdOp::CALL, Result, {NdVar::cst(0x2000, 8)});
+    if (Into == Entry::ItaniumAfterCall)
+      append(Body, NdOp::COPY, NdVar::reg(x86reg::RDX, 8), {Result});
+    auto &Exit = Function.Blocks[1];
+    Exit.Id = 1;
+    Exit.StartAddr = 0x1010;
+    Exit.EndAddr = 0x1018;
+    append(Exit, NdOp::INT_ADD, SP, {SP, NdVar::cst(0x38, 8)});
+    append(Exit, NdOp::RETURN, {}, {Result});
+    auto &Pad = Function.Blocks[2];
+    Pad.Id = 2;
+    Pad.StartAddr = 0x1018;
+    Pad.EndAddr = 0x1020;
+    append(Pad, NdOp::INT_ADD, NdVar::reg(x86reg::RCX, 8),
+           {FP, NdVar::cst(static_cast<uint64_t>(-8), 8)});
+    append(Pad, NdOp::CALL, Result, {NdVar::cst(0x3000, 8)});
+    append(Pad, NdOp::INT_ADD, SP, {SP, NdVar::cst(0x38, 8)});
+    append(Pad, NdOp::RETURN, {}, {Result});
+    Body.Succs = {1};
+    Exit.Preds = {0};
+    const ExceptionalEdgeKind Kind =
+        Into == Entry::SEHHandler ? ExceptionalEdgeKind::SEHHandler
+                                  : ExceptionalEdgeKind::ItaniumCleanupPad;
+    Body.ExceptionalSuccs.emplace_back(Pad.Id, Pad.StartAddr, Kind);
+    Pad.ExceptionalPreds.emplace_back(Body.Id, Pad.StartAddr, Kind);
+    const auto Effect = localRegisterEffect(image(), Function);
+    EXPECT_EQ(Effect.UnknownStackReads, Into != Entry::ItaniumCall);
+    if (Into == Entry::ItaniumCall)
+      EXPECT_EQ(Effect.StackArgs, 0);
+  }
+}
+
 TEST(CallStackRange, ExhaustedScalarWorkPublishesNoPartialCover) {
   const auto Function = indexedLoad(0x10);
   const auto *Query = &Function.Blocks.front().Ops[5];

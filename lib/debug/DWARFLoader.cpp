@@ -338,6 +338,7 @@ struct DWARFDebugContext::Impl {
   std::map<va_t, AuthenticatedReturnValueState> ReturnValueStates;
   /// Entries queried after loading, guarded by ContextMutex.
   mutable std::map<va_t, std::optional<GoMixedResultLayout>> GoMixedResults;
+  mutable std::map<va_t, std::optional<GoRegisterResults>> GoRegisterResultsAt;
   std::map<va_t, std::vector<AuthenticatedRecordParameter>> RecordParameters;
   llvm::Triple::ArchType MachineArch = llvm::Triple::UnknownArch;
 
@@ -448,6 +449,7 @@ struct DWARFDebugContext::Impl {
                 RecordSignatureTypes &Records) const;
   std::optional<GoMixedResultLayout>
   goMixedResultLayout(llvm::DWARFDie Die) const;
+  std::optional<GoRegisterResults> goRegisterResults(llvm::DWARFDie Die) const;
   std::vector<Location> decodeLocations(llvm::DWARFDie Die,
                                         llvm::dwarf::Attribute Attr,
                                         llvm::DWARFUnit *Unit,
@@ -2112,6 +2114,157 @@ DWARFDebugContext::Impl::goMixedResultLayout(llvm::DWARFDie Die) const {
   return Layout;
 }
 
+namespace {
+
+/// Gives a value of the DWARF type \p Type registers as Go's internal ABI
+/// does (abi-internal.md), after those \p Out holds: an integer or pointer
+/// takes an integer register, a float a floating one, a complex two, a struct
+/// its fields in order and an array of at most one element its element.
+/// False for any other value, which the ABI passes in memory, and for a type
+/// this reader does not know.
+bool goAssignRegisters(llvm::DWARFDie Type, unsigned Word,
+                       GoRegisterResults &Out, int Depth) {
+  Type = unqualifiedType(Type);
+  if (!Type.isValid() ||
+      Depth > ::neverd::limits::debug::kDWARFLoaderMaxLayoutDepth)
+    return false;
+  const std::optional<uint64_t> Size =
+      llvm::dwarf::toUnsigned(Type.find(llvm::dwarf::DW_AT_byte_size));
+  const auto Referenced = [](llvm::DWARFDie Die) {
+    return Die.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type);
+  };
+  switch (Type.getTag()) {
+  case llvm::dwarf::DW_TAG_base_type: {
+    const std::optional<uint64_t> Encoding =
+        llvm::dwarf::toUnsigned(Type.find(llvm::dwarf::DW_AT_encoding));
+    if (!Size || !Encoding)
+      return false;
+    switch (*Encoding) {
+    case llvm::dwarf::DW_ATE_float:
+      if (*Size != 4 && *Size != 8)
+        return false;
+      Out.Floating.push_back(static_cast<uint16_t>(*Size));
+      return true;
+    case llvm::dwarf::DW_ATE_complex_float:
+      if (*Size != 8 && *Size != 16)
+        return false;
+      Out.Floating.push_back(static_cast<uint16_t>(*Size / 2));
+      Out.Floating.push_back(static_cast<uint16_t>(*Size / 2));
+      return true;
+    case llvm::dwarf::DW_ATE_boolean:
+    case llvm::dwarf::DW_ATE_signed:
+    case llvm::dwarf::DW_ATE_signed_char:
+    case llvm::dwarf::DW_ATE_unsigned:
+    case llvm::dwarf::DW_ATE_unsigned_char:
+      if (!*Size || !llvm::isPowerOf2_64(*Size) || *Size > Word)
+        return false;
+      Out.Integer.push_back(static_cast<uint16_t>(*Size));
+      return true;
+    default:
+      return false;
+    }
+  }
+  case llvm::dwarf::DW_TAG_pointer_type:
+    if (Size && *Size != Word)
+      return false;
+    Out.Integer.push_back(static_cast<uint16_t>(Word));
+    return true;
+  case llvm::dwarf::DW_TAG_structure_type: {
+    // A string, slice or interface is a record of its words too. A record
+    // with bytes and no member its DWARF lists holds what no register says.
+    bool Members = false;
+    for (const llvm::DWARFDie Member : Type.children()) {
+      if (Member.getTag() != llvm::dwarf::DW_TAG_member)
+        continue;
+      Members = true;
+      if (!goAssignRegisters(Referenced(Member), Word, Out, Depth + 1))
+        return false;
+    }
+    return Members || (Size && *Size == 0);
+  }
+  case llvm::dwarf::DW_TAG_array_type: {
+    std::optional<uint64_t> Count;
+    for (const llvm::DWARFDie Range : Type.children()) {
+      if (Range.getTag() != llvm::dwarf::DW_TAG_subrange_type)
+        continue;
+      if (Count)
+        return false;
+      if (const auto Stated =
+              llvm::dwarf::toUnsigned(Range.find(llvm::dwarf::DW_AT_count)))
+        Count = *Stated;
+      else if (const auto Upper = llvm::dwarf::toUnsigned(
+                   Range.find(llvm::dwarf::DW_AT_upper_bound)))
+        Count = *Upper + 1;
+      else
+        return false;
+    }
+    if (!Count || *Count > 1)
+      return false;
+    return *Count == 0 ||
+           goAssignRegisters(Referenced(Type), Word, Out, Depth + 1);
+  }
+  default:
+    return false;
+  }
+}
+
+} // namespace
+
+std::optional<GoRegisterResults>
+DWARFDebugContext::Impl::goRegisterResults(llvm::DWARFDie Die) const {
+  if (!Die.isValid() || !ofGoUnit(Die) || !goRegisterABIUnit(Die) ||
+      Die.getDwarfUnit()->getAddressByteSize() != 8 ||
+      !llvm::StringRef(
+           Die.getDeclFile(
+               llvm::DILineInfoSpecifier::FileLineInfoKind::RawValue))
+           .ends_with(".go"))
+    return std::nullopt;
+  // The abstract subprogram lists every result, as goMixedResultLayout reads.
+  if (Die.find(llvm::dwarf::DW_AT_abstract_origin))
+    Die = Die.getAttributeValueAsReferencedDie(
+        llvm::dwarf::DW_AT_abstract_origin);
+  if (!Die.isValid() || Die.find(llvm::dwarf::DW_AT_specification))
+    return std::nullopt;
+  const unsigned Word = Die.getDwarfUnit()->getAddressByteSize();
+  GoRegisterResults Results;
+  bool AtResults = false;
+  // Go lists the results of a function that defers twice, the second time
+  // for the copies its deferred calls may change: a result an earlier one
+  // names is that result, of the same type.
+  std::map<std::string, uint64_t> Named;
+  for (llvm::DWARFDie Parameter : Die.children()) {
+    if (Parameter.getTag() == llvm::dwarf::DW_TAG_unspecified_parameters)
+      return std::nullopt;
+    if (Parameter.getTag() != llvm::dwarf::DW_TAG_formal_parameter)
+      continue;
+    const auto Out = llvm::dwarf::toUnsigned(
+        Parameter.findRecursively(llvm::dwarf::DW_AT_variable_parameter));
+    if (!Out || *Out > 1 || (!*Out && AtResults))
+      return std::nullopt;
+    if (!*Out)
+      continue;
+    AtResults = true;
+    const llvm::DWARFDie Type = declaredTypeDie(Parameter);
+    if (!Type.isValid())
+      return std::nullopt;
+    if (const char *Name = Parameter.getShortName(); Name && *Name) {
+      const auto [Seen, First] = Named.try_emplace(Name, Type.getOffset());
+      if (!First) {
+        if (Seen->second != Type.getOffset())
+          return std::nullopt;
+        continue;
+      }
+    }
+    if (!goAssignRegisters(Type, Word, Results, 0))
+      return std::nullopt;
+  }
+  // Results past a bank go to memory, which is the mixed layout's to say.
+  if (Results.Integer.size() > goIntegerArgumentRegisters(Arch::X64).size() ||
+      Results.Floating.size() > goFloatArgumentRegisters(Arch::X64).size())
+    return std::nullopt;
+  return Results;
+}
+
 std::vector<DWARFDebugContext::Impl::Location>
 DWARFDebugContext::Impl::decodeLocations(llvm::DWARFDie Die,
                                          llvm::dwarf::Attribute Attr,
@@ -3089,6 +3242,22 @@ DWARFDebugContext::resolveGoMixedResultLayout(va_t Entry) const {
   if (Inserted)
     It->second =
         PImpl->goMixedResultLayout(PImpl->functionDie(Function->second));
+  return It->second;
+}
+
+std::optional<GoRegisterResults>
+DWARFDebugContext::resolveGoRegisterResults(va_t Entry) const {
+  if (!hasAuthenticatedFunctionSignatures() ||
+      PImpl->MachineArch != llvm::Triple::x86_64 || !PImpl->Object->isELF() ||
+      PImpl->SubprogramExtents.isAmbiguous(Entry))
+    return std::nullopt;
+  const auto Function = PImpl->Functions.find(Entry);
+  if (Function == PImpl->Functions.end() || !Function->second.HasLocalDie)
+    return std::nullopt;
+  std::lock_guard<std::mutex> Guard(PImpl->ContextMutex);
+  const auto [It, Inserted] = PImpl->GoRegisterResultsAt.try_emplace(Entry);
+  if (Inserted)
+    It->second = PImpl->goRegisterResults(PImpl->functionDie(Function->second));
   return It->second;
 }
 

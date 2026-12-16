@@ -27,10 +27,16 @@ struct ModelTurn {
   QJsonArray Output;
   QList<ModelToolCall> Calls;
   QJsonObject Usage;
+  qint64 RequestMs = 0;
   bool Cancelled = false;
   bool TimedOut = false;
   bool OutputLimited = false;
   bool InvalidToolArguments = false;
+  // The request got no answer, or a status that asks to come back later.
+  // The same request may be sent again; RetryAfterSeconds is the provider's
+  // own pause when it named one.
+  bool Transient = false;
+  int RetryAfterSeconds = 0;
 };
 
 class ProviderCodec {
@@ -47,6 +53,7 @@ public:
   ModelTurn finish(bool streaming, const QByteArray &body);
   QString error() const { return Error; }
   quint64 progressEvents() const { return ProgressEvents; }
+  qint64 streamedBytes() const { return StreamedBytes; }
 
 private:
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
@@ -60,6 +67,7 @@ private:
   QMap<int, QString> Arguments;
   bool Completed = false;
   quint64 ProgressEvents = 0;
+  qint64 StreamedBytes = 0;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_MODELS_PROVIDERCODEC_H

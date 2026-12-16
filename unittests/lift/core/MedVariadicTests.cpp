@@ -17,8 +17,9 @@
 namespace neverd {
 
 // Internal calling-convention recognizer, also used by detectCc.
+struct BinaryImage;
 void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
-                    BinaryFormat Fmt);
+                    BinaryFormat Fmt, const BinaryImage *Image = nullptr);
 
 } // namespace neverd
 

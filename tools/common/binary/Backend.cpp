@@ -45,6 +45,36 @@ std::string text(const Json &Object, const char *Key) {
   return It != Object.end() && It->is_string() ? It->get<std::string>()
                                                : std::string();
 }
+
+/// The last component of the host location \p Location: the file's name
+/// without its place.
+std::string fileName(const std::string &Location) {
+  std::filesystem::path Path(std::u8string(Location.begin(), Location.end()));
+  if (!Path.has_filename())
+    Path = Path.parent_path();
+  const auto Name = Path.filename().u8string();
+  return {Name.begin(), Name.end()};
+}
+
+/// Names the file the member \p Key of \p Record locates.
+void nameFile(Json &Record, const char *Key) {
+  if (!Record.is_object())
+    return;
+  if (const auto Found = Record.find(Key);
+      Found != Record.end() && Found->is_string())
+    *Found = fileName(Found->get_ref<const std::string &>());
+}
+
+/// Names the debug files \p Info says a load read.
+void nameDebugFiles(Json &Info) {
+  nameFile(Info, "path");
+  if (!Info.is_object())
+    return;
+  if (const auto Files = Info.find("files");
+      Files != Info.end() && Files->is_array())
+    for (auto &File : *Files)
+      nameFile(File, "path");
+}
 } // namespace
 
 std::string encodeFrame(const Json &Message) {
@@ -354,4 +384,35 @@ Json AttachBackend::query(const std::string &Operation, const Json &Payload,
   }
 }
 
+Json NamedFilesBackend::query(
+    const std::string &Operation, const Json &Payload,
+    const std::optional<std::string> &ExpectedRevision) {
+  auto Response = Inner.query(Operation, Payload, ExpectedRevision);
+  if (!Naming || !Response.is_object())
+    return Response;
+  const auto Found = Response.find("payload");
+  if (Found == Response.end() || !Found->is_object())
+    return Response;
+  // The two answers that locate files: the input, its project folder and the
+  // debug inputs in the metadata, and the input and what its load read in
+  // the headers.
+  if (Operation == "metadata") {
+    nameFile(*Found, "path");
+    for (const char *Input : {"pdb", "dwarf", "map", "symbols"})
+      if (const auto Given = Found->find(Input); Given != Found->end())
+        nameFile(*Given, "path");
+    if (const auto Project = Found->find("project"); Project != Found->end())
+      nameFile(*Project, "folder");
+    if (const auto Info = Found->find("debug_info"); Info != Found->end())
+      nameDebugFiles(*Info);
+  } else if (Operation == "binary_layout") {
+    if (const auto Headers = Found->find("headers");
+        Headers != Found->end() && Headers->is_object()) {
+      nameFile(*Headers, "file_path");
+      if (const auto Info = Headers->find("debug_info"); Info != Headers->end())
+        nameDebugFiles(*Info);
+    }
+  }
+  return Response;
+}
 } // namespace neverd::binary_tools

@@ -62,7 +62,11 @@ Json StringReferenceTable::page(const Json &payload,
       if (filter.empty() || foldedText_[i].find(filter) != std::string::npos ||
           foldText(source.functionName(ref)).find(filter) !=
               std::string::npos ||
-          (hexFilter && hexAddress(ref.from).find(filter) != std::string::npos))
+          // A reference is asked for by where it is or by the string it
+          // names: both addresses are columns of the row.
+          (hexFilter &&
+           (hexAddress(ref.from).find(filter) != std::string::npos ||
+            hexAddress(ref.to).find(filter) != std::string::npos)))
         order_.push_back(static_cast<std::uint32_t>(i));
     }
     if (sort != "address") {

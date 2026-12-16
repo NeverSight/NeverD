@@ -284,6 +284,34 @@ TEST(LocalTypesDebugContext,
   EXPECT_FALSE(Context.resolvePrototypeABI(Name));
 }
 
+TEST(LocalTypesDebugContext, ADecoratedNamePointsToTheClassItStates) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);
+  NamesOnlyDebugContext Names;
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  // A class no library defines is still the one the name states: a pointer
+  // to it points to that record, incomplete, laid out as the Microsoft C++
+  // ABI lays it out, not to void.
+  const auto PointsTo = [](const TypeRef &Type, llvm::StringRef Name) {
+    return Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+           Type->Pointee->Kind == NdTypeKind::Struct &&
+           !Type->Pointee->IsEnum && Type->Pointee->SourceName == Name &&
+           Type->Pointee->Passing == NdRecordPassing::Microsoft;
+  };
+  // long PROCESS::AddItem(struct _ITEM *, unsigned long long)
+  const auto Member =
+      Context.resolvePrototype("?AddItem@PROCESS@@QEAAJPEAU_ITEM@@_K@Z");
+  ASSERT_TRUE(Member);
+  ASSERT_EQ(Member->Params.size(), 3u);
+  EXPECT_TRUE(PointsTo(Member->Params[0].second, "PROCESS"));
+  EXPECT_TRUE(PointsTo(Member->Params[1].second, "_ITEM"));
+  // static struct PROCESS *PROCESS::GetCurrent(int)
+  const auto Static =
+      Context.resolvePrototype("?GetCurrent@PROCESS@@SAPEAU1@H@Z");
+  ASSERT_TRUE(Static);
+  EXPECT_TRUE(PointsTo(Static->ReturnType, "PROCESS"));
+}
+
 TEST(LocalTypesDebugContext, ADecoratedNameStatesThePrototypeNoLibraryHolds) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LLP64);

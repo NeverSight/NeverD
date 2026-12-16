@@ -277,7 +277,7 @@ NEVERD_CHROME_COLOR(QuickStartSide, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(QuickStartTitle, "#1F1F1F", "#E8E8E8", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartSecondaryText, "#58636D", "#A3ABB4", "#292929",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartMetadataText, "#65727E", "#8F9BA7", "#B2292929",
+NEVERD_CHROME_COLOR(QuickStartMetadataText, "#5D6B78", "#8F9BA7", "#B2292929",
                     "#B2FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#EAF0F4", "#2A2F34", "#1A0F4A85",
                     "#1AFFFFFF")
@@ -288,7 +288,7 @@ NEVERD_CHROME_COLOR(QuickStartPressed, "#DAE3EB", "#343C44", "#330F4A85",
                     "#33FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#CED5DB", "#424A52", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(QuickStartKeyText, "#65727E", "#A8B4C0", "#292929",
+NEVERD_CHROME_COLOR(QuickStartKeyText, "#55636F", "#A8B4C0", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartSelection, "#D9E2E9", "#33383D", "#0F4A85",
                     "#008000")

@@ -35,6 +35,8 @@ const char *intrinsicName(Intrinsic Id) {
     return "architectural_value_v1";
   if (Id == Intrinsic::RawReturningCallV1)
     return "raw_returning_call_v1";
+  if (Id == Intrinsic::X86ReturnTransfer)
+    return "x86_return_transfer";
   if (auto *CName = intrinsicCName(Id))
     return CName;
   if (auto *Asm = intrinsicAsmMnemonic(Id))
@@ -85,6 +87,10 @@ struct CNameTable {
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
+    C(Intrinsic::X86LinuxStackPointer, "neverd_x86_linux_stack_pointer");
+    C(Intrinsic::X86LinuxStackCall, "neverd_x86_linux_stack_call");
+    C(Intrinsic::X86LinuxVaStart, "neverd_x86_linux_va_start");
+    C(Intrinsic::X86LinuxVaEnd, "neverd_x86_linux_va_end");
     C(Intrinsic::X86LinuxWarn, "neverd_x86_linux_warn");
     C(Intrinsic::X86LinuxJumpLabel, "neverd_x86_linux_jump_label");
 #define NEVERD_LINUX_XSTATE(Id, IA32, AMD64, Mnemonic, Mask, Trap, Replaces)   \
@@ -210,6 +216,10 @@ struct SideEffectTable {
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     SIDEEFFECT(Intrinsic::PPCFAdd);
     SIDEEFFECT(Intrinsic::PPCFMul);
+    SIDEEFFECT(Intrinsic::X86LinuxStackPointer);
+    SIDEEFFECT(Intrinsic::X86LinuxStackCall);
+    SIDEEFFECT(Intrinsic::X86LinuxVaStart);
+    SIDEEFFECT(Intrinsic::X86LinuxVaEnd);
     SIDEEFFECT(Intrinsic::X86LinuxWarn);
     SIDEEFFECT(Intrinsic::X86LinuxJumpLabel);
 #define NEVERD_LINUX_XSTATE(Id, ...) SIDEEFFECT(Intrinsic::Id);

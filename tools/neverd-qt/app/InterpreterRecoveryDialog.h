@@ -10,12 +10,13 @@
 #ifndef NEVERD_TOOLS_NEVERD_GUI_APP_INTERPRETERRECOVERYDIALOG_H
 #define NEVERD_TOOLS_NEVERD_GUI_APP_INTERPRETERRECOVERYDIALOG_H
 
-#include <QDialog>
+#include "WrappingDialog.h"
+
 #include <QJsonObject>
 
 namespace neverd::gui {
 
-class InterpreterRecoveryDialog final : public QDialog {
+class InterpreterRecoveryDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   explicit InterpreterRecoveryDialog(const QJsonObject &Options,

@@ -27,6 +27,19 @@ Configure your MCP host with an explicit executable and arguments, for example:
 }
 ```
 
+To add that entry to a client's own configuration instead of editing it by
+hand, run `neverd-mcp --setup CLIENT --file /absolute/path/to/your-binary`
+(or `--attach CREDENTIAL_FILE`), where CLIENT is `claude-desktop`,
+`claude-code` (the project's `.mcp.json` in the current folder), `cursor`,
+`windsurf`, `vscode` or `codex`. It adds or replaces the one entry that starts
+this executable as given, under `--name` (`neverd` unless asked otherwise),
+and keeps every other server and setting in their order. The file it replaces
+is kept beside it as `*.neverd-backup`, and the entry approves no tool in
+advance. A file that does not parse, holds comments a rewrite would drop, or
+defines the server in another form is left as it is, and the command prints
+the entry to add by hand. `--config PATH` writes another file, and `--dry-run`
+prints the result instead of writing it. Restart the client to load the server.
+
 The server opens only that input, read-only, as the workbench opens a file.
 MCP callers cannot select other files, load plugins, edit annotations, run
 targets or launch commands. Decompilation and some queries may trigger the
@@ -65,7 +78,18 @@ Other tools: `project_metadata`, `list_functions`, `read_disassembly`,
 to matching strings), `find_call_paths` (call
 paths between functions or imports through waypoints, shortest first, as a
 path finder shows them), `list_call_tree` (what a function calls, or what
-calls it, to a depth) and `search` (hexadecimal bytes, text, or an
+calls it, to a depth), `list_call_arguments` (each reference to a function,
+with the C line it maps to in the decompiled caller and, for a call, its
+arguments as that C spells them; `max_callers` callers, 8 unless asked
+otherwise, are decompiled), `trace_register` (at one instruction of a
+function, where the value a register reads comes from, what reads the value it
+leaves, its one static value, or the registers the instruction reads and
+writes), `list_classes` (the C++ classes the binary's
+run-time type information describes, Itanium or Microsoft, found without
+symbols: each class's bases and virtual tables, every slot by its function's
+name, address, or the symbol bound to it; `filter` matches the class name)
+and `search` (hexadecimal bytes, where `?` stands for
+any digit, so `48 8B ?? 24` and `4?` match any byte there; text; or an
 instruction's immediate value, in address order: 64 matches unless `limit`
 says otherwise, continued from `next_address`; a match in code names its
 function, and an immediate its instruction). `list_strings` and `list_imports` take a `filter`;
@@ -81,6 +105,19 @@ and `read_decompilation` describes LowIR graph coverage independently of
 the page cursor. A partial graph can have zero dangling edges. Inspect
 `first_unresolved_terminator.address` in that object for the first indirect
 branch without proved targets. An absent field means coverage is unknown.
+
+`project_metadata` and the `headers` view of `inspect_binary` say where the
+host keeps the input and the debug files read with it. A client whose model is
+not given the host's file system declares the experimental client capability
+`{"neverd": {"nameFiles": true}}` in `initialize`. Those answers then carry
+file names only. What the image itself records, such as the PDB path in its
+debug directory, is unchanged.
+
+A 32-bit ARM image may not record whether a function is ARM or Thumb code.
+Reads there fail with `instruction_mode_unknown`, and the message says who can
+supply the mode: the person who loaded the image, under ARM/Thumb function
+modes. `project_metadata` lists the modes asserted that way as
+`arm_function_modes`, since they are that person's word and not the image's.
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

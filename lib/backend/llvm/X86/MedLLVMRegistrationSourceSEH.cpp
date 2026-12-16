@@ -39,7 +39,9 @@
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/RegistrationDisplay.h"
 #include "neverd/ir/RegistrationState.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -51,6 +53,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ValueHandle.h"
 #include "llvm/Transforms/Utils/Cloning.h"
@@ -66,6 +69,56 @@
 
 namespace neverd {
 namespace {
+
+// The runtime calls the filter on its own stack. The private saves and
+// the outgoing argument do not name parent locals, even when the projected
+// stack offset happens to land inside the parent. Only the clone can omit
+// them, after the call has acquired its explicit argument.
+struct FilterStack {
+  llvm::SmallVector<va_t, 3> Writes;
+  va_t Call = 0;
+};
+
+FilterStack privateFilterStack(const BinaryImage *Image, va_t Root) {
+  if (!Image || Image->functionHasBytePatch(Root))
+    return {};
+  auto Match = [&](unsigned Offset, llvm::ArrayRef<uint8_t> Bytes) {
+    const auto *Code = Image->readVA(Root + Offset, Bytes.size());
+    return Code && llvm::ArrayRef(Code, Bytes.size()) == Bytes;
+  };
+
+  if (!Match(0, {0x55, 0x89, 0xe5}))
+    return {};
+  // push eax reserves one argument word. The LEA displacement names
+  // the parent's exception-code slot. mov [esp],eax fills the reserved
+  // word before the first call, without reading the old contents.
+  if (Match(3, {0x50, 0x89, 0xe8, 0x8b, 0x00, 0xba, 0xdc, 0xff, 0xff, 0xff,
+                0x89, 0xc1, 0x29, 0xd1, 0x83, 0xc1, 0xe8, 0x8d, 0x89}) &&
+      Match(26, {0x8b, 0x40, 0xec, 0x8b, 0x10, 0x8b, 0x12, 0x89, 0x11, 0x89,
+                 0x04, 0x24, 0xe8}) &&
+      Match(43, {0x83, 0xc4, 0x04, 0x5d, 0xc3}))
+    return {{Root + 3, Root + 35}, Root + 38};
+  // push edi; push esi; load the exception pointers via the saved EBP.
+  // A tail transfer restores both before jumping. A direct call uses
+  // its own argument word below them and restores both after the call.
+  if (!Match(3, {0x57, 0x56, 0x8b, 0x45, 0x00}) ||
+      !Match(20, {0xbf, 0xdc, 0xff, 0xff, 0xff, 0x29, 0xf8}))
+    return {};
+  const bool Tail = Match(8, {0xba}) &&
+                    Match(13, {0x8b, 0x48, 0xec, 0x8b, 0x31, 0x8b, 0x36}) &&
+                    Match(27, {0x89, 0x74, 0x02, 0xe8, 0x5e, 0x5f, 0x5d, 0xe9});
+  const bool Call =
+      Match(8, {0xb9}) &&
+      Match(13, {0x8b, 0x50, 0xec, 0x8b, 0x32, 0x8b, 0x36}) &&
+      Match(27, {0x89, 0x74, 0x01, 0xe8, 0x52, 0xe8}) &&
+      Match(37, {0x83, 0xc4, 0x04, 0x31, 0xc0, 0x5e, 0x5f, 0x5d, 0xc3});
+
+  if (Tail)
+    return {{Root + 3, Root + 4}};
+  if (Call)
+    return {{Root + 3, Root + 4, Root + 31}, Root + 32};
+  return {};
+}
 
 using Stretch = RegistrationDisplayFacts::Stretch;
 /// No scope: a level below zero, as the table's sentinels are.
@@ -274,6 +327,9 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     if (const auto Interior = Facts.InteriorCalls.find(Call.Addr);
         Interior != Facts.InteriorCalls.end())
       return Interior->second;
+    if (const auto Bound = Facts.BoundInteriorCalls.find(Call.Addr);
+        Bound != Facts.BoundInteriorCalls.end())
+      return Bound->second.Handler;
     return Call.Inputs[0].ConstVal;
   };
   std::set<va_t> FinallyRoots;
@@ -339,9 +395,72 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     va_t Owner = 0;
     const MedOp *Special = nullptr;
     llvm::CallInst *Call = nullptr;
+    llvm::Instruction *Split = nullptr;
+    llvm::LoadInst *SkippedLoad = nullptr;
+    llvm::AllocaInst *CallerWord = nullptr;
     std::vector<size_t> UnwindScopes;
     /// Levels at the outgoing edge, including a quiet trailing state change.
     std::vector<int32_t> ExitLevels;
+  };
+  // A normal call may skip a handler's reload even when its register
+  // differs from the frame word. Require both occurrences and the sole
+  // entering edge to survive conversion. Only the normal copy substitutes
+  // the live SSA value. Never change what the OS entry reads.
+  auto BindEntry = [&](const MedBlock &Site, BlockPlan &Plan,
+                       const RegistrationDisplayFacts::BoundInteriorCall &B) {
+    const auto Root = ByStart.find(B.Handler);
+    if (Plan.Owner || Site.Preds.size() != 1 || Root == ByStart.end() ||
+        !Mapped.count(Root->second->Id) || !ById.count(Site.Preds.front()) ||
+        !Mapped.count(Site.Preds.front()) || B.Reload < B.Handler ||
+        B.Reload >= Plan.Special->Inputs[0].ConstVal ||
+        B.Reload >= Root->second->EndAddr)
+      return false;
+    const auto &Pred = *ById.at(Site.Preds.front());
+    if (Mapped.at(Site.Id)->getSinglePredecessor() != Mapped.at(Pred.Id) ||
+        Mapped.at(Pred.Id)->getSingleSuccessor() != Mapped.at(Site.Id) ||
+        EmittedBlocks[Pred.Id] != 1)
+      return false;
+    const MedVar *Value = nullptr;
+    for (const MedOp &Op : Pred.Ops) {
+      if (Op.Dead || Op.Addr != B.ValueAt)
+        continue;
+      if (B.CallResult) {
+        if (Op.Opcode == NdOp::CALL && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.RegOff == B.Register && CallAt.count(Op.Addr) &&
+            CallAt.at(Op.Addr)->getType()->isIntegerTy(32))
+          Value = &Op.Output;
+        continue;
+      }
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const MedVar &V = Op.Inputs[I];
+        if (V.Kind != MedVar::Reg || V.RegOff != B.Register)
+          continue;
+        if (Value && *Value != V)
+          return false;
+        Value = &V;
+      }
+    }
+    if (!Value || Value->Size != sizeof(uint32_t) || Value->SSAVer <= 0)
+      return false;
+    const auto Slot = VarAllocs.find({Value->Id, Value->SSAVer});
+    if (Slot == VarAllocs.end() || !Slot->second ||
+        !Slot->second->getAllocatedType()->isIntegerTy(32))
+      return false;
+    Plan.CallerWord = Slot->second;
+    for (const MedOp &Op : Root->second->Ops) {
+      if (Op.Dead || Op.Addr != B.Reload || Op.Opcode != NdOp::LOAD)
+        continue;
+      const auto Found = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
+      if (Plan.SkippedLoad || Op.OriginSeq < 0 ||
+          Found == RegistrationMemoryIR.end())
+        return false;
+      Plan.SkippedLoad = llvm::dyn_cast_or_null<llvm::LoadInst>(Found->second);
+      if (!Plan.SkippedLoad || !Plan.SkippedLoad->isSimple() ||
+          !Plan.SkippedLoad->getType()->isIntegerTy(32) ||
+          Plan.SkippedLoad->getParent() != Mapped.at(Root->second->Id))
+        return false;
+    }
+    return Plan.SkippedLoad != nullptr;
   };
   // The display graph predates return inference. A throw can still
   // have a fallthrough into a finally at the next instruction, even
@@ -425,6 +544,10 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           !Found->second->getNextNode())
         return false;
       Plan.Call = Found->second;
+      if (const auto It = Facts.BoundInteriorCalls.find(Plan.Special->Addr);
+          It != Facts.BoundInteriorCalls.end() &&
+          !BindEntry(Block, Plan, It->second))
+        return false;
       if (EmittedBlocks[Block.Id] != 1)
         return false;
     }
@@ -448,7 +571,42 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         return std::nullopt;
       return Loud.begin()->front();
     };
-    const auto Before = LevelOf(true);
+    auto Before = LevelOf(true);
+    // A wait can end one protected stretch in the same block that
+    // establishes another. Locate the unique wait in both representations
+    // and permit only constant copies between it and the level change.
+    if (!Before && !Plan.Owner && !Plan.Special && In.size() == 2 &&
+        In.front().Levels.size() == 1 && In.back().Levels.size() == 1 &&
+        EmittedBlocks[Block.Id] == 1) {
+      bool SeenWait = false;
+      for (const MedOp &Op : Block.Ops) {
+        if (Op.Dead)
+          continue;
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst() &&
+            Op.Inputs[0].ConstVal ==
+                static_cast<uint64_t>(Intrinsic::X87Wait)) {
+          if (SeenWait || Op.Addr >= In.back().Range.Begin)
+            return false;
+          SeenWait = true;
+        } else if (SeenWait && Op.Addr < In.back().Range.Begin &&
+                   (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+                    !Op.Inputs[0].isConst())) {
+          return false;
+        }
+      }
+      if (SeenWait) {
+        for (llvm::Instruction &Inst : *Mapped.at(Block.Id))
+          if (const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&Inst);
+              Call && Call->getIntrinsicID() == llvm::Intrinsic::x86_fwait) {
+            if (Plan.Split)
+              return false;
+            Plan.Split = Inst.getNextNode();
+          }
+        if (Plan.Split)
+          Before = sourceLevels(In.front().Levels).front();
+      }
+    }
     Plan.ExitLevels = sourceLevels(In.back().Levels);
     std::vector<int32_t> Levels;
     if (!Before ||
@@ -489,7 +647,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     } else {
       Plan.Level = *Before;
     }
-    Plan.After = Plan.Level;
+    Plan.After =
+        Plan.Split ? sourceLevels(In.back().Levels).front() : Plan.Level;
     if (Plan.Special && Boundary < Block.EndAddr) {
       const auto After = LevelOf(false);
       if (!After)
@@ -541,6 +700,12 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     std::vector<int> BodyCalls;
     std::optional<uint32_t> NormalResult;
     bool ReturnsEAX = true;
+    // A single closed try inside this cleanup. The table makes the two
+    // handlers siblings, since the first has left its own level on entry.
+    llvm::BasicBlock *NestedTry = nullptr;
+    llvm::CallInst *NestedCall = nullptr;
+    std::optional<size_t> NestedLevel;
+    bool Closed = true;
     /// `__except`: the handler, and the filter's blocks that go.
     llvm::BasicBlock *Handler = nullptr;
     std::vector<llvm::BasicBlock *> FilterBlocks;
@@ -602,8 +767,22 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       for (const int Id : Body) {
         const MedBlock &Block = *ById.at(Id);
         const BlockPlan &Plan = *PlanOf(Id);
-        if (Plan.Special || Plan.Level != R.Parent)
-          return false;
+        if (Plan.Special) {
+          if (R.NestedCall || Facts.LocalUnwinds.count(Plan.Special->Addr) ||
+              Plan.After != R.Parent)
+            return false;
+          if (Plan.Level != R.Parent &&
+              llvm::any_of(
+                  stretchesIn(Facts, Block.StartAddr, Plan.Special->Addr),
+                  [](const Stretch &S) { return !S.Quiet; }))
+            return false;
+          R.NestedCall = Plan.Call;
+        } else if (Plan.Level != R.Parent) {
+          if (R.NestedTry || Plan.Level < 0 || EmittedBlocks[Id] != 1)
+            return false;
+          R.NestedLevel = static_cast<size_t>(Plan.Level);
+          R.NestedTry = Mapped.at(Id);
+        }
         for (const int Succ : Block.Succs)
           if (!Body.count(Succ)) {
             const BlockPlan *Exit = PlanOf(Succ);
@@ -643,6 +822,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
             R.NormalResult = static_cast<uint32_t>(V.ConstVal);
         }
       }
+      R.Closed = Exits.empty();
       if (!AllKnown)
         R.NormalResult.reset();
       R.Body = LLVMBlocksOf(Body);
@@ -757,6 +937,36 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
             llvm::consumeError(Prepared.takeError());
             return false;
           }
+          if (Func.AnalysisOnly) {
+            const auto Stack = privateFilterStack(Img, Scope.FilterVA);
+            const auto Call = CallAt.find(Stack.Call);
+            if (Stack.Call &&
+                (Call == CallAt.end() || Call->second->arg_size() != 1 ||
+                 !llvm::is_contained(R.FilterBlocks,
+                                     Call->second->getParent())))
+              return false;
+            for (va_t Address : Stack.Writes) {
+              llvm::StoreInst *Write = nullptr;
+              for (const MedOp &Op : Filter->second->Ops) {
+                if (Op.Dead || Op.Opcode != NdOp::STORE || Op.Addr != Address)
+                  continue;
+                const Origin Key{Op.Addr, Op.OriginSeq};
+                const auto IR = RegistrationMemoryIR.find(Key);
+                if (Write || Op.OriginSeq < 0 ||
+                    IR == RegistrationMemoryIR.end() ||
+                    RegistrationIncomingIR.count(Key))
+                  return false;
+                Write = llvm::dyn_cast_or_null<llvm::StoreInst>(IR->second);
+                if (!Write || !Write->isSimple() ||
+                    !Write->getValueOperand()->getType()->isIntegerTy(32) ||
+                    !llvm::is_contained(R.FilterBlocks, Write->getParent()))
+                  return false;
+              }
+              if (!Write)
+                return false;
+              Prepared->PrivateWrites.push_back(Write);
+            }
+          }
           It->second.Outline = std::move(*Prepared);
         }
       }
@@ -780,6 +990,45 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   for (const auto &[Block, Id] : HomeOf)
     if (!Block->getTerminator())
       return false;
+
+  // Only one straight-line protected block, followed by the normal
+  // invocation of its own leaf. In particular the lexical parent of the
+  // nested scope is the level already active when the outer handler runs.
+  for (const Region &R : Regions) {
+    if (!R.NestedTry && !R.NestedCall)
+      continue;
+    if (!R.NestedTry || !R.NestedCall || !R.Closed || R.NestedLevel == R.Index)
+      return false;
+    const Region &Child = Regions[*R.NestedLevel];
+    if (!Child.Scope->IsFinally || Child.Parent != R.Parent || !Child.Closed ||
+        Child.NestedCall || Child.BodyCalls.size() != 1 ||
+        PlanOf(Child.BodyCalls.front())->Owner != R.Scope->HandlerVA ||
+        PlanOf(Child.BodyCalls.front())->Call != R.NestedCall)
+      return false;
+    auto *Before = R.NestedTry->getSinglePredecessor();
+    auto *After = R.NestedCall->getParent();
+    if (!Before || Before->getSingleSuccessor() != R.NestedTry ||
+        R.NestedTry->isEHPad() || R.NestedTry->getSingleSuccessor() != After ||
+        After->getSinglePredecessor() != R.NestedTry ||
+        !R.NestedTry->phis().empty() || !After->phis().empty() ||
+        !llvm::is_contained(R.Body, Before) ||
+        !llvm::is_contained(R.Body, After))
+      return false;
+    // Only markers need an exceptional edge in this stretch.
+    for (const llvm::Instruction &Inst : *R.NestedTry)
+      if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+          Call && mayUnwind(*Call))
+        return false;
+    for (const auto *Block : Child.Body) {
+      for (const auto *Succ : llvm::successors(Block))
+        if (!llvm::is_contained(Child.Body, Succ))
+          return false;
+      for (const auto &Inst : *Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
+            Call && mayUnwind(*Call))
+          return false;
+    }
+  }
 
   // Before copying a shared tail, prove every entering edge's active level.
   // This is deliberately independent of layout and follows cycles as well as
@@ -821,6 +1070,14 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     for (const llvm::BasicBlock *Block : R.Body)
       BodySizes[R.Index] += Block->size();
   size_t Remaining = limits::backend::kMaxSourceX86SEHClonedInstructions;
+  for (const Region &R : Regions)
+    if (R.NestedLevel) {
+      const size_t Inner = BodySizes[*R.NestedLevel];
+      if (Inner > Remaining)
+        return false;
+      Remaining -= Inner;
+      BodySizes[R.Index] += Inner + 1;
+    }
   for (const auto &[Id, Blocks] : SharedBlocks) {
     size_t Size = 0;
     for (const llvm::BasicBlock *Block : Blocks)
@@ -961,12 +1218,21 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           PHICopyEdges.count(Block) ? Plan->After : Plan->Level;
   }
 
+  for (const auto &[Id, Plan] : Plans)
+    if (Plan.Split) {
+      auto *Tail = Mapped.at(Id)->splitBasicBlock(Plan.Split->getIterator(),
+                                                  "seh.after.wait");
+      LevelOfBlock[Tail] = Plan.After;
+    }
+
   // Ordinary calls and explicit local unwinds execute their own copies. The
   // writer's finally guard runs the pad only on an exception: a normal C goto
   // cannot stand in for the runtime's local unwind.
   auto CopyBody = [&](const Region &R, llvm::BasicBlock *Next, int32_t Level,
                       llvm::StringRef Suffix,
-                      llvm::CallInst *NormalCall = nullptr) {
+                      llvm::CallInst *NormalCall = nullptr,
+                      Region *Owner = nullptr,
+                      const BlockPlan *Binding = nullptr) {
     llvm::ValueToValueMapTy Copies;
     llvm::SmallVector<llvm::BasicBlock *, 8> Cloned;
     for (llvm::BasicBlock *Block : R.Body) {
@@ -975,9 +1241,18 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       Copy->moveBefore(Next);
       Copies[Block] = Copy;
       Cloned.push_back(Copy);
-      LevelOfBlock[Copy] = Level;
+      if (Owner)
+        Owner->Body.push_back(Copy);
+      else
+        LevelOfBlock[Copy] =
+            Block == R.NestedTry ? static_cast<int32_t>(*R.NestedLevel) : Level;
     }
     llvm::remapInstructionsInBlocks(Cloned, Copies);
+    if (Binding && Binding->SkippedLoad) {
+      auto *Load = llvm::cast<llvm::LoadInst>(Copies[Binding->SkippedLoad]);
+      Load->setOperand(llvm::LoadInst::getPointerOperandIndex(),
+                       Binding->CallerWord);
+    }
     // The normal call's users are stores in its freshly split continuation.
     // Only returns in this copy enter it. Take the actual cloned word before
     // replaceReturn drops the computations used only by the old terminator.
@@ -1018,21 +1293,33 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     eraseNoValueCall(Call, CallSiteAddrs);
     llvm::UncondBrInst::Create(First, Site);
   };
-  for (Region &R : Regions)
-    for (const int Id : R.BodyCalls) {
-      const BlockPlan &Plan = *PlanOf(Id);
-      llvm::CallInst *Call = Plan.Call;
-      llvm::BasicBlock *Site = Call->getParent();
-      llvm::BasicBlock *After = Site->splitBasicBlock(
-          Call->getNextNode(), Site->getName() + ".finally.after");
+  auto InlineNormal = [&](const Region &R, const BlockPlan &Plan,
+                          Region *Owner) {
+    llvm::CallInst *Call = Plan.Call;
+    llvm::BasicBlock *Site = Call->getParent();
+    llvm::BasicBlock *After = Site->splitBasicBlock(
+        Call->getNextNode(), Site->getName() + ".finally.after");
+    if (Owner)
+      Owner->Body.push_back(After);
+    else
       LevelOfBlock[After] = Plan.After;
-      // Keep the stores in After. The exceptional copy and a local
-      // unwind have no ordinary call result.
-      if (R.NormalResult && Call->getType()->isIntegerTy(32))
-        Call->replaceAllUsesWith(
-            llvm::ConstantInt::get(Call->getType(), *R.NormalResult));
-      ReplaceCall(*Call, CopyBody(R, After, Plan.After, ".normal", Call));
+    if (R.NormalResult && Call->getType()->isIntegerTy(32))
+      Call->replaceAllUsesWith(
+          llvm::ConstantInt::get(Call->getType(), *R.NormalResult));
+    ReplaceCall(*Call,
+                CopyBody(R, After, Plan.After, ".normal", Call, Owner, &Plan));
+  };
+  // The outer handler executes a copy of the child on a normal exit from
+  // its inner try. Expand it before making any copy of the outer handler.
+  for (Region &R : Regions)
+    if (R.NestedLevel) {
+      auto &Child = Regions[*R.NestedLevel];
+      InlineNormal(Child, *PlanOf(Child.BodyCalls.front()), &R);
+      Child.BodyCalls.clear();
     }
+  for (Region &R : Regions)
+    for (const int Id : R.BodyCalls)
+      InlineNormal(R, *PlanOf(Id), nullptr);
   for (const auto &[Id, Plan] : Plans) {
     if (!Plan.Special || !Facts.LocalUnwinds.count(Plan.Special->Addr))
       continue;
@@ -1060,6 +1347,10 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     Block->eraseFromParent();
   }
 
+  llvm::Function *TryBegin = llvm::Intrinsic::getOrInsertDeclaration(
+      Mod, llvm::Intrinsic::seh_try_begin);
+  llvm::Function *TryEnd = llvm::Intrinsic::getOrInsertDeclaration(
+      Mod, llvm::Intrinsic::seh_try_end);
   // The pads, outer scopes first so an inner one unwinds to its parent's.
   std::vector<size_t> Order(Regions.size());
   for (size_t K = 0; K < Order.size(); ++K)
@@ -1117,6 +1408,40 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       llvm::CleanupPadInst *Pad =
           B.CreateCleanupPad(TokenNone, {}, "seh.finally.pad");
       B.CreateBr(R.BodyEntry);
+      if (R.NestedLevel) {
+        // The same try in a normal copy runs in the parent function. Here
+        // it is inside a cleanup, so it needs a distinct child pad token.
+        Region &Child = Regions[*R.NestedLevel];
+        auto *Dispatch = llvm::BasicBlock::Create(
+            *Ctx, "seh.finally.inner." + Suffix, &Parent);
+        llvm::IRBuilder<> Nested(Dispatch);
+        auto *Inner = Nested.CreateCleanupPad(Pad, {}, "seh.inner.pad");
+        llvm::ValueToValueMapTy Copies;
+        llvm::SmallVector<llvm::BasicBlock *, 4> Cloned;
+        for (auto *Block : Child.Body) {
+          auto *Copy = llvm::CloneBasicBlock(Block, Copies, ".nested", &Parent);
+          Copies[Block] = Copy;
+          Cloned.push_back(Copy);
+        }
+        llvm::remapInstructionsInBlocks(Cloned, Copies);
+        Nested.CreateBr(llvm::cast<llvm::BasicBlock>(Copies[Child.BodyEntry]));
+        for (auto *Copy : Cloned) {
+          auto *Term = Copy->getTerminator();
+          if (auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(Term))
+            replaceReturn(*Ret,
+                          llvm::CleanupReturnInst::Create(Inner, ParentDest));
+          else if (auto *Ret = llvm::dyn_cast<llvm::CleanupReturnInst>(Term))
+            Ret->setCleanupPad(Inner);
+        }
+        auto Mark = [&](llvm::BasicBlock *Block, llvm::Function *Marker) {
+          auto *Next = Block->getSingleSuccessor();
+          Block->getTerminator()->eraseFromParent();
+          llvm::IRBuilder<>(Block).CreateInvoke(Marker, Next, Dispatch);
+        };
+        Mark(R.NestedTry->getSinglePredecessor(), TryBegin);
+        Mark(R.NestedTry, TryEnd);
+        med_llvm_eh::makeProtectedAccessesVolatile({R.NestedTry}, FrameAlloca);
+      }
       // The funclet follows its pad, past the function's own code.
       for (llvm::BasicBlock *Block : R.Body)
         Block->moveAfter(&Parent.back());
@@ -1186,10 +1511,6 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       Protected.insert(R.Blocks.begin(), R.Blocks.end());
     med_llvm_eh::makeProtectedAccessesVolatile(Protected, FrameAlloca);
   }
-  llvm::Function *TryBegin = llvm::Intrinsic::getOrInsertDeclaration(
-      Mod, llvm::Intrinsic::seh_try_begin);
-  llvm::Function *TryEnd = llvm::Intrinsic::getOrInsertDeclaration(
-      Mod, llvm::Intrinsic::seh_try_end);
   auto IsNormalSuccessor = [](llvm::Instruction *Term, unsigned Index) {
     if (auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term))
       return Index == 0 && Invoke->getNormalDest();

@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Shared x86 and x64 scalar lifts and direct transfers.
+/// Shared x86 and x64 instruction lifts.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -19,14 +19,17 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Allocator.h"
 #include "llvm/Support/Endian.h"
 
 #include <array>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <deque>
 #include <memory>
-#include <vector>
+#include <mutex>
+#include <type_traits>
 
 namespace neverd::fast {
 
@@ -45,7 +48,7 @@ constexpr bool hasSingleAddress(uint8_t Opcode) {
 
 /// One reading uses one decoder configuration and one immutable image.
 /// Its workers share immutable lifts. Each walk binds its own targets.
-/// Only successful fallthroughs without per-site state enter the table. A plain
+/// Each site still decides whether its indirect call returns. A plain
 /// entry matches all bytes and excludes instruction-pointer operands.
 /// A single memory access can match through the ModRM and SIB and
 /// rebind its displacement and next PC. Neither form uses the x87 stack.
@@ -62,10 +65,16 @@ public:
     uint64_t Mask = 0;
     enum State : uint8_t { Empty, Filling, Ready };
     std::atomic<State> Status = Empty;
-    uint16_t Size = 0;
+    uint8_t Size = 0;
     Displacement Field;
     std::atomic<uint8_t> Candidate{0};
-    std::vector<WalkOp> Ops;
+    bool Floating : 1 = false;
+    bool CallsIndirectly : 1 = false;
+    bool Intrinsic : 1 = false;
+    uint8_t Count = 0;
+    const WalkOp *Data = nullptr;
+
+    llvm::ArrayRef<WalkOp> ops() const { return {Data, Count}; }
 
     bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
                  int64_t &Delta) const {
@@ -118,6 +127,10 @@ public:
       return (size_t{1} << IndexBits) * limits::kX64TemplateWays;
     }
 
+    // A worker allocates from its own arena. The table retains all of
+    // them until the final reader releases its references.
+    std::mutex Lock;
+    std::deque<llvm::BumpPtrAllocator> Arenas;
     const unsigned IndexBits;
     std::unique_ptr<Entry[]> Entries;
     Entry *const Controls;
@@ -140,6 +153,8 @@ public:
       Owner = std::make_shared<Storage>(Wide);
     if (Owner->Wide != Wide)
       return;
+    if (Cache != Owner.get())
+      LiftArena = nullptr;
     Cache = Owner.get();
     if (Shared)
       Published = Owner;
@@ -162,7 +177,8 @@ public:
              Slot->Status.load(std::memory_order_acquire) == Entry::Ready;
     }
 
-    void remember(const DecodedInsn &DI, llvm::ArrayRef<WalkOp> Lifted) const {
+    void remember(const X64Templates &Owner, const DecodedInsn &DI,
+                  llvm::ArrayRef<WalkOp> Lifted) const {
       if (DI.Size != Size || Lifted.empty() ||
           Lifted.size() > limits::kMaxX64TemplateOps)
         return;
@@ -184,9 +200,9 @@ public:
       if (!Slot->Status.compare_exchange_strong(Expected, Entry::Filling,
                                                 std::memory_order_relaxed))
         return;
-      Slot->Ops.assign(Lifted.begin(), Lifted.end());
+      auto Copy = Owner.copy(*Slot, Lifted);
       if (Size != 1)
-        Slot->Ops.back().Bind = WalkOp::Binding::Target;
+        Copy.back().Bind = WalkOp::Binding::Target;
       Slot->Status.store(Entry::Ready, std::memory_order_release);
     }
   };
@@ -230,11 +246,20 @@ public:
   }
 
   /// The index is only a hint. Match every byte except a displacement
-  /// that the original lift proved replaceable. Short tails use the decoder.
+  /// that the original lift proved replaceable. Pad the key at the end
+  /// of a range, but never match or publish more bytes than are available.
   static constexpr unsigned ShortBytes = 5;
   static uint64_t word(const uint8_t *Code, size_t Available) {
     if (Available >= sizeof(uint64_t))
       return llvm::support::endian::read64le(Code);
+    if (Available < sizeof(uint32_t)) {
+      uint64_t Word = 0;
+      for (size_t I = 0; I < Available; ++I)
+        Word |= uint64_t(Code[I]) << (8 * I);
+      return Word;
+    }
+    if (Available == sizeof(uint32_t))
+      return llvm::support::endian::read32le(Code);
     // Two overlapping loads cover a five to seven byte tail.
     const size_t At = Available - sizeof(uint32_t);
     return llvm::support::endian::read32le(Code) |
@@ -262,7 +287,7 @@ public:
         // Distinguish the opcode and register of common prefixed moves.
         else if (Op == 0xf2 || Op == 0xf3 || Op == 0x66)
           Table[Op] = 4;
-        else if (x86detail::hasSingleAddress(Op))
+        else if (x86detail::hasSingleAddress(Op) || Op == 0xff)
           Table[Op] = Address;
         else if (Op == 0x83 || Op == 0x0f || Op == 0xc1 || Op == 0x69)
           Table[Op] = 3;
@@ -303,11 +328,13 @@ public:
   }
 
   void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
-                llvm::ArrayRef<WalkOp> Ops) const {
+                llvm::ArrayRef<WalkOp> Ops, bool Floating, bool Calls,
+                bool Intrinsic) const {
     if (DI.Size > sizeof(Word) || Ops.empty() ||
-        Ops.size() > limits::kMaxX64TemplateOps)
+        Ops.size() > limits::kMaxX64TemplateOps ||
+        Calls != (DI.Id == X86_INS_CALL))
       return;
-    bool SSEMoveForm = false;
+    bool SSEForm = false;
     switch (DI.Id) {
     case X86_INS_NOP:
     case X86_INS_SETA:
@@ -351,6 +378,20 @@ public:
     case X86_INS_INC:
     case X86_INS_DEC:
       break;
+    case X86_INS_CALL: {
+      // A direct target, a constant slot or a PC thunk has a site-specific
+      // lift. Only reuse FF /2 with a register or a register-based address.
+      const uint32_t Body = Word >> ((Word & 0xf0) == 0x40 ? 8 : 0);
+      const cs_x86_op &Target = DI.Raw->detail->x86.operands[0];
+      if (!Cache->Wide || (Body & 0x38ff) != 0x10ff ||
+          Ops.back().Opcode != NdOp::INDIR_CALL || Ops.back().NumInputs != 1 ||
+          Ops.back().Inputs[0].isConst() ||
+          (Target.type != X86_OP_REG &&
+           (Target.type != X86_OP_MEM || Target.mem.base == X86_REG_INVALID ||
+            Target.mem.base == X86_REG_RIP)))
+        return;
+      break;
+    }
     case X86_INS_MOVSS:
     case X86_INS_MOVSD:
     case X86_INS_MOVUPS:
@@ -358,13 +399,36 @@ public:
       // Only the 0F 10/11 moves. MOVSD can also name a string operation.
       if (!hasSSEMoveEncoding(Word, Cache->Wide))
         return;
-      SSEMoveForm = true;
+      SSEForm = true;
+      break;
+    case X86_INS_MOVAPS:
+    case X86_INS_MOVAPD:
+    case X86_INS_MOVDQA:
+    case X86_INS_CVTTSD2SI:
+    case X86_INS_CVTTSS2SI:
+    case X86_INS_ADDSS:
+    case X86_INS_ADDSD:
+    case X86_INS_SUBSS:
+    case X86_INS_SUBSD:
+    case X86_INS_MULSS:
+    case X86_INS_MULSD:
+    case X86_INS_DIVSS:
+    case X86_INS_DIVSD:
+    case X86_INS_ANDPS:
+    case X86_INS_ANDPD:
+    case X86_INS_ORPS:
+    case X86_INS_ORPD:
+    case X86_INS_XORPS:
+    case X86_INS_XORPD:
+      if (!Cache->Wide)
+        return;
+      SSEForm = true;
       break;
     default:
       return;
     }
     const Displacement Field =
-        displacement(Word, DI, Ops, Cache->Wide, SSEMoveForm);
+        displacement(Word, DI, Ops, Cache->Wide, SSEForm || Calls);
     const unsigned Matched = DI.Size - Field.Bytes;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
@@ -377,15 +441,21 @@ public:
           return;
       }
     }
-    // A third operand belongs to the walk's arena. All retained inputs
-    // must be owned by the copy and no operation may need a second PC.
-    // Only a lane move or a widened integer product may exceed one word.
-    // In particular, do not omit the classification of x87 or wide bitwise
-    // operations that mark the function as using floating point.
-    for (const WalkOp &Op : Ops)
-      if (Op.Inputs.More || Op.Addr != DI.Addr ||
-          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !SSEMoveForm))
+    // SSE guards and floating control operations can have more than two
+    // inputs. No retained operand may refer to the publishing walk's arena.
+    if (Intrinsic && !SSEForm)
+      return;
+    size_t Extra = 0;
+    for (const WalkOp &Op : Ops) {
+      if (Op.Addr != DI.Addr ||
+          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !SSEForm))
         return;
+      if (Op.Inputs.More) {
+        if (!SSEForm)
+          return;
+        Extra += Op.NumInputs - WalkOp::Operands::Inline;
+      }
+    }
     // A one-off immediate can otherwise occupy an immutable slot for
     // the entire read. Wait for a repeated tag before copying the lift.
     // Races and tag collisions affect only admission. Readers still check
@@ -408,11 +478,14 @@ public:
     Slot.Bytes = Bytes;
     Slot.Size = DI.Size;
     Slot.Field = Field;
-    Slot.Ops.assign(Ops.begin(), Ops.end());
+    Slot.Floating = Floating;
+    Slot.CallsIndirectly = Calls;
+    Slot.Intrinsic = Intrinsic;
+    auto Copy = copy(Slot, Ops, Extra);
     if (Field.Bytes) {
-      Slot.Ops[Field.Add].Bind = WalkOp::Binding::Displacement;
+      Copy[Field.Add].Bind = WalkOp::Binding::Displacement;
       if (Field.Relative)
-        Slot.Ops.front().Bind = WalkOp::Binding::NextPC;
+        Copy.front().Bind = WalkOp::Binding::NextPC;
     }
     Slot.Status.store(Entry::Ready, std::memory_order_release);
   }
@@ -434,12 +507,12 @@ private:
   // Only rebind a trailing displacement with one address addition.
   static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
                                    llvm::ArrayRef<WalkOp> Ops, bool Wide,
-                                   bool SSEMoveForm) {
+                                   bool SingleAddress) {
     const bool Rex = Wide && (Word & 0xf0) == 0x40;
     const uint8_t Opcode = Word >> (Rex ? 8 : 0);
     const bool Extend =
         Opcode == 0x0f && (DI.Id == X86_INS_MOVZX || DI.Id == X86_INS_MOVSX);
-    if (!x86detail::hasSingleAddress(Opcode) && !Extend && !SSEMoveForm)
+    if (!x86detail::hasSingleAddress(Opcode) && !Extend && !SingleAddress)
       return {};
     const cs_x86 &X = DI.Raw->detail->x86;
     const uint8_t Bytes = X.encoding.disp_size;
@@ -471,7 +544,38 @@ private:
     return Field;
   }
 
+  // Reserve storage once per published lift, including any operands
+  // beyond its inline pairs. Readers never touch the allocator.
+  llvm::MutableArrayRef<WalkOp> copy(Entry &Slot, llvm::ArrayRef<WalkOp> Ops,
+                                     size_t Extra = 0) const {
+    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
+    static_assert(std::is_trivially_destructible_v<WalkOp> &&
+                  std::is_trivially_destructible_v<NdVar>);
+    if (!LiftArena) {
+      std::lock_guard Hold(Cache->Lock);
+      LiftArena = &Cache->Arenas.emplace_back();
+    }
+    WalkOp *Data = LiftArena->Allocate<WalkOp>(Ops.size());
+    std::uninitialized_copy_n(Ops.begin(), Ops.size(), Data);
+    llvm::MutableArrayRef<WalkOp> Copy(Data, Ops.size());
+    if (Extra) {
+      NdVar *Next = LiftArena->Allocate<NdVar>(Extra);
+      for (WalkOp &Op : Copy) {
+        if (!Op.Inputs.More)
+          continue;
+        const size_t Count = Op.NumInputs - WalkOp::Operands::Inline;
+        std::uninitialized_copy_n(Op.Inputs.More, Count, Next);
+        Op.Inputs.More = Next;
+        Next += Count;
+      }
+    }
+    Slot.Count = static_cast<uint8_t>(Ops.size());
+    Slot.Data = Data;
+    return Copy;
+  }
+
   Table Local, Published;
+  mutable llvm::BumpPtrAllocator *LiftArena = nullptr;
   Storage *Cache = nullptr;
 };
 

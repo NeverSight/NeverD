@@ -142,8 +142,9 @@ Qt applies the screen's high-DPI scaling once.
 
 A saved code font overrides the default. Start `neverd-qt --default-code-font`
 to try the bundled face for one session without changing your saved choice.
-To keep it, choose **Options → Font → Restore Defaults** and confirm with
-**OK**. Text fields follow the chosen family at the normal reading size.
+In **Options → Font**, choose **Restore Defaults** (the undo arrow) to
+preview the default. Choose **OK** to save it or **Cancel** to keep your
+previous font. Text fields follow the chosen family at the normal reading size.
 Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.
@@ -1080,7 +1081,9 @@ Down move through matches while you keep typing. The footer describes the
 selected command and shows its position in the results. Enter runs that
 command; with no match it leaves the search open. Escape dismisses it.
 The current result uses the same highlight as a selected list row. Its
-shortcut matches the command text and its icon keeps its color.
+shortcut matches the command text and its icon keeps its color. Command
+icons use the same small size as the icons in **Functions** and the file
+chooser's list and details views.
 
 ## Links
 
@@ -1250,6 +1253,10 @@ choose from. In Python and in the model and baseline fields of Model
 Security Scan, use the file icon for one file and **Folder…** for a
 directory. These controls also work with the keyboard.
 
+The file chooser gives its sidebar room for common folder names when it
+opens. Drag the divider to make more room for folders or for the file list.
+Switching between list and detail views keeps the divider where you put it.
+
 In the Python and Lua windows, **Copy source** and **Export source…**
 apply to the selected function or prototype. You can export original
 bytes even when there is no text to copy. **Export report…** saves the
@@ -1343,15 +1350,19 @@ type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter. The
-footer shows how many entries match out of the total and reminds you
-when list commands take priority.
+footer shows how many entries match out of the total beside **Close**.
+In a narrow window, the reminder about list commands moves above them.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
 to return to the typed expression. If an address or expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
-item to enable **Jump** when the field is empty.
+item to enable **Jump** when the field is empty. The footer shows its
+position in the history (for example, **2 / 4**). When you type a name
+instead, the count is the number of matches. Hover over the input for
+the keyboard reminder. In a narrow window the preview moves below the
+list so both can use the full width.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
@@ -1434,7 +1445,10 @@ pointer over it. It then takes a rose tint, distinct from the other controls.
 Dialogs draw a title bar of their own: the dialog's title
 in the middle, Close, and Maximize for a dialog that offers it, such as the
 quick start. A dialog, a message box included, is wide enough to show its whole
-title.
+title. When you narrow Export data, Shortcuts or the plugin manager, the
+window leaves room for fields and commands that move to a second line.
+Widening it again lets you make it shorter. The logo in **Help → About**
+sits beside both version lines; a message icon fits one line.
 
 Menu commands keep their icons when switched on. A check mark appears at the
 end of the row, after any shortcut, on the right in left-to-right languages
@@ -2266,7 +2280,9 @@ desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
 Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 `window.autoDetectHighContrast` do. The high contrast themes outline the
-selected or hovered item where the others fill it.
+selected or hovered item where the others fill it. Dialog headings,
+jump targets and export status icons follow theme changes while the
+window stays open.
 
 **Options → Colors** and **Options → General** preview the chosen palette
 on a short example listing, even with no file open. General also previews

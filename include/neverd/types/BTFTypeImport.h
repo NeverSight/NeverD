@@ -9,10 +9,13 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,11 +43,30 @@ using BTFIntegerFunctionVisitor = llvm::function_ref<void(
 
 /// Visit the scalar parameter prefixes of uniquely named definitions
 /// in a linked .BTF section. A width is the byte size of an integer, enum or
-/// pointer, not its ABI slot width. No callback precedes table validation.
+/// pointer, not its ABI slot width. The 64-bit kernel visitor also accepts
+/// an unpadded struct parameter containing exactly one such scalar.
+/// No callback precedes table validation.
 /// The callback borrows both views for this invocation only.
 llvm::Error visitBTFIntegerFunctions(llvm::ArrayRef<uint8_t> Bytes,
                                      unsigned PointerBytes,
                                      BTFIntegerFunctionVisitor Visit);
+
+/// A validated view borrowing the linked table. Keep it with its image.
+class BTFIntegerCallIndex;
+llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
+indexBTFIntegerCalls(llvm::ArrayRef<uint8_t> Bytes, unsigned PointerBytes);
+
+struct BTFIntegerCallback {
+  llvm::SmallVector<uint16_t, 6> Widths;
+  uint16_t ResultBytes = 0; // zero for void
+};
+
+/// Follow a caller parameter through full-width pointer loads at the given
+/// byte offsets. Never infer a callback from the field offset alone.
+std::optional<BTFIntegerCallback>
+btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                   unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
+                   unsigned RegisterCount);
 
 } // namespace neverd::types
 

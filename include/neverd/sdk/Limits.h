@@ -241,6 +241,17 @@ inline constexpr int kNeverDCAPIDecompileNeverdIrViewExJsonLimit =
     kMaxCodeViewPageLines;
 inline constexpr int kNeverDCAPIDecompileNeverdIrViewJsonLimit =
     kMaxCodeViewPageLines;
+/// The callers neverd_call_arguments_json decompiles for one callee: each is
+/// a function's whole C, kept among the session's recent sources.
+inline constexpr int kMaxCallArgumentCallers = 64;
+// lib/sdk/capi/NeverDCAPIIDADatabase.cpp
+/// The rows of one neverd_ida_database_json page, at most and by default.
+inline constexpr int64_t kMaxIDADatabasePageItems = 4096;
+inline constexpr int64_t kDefaultIDADatabasePageItems = 256;
+/// The bytes of a record's value a records page shows.
+inline constexpr size_t kMaxIDARecordValueBytes = 256;
+/// The refused names neverd_ida_import_json lists.
+inline constexpr size_t kMaxIDAImportRefusals = 256;
 
 // lib/sdk/capi/NeverDCAPIDevirtualize.cpp
 inline constexpr int kMaxSourceProjectionDepth = 200;

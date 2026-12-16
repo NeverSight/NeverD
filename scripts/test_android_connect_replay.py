@@ -41,15 +41,12 @@ def replay(probe, fixture, backend, directory):
     buffer = 0x20000000
     size = 9 * 8
 
-    def run(entries, fixed, words, diagnostic):
-        failures = {"errno": 13, "count": 1}
-        if fixed:
-            failures["after_connections"] = 1
+    def run(entry, mode, network, words, diagnostic, *, errno, returned):
         options = {
             "backend": backend, "linux_files": {"files": []},
-            "linux_network": {"connections": peers[:entries], "tcp_connect_failures": failures},
+            "linux_network": network,
             "android": {
-                "entry_symbol": "network_connect_failures", "arguments": [buffer, 0],
+                "entry_symbol": entry, "arguments": [buffer, mode],
                 "initialize": False, "libraries": {"libc.so": ["connect"]},
                 "memory": [{"address": buffer, "size": 4096, "bytes_hex": "a5" * size}],
                 "read_memory": [{"address": buffer, "size": size}],
@@ -63,25 +60,32 @@ def replay(probe, fixture, backend, directory):
         if proc.returncode:
             raise RuntimeError(f"{fixture.name}: probe exited {proc.returncode}: {proc.stderr}")
         data = json.loads(report.read_bytes())
-        stop = ("unsupported_service", None) if diagnostic else ("returned", "0")
+        stop = ("unsupported_service", None) if diagnostic else ("returned", f"{returned:x}")
         if (data["stop_reason"], data["return_value"]) != stop or diagnostic not in data["diagnostic"]:
-            raise AssertionError(f"{fixture.name}: {data['stop_reason']}: {data['diagnostic']}")
+            raise AssertionError(f"{fixture.name}: {entry}({mode}): expected {stop} {diagnostic}, "
+                                 f"got {data['stop_reason']} {data['return_value']} {data['diagnostic']}")
         expected = struct.pack(f"<{len(words)}q", *words).ljust(size, b"\xa5")
         output, tls = data["android"]["memory"]
         actual = bytes.fromhex(output["bytes_hex"])
         if actual != expected:
             raise AssertionError(f"{fixture.name}: expected {expected.hex()}, got {actual.hex()}")
-        # Each pending call stops after the caller seeds errno, but before it
-        # can copy errno to the output buffer. The final raw call preserves it.
-        if bytes.fromhex(tls["bytes_hex"]) != struct.pack("<I", 73):
-            raise AssertionError(f"{fixture.name}: unexpected terminal errno: {tls}")
+        if bytes.fromhex(tls["bytes_hex"]) != struct.pack("<I", errno):
+            raise AssertionError(f"{fixture.name}: {entry}({mode}): expected errno {errno}, got {tls}")
         return data
+
+    def failures(entries, fixed, words, diagnostic):
+        counted = {"errno": 13, "count": 1}
+        if fixed:
+            counted["after_connections"] = 1
+        network = {"connections": peers[:entries], "tcp_connect_failures": counted}
+        # The caller seeds errno before each pending call. The final raw SVC preserves it.
+        return run("network_connect_failures", 0, network, words, diagnostic, errno=73, returned=0)
 
     # Appending without fixing the count's position moves it behind the new
     # exact peer. The guest must then stop *earlier*, not consume that error.
-    run(2, False, [0], "attempt 2, connection index 1 has a different peer")
+    failures(2, False, [0], "attempt 2, connection index 1 has a different peer")
     words = [0, -1, 13]
-    before = run(1, False, words, "attempt 3 has no supplied result")
+    before = failures(1, False, words, "attempt 3 has no supplied result")
     # dlsym and libc syscall publish -1 and errno. Raw SVC preserves the
     # caller's seed (73) and returns the negative kernel error itself.
     for entries, operation, result, error, diagnostic in (
@@ -90,9 +94,36 @@ def replay(probe, fixture, backend, directory):
         (4, 203, -4, 73, ""),
     ):
         words.extend([result, error])
-        after = run(entries, True, words, diagnostic)
+        after = failures(entries, True, words, diagnostic)
         check_prefix(before, after, operation, result)
         before = after
+
+    def stream(mode, connections, diagnostic):
+        network = {
+            "connections": connections,
+            "tcp_connect_failures": {"errno": 111, "count": 1, "after_connections": 0},
+        }
+        # Both successful connects reuse the refused FD. The fixture records
+        # that reuse only after the second success and returns 5 after sending.
+        words = [1, 1] if len(connections) == 2 else []
+        return run("network_stream_identity", mode, network, words, diagnostic, errno=111, returned=5)
+
+    for mode in range(4):
+        # A dup keeps the first stream alive when its FD is recycled. Even
+        # with identical peers, bytes supplied to the other stream cannot help.
+        selected = mode // 2
+        connections = [dict(peers[0]), dict(peers[0])]
+        connections[1 - selected]["expected_send_hex"] = "00ff"
+        retry = stream(mode, [], "attempt 2 has no supplied result")
+        reuse = stream(mode, connections[:1], "attempt 3, connection index 1 has no supplied result")
+        check_prefix(retry, reuse, "connect", 0)
+        pending = stream(mode, connections,
+                         "stream offset 0 (request size 2, size after max_send 2, "
+                         f"bytes remaining 0, connection index {selected})")
+        check_prefix(reuse, pending, "connect", 0)
+        connections[selected]["expected_send_hex"] = "00ff"
+        sent = stream(mode, connections, "")
+        check_prefix(pending, sent, "syscall" if mode & 1 else "send", 2)
 
 
 def main():

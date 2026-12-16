@@ -7519,7 +7519,37 @@ the bundled fallback families for CoreText shaping; unchanged script lists
 must not clear Qt's font cache on every theme application. Quick Start's
 geometry test resizes the dialog and checks content growth and reopen size.
 Its light/dark chrome rows also click Minimize and restore the normal size.
+Try a small offscreen desktop at 175% and 200% as well as a large one:
+the native frame margins must be zero even when Quick Start cannot move
+to the center. `quickStartTextContrast` checks the version and shortcut
+letters on their actual backgrounds in all four themes.
 The shared frame tests separately exercise native edge gestures.
+`exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
+a long action at the minimum size in both reading directions. For
+`shortcutsKeepTheCountAndCloseTogether`, shrink both dimensions with
+an empty filter result, then widen the dialog. Check the About logo beside
+both version lines separately from message-box icons. In a narrow function
+list, measure the name-only width with the current font before checking
+hidden columns and copied text.
+`listRowsUseSmallIconsByDefault` checks the icon size passed to a list's
+delegate in all four themes, including when a view requests its own size.
+Compare the command palette and filename completions with the file dialog's
+list and details modes: switching modes should not enlarge the glyphs.
+`fileDialogFitsItsPlacesOnce` starts with a narrow sidebar, checks the folder
+label fits, then narrows it again and reopens the same chooser. Check the
+location and type labels in a non-English Open and Save As window too:
+`NeverDGuiLanguages` covers both catalog keys even without Qt language packs.
+`loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
+question open. Its icon should match a fresh rendering, and its focused
+answer must remain the default.
+`messageBoxesKeepSmallStatusIcons` checks the four standard message types.
+`messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
+open with a large font through all four themes. Check the title, first-line
+icon and default answer against a fresh dialog.
+`messageBoxFitsTheDetailsToggle` checks the action row before and after
+expanding the details. Try both with a long translation.
+The controller's `appearanceChoicesPreviewOnlyUntilAccepted:font` exercises
+the reset command in the code font picker, then Cancel and OK.
 `fieldsDistinguishTypingFromChoosing` samples rendered editors, spin boxes
 and both kinds of combo across all four palettes. It checks that hover and
 focus change the edge, not the fill. Ordinary themes distinguish typing from
@@ -7694,7 +7724,10 @@ and multiline text fields. The shortcut collision check includes aliases.
 `NeverDGuiAppearance::menuShowsOnlyThePrimaryShortcut` checks that menus
 show only the primary comment key while both bindings stay registered and
 available in tooltips, in light and dark themes. `NEVERD_APPEARANCE_CAPTURES`
-saves the rendered menu. The shortcut browser and command-palette checks
+saves the rendered menu.
+`dialogGlyphsFollowThemeWithoutLosingStatus` compares an existing jump
+target and a changed status icon with fresh renders in all four themes.
+The shortcut browser and command-palette checks
 keep the key hints out of command names.
 Cocoa key dispatch skips if macOS refuses to activate the background test
 window; report that missing native coverage separately from offscreen checks.
@@ -7702,7 +7735,11 @@ window; report that missing native coverage separately from offscreen checks.
 Ctrl+E/P/L/S keys, filtering, Enter, cancellation and navigation history with
 the fixture worker. `shortcutsCanBeFoundByKeyAndScope` checks the shortcut
 browser's scoped Ctrl+E commands, both comment keys and unassigned actions
-using native and portable key spellings. `commandButtonsExposeTheirKeys` checks
+using native and portable key spellings.
+`shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
+priority note above the actions in a narrow window, and the count beside
+Close even with no matches, in both layout directions.
+`commandButtonsExposeTheirKeys` checks
 local action buttons in both themes, including compact Close and Back buttons
 whose Escape binding stays functional without visible key text.
 Set `NEVERD_SHORTCUT_CAPTURES` to an artifact directory for real Qt captures;
@@ -8682,6 +8719,11 @@ check the toggles, register families and register-span ranges behind it.
 into Jump anywhere and checks that the preview beside the matches lands on the
 typed address and on the chosen match, stays out of the keyboard focus, and
 empties for text that names nothing.
+`jumpMatchesRetireWhenTheExpressionChanges` checks the history position,
+the stacked and side-by-side preview, address and action rows in both
+layout directions, returning to the field with ↑, and preserving the
+search total on selection. Both recent jumps and typed matches use the
+Functions list's icon size.
 `WorkbenchTests::graphEdgesSelectAndShowTheirOtherEnd` clicks an edge of
 function_6's graph and checks that it is selected, that a hover beside its
 arrow names the branching block and one near its start names the block it
@@ -14021,6 +14063,19 @@ switches (`test_i386_gotpc_thunk.s`): a get-PC thunk call followed by the GOTPC
 add, with a separate or fused GOTOFF table read. Each must publish one GOT-base
 model and its exact cases. `GetPcThunkSeedsOnlyTheRegisterItLoads` adds the GOT
 to a register the thunk did not load and must publish neither.
+`X86_32PICLibrary.AGOTRelativeFunctionEntryIsTheFunction` decompiles a
+library routine that hands another the address of a local function, which a
+call/pop and a GOTOFF displacement compute (`test_pic_library_i386.s`), and
+requires HighC to pass the function, not the number of its entry: a
+PC-rooted value at a function entry the image authenticates is that function's
+(`i386PcRootedConstant`), as C++ hands `__cxa_throw` its destructor.
+`LLVMCValues.ANamedCalleeOfNoDeclarationTakesItsRegisterPairAsOneInteger` and
+`ADefinitionReturnsItsRegisterPairAsNativeCallersReadIt` emit i386 IR whose
+routine returns two words, as a Rust function returns a fat pointer, and
+require the declaration and the definition to return the `uint64_t` that
+occupies EDX:EAX (`pairResultCarrier`): a record would return through a hidden
+pointer. Each runs natively at -O0 and -O2, the definition called through a
+pointer of the native type.
 
 `LinkedI386GOTTable.*` in `NeverDJumpTableTests` links an i386 shared library
 with ld.lld (`test_pic_switch_i386.s`) and requires the exact cases of GCC's
@@ -24053,6 +24108,15 @@ changed, including a change during unwind, and when the high bits were set.
 program ends otherwise than the original, and of each object the linker
 names when it fails to link, so a failure on the Windows runner shows the C
 it built.
+`MsvcSourceEH.ADestructorThrowingDuringUnwindEndsTheProgram` translates a
+function whose cleanup destroys an object that throws while an exception
+unwinds the frame. The support library runs each unwind action under a filter
+that ends the program at a C++ exception, as `__FrameUnwindFilter` does, so
+the translated program prints the destructor's line and exits with status 3,
+as Microsoft's runtime ends the original. Wine's runtime runs the throwing
+destructor again instead, so the Wine lane holds the translation to that
+outcome (`MsvcFixture::WineDiffers`) and the native lane compares it with the
+original.
 `COFFExceptionModel.FindsTheX64CookieCheckByItsBytes` finds an x64
 `__security_check_cookie` from the load configuration's cookie and its bytes,
 and no check where the compare reads another word or the success path
@@ -24116,14 +24180,42 @@ The Rust tests build the crate for the Rust target
 `NEVERD_TEST_EH_RUST_TARGET` names (`aarch64-unknown-linux-gnu`, with a rustc
 whose sysroot holds its std) and skip without it; the GCC and x86-64 graph
 tests skip there.
+`NEVERD_TEST_EH_TARGET_FLAGS` adds driver flags to every build of a lane
+(Clang's C and C++ and the Rust link) and the test strips a Windows target's
+carriage returns before it compares output. The i386 lane is
+`NEVERD_TEST_EH_TARGET=i686-linux-gnu` with the 32-bit libstdc++ headers and
+library in the flags, run natively; its GCC fixtures build with `g++ -m32` and
+the same flags. The 32-bit ARM lane is `arm-linux-gnueabihf` with
+`--sysroot` naming an armhf sysroot and `qemu-arm -L <sysroot>` as the runner.
+The MinGW lane is `x86_64-w64-mingw32` with MinGW-w64 GCC's libstdc++ headers,
+`-L` to its library, `-static` and `-Wl,-lpthread`, and Wine as the runner
+with `WINEPATH` naming the MinGW runtime DLL directories. The Rust targets are
+`i686-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` and
+`x86_64-pc-windows-gnu`. Each lane runs the same fixtures, with the
+trampoline its target needs (`neverd_eh_i386.S`, `neverd_eh_arm.S`,
+`neverd_eh_mingw_x86_64.S`). The table below gives what each lane matched.
+`PadsOfATargetWithNoTrampolineSayWhyTheyStayReadable` lowers LLVM IR with a
+`__gxx_personality_v0` pad for i386 Mach-O, for which the support library has
+no trampoline, and requires the function to stay readable with the reason
+`cExceptionSupportGap` gives; `__gxx_personality_seh0` lowers on Windows x64
+and states the SEH reason on ELF.
+`ARMPadsResumeThroughTheSupportLibrary` requires a 32-bit ARM cleanup's
+`_Unwind_Resume` and `__cxa_end_cleanup` to resume through `neverd_eh_resume`
+and `neverd_eh_end_cleanup`, whose unwind entry is the trampoline's: EHABI's
+`_Unwind_Resume` resumes from the frame that entered the pad.
+`ItaniumHandlerBodies.ATargetWithNoTrampolineKeepsThePadReadable` requires the
+same of HighC: i386 and ARM ELF lower with their own files, ARM resuming
+through the support library, i386 Mach-O and SEH-based C++ on ELF stay
+readable with their reasons, and MinGW's lowers with its files.
 CI runs them with the pinned official toolchain, whose std carries line-table
 debug information only, where the distribution's rustc inlined what the
 official one calls; the test
 `HighCIntegerConversion.ATypelessResultItsCallsReadInThePairIsThePair` pins
 the declaration that broke.
 `NeverDCSupportTests` (`sdk/CSupportTests.cpp`) requires
-`neverd_c_support_file` to return each file a unit can name, for x86-64 and
-AArch64 and for Go, byte for byte as `resources/c-support` holds it, and
+`neverd_c_support_file` to return each file a unit can name, for x86-64,
+AArch64, i386, 32-bit ARM and MinGW x64 and for Go, byte for byte as
+`resources/c-support` holds it, and
 nothing for any other name; `TheNoteReadsBackTheFilesItWasPrintedWith`
 requires `supportNoteFiles` (`neverd/sdk/SupportNote.h`) to read back from
 the note the SDK prints the files it was printed with, which the CLI's
@@ -24197,6 +24289,27 @@ whose runtime.gorecover takes its caller's argument pointer and whose
 compiler wrappers move a running panic's on entry, and Go 1.21.13 builds,
 whose open-coded deferred calls keep their closures in slots apart, as do Go
 1.18.10 builds, behind a go command that builds in the module's directory.
+`GoSourceEH.StackABITargetsSayWhyTheirFlowStaysReadable` builds the fixture
+for 386 and for arm (`GOARM=7`), whose Go code keeps Go's stack-based internal
+ABI, and translates three functions that defer, panic and recover in both
+views. Each must stay readable with the reason `goSourceFlow` gives, or its
+decompilation must fail; none may print its runtime calls as plain calls. Some
+arm functions do not decode yet: the code after a `RET` that only reaches
+`runtime.deferreturn` stops the decoder.
+`GoSourceEH.ACgoResultKeepsItsReaderReadable` builds, on x86-64 Linux, a cgo
+fixture whose C part the host clang compiles. A function that recovers and
+returns a cgo call's result must stay readable in both views with the reason
+`goSourceFlow` gives: the call's C function writes the result through the
+address of the `_Cfunc_` wrapper's argument words, where the views' call
+returns none. A function whose cgo call returns nothing must state its flow
+through the support library.
+`GoSourceEH.EveryResultReachesACallerOutsideTheRun` translates, on x86-64
+Linux, three functions no translated caller reads every result of: one whose
+deferred call recovers a panic and sets its error beside its count, one that
+returns a flag beside a value, and one that returns two floats around an
+integer. Each unit returns the record Go's registers hold, integer results
+first, which the C main reads whole, and both views must print what the
+program's main prints.
 `SEHRangeExitTests.cpp` prints one closed SEH range as LLVM C:
 `SEHRangeExit.EachWayOutKeepsItsCopiesAndItsJump` requires a try whose end goes
 on at another block than the one printed after the statement to store its value
@@ -26795,8 +26908,12 @@ With `NeverDAndroidFixtures` and `neverd-process-probe` built, run
 This offline check extends the [counted TCP input](linux-network-contracts.md#counted-tcp-failures)
 one peer at a time. It checks the complete native and raw call prefixes and
 guarded guest results, including a negative control that moves the failure
-run by omitting `after_connections`. Select `--backend hvf` on Apple Silicon
-to repeat the check with the signed native probe.
+run by omitting `after_connections`. A second case checks that successful
+retries preserve `errno` after a refusal. It keeps one socket alive via
+`dup` while reusing its FD for the same peer. Both `send` and `syscall`
+must stay pending with bytes supplied only to the other socket, then return
+the byte count once the selected stream has its own input. Select
+`--backend hvf` on Apple Silicon to repeat the check with the signed native probe.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,
@@ -30168,6 +30285,10 @@ both views at both optimization levels produced the original sequence
 | Android arm64 ELF | C++, Go and Rust | Android 13 Bionic, QEMU 10.2.1 user mode | Local replay | All 42 comparisons matched using the 22 programs from [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). Hardware execution remains open. |
 | iOS arm64 Simulator | C++, Go and Rust | Xcode 16.4, SDK 18.5, Go 1.26.5, rustc 1.93.1 | Simulator replay | All 42 comparisons matched in [run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658). |
 | iOS arm64 device | C++, Go and Rust | Xcode 16.4, SDK 18.5 | Cross-link | [Run 48960882658](https://github.com/gmh5225/test_mac_intel/actions/runs/48960882658) linked all 22 programs and checked their platform. Device execution remains open. |
+| Linux i386 ELF | C++, Itanium, libstdc++, and Rust | Clang 23, GCC 15.2 `-m32`, rustc 1.93.1 `i686-unknown-linux-gnu` | `NeverDItaniumSourceEHTests`, i386 lane | Local run on 2026-12-15. HighC matched all 10 Clang-built C++ fixtures and LLVM C nine of them at both levels: where Clang spills its GOT address to the frame at `-O0`, LLVM C reads it back as the address it is in the original image's storage. In the rethrow fixture LLVM C passes the type_info and destructor that the GOT computes as raw addresses. HighC fails on every GCC-built fixture: a linked image does not authenticate the PC that `__x86.get_pc_thunk` loads, so the data it addresses prints as raw addresses, as in code without exceptions. The C cleanup fixture and two of the four Rust fixtures matched. In the Rust unwind fixture LLVM C calls a vtable's `type_id`, which returns its `TypeId` through memory and pops the pointer, as a plain function, and HighC refuses `outer` because one of its landing pads prints no label. Under `panic=abort` LLVM C traps before the panic hook. |
+| Linux armv7 ELF | C++, Itanium, libstdc++, and Rust | Clang 23, rustc 1.93.1 `armv7-unknown-linux-gnueabihf`, QEMU 10.2.1 user mode | `NeverDItaniumSourceEHTests`, ARM lane | Local run on 2026-12-14. Seven of the 10 C++ fixtures and the C cleanup fixture matched in both views. The other three fail on code that dev printed the same way before this lane existed. In LLVM C a `printf` passes an extra argument that is unknown and traps. A call in a HighC landing pad loses its `this` argument. The type_info and destructor a throw passes, which PC-relative literals compute, print as raw sums in both views. All four Rust fixtures fail: `catch_unwind::cleanup` reserves its frame with `push {r2, r3, ...}`, so its callers pass r2 and r3, which are unknown in the landing pad. |
+| Windows x64 PE, MinGW | C++, Itanium over SEH, libstdc++, and Rust | Clang 23 `x86_64-w64-mingw32`, MinGW-w64 GCC 13 runtime, rustc 1.93.1 `x86_64-pc-windows-gnu`, Wine 10.0 | `NeverDItaniumSourceEHTests`, MinGW lane | Local run on 2026-12-15. All 10 C++ fixtures, the C cleanup fixture and all four Rust fixtures matched in both views at both levels. |
+| Linux i386 and armv7 ELF | Go, stack-based internal ABI | Go 1.26.5 `GOARCH=386`, `GOARCH=arm GOARM=7` | `NeverDGoSourceEHTests` | Functions that defer, panic or recover stay readable with the reason `goSourceFlow` gives, or fail to decompile. None prints its runtime calls as plain calls. |
 
 On Windows arm64, select `exception_demo` from the MSVC scalar program
 and `inner` and `outer` from the Rust unwind program built in run

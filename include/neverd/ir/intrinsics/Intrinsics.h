@@ -596,6 +596,14 @@ enum class Intrinsic : uint16_t {
 #define NEVERD_LINUX_XSTATE(Id, ...) Id,
 #include "neverd/ir/X86/LinuxXstate.def"
 
+  // i386 kernel source projection: the physical stack cursor and the
+  // complete returning call on an alternate stack.
+  X86LinuxStackPointer,
+  X86LinuxStackCall,
+  // Linked kernel integer-only SysV va_list lifetime.
+  X86LinuxVaStart,
+  X86LinuxVaEnd,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
@@ -621,6 +629,12 @@ enum class Intrinsic : uint16_t {
 
   PPCFAdd = 18120,
   PPCFMul = 18121,
+
+  // Append-only. An x86 RET that pops a word other than the caller's return
+  // address goes to that word (X86ReturnSlot.h): operands the target and
+  // the word's offset from the entry stack pointer. Control leaves the
+  // function; whether it reaches the caller again is unknown.
+  X86ReturnTransfer = 18122,
 
   _Count = 21000
 };

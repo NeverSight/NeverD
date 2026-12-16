@@ -55,7 +55,7 @@ Surface {
                 padding: 6; leftPadding: 8; rightPadding: 8
                 text: card.request ? card.request.path : ""
                 textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true
-                wrapMode: TextEdit.WrapAnywhere
+                wrapMode: TextEdit.Wrap
                 color: Theme.text; font.family: "JetBrains Mono NL"; font.pointSize: Theme.smallPointSize
                 Accessible.name: qsTr("Path of the file to add")
             }
@@ -76,7 +76,7 @@ Surface {
                     text: card.request ? (card.request.source
                         ? qsTr("%1 · From %2").arg(card.request.project).arg(card.request.source)
                         : card.request.project) : ""
-                    textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText; wrapMode: Text.Wrap
                     color: Theme.secondary; font.pointSize: Theme.smallPointSize
                     ThemedToolTip { visible: projectHover.hovered; text: card.request ? card.request.projectPath : "" }
                     HoverHandler { id: projectHover }
@@ -84,7 +84,7 @@ Surface {
                 Label {
                     Layout.fillWidth: true
                     text: card.request ? card.request.reason : ""
-                    textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText; wrapMode: Text.Wrap
                     color: Theme.secondary; font.pointSize: Theme.smallPointSize
                 }
             }

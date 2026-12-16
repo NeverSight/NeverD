@@ -4,6 +4,8 @@
 #include "../ResourceLimits.h"
 #include "Address.h"
 #include "EmptyState.h"
+#include "FlowLayout.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "ListingView.h"
@@ -22,6 +24,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -32,6 +35,25 @@ namespace neverd::gui {
 namespace {
 constexpr char HistoryKey[] = "jump/history";
 constexpr int AddressRole = Qt::UserRole;
+
+// A preview narrower than the match list can show just the gutter.
+// Rotate the same panes so selection, focus and divider sizes survive.
+class JumpPanes final : public QSplitter {
+public:
+  using QSplitter::QSplitter;
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    const auto direction =
+        event->size().width() <
+                2 * ::neverd::limits::gui_config::kJumpDialogListWidth
+            ? Qt::Vertical
+            : Qt::Horizontal;
+    if (direction != orientation())
+      setOrientation(direction);
+    QSplitter::resizeEvent(event);
+  }
+};
 } // namespace
 
 JumpTarget::JumpTarget(const QIcon &icon, int bitness, QWidget *parent)
@@ -39,16 +61,13 @@ JumpTarget::JumpTarget(const QIcon &icon, int bitness, QWidget *parent)
       digits_(bitness == 64 ? 16 : 8) {
   auto *layout = new QHBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
-  auto *symbol = new QLabel(this);
-  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
-  symbol->setPixmap(icon.pixmap(side, side));
   label_->setObjectName(QStringLiteral("jumpTarget"));
   label_->setProperty("statusLine", true);
   label_->setTextFormat(Qt::PlainText);
   label_->setLayoutDirection(Qt::LeftToRight);
   label_->setFont(Theme::defaultCodeFont());
   label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  layout->addWidget(symbol);
+  layout->addWidget(new IconLabel(icon, this));
   layout->addWidget(label_);
   hide();
 }
@@ -84,10 +103,16 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   input_->setPlaceholderText(
       tr("Address, name or expression (0x401000, main, sub_401000+10)"));
   input_->setAccessibleName(windowTitle());
+  input_->setToolTip(
+      tr("Enter jumps to the expression; arrows choose a match."));
+  input_->setAccessibleDescription(input_->toolTip());
   input_->setClearButtonEnabled(true);
   input_->setFont(Theme::instance().codeFont());
   input_->installEventFilter(this);
   layout->addWidget(input_);
+  // Keep history and search results at the same scale as chooser rows.
+  const int side = ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  matches_->setIconSize(QSize(side, side));
   matches_->setUniformItemSizes(true);
   // Names read in the list's font; their addresses line up at the right.
   QFont addresses = Theme::instance().codeFont();
@@ -99,7 +124,12 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   preview_->setFocusPolicy(Qt::NoFocus);
   previewHint_ = emptyStateLabel(*preview_, {});
   previewHint_->setObjectName(QStringLiteral("jumpPreviewHint"));
-  auto *split = new QSplitter(Qt::Horizontal, this);
+  // Keep the initial list width side by side. When stacked, share the
+  // height rather than reserving the same pixel count for the list.
+  auto policy = matches_->sizePolicy();
+  policy.setVerticalStretch(1);
+  matches_->setSizePolicy(policy);
+  auto *split = new JumpPanes(Qt::Horizontal, this);
   split->addWidget(matches_);
   split->addWidget(preview_);
   split->setStretchFactor(1, 1);
@@ -107,16 +137,22 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                    ::neverd::limits::gui_config::kJumpDialogWidth -
                        ::neverd::limits::gui_config::kJumpDialogListWidth});
   layout->addWidget(split, 1);
-  auto *footer = new QHBoxLayout;
+  // The address and count can share the whole width above the buttons.
+  // Neither should collapse into a thin column between a target and Jump.
+  auto *footer = new FlowLayout;
+  auto *context = new QHBoxLayout;
   target_ = new JumpTarget(windowIcon(), session_.bitness(), this);
-  footer->addWidget(target_);
+  context->addWidget(target_);
+  hint_->setObjectName(QStringLiteral("jumpStatus"));
   hint_->setProperty("statusLine", true);
   hint_->setTextFormat(Qt::PlainText);
   hint_->setWordWrap(true);
-  footer->addWidget(hint_, 1);
+  context->addWidget(hint_, 1);
+  footer->addLayout(context);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
   footer->addWidget(buttons);
+  footer->setAlignment(buttons, Qt::AlignTrailing);
   layout->addLayout(footer);
   connect(buttons, &QDialogButtonBox::accepted, this, &JumpDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -126,6 +162,15 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   ok->setEnabled(false);
   connect(matches_, &QListWidget::itemSelectionChanged, this, [this, ok] {
     ok->setEnabled(!destination().isEmpty());
+    if (input_->text().trimmed().isEmpty()) {
+      // The empty preview already explains how to choose a recent jump.
+      // After selection show its position, not the same instruction again.
+      auto *item = matches_->selectedItems().value(0);
+      hint_->setText(item ? QStringLiteral("%1 / %2")
+                                .arg(matches_->row(item) + 1)
+                                .arg(matches_->count())
+                          : QString());
+    }
     updatePreview();
   });
   debounce_.setSingleShot(true);
@@ -162,7 +207,7 @@ void JumpDialog::showRecent() {
                                      text, matches_);
     item->setData(AddressRole, text);
   }
-  hint_->setText(tr("Enter jumps to the expression; arrows choose a match."));
+  hint_->setText(matches_->count() ? QString() : input_->toolTip());
   updatePanes();
 }
 
@@ -228,6 +273,11 @@ void JumpDialog::updatePanes() {
     return;
   const bool rows = matches_->count() > 0;
   matches_->setVisible(rows);
+  // A numeric position has no strong text direction. Anchor it to the
+  // trailing edge of the dialog, not the direction of the digits.
+  hint_->setAlignment(QStyle::visualAlignment(
+      layoutDirection(),
+      (rows ? Qt::AlignTrailing : Qt::AlignLeading) | Qt::AlignVCenter));
   QString message;
   if (destination().isEmpty())
     message =

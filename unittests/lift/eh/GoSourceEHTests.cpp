@@ -988,6 +988,95 @@ int main(void) {
 }
 #endif
 
+#if defined(__linux__) && defined(__x86_64__)
+/// A function translated alone returns every result its DWARF gives a
+/// register, integer and floating, where no caller in its run reads them: a
+/// recovered panic's error beside its count, a flag beside a value, and
+/// floats around an integer, which the C caller reads as the record Go's
+/// registers hold. The DWARF of x86-64 ELF images states them
+/// (resolveGoRegisterResults).
+TEST(GoSourceEH, EveryResultReachesACallerOutsideTheRun) {
+  constexpr const char *Source = R"go(package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+var errNegative = errors.New("negative")
+
+//go:noinline
+func split(n int) (q int, err error) {
+	defer func() {
+		if recover() != nil {
+			q, err = -1, errNegative
+		}
+	}()
+	if n < 0 {
+		panic("negative")
+	}
+	return n / 2, nil
+}
+
+//go:noinline
+func pair(n int) (int, bool) {
+	if n < 0 {
+		return -n, false
+	}
+	return n, true
+}
+
+//go:noinline
+func floats(n int) (float64, int, float32) {
+	return float64(n) / 4, n * 3, float32(n) / 2
+}
+
+func main() {
+	q, err := split(9)
+	fmt.Println(q, err == nil)
+	q, err = split(-3)
+	fmt.Println(q, err == nil)
+	a, ok := pair(-7)
+	fmt.Println(a, ok)
+	x, y, z := floats(6)
+	fmt.Println(x, y, z)
+}
+)go";
+  constexpr const char *Driver = R"c(#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+/* Go's integer results first, then its floating ones, as C records. */
+typedef struct { int64_t q; uint64_t tab, data; } split_results;
+typedef struct { int64_t n; uint8_t ok; } pair_results;
+typedef struct { int64_t y; double x; float z; } floats_results;
+extern split_results split(int64_t) __asm__("main.split");
+extern pair_results pair(int64_t) __asm__("main.pair");
+extern floats_results floats(int64_t) __asm__("main.floats");
+int main(void) {
+  split_results s = split(9);
+  printf("%" PRId64 " %s\n", s.q, s.tab ? "false" : "true");
+  s = split(-3);
+  printf("%" PRId64 " %s\n", s.q, s.tab ? "false" : "true");
+  pair_results p = pair(-7);
+  printf("%" PRId64 " %s\n", p.n, p.ok ? "true" : "false");
+  floats_results f = floats(6);
+  printf("%g %" PRId64 " %g\n", f.x, f.y, (double)f.z);
+  return 0;
+}
+)c";
+  const GoFixture F{Source, {"main.split", "main.pair", "main.floats"}, Driver};
+  for (const View Into : {View::HighC, View::LLVMC}) {
+    SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+    std::string Want, Got;
+    translateAndRun(F, "", Into, "-O2", Want, Got);
+    if (testing::Test::IsSkipped() || testing::Test::HasFatalFailure())
+      return;
+    EXPECT_EQ(Want, "4 true\n-1 false\n7 false\n1.5 18 3\nexit 0: 4 true\n");
+    EXPECT_EQ(Got, Want);
+  }
+}
+#endif
+
 TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
   const GoFixture F{DeferFixture,
                     {"main.recoverInPlace", "main.namedResultRewrite",
@@ -1012,5 +1101,195 @@ TEST(GoSourceEH, DeferredCallsPanicsAndRecoversRunAsTheOriginalDoes) {
         EXPECT_EQ(Got, Want);
       }
 }
+
+TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
+  // Go keeps its stack-based ABI on i386 and 32-bit ARM, for which the
+  // support library states no runtime: each function that defers, panics or
+  // recovers keeps its readable form in both views, marked analysis-only
+  // with the reason, where it would otherwise call the runtime's entries as
+  // C that runs no such flow.
+  std::string Go, Why;
+  if (!runsHere(Go, Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  ASSERT_TRUE(writeFile(Dir.file("main.go"), DeferFixture));
+  std::string Output, Release;
+  ASSERT_EQ(run(Go, {"version"}, Dir, Release), 0) << Release;
+  std::smatch Version;
+  ASSERT_TRUE(std::regex_search(Release, Version, std::regex(R"(go1\.(\d+))")))
+      << Release;
+  const int Minor = std::stoi(Version[1].str());
+  if (Minor < 20)
+    GTEST_SKIP() << Release << " has no go build -C";
+  ASSERT_TRUE(writeFile(Dir.file("go.mod"),
+                        "module fixture\n\ngo 1." +
+                            std::to_string(std::min(Minor, 22)) + "\n"));
+  const std::string Expected =
+      "neverd.analysis-only: recovered Go defer, panic and recover as "
+      "readable C; Go defer, panic and recover have no C form: the support "
+      "library states them for Go's register-based internal ABI on x86-64 "
+      "and arm64 only, not for the stack-based ABI this image's Go code uses";
+  for (const char *Arch : {"386", "arm"}) {
+    SCOPED_TRACE(Arch);
+    std::vector<std::string> Variables;
+    for (const char *Name :
+         {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SystemRoot", "USERPROFILE",
+          "LOCALAPPDATA", "APPDATA", "PATHEXT", "ComSpec"})
+      if (const char *Value = std::getenv(Name))
+        Variables.push_back(std::string(Name) + "=" + Value);
+    Variables.push_back("GOCACHE=" + Dir.file("gocache"));
+    Variables.push_back("GOPATH=" + Dir.file("gopath"));
+    Variables.push_back("GOFLAGS=-mod=mod");
+    Variables.push_back("GOTOOLCHAIN=local");
+    Variables.push_back("CGO_ENABLED=0");
+    Variables.push_back("GOOS=linux");
+    Variables.push_back(std::string("GOARCH=") + Arch);
+    Variables.push_back("GOARM=7");
+    std::vector<llvm::StringRef> Environment(Variables.begin(),
+                                             Variables.end());
+    const std::string Original = Dir.file(std::string("original-") + Arch);
+    ASSERT_EQ(run(Go,
+                  {"build", "-C", Dir.Path.str().str(), "-trimpath", "-o",
+                   Original, "."},
+                  Dir, Output, Environment),
+              0)
+        << Output;
+    unsigned Stated = 0;
+    for (const char *Function :
+         {"main.recoverInPlace", "main.catchDeep", "main.panicDuringDefer"})
+      for (const View Into : {View::HighC, View::LLVMC}) {
+        SCOPED_TRACE(Function);
+        SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+        const std::string C = Dir.file("unit.c");
+        (void)llvm::sys::fs::remove(C);
+        std::vector<std::string> Arguments = {"decompile", "--func", Function};
+        if (Into == View::LLVMC)
+          Arguments.push_back("--llvm");
+        Arguments.insert(Arguments.end(), {"--language=c", "-o", C, Original});
+        // Code the lifter cannot take fails the request outright, as the
+        // 32-bit ARM deferreturn path Go reaches only by a recovery does:
+        // no C of it calls the runtime's entries either.
+        if (run(NEVERD_BINARY, Arguments, Dir, Output) != 0) {
+          EXPECT_NE(Output.find("decompile failed"), std::string::npos)
+              << Output;
+          continue;
+        }
+        auto Text = llvm::MemoryBuffer::getFile(C);
+        ASSERT_TRUE(static_cast<bool>(Text));
+        const std::string Source = (*Text)->getBuffer().str();
+        EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+        EXPECT_EQ(Source.find("neverd_go_"), std::string::npos) << Source;
+        ++Stated;
+      }
+    // Each target states the reason for some function.
+    EXPECT_GT(Stated, 0u);
+  }
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+/// A cgo call's C function writes the call's result through the address of
+/// the `_Cfunc_` wrapper's argument words, in its caller's frame, where the
+/// views' call returns none: a function that recovers and reads such a
+/// result keeps its readable form in both views, marked analysis-only with
+/// the reason, where its C would read a word nothing wrote. One whose cgo
+/// call returns nothing states its flow as C.
+TEST(GoSourceEH, ACgoResultKeepsItsReaderReadable) {
+  constexpr const char *Source = R"go(package main
+
+// static int twice(int x) { return 2 * x; }
+// static void ping(void) {}
+import "C"
+
+import "fmt"
+
+//go:noinline
+func viaCgo(n int) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = -1
+		}
+	}()
+	return int(C.twice(C.int(n)))
+}
+
+//go:noinline
+func pingCgo(n int) (r int) {
+	defer func() {
+		if recover() != nil {
+			r = -1
+		}
+	}()
+	C.ping()
+	return n + 1
+}
+
+func main() {
+	fmt.Println(viaCgo(21), pingCgo(1))
+}
+)go";
+  std::string Go, Why;
+  if (!runsHere(Go, Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  ASSERT_TRUE(writeFile(Dir.file("main.go"), Source));
+  std::string Output, Release;
+  ASSERT_EQ(run(Go, {"version"}, Dir, Release), 0) << Release;
+  std::smatch Version;
+  ASSERT_TRUE(std::regex_search(Release, Version, std::regex(R"(go1\.(\d+))")))
+      << Release;
+  const int Minor = std::stoi(Version[1].str());
+  if (Minor < 20)
+    GTEST_SKIP() << Release << " has no go build -C";
+  ASSERT_TRUE(writeFile(Dir.file("go.mod"),
+                        "module fixture\n\ngo 1." +
+                            std::to_string(std::min(Minor, 22)) + "\n"));
+  // cgo builds the C part with the host clang.
+  std::vector<std::string> Variables;
+  for (const char *Name : {"PATH", "HOME", "TMPDIR"})
+    if (const char *Value = std::getenv(Name))
+      Variables.push_back(std::string(Name) + "=" + Value);
+  Variables.push_back("GOCACHE=" + Dir.file("gocache"));
+  Variables.push_back("GOPATH=" + Dir.file("gopath"));
+  Variables.push_back("GOFLAGS=-mod=mod");
+  Variables.push_back("GOTOOLCHAIN=local");
+  Variables.push_back("CGO_ENABLED=1");
+  Variables.push_back(std::string("CC=") + NEVERD_TEST_CLANG);
+  std::vector<llvm::StringRef> Environment(Variables.begin(), Variables.end());
+  const std::string Original = Dir.file("original");
+  ASSERT_EQ(run(Go,
+                {"build", "-C", Dir.Path.str().str(), "-trimpath", "-o",
+                 Original, "."},
+                Dir, Output, Environment),
+            0)
+      << Output;
+  for (const View Into : {View::HighC, View::LLVMC})
+    for (const char *Function : {"main.viaCgo", "main.pingCgo"}) {
+      SCOPED_TRACE(Into == View::HighC ? "HighC" : "LLVM C");
+      SCOPED_TRACE(Function);
+      const std::string C = Dir.file("unit.c");
+      (void)llvm::sys::fs::remove(C);
+      std::vector<std::string> Arguments = {"decompile", "--func", Function};
+      if (Into == View::LLVMC)
+        Arguments.push_back("--llvm");
+      Arguments.insert(Arguments.end(), {"--language=c", "-o", C, Original});
+      ASSERT_EQ(run(NEVERD_BINARY, Arguments, Dir, Output), 0) << Output;
+      auto Text = llvm::MemoryBuffer::getFile(C);
+      ASSERT_TRUE(static_cast<bool>(Text));
+      const std::string Unit = (*Text)->getBuffer().str();
+      if (llvm::StringRef(Function) == "main.viaCgo") {
+        EXPECT_NE(Unit.find("neverd.analysis-only"), std::string::npos) << Unit;
+        EXPECT_NE(Unit.find("a word of the argument words of its call of "
+                            "main._Cfunc_twice"),
+                  std::string::npos)
+            << Unit;
+      } else {
+        EXPECT_EQ(Unit.find("neverd.analysis-only"), std::string::npos) << Unit;
+        EXPECT_NE(Unit.find("neverd_go_"), std::string::npos) << Unit;
+      }
+    }
+}
+#endif
 
 } // namespace

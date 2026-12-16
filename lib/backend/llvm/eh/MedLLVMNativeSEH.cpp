@@ -12,12 +12,16 @@
 #include "MedLLVMEHHelpers.h"
 
 #include "neverd/backend/ExceptionRewriteContract.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/backend/llvm/WindowsEHSemanticDigest.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
+#include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -353,6 +357,34 @@ bool MedLLVMEmitter::emitNativeSEH(
     return false;
   auto *I32Ty = llvm::Type::getInt32Ty(*Ctx);
   auto *PersonalityTy = llvm::FunctionType::get(I32Ty, {}, true);
+  // A lifted call to the imported handler already declares its four
+  // machine words. In the C source view the personality is only an address
+  // for SEH dispatch. Reuse that same verified external without changing
+  // call types or relaxing the native IR contract.
+  if (SourceView && TargetArch == Arch::X64 && Img &&
+      EH.Personality == ExceptionPersonality::CSpecificHandler &&
+      LLVMFunc.hasFnAttribute(WindowsStartupAttribute)) {
+    if (const auto *F = Mod->getFunction("__C_specific_handler")) {
+      auto *Word = llvm::Type::getInt64Ty(*Ctx);
+      auto *Lifted =
+          llvm::FunctionType::get(Word, {Word, Word, Word, Word}, false);
+      auto Address = rewrite_source::getOriginalVA(*F);
+      if (!Address) {
+        llvm::consumeError(Address.takeError());
+      } else if (*Address && F->getFunctionType() == Lifted) {
+        const auto *I = Img->findImportAt(**Address);
+        const auto *Handler = Img->findImportAt(EH.PersonalityVA);
+        if (I && Handler && I->IATAddr == Handler->IATAddr &&
+            I->Name == "__C_specific_handler" && !I->IsDelayImport &&
+            coff_loader::isX86SEHHandlerProvider(I->Module) &&
+            Img->isValidImportStorageSlot(I->IATAddr, I->Name) &&
+            !Img->ConflictingImportStorageSlots.count(I->IATAddr) &&
+            !Img->hasBytePatchIn(I->IATAddr, 8) &&
+            !Img->hasBytePatchIn(EH.PersonalityVA, 6))
+          PersonalityTy = Lifted;
+      }
+    }
+  }
   if (!med_llvm_eh::canMaterializeExternalFunctionDeclaration(
           *Mod, "__C_specific_handler", PersonalityTy))
     return false;

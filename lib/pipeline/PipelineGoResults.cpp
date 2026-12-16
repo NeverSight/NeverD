@@ -28,11 +28,13 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -137,7 +139,8 @@ bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
   return true;
 }
 
-void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result) {
+void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result,
+                              const DebugContext *Dbg) {
   // Go's internal ABI returns a call's integer results in RAX, RBX, RCX,
   // RDI, RSI and R8-R11 and keeps none of those registers but its results
   // (goCallEntersInternalABI): a caller's read of one after the call is a
@@ -224,7 +227,39 @@ void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result) {
                                           /*BothBanks=*/true);
     }
   });
-  if (llvm::all_of(Calls, [](const auto &Sites) { return Sites.empty(); }))
+  // A function whose source type gives every result registers returns
+  // them all to each call of it, whichever its callers here read: a unit
+  // that translates it alone and one that translates a caller then agree on
+  // its record. Its returns still decide below how many it supplies.
+  std::map<va_t, GoCallShape> Declared;
+  if (Dbg && Dbg->hasInfo()) {
+    // A declaration bound to a function owns its results instead.
+    const llvm::ArrayRef<va_t> Bound = Dbg->boundFunctionEntries();
+    std::set<va_t> Entries;
+    for (size_t I = 0; I < N; ++I) {
+      if (!Funcs[I].SourceParametersBound)
+        Entries.insert(Funcs[I].Entry);
+      for (const auto &[Site, Target] : Calls[I])
+        if (Target != InvalidVA)
+          Entries.insert(Target);
+    }
+    for (const va_t Entry : Entries) {
+      if (llvm::binary_search(Bound, Entry))
+        continue;
+      const std::optional<GoRegisterResults> Stated =
+          Dbg->resolveGoRegisterResults(Entry);
+      if (!Stated || Stated->Integer.size() + Stated->Floating.size() < 2)
+        continue;
+      GoCallShape &Shape = Declared[Entry];
+      Shape.Last = static_cast<int>(Stated->Integer.size()) - 1;
+      Shape.Widths.assign(Stated->Integer.begin(), Stated->Integer.end());
+      Shape.LastFloat = static_cast<int>(Stated->Floating.size()) - 1;
+      Shape.FloatWidths.assign(Stated->Floating.begin(),
+                               Stated->Floating.end());
+    }
+  }
+  if (Declared.empty() &&
+      llvm::all_of(Calls, [](const auto &Sites) { return Sites.empty(); }))
     return;
   std::map<va_t, size_t> ByEntry;
   for (size_t I = 0; I < N; ++I)
@@ -271,6 +306,8 @@ void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result) {
   for (size_t I = 0; I < N; ++I)
     Raise(I, FirstReads[I]);
   FirstReads.clear();
+  for (const auto &[Entry, Shape] : Declared)
+    Merge(Callee[Entry], Shape);
   // A function returning results reads what its returns hand back.
   std::vector<std::vector<MedVar>> Returned(N);
   std::vector<llvm::DenseMap<int, const MedBlock *>> Blocks(N);

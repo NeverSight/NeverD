@@ -22,9 +22,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyle>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -40,7 +42,8 @@ QJsonObject InterpreterRecoveryDialog::defaults() {
 
 InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
                                                      QWidget *Parent)
-    : QDialog(Parent), Options(Current.isEmpty() ? defaults() : Current) {
+    : WrappingDialog(Parent),
+      Options(Current.isEmpty() ? defaults() : Current) {
   setObjectName(QStringLiteral("interpreterRecoveryOptions"));
   setWindowTitle(tr("Recover interpreter function"));
   setSizeGripEnabled(true);
@@ -146,6 +149,13 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
          tr("Chained visits per destination"));
   Switch(Work, "stop_chain_at_repeat",
          tr("End a chain at a repeated destination"));
+  // A scroll area's bare minimum can show the labels but none of the
+  // fields. Fit the form beside its vertical bar, up to the initial width.
+  Tabs->ensurePolished();
+  const int Bar =
+      Tabs->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, Tabs);
+  Tabs->setMinimumWidth(std::min(limits::gui::kInterpreterRecoveryDialogWidth,
+                                 Tabs->sizeHint().width() + Bar));
   auto *Error = new QLabel(this);
   Error->setObjectName(QStringLiteral("recoveryOptionsError"));
   Error->setWordWrap(true);

@@ -1469,44 +1469,76 @@ void BlockEvaluator::level(const WalkOp &Op, Value &A, Value &B) {
 }
 
 // A computation or a load from outside the frame can survive a cut.
-// Ignore incoming register copies, return slots and opaque clobbers.
+// Incoming arguments begin above the return slot. A post-call address
+// with unknown cleanup cannot establish such a slot.
 static bool isPreparedValue(const ValueGraph &Values, Value V) {
   const ValueNode &N = Values.node(V);
-  return N.Kind == ValueKind::Constant || N.Kind == ValueKind::Operation ||
-         (N.Kind == ValueKind::Load && !Values.isStackRelative(N.A));
+  if (N.Kind != ValueKind::Load)
+    return N.Kind == ValueKind::Constant || N.Kind == ValueKind::Operation;
+  return !Values.isStackRelative(N.A) ||
+         (Values.isStack(N.A) &&
+          Values.stackOffset(N.A) >= Values.node(N.A).Size);
 }
 
 bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
                                         bool IncludeStack) const {
   return llvm::any_of(Statements, [&](const Statement &S) {
     if (S.Kind != StatementKind::Store)
-      return IncludeStack && S.Kind == StatementKind::Call;
+      return S.Kind == StatementKind::Atomic ||
+             S.Kind == StatementKind::Intrinsic ||
+             (IncludeStack && S.Kind == StatementKind::Call);
     if (S.Space || !Values.isStackRelative(S.A))
       return true;
     // A push after advancing ESP can overwrite the incoming return
     // address or an argument. Even a register copy is observable there.
     // A displacement from an unresolved call has no such origin.
-    if (Values.isStack(S.A) && Values.stackOffset(S.A) >= 0)
-      return true;
+    if (Values.isStack(S.A)) {
+      if (Values.stackOffset(S.A) >= 0)
+        return true;
+      // A push can be the only use of a load from outside the frame.
+      // The read precedes the disputed call and needs no cleanup fact.
+      if (Values.node(S.B).Kind == ValueKind::Load)
+        return isPreparedValue(Values, S.B);
+    }
     return IncludeStack && isPreparedValue(Values, S.B);
   });
 }
 
 // At a runtime exit the flow keeps written registers live. Require a
 // complete value from this block that survives up to the transfer.
-uint32_t BlockEvaluator::preparedRegister() const {
-  for (uint32_t Cell : Registers.IntegerArguments) {
+uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
+  const auto Prepared = [&](uint32_t Cell) {
     const CellState &S = Cells[Cell];
-    if (S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
-        S.V != NoValue && isPreparedValue(Values, S.V) &&
-        Values.node(S.V).Size == Registers.cellBytes(Cell))
+    return S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
+           S.V != NoValue && isPreparedValue(Values, S.V) &&
+           Values.node(S.V).Size == Registers.cellBytes(Cell);
+  };
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (Prepared(Cell))
       return Cell;
+  // A frame register can hold an incoming argument rather than a frame
+  // address. Require a complete load above the original return slot.
+  if (IncludeSaved && Registers.FramePointer < Registers.CellCount &&
+      Prepared(Registers.FramePointer)) {
+    const auto &N = Values.node(Cells[Registers.FramePointer].V);
+    if (N.Kind == ValueKind::Load && Values.isStack(N.A))
+      return Registers.FramePointer;
   }
+  // An unfinished PE32 path can also leave a computation in a saved
+  // register. Exclude frame setup and copies of incoming values.
+  if (IncludeSaved)
+    for (uint32_t Cell = 0; Cell < Registers.CellCount && Cell < 64; ++Cell)
+      if (Registers.CallPreserved[Cell] && Cell != Registers.StackPointer &&
+          Cell != Registers.FramePointer &&
+          Registers.cellBytes(Cell) == Registers.AddressBytes && Prepared(Cell))
+        return Cell;
   return UINT32_MAX;
 }
 
 void BlockEvaluator::recordRegisterWriter() {
-  const uint32_t Cell = preparedRegister();
+  const auto Gap = Function->Gaps.find(InstructionAt);
+  const uint32_t Cell = preparedRegister(Gap != Function->Gaps.end() &&
+                                         Gap->second.StackBoundary);
   if (Cell >= 64)
     return;
   // A register assignment has no statement of its own. Find the actual
@@ -1554,13 +1586,22 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   // With no frame origin, a complete register write or external store
   // can still stand alone. A symbolic post-call position cannot prove
   // a displaced return.
+  // A direct call remains observable even if a later instruction
+  // replaces ESP. Its cleanup must still pass the ordinary checks.
+  const auto HasDirectCall = [&] {
+    return llvm::any_of(Body->Statements, [](const Statement &S) {
+      return S.Kind == StatementKind::Call && S.A == NoValue;
+    });
+  };
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
-           ? Values.stackOffset(Top) > 0 || preparedRegister() != UINT32_MAX ||
+           ? Values.stackOffset(Top) > 0 ||
+                 preparedRegister(true) != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
-                                  Body->hasIndependentEffect(Values, false)));
+                                  Body->hasIndependentEffect(Values, false) ||
+                                  HasDirectCall()));
   if (!KeepEffects && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
@@ -2655,6 +2696,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
     for (const ExploredInstruction &Insn : F.Instructions)
       if (Insn.Intrinsic)
         FloatingTouched |= Registers.TouchesFloatingEnvironment(F.Ops[Insn]);
+  // So does one that calls a routine of the environment, directly or
+  // through the slot of its import.
+  if (Known && !Known->FloatingEnvironment.empty())
+    for (const ExploredInstruction &Insn : F.Instructions) {
+      if (!Insn.Calls || FloatingTouched == UINT8_MAX)
+        continue;
+      const auto Environment = [&](va_t Address) {
+        return Known->FloatingEnvironment.contains(Address);
+      };
+      if ((Insn.Target != InvalidVA && Environment(Insn.Target)) ||
+          llvm::any_of(F.Ops[Insn], [&](const WalkOp &Op) {
+            return Op.Opcode == NdOp::LOAD && Op.NumInputs &&
+                   Op.Inputs[0].isConst() && Environment(Op.Inputs[0].Offset);
+          }))
+        FloatingTouched = UINT8_MAX;
+    }
   // The constant is of the register stack's environment, which only a
   // function that names a register of that stack reads: every block of
   // another would carry it for nothing.
@@ -2882,6 +2939,10 @@ bool BlockEvaluator::solveCoupledEffects(bool &Found) {
   const size_t N = Calls.size() + 1;
   const int64_t Limit = Max * static_cast<int64_t>(Calls.size());
   const auto Conflict = [&] {
+    // No individual cleanup was proved. A listing can still retain work
+    // before the first unknown call, without using the trial solution.
+    if (AllowSymbolicStack)
+      ConflictAt = Calls.front().At;
     return fail("what the calls including the one at " + hex(Calls.front().At) +
                 " take off the stack does not bring the stack pointer to "
                 "one place where its paths meet or it returns");

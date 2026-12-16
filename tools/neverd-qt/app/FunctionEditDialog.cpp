@@ -12,6 +12,7 @@
 #include "FunctionEditDialog.h"
 
 #include "../Config.h"
+#include "IconLabel.h"
 #include "Icons.h"
 
 #include <QCheckBox>
@@ -28,7 +29,6 @@
 #include <QMenu>
 #include <QPixmap>
 #include <QPushButton>
-#include <QStyle>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -135,10 +135,7 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   auto *heading = new QHBoxLayout;
   heading->setSpacing(
       ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
-  auto *mark = new QLabel(this);
-  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
-  mark->setPixmap(icon(QStringLiteral("bytes")).pixmap(side, side));
-  heading->addWidget(mark);
+  heading->addWidget(new IconLabel(icon(QStringLiteral("bytes")), this));
   auto *title = new QLabel(tr("Frame sizes (bytes)"), this);
   auto font = title->font();
   font.setWeight(QFont::DemiBold);

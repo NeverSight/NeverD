@@ -134,6 +134,8 @@ ResolvedIdentity resolveIdentity(const AnalysisInput &In, va_t CalleeAddr,
           return {Fn->Name, NameSource::Dwarf};
         case DebugInfoKind::Map:
           return {Fn->Name, NameSource::Map};
+        case DebugInfoKind::IDADatabase:
+          return {Fn->Name, NameSource::IdaDatabase};
         case DebugInfoKind::None:
           break;
         }

@@ -1,4 +1,4 @@
-//===- HarnessLoop.cpp - Stateful model and tool loop -----------------------===//
+//===- HarnessLoop.cpp - Stateful model and tool loop ---------------------===//
 //
 // NeverD Decompiler
 //
@@ -52,7 +52,8 @@ QJsonObject compactToolResult(const QString &tool, QJsonObject result) {
     if (id.isEmpty())
       return;
     // The live workbench query supplies a clickable target for chat replies.
-    if (tool != "nd_query" && page.value("evidence_url") == "nd-evidence://" + id)
+    if (tool != "nd_query" &&
+        page.value("evidence_url") == "nd-evidence://" + id)
       page.remove("evidence_url");
     if (const auto it = labels.constFind(id); it != labels.cend())
       page["research_source"] = it.value();
@@ -232,14 +233,16 @@ QString bindResultField(plugin::Json &value, const plugin::Json *declaredValue,
 }
 } // namespace
 HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
-                     QString key, std::shared_ptr<RunBudget> budget,
-                     QObject *parent)
+                         QString key, std::shared_ptr<RunBudget> budget,
+                         QObject *parent)
     : QObject(parent), Id(std::move(id)), Key(std::move(key)),
       Profile(std::move(profile)), Budget(std::move(budget)), Client(this),
       Tools(projectId, Id, this) {
   Tools.Receipt = [this](QJsonObject receipt) {
     audit({{"kind", "tool_receipt"}, {"receipt", receipt}});
   };
+  connect(&Client, &ModelClient::outputRateChanged, this,
+          &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
     if (!Usage.Compacting && !OutputSchema) {
       StreamedText += text;
@@ -265,6 +268,31 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       return;
     }
     if (!turn.Error.isEmpty()) {
+      if (turn.Transient &&
+          TransientRetries < model_limits::kTransientRetries) {
+        // The request got no answer and nothing was added to the history,
+        // so the same request goes out again. One dropped connection or a
+        // busy provider used to end a question after dozens of rounds.
+        const int delay = std::min<qint64>(
+            model_limits::kTransientRetryMaxDelayMs,
+            std::max<qint64>(qint64(TransientRetryDelayMs) << TransientRetries,
+                             qint64(turn.RetryAfterSeconds) * 1000));
+        ++TransientRetries;
+        // Text that streamed before the connection broke stays in the live
+        // answer until the final one replaces it. Keep the next try apart.
+        if (!StreamedText.isEmpty() && !OutputSchema)
+          emit textDelta("\n\n");
+        Activity = tr("No answer from the model service. Retrying (%1 of %2)")
+                       .arg(TransientRetries)
+                       .arg(model_limits::kTransientRetries);
+        emit changed();
+        if (audit({{"kind", "model_retry"},
+                   {"attempt", TransientRetries},
+                   {"delayMs", delay},
+                   {"error", turn.Error}}))
+          QTimer::singleShot(delay, this, &HarnessLoop::next);
+        return;
+      }
       if (turn.InvalidToolArguments && !RequestedArgumentCorrection) {
         // The codec rejected the entire batch before dispatch. Keep invalid
         // calls out of provider history and request a new, complete turn.
@@ -280,9 +308,28 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
       }
+      if (turn.OutputLimited && !RequestedShorterReply) {
+        // The reply ran into the output allowance, which for a reasoning
+        // model includes its reasoning. None of it is kept: a call cut off
+        // inside its arguments cannot run, and half an answer is not one.
+        // Ask once for a turn that fits. A second cut-off in a row ends the
+        // task as the first did before.
+        RequestedShorterReply = true;
+        if (!StreamedText.isEmpty() && !OutputSchema)
+          emit textDelta("\n\n");
+        if (PendingSteers.isEmpty())
+          Current.append(ProviderCodec::message(
+              "user", "The previous reply reached the output limit before it "
+                      "finished, so none of it was used. Reason briefly, then "
+                      "call a tool or give the answer in a shorter reply."));
+        if (audit({{"kind", "output_limit_retry"}}))
+          QTimer::singleShot(0, this, &HarnessLoop::next);
+        return;
+      }
       finishModelFailure(turn.Text, turn.Error);
       return;
     }
+    RequestedShorterReply = false;
     // A turn without text or calls answers nothing. Models end turns this way
     // after tool results; kept in the history, the assistant message without
     // content would make the Messages API refuse every later request of the
@@ -292,6 +339,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       complete({}, tr("The model returned an empty answer."));
       return;
     }
+    TransientRetries = 0;
     if (!empty) {
       ExchangeStarts.append(Current.size());
       for (const auto &item : turn.Output)
@@ -338,7 +386,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
 }
 bool HarnessLoop::updateInvestigation(const QJsonObject &changes,
-                                    QString &error) {
+                                      QString &error) {
   return Notes.update(changes, error);
 }
 
@@ -362,7 +410,7 @@ void HarnessLoop::recordPlan(const QJsonObject &plan) {
 }
 
 QString HarnessLoop::resolveEvidence(const QString &reference,
-                                   QString &error) const {
+                                     QString &error) const {
   if (reference.startsWith('@')) {
     const auto id = SavedScripts.value(reference);
     if (id.isEmpty())
@@ -455,11 +503,32 @@ void HarnessLoop::describeResearchTools() {
     const QJsonObject blocker{
         {"type", "string"},
         {"enum", blockerKinds()},
-        {"description", "Only if blocked. Explain why in unresolved."}};
-    QJsonObject draft{
-        {"blocker", blocker},
-        {"findings", QJsonObject{{"type", "array"}, {"items", finding}}},
-        {"unresolved", textList}};
+        {"description",
+         "Omit unless work stopped at an obstacle named in unresolved."}};
+    // Project files and project-level calculations leave no record. Say where
+    // such a result belongs before the model invents a citation for it.
+    const QJsonObject findingList{
+        {"type", "array"},
+        {"description",
+         QStringLiteral("Claims with records to cite. A result without "
+                        "research_source goes in %1 only.")
+             .arg(OutputSchema ? "value" : "answer")},
+        {"items", finding}};
+    // Any unresolved entry makes the delivery partial. A limit of method is
+    // not a missing fact, and a model that has only one list to put doubts in
+    // files it there. Caveats are that other list.
+    auto gaps = textList;
+    gaps["description"] =
+        "Requested facts that remain unknown. Not having run the sample, or "
+        "any other limit of method, belongs in caveats.";
+    auto caveats = textList;
+    caveats["description"] =
+        "Limits of method or confidence that leave the answer complete, such "
+        "as a result derived without running the sample.";
+    QJsonObject draft{{"blocker", blocker},
+                      {"caveats", caveats},
+                      {"findings", findingList},
+                      {"unresolved", gaps}};
     QJsonArray required{"findings", "unresolved"};
     if (OutputSchema) {
       // Schemas with local references keep their original root in the prompt.
@@ -564,7 +633,7 @@ void HarnessLoop::finishText(const QString &text) {
   QTimer::singleShot(0, this, &HarnessLoop::next);
 }
 QString HarnessLoop::submitResult(const plugin::Json &result,
-                                QJsonObject &response) {
+                                  QJsonObject &response) {
   // Both tools are serial. A final notes update can be consumed immediately
   // once it has succeeded. New reads still require a model turn to inspect.
   if (NextCall != Calls.size())
@@ -590,11 +659,36 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
       return "Each unresolved item must describe a specific missing fact.";
     gaps.append(gap.toString().trimmed());
   }
+  // Caveats travel with the delivery and never change its status.
+  QStringList caveats;
+  if (receipt.contains("caveats")) {
+    if (!receipt["caveats"].isArray())
+      return "Supply caveats as a list of short statements, or omit it.";
+    for (const auto &caveat : receipt["caveats"].toArray()) {
+      if (!caveat.isString())
+        return "Each caveat must be a short statement.";
+      if (const auto text = caveat.toString().trimmed(); !text.isEmpty())
+        caveats.append(text);
+    }
+    caveats.removeDuplicates();
+    if (caveats.isEmpty())
+      receipt.remove("caveats");
+    else
+      receipt["caveats"] = QJsonArray::fromStringList(caveats);
+  }
   const auto blocker = receipt.value("blocker");
-  if (!blocker.isUndefined() &&
-      (!blockerKinds().contains(blocker) || gaps.isEmpty()))
-    return "Use a declared blocker category and explain the obstacle in "
-           "unresolved.";
+  if (!blocker.isUndefined() && !blockerKinds().contains(blocker))
+    return "Use a declared blocker category, or omit blocker.";
+  // A model that reads blocker as a required choice sends one with nothing
+  // unresolved. Name the way out that fits a finished task.
+  if (!blocker.isUndefined() && gaps.isEmpty())
+    return "A blocker needs its obstacle in unresolved. Omit blocker when "
+           "nothing stopped the work.";
+  // The runtime saw something the user has to be told and the result
+  // leaves out.
+  if (DeliveryRequest)
+    if (const auto request = DeliveryRequest(receipt); !request.isEmpty())
+      return request;
   const bool blocked = !blocker.isUndefined() ||
                        (PendingWork.isEmpty() && !BlockedWork.isEmpty());
   gaps.append(PendingWork);
@@ -604,6 +698,19 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   auto value = declaredValue ? *declaredValue : plugin::Json{};
   if (OutputSchema && !declaredValue)
     return "Supply result.value using the caller's JSON schema.";
+  // Every finding cites a record read in this task. With none there is
+  // nothing to resolve: explain the delivery once instead of rejecting each
+  // reference the model made up for a project file or a calculation.
+  if (ObservedEvidence.isEmpty() && !findings.isEmpty())
+    return QStringLiteral(
+               "Nothing read in this task has a research_source, so findings "
+               "have nothing to cite. Analysis tools on an object return "
+               "citable records, and read_evidence reopens one from an "
+               "earlier answer. For results from project files or "
+               "project-level calculations, resubmit with findings: [] and "
+               "state them in %1. Keep unresolved for requested facts that "
+               "remain unknown.")
+        .arg(OutputSchema ? "value" : "answer");
 
   QHash<QString, QJsonObject> records;
   const auto evidence = [&](const QString &id) -> QJsonObject {
@@ -666,7 +773,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
       const auto id = item.toString();
       const auto record = evidence(id);
       if (record.isEmpty())
-        return path + " references evidence unavailable in this task: " + id;
+        return path + " references evidence unavailable in this task: " + id +
+               ". read_evidence reopens a saved record.";
       if (status == "not_observed" && isEmptySearch(record))
         covered = true;
       if (nullValue && !witnessedNull) {
@@ -876,7 +984,10 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   gaps.removeDuplicates();
   QString rendered = answer;
   if (!renderedFindings.isEmpty())
-    rendered += "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
+    rendered +=
+        "\n\n" + tr("Evidence") + "\n- " + renderedFindings.join("\n- ");
+  if (!caveats.isEmpty())
+    rendered += "\n\n" + tr("Notes") + "\n- " + caveats.join("\n- ");
   if (!gaps.isEmpty())
     rendered += "\n\n" + tr("Open questions") + "\n- " + gaps.join("\n- ");
   if (OutputSchema)
@@ -925,7 +1036,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   return {};
 }
 
-void HarnessLoop::finishModelFailure(const QString &text, const QString &error) {
+void HarnessLoop::finishModelFailure(const QString &text,
+                                     const QString &error) {
   if (Candidate.Receipt.isEmpty() || Cancelling || !PendingSteers.isEmpty()) {
     complete(text, error);
     return;
@@ -948,8 +1060,9 @@ void HarnessLoop::finishModelFailure(const QString &text, const QString &error) 
   SubmittedResult["review_error"] = error;
   SubmittedAnswer = std::move(Candidate.Answer);
   if (!OutputSchema)
-    SubmittedAnswer += "\n\n" + tr("Review interrupted. Partial results saved.") +
-                       "\n" + error;
+    SubmittedAnswer += "\n\n" +
+                       tr("Review interrupted. Partial results saved.") + "\n" +
+                       error;
   deliverSubmission();
 }
 
@@ -1044,8 +1157,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
   next();
 }
 QJsonArray HarnessLoop::history(const QString &checkpoint,
-                              const QJsonArray &groups,
-                              const QJsonArray &current) const {
+                                const QJsonArray &groups,
+                                const QJsonArray &current) const {
   QJsonArray result;
   if (!checkpoint.isEmpty())
     result.append(ProviderCodec::message(
@@ -1075,7 +1188,7 @@ QJsonArray HarnessLoop::withInvestigation(QJsonArray result) const {
   return result;
 }
 bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
-                               const QJsonObject &request) {
+                                 const QJsonObject &request) {
   RequestSent = false;
   RequestEstimate = ContextUsage::estimate(request);
   if (Budget->TokenLimit > 0) {
@@ -1100,17 +1213,27 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   ContextUsage measured;
   measured.observe(Profile.Protocol, turn.Usage, {});
   Budget->Reserved -= RequestReservation;
-  if (measured.Measured)
-    Budget->Tokens += measured.Input + measured.Output;
-  else {
-    // An interrupted request has unknown billed usage; retain its reservation
-    // rather than silently resetting the goal's allowance.
-    Budget->Tokens +=
-        (turn.Cancelled || !turn.Error.isEmpty())
-            ? RequestReservation
-            : RequestEstimate + turn.Text.toUtf8().size() /
-                                    model_limits::kEstimatedBytesPerToken;
-    Budget->Estimated = true;
+  auto &totals = Budget->Turn;
+  if (measured.CacheReported)
+    totals.Cached = totals.Cached.value_or(0) + measured.Cached;
+  else if (!measured.Measured || measured.Input > 0)
+    totals.CacheIncomplete = true;
+  if (!measured.Measured && (turn.Cancelled || !turn.Error.isEmpty())) {
+    // Keep the reservation against the goal, but never report it as usage.
+    Budget->Tokens += RequestReservation;
+    totals.Incomplete = Budget->Estimated = true;
+  } else {
+    const auto input = measured.Measured ? measured.Input : RequestEstimate;
+    const auto output =
+        measured.Measured
+            ? measured.Output
+            : turn.Text.toUtf8().size() / model_limits::kEstimatedBytesPerToken;
+    totals.Input += input;
+    totals.Output += output;
+    totals.ModelMs += turn.RequestMs;
+    Budget->Tokens += input + output;
+    if (!measured.Measured)
+      totals.Estimated = Budget->Estimated = true;
   }
   if (Budget->TokenLimit > 0 && Budget->Tokens >= Budget->TokenLimit)
     Budget->LimitReached = true;
@@ -1176,6 +1299,10 @@ void HarnessLoop::next() {
     }
   }
   auto requestProfile = Profile;
+  // The turn after a cut-off reply has to fit. A configured reasoning effort
+  // drops to low for that one request, as it does for a checkpoint.
+  if (RequestedShorterReply && !requestProfile.ReasoningEffort.isEmpty())
+    requestProfile.ReasoningEffort = "low";
   if (!reserveRequest(requestProfile, request))
     return;
   ++Steps;
@@ -1480,8 +1607,8 @@ void HarnessLoop::compactNext() {
   sendCheckpoint(summaryProfile, system, input(low), {});
 }
 void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
-                               const QJsonArray &input,
-                               const QJsonArray &tools) {
+                                 const QJsonArray &input,
+                                 const QJsonArray &tools) {
   auto request = ProviderCodec::request(profile, system, input, tools);
   const int output = profile.OutputTokens;
   if (!reserveRequest(profile, request))
@@ -1542,7 +1669,8 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
       return;
     }
     finishModelFailure(
-        {}, tr("Context compaction failed; original context retained. %1").arg(error));
+        {}, tr("Context compaction failed; original context retained. %1")
+                .arg(error));
     return;
   }
   CompactRetryReason.clear();
@@ -1551,7 +1679,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   QTimer::singleShot(0, this, &HarnessLoop::compactNext);
 }
 QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
-                                       const QJsonArray &items) const {
+                                         const QJsonArray &items) const {
   auto groups = PastGroups;
   groups.append(
       QJsonObject{{"prompt", Prompt}, {"answer", answer}, {"items", items}});
@@ -1595,7 +1723,7 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
   return snapshot;
 }
 bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
-                        QString &error) {
+                          QString &error) {
   return SessionPath.isEmpty() ||
          ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
                                  error);
@@ -1689,7 +1817,8 @@ void HarnessLoop::invokeNext() {
     // Preserve the exact request in history and the audit. An unwrapped
     // structured draft goes through the same registry and evidence checks.
     if (OutputSchema && ReadResultEvidence && call.Name == "submit_result" &&
-        call.Arguments.size() == 3 && call.Arguments.contains("value") &&
+        call.Arguments.size() == (call.Arguments.contains("caveats") ? 4 : 3) &&
+        call.Arguments.contains("value") &&
         call.Arguments.contains("findings") &&
         call.Arguments.contains("unresolved"))
       call.Arguments = QJsonObject{{"result", call.Arguments}};
@@ -1810,7 +1939,9 @@ bool HarnessLoop::applySteering() {
     FirstInput = -1;
     ReplayInput = UncachedReplayInput = 0;
     ReplayDeclined = false;
+    TransientRetries = 0;
     RequestedArgumentCorrection = false;
+    RequestedShorterReply = false;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
     CompletedCalls.clear();
