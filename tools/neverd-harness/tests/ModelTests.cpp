@@ -6132,6 +6132,83 @@ private slots:
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
   }
+  void checkpointServiceFailure_data() {
+    QTest::addColumn<int>("status");
+    QTest::addColumn<int>("failures");
+    QTest::addColumn<bool>("cancel");
+    QTest::newRow("resume") << 503 << 1 << false;
+    QTest::newRow("retry-limit")
+        << 429 << model_limits::kTransientRetries + 1 << false;
+    QTest::newRow("bad-request") << 400 << 1 << false;
+    QTest::newRow("cancel-backoff") << 503 << 1 << true;
+  }
+  void checkpointServiceFailure() {
+    QFETCH(int, status);
+    QFETCH(int, failures);
+    QFETCH(bool, cancel);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ContextTokens = 12000;
+    profile.OutputTokens = 1000;
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("p", "s", profile, "", budget);
+    loop.TransientRetryDelayMs = cancel ? 5000 : 5;
+    int reads = 0, retries = 0;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      if (event["kind"] == "context_summary_retry")
+        ++retries;
+      return true;
+    };
+    QString error;
+    QVERIFY(loop.tools().add(
+        "inspect", "inspect", {},
+        [&](auto call) {
+          ++reads;
+          NphTools::succeed(call, {{"report", QString(16000, 'x')}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("system", "current request", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    auto initial = response({toolCall("inspect", "first")});
+    initial["usage"] =
+        QJsonObject{{"input_tokens", 8500}, {"output_tokens", 30}};
+    server.respond(0, initial);
+    for (int i = 1; i <= failures; ++i) {
+      QTRY_COMPARE(server.Requests.size(), i + 1);
+      QCOMPARE(server.Requests[i]["instructions"].toString(),
+               compactionInstructions());
+      QCOMPARE(server.Requests[i], server.Requests[1]);
+      server.respond(
+          i, {{"error", QJsonObject{{"message", "service unavailable"}}}},
+          status);
+    }
+    const bool resume = status == 503 && !cancel;
+    if (cancel) {
+      QTRY_COMPARE(retries, 1);
+      loop.cancel();
+    } else if (resume) {
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QCOMPARE(server.Requests[2], server.Requests[1]);
+      server.respond(2, response(answer(checkpoint("Read completed once."))));
+      QTRY_COMPARE(server.Requests.size(), 4);
+      QVERIFY(QJsonDocument(server.Requests[3])
+                  .toJson()
+                  .contains("Read completed once."));
+      server.respond(3, response(answer("done")));
+    }
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done.first()[1].toString().isEmpty(), resume);
+    QCOMPARE(reads, 1);
+    QCOMPARE(retries, status == 400
+                          ? 0
+                          : qMin(failures, model_limits::kTransientRetries));
+    QCOMPARE(budget->Reserved, 0);
+    QCOMPARE(budget->Steps, server.Requests.size());
+    QCOMPARE(loop.contextUsage()["compactions"].toInt(), resume ? 1 : 0);
+  }
   void compactionWaitsForEntireToolBatch() {
     Server server;
     QTemporaryDir directory;

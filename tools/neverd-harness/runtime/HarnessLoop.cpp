@@ -23,6 +23,13 @@
 
 namespace neverd::harness {
 namespace {
+int retryDelayMs(int initial, int retries, const ModelTurn &turn) {
+  return std::min<qint64>(
+      model_limits::kTransientRetryMaxDelayMs,
+      std::max<qint64>(qint64(initial) << retries,
+                       qint64(turn.RetryAfterSeconds) * 1000));
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -309,10 +316,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         // The request got no answer and nothing was added to the history,
         // so the same request goes out again. One dropped connection or a
         // busy provider used to end a question after dozens of rounds.
-        const int delay = std::min<qint64>(
-            model_limits::kTransientRetryMaxDelayMs,
-            std::max<qint64>(qint64(TransientRetryDelayMs) << TransientRetries,
-                             qint64(turn.RetryAfterSeconds) * 1000));
+        const int delay =
+            retryDelayMs(TransientRetryDelayMs, TransientRetries, turn);
         ++TransientRetries;
         // Text that streamed before the connection broke stays in the live
         // answer until the final one replaces it. Keep the next try apart.
@@ -1605,6 +1610,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   ReplayCheckpoint = forReplay;
   Usage.Compacting = true;
   Usage.Before = Usage.Tokens;
+  SummaryRetries = 0;
   CompactBeforeEstimate = ContextUsage::estimate(ProviderCodec::request(
       Profile, requestInstructions(), History, VisibleTools));
   CompactSummary.clear();
@@ -1945,6 +1951,25 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   if (!error.isEmpty()) {
     if (ReplayCheckpoint) {
       keepHistory("checkpoint_failed");
+      return;
+    }
+    // A busy provider did not reject the content. Resume at the last
+    // accepted offset without replaying analysis or feeding HTTP errors
+    // to the model. All segments share this compaction's retry allowance.
+    if (turn.Transient && !turn.TimedOut &&
+        SummaryRetries < model_limits::kTransientRetries) {
+      const int delay =
+          retryDelayMs(TransientRetryDelayMs, SummaryRetries, turn);
+      ++SummaryRetries;
+      Activity = tr("No answer from the model service. Retrying (%1 of %2)")
+                     .arg(SummaryRetries)
+                     .arg(model_limits::kTransientRetries);
+      emit changed();
+      if (audit({{"kind", "context_summary_retry"},
+                 {"offset", CompactOffset},
+                 {"attempt", SummaryRetries},
+                 {"delayMs", delay}}))
+        QTimer::singleShot(delay, this, &HarnessLoop::compactNext);
       return;
     }
     if (CompactRetryReason.isEmpty() &&

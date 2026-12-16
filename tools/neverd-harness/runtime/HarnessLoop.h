@@ -163,7 +163,7 @@ private:
   bool CompactOutputLimited = false;
   qint64 CompactBeforeEstimate = 0;
   qint64 RequestReservation = 0, RequestEstimate = 0;
-  int Steps = 0, CompactRequests = 0;
+  int Steps = 0, CompactRequests = 0, SummaryRetries = 0;
   // Requests sent again in a row because the last one got no answer.
   int TransientRetries = 0;
   // One direction in this loop only. Shared goal accounting is independent.
