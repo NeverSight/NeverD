@@ -11650,7 +11650,31 @@ TEST(LLVMCValues, SegmentedLoadsKeepFullOffsetsAndPointerBits) {
   write_segment_narrow(0x76543210);
   failed |= bytes[1] != 0x10 || bytes[2] != 0x32 ||
             bytes[3] != 0x54 || bytes[4] != 0x76;
+  // A float read through GS keeps its bits, and a double written through it
+  // writes its bits.
+  if (syscall(SYS_arch_prctl, ARCH_SET_GS,
+              (uintptr_t)bytes + 1 - UINT64_C(0x20))) return 3;
+  failed |= read_segment_float(0x20) != UINT64_C(0x76543210);
+  if (syscall(SYS_arch_prctl, ARCH_SET_GS,
+              (uintptr_t)bytes + 1 - UINT64_C(0x10))) return 3;
+  write_segment_double(-2.0);
+  failed |= bytes[1] != 0 || bytes[7] != 0 || bytes[8] != 0xc0;
 )";
+  auto *ReadFloat = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty()}, false),
+      llvm::GlobalValue::ExternalLinkage, "read_segment_float", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", ReadFloat));
+  auto *Float = B.CreateLoad(B.getFloatTy(),
+                             B.CreateIntToPtr(ReadFloat->getArg(0), Pointer));
+  B.CreateRet(
+      B.CreateZExt(B.CreateBitCast(Float, B.getInt32Ty()), B.getInt64Ty()));
+  auto *WriteDouble = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), {B.getDoubleTy()}, false),
+      llvm::GlobalValue::ExternalLinkage, "write_segment_double", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", WriteDouble));
+  B.CreateStore(WriteDouble->getArg(0),
+                B.CreateIntToPtr(B.getInt64(0x10), Pointer));
+  B.CreateRetVoid();
   ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
   // A 32-bit observer matches the Windows intrinsic's offset contract while
   // executing real GS memory on the host. Expected bytes are independent of

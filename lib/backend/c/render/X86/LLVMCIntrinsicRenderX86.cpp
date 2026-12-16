@@ -1058,9 +1058,12 @@ std::string renderX86SegmentedLoad(
   if (LI.isAtomic())
     throw std::runtime_error("unsupported atomic segmented C load");
   llvm::Type *Ty = LI.getType();
+  // A float or double is read as the integer of its bits.
+  const bool Floating = Ty->isFloatTy() || Ty->isDoubleTy();
   const unsigned Bits = Ty->isIntegerTy()   ? Ty->getIntegerBitWidth()
                         : Ty->isPointerTy() ? (TheArch == Arch::X86 ? 32 : 64)
-                                            : 0;
+                        : Floating ? unsigned(Ty->getPrimitiveSizeInBits())
+                                   : 0;
   if (Bits != 8 && Bits != 16 && Bits != 32 && Bits != 64)
     throw std::runtime_error("unsupported segmented C load width");
   const llvm::Value *Offset = segmentedMemoryOffset(LI.getPointerOperand());
@@ -1071,11 +1074,15 @@ std::string renderX86SegmentedLoad(
     ConstantOffset = CI->getValue()
                          .zextOrTrunc(TheArch == Arch::X86 ? 32 : 64)
                          .getZExtValue();
-  return renderX86SegmentedRead(
+  std::string Read = renderX86SegmentedRead(
       TheArch, Bits / 8, segmentedMemoryOffsetText(Offset, ValueStr),
       isLLVMX86GSAddressSpace(AS) ? NdMemoryAddressSpace::X86GS
                                   : NdMemoryAddressSpace::X86FS,
       Format == BinaryFormat::COFF, ConstantOffset, ResultName);
+  if (Floating)
+    Read = "__builtin_bit_cast(" + typeToCLLVM(Ty) + ", (uint" +
+           std::to_string(Bits) + "_t)(" + Read + "))";
+  return Read;
 }
 
 std::string renderX86SegmentedStore(
@@ -1087,9 +1094,12 @@ std::string renderX86SegmentedStore(
   if ((TheArch != Arch::X86 && TheArch != Arch::X64) || Store.isAtomic())
     throw std::runtime_error("unsupported atomic or non-x86 segmented C store");
   const llvm::Type *Type = Store.getValueOperand()->getType();
+  // A float or double is written as the integer of its bits.
+  const bool Floating = Type->isFloatTy() || Type->isDoubleTy();
   const unsigned Bits = Type->isPointerTy()   ? (TheArch == Arch::X86 ? 32 : 64)
                         : Type->isIntegerTy() ? Type->getIntegerBitWidth()
-                                              : 0;
+                        : Floating ? unsigned(Type->getPrimitiveSizeInBits())
+                                   : 0;
   const char *Opcode = Bits == 8    ? "movb"
                        : Bits == 16 ? "movw"
                        : Bits == 32 ? "movl"
@@ -1100,8 +1110,10 @@ std::string renderX86SegmentedStore(
   const auto *Offset = segmentedMemoryOffset(Store.getPointerOperand());
   if (!Offset)
     throw std::runtime_error("unsupported segmented C store offset");
-  const std::string Value = ValueStr(Store.getValueOperand());
   const std::string Cast = "uint" + std::to_string(Bits) + "_t";
+  std::string Value = ValueStr(Store.getValueOperand());
+  if (Floating)
+    Value = "__builtin_bit_cast(" + Cast + ", " + Value + ")";
   // Keep the full address-register width: the MS __writefs/__writegs offset
   // parameters are only 32 bits, even when an LLVM segmented pointer is 64.
   return std::string("__asm__ volatile(\"") + Opcode + " %0, %%" +
