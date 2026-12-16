@@ -181,19 +181,19 @@ defaults, and a value that does not fit raises `OverflowError`.
 `pow(value, -1, modulus)` returns a modular inverse, and raises `ValueError`
 when the two share a factor.
 Latin-1 supports round trips for all 256 byte values. The sandbox exposes
-the ASCII constants from Python's `string` module. Its `struct` subset
-supports positional `calcsize`, `pack`, `unpack` and `unpack_from`, with
-explicit standard layout prefixes `<`, `>`, `!` or `=`. Supported codes are
-`x ? b B h H i I l L q Q f d`, including repeat counts. Offsets can be
-negative. Unsupported layouts, invalid lengths and out-of-range offsets
-produce an error. `pack` takes one value per field and reports a number
-outside its field as `ValueError`; no field wraps or truncates. Native
-alignment is outside this subset.
-`re.sub` and `Pattern.sub` accept a function as the replacement. A generator
-expression is an iterator, so `next(x for x in items if test(x))` works; its
-items are computed when it is evaluated. `random.randrange` and
-`random.randint` take bounds of any size. A script that fails reports
-CPython's traceback.
+the ASCII constants from Python's `string` module. `struct` offers
+`calcsize`, `pack`, `pack_into` into a `bytearray`, `unpack`, `unpack_from`
+and `iter_unpack` with native (`@`) and standard (`=`, `<`, `>`, `!`)
+layouts; a value outside its field raises `struct.error`. `zlib` compresses
+and decompresses zlib, gzip and raw deflate streams and computes `crc32` and
+`adler32`. `fractions.Fraction` does exact rational arithmetic.
+`re.sub` and `Pattern.sub` accept a function as the replacement, and
+`Pattern.match`, `search` and `fullmatch` take start and end positions.
+Functions can `yield` and `yield from`. A generator expression computes its
+items as they are taken, so `next(x for x in items if test(x))` stops at the
+first match. A class can define `__lt__` and the other ordering methods,
+which `sorted`, `min` and `max` use. `random.randrange` and `random.randint`
+take bounds of any size. A script that fails reports CPython's traceback.
 Each call has a fresh interpreter, a one-minute wall limit, a 64 MiB
 guest-memory budget and a 48 KiB combined output limit. Host paths, network,
 external commands and installed Python packages are unavailable in the guest.

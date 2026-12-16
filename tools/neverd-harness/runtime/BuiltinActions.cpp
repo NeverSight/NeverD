@@ -584,9 +584,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
           "data instead of retyping it: evidence_id gives one record as "
           "evidence, sources maps your keys to records, read as "
           "sources[key]. A JSON record is parsed (a byte read is a dict with "
-          "hex 'data'), any other is text. inputs is a dict. Supports bytes, "
-          "int.to_bytes/from_bytes, Latin-1, re and scalar struct "
-          "pack/unpack. No host files, processes or external packages.")
+          "hex 'data'), any other is text. inputs is a dict. Supports "
+          "bytes/bytearray, int.to_bytes/from_bytes, Latin-1, re, struct, "
+          "zlib, fractions and generators. No host files, processes or "
+          "external packages.")
           .arg(kScriptSeconds)
           .arg(kScriptMemoryMiB),
       {param("code", {}, model_limits::kMaxToolTextCharacters),

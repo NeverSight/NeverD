@@ -4160,7 +4160,7 @@ private slots:
         "assert struct.unpack('<Q', bytes([255] * 8)) == (2**64-1,)\n"
         "assert struct.unpack('<0H', b'') == ()\n"
         "for fmt, data in [('>I', b'x'), ('<i', b'12345'), ('<z', b'')]:\n"
-        " try:\n  struct.unpack(fmt, data)\n except ValueError:\n  pass\n"
+        " try:\n  struct.unpack(fmt, data)\n except struct.error:\n  pass\n"
         " else:\n  raise AssertionError('bad format or buffer')\n"
         "print('ok')");
     QJsonObject result;
@@ -4208,7 +4208,7 @@ private slots:
         "(-5, -2**63)\n"
         "for fmt, args in [('<B', (256,)), ('<b', (-129,)), ('<I', (-1,)), "
         "('<H', (1, 2)), ('<Q', (2**64,)), ('<H', ())]:\n"
-        " try:\n  struct.pack(fmt, *args)\n except ValueError:\n  pass\n"
+        " try:\n  struct.pack(fmt, *args)\n except struct.error:\n  pass\n"
         " else:\n  raise AssertionError('range or count')\n"
         "print('ok')");
     QJsonObject result;

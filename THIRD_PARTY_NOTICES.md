@@ -42,11 +42,16 @@ continues to use Qt SQL's driver and Qt's distributed notices.
 NeverD Harness ships a native build of Pydantic's Monty interpreter for local
 calculations. Its source is the `third_party/monty` submodule, the `neverd`
 branch of the [NeverSight fork](https://github.com/NeverSight/monty). That
-branch starts at upstream's bytearray work, commit
-`1bb51277758cd3b957baff77345b3bd39a3f0c1c`, and carries NeverD's additions
-for bytes, integers and `struct` in analysis scripts. The MIT license and
-build-generated CycloneDX component inventory, with the fork commit and the
-executable hash, are installed under `share/neverd-harness/licenses/monty`.
+branch carries upstream release 1.8.0b2, commit
+`6c4fbacaa05e9b096a5c6785f9e3c68129d47f95`, with upstream's bytearray pull
+request merged, and NeverD's
+additions for analysis scripts: the `struct` and `zlib` modules, `fractions`,
+user ordering methods and `randint` bounds of any size. The interpreter embeds
+modules of the CPython standard library and typeshed stubs. Its license file,
+Monty's MIT license followed by the Python Software Foundation license and
+the typeshed licenses, and the build-generated CycloneDX component inventory,
+with the fork commit and the executable hash, are installed under
+`share/neverd-harness/licenses/monty`.
 [License](tools/neverd-harness/runtime/Monty-LICENSE.txt).
 
 ## Capstone
