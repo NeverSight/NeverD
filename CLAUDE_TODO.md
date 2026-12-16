@@ -1181,7 +1181,10 @@ Open, in order:
   armv7 LLVM C passes `printf` an extra unknown argument that traps; a call in
   an armv7 HighC landing pad loses its `this`; `push {r2, r3, ...}` that
   reserves a frame makes r2 and r3 arguments (Rust `catch_unwind::cleanup`),
-  which a landing pad holds unknown.
+  which a landing pad holds unknown. The MinGW lane passes, but once the
+  two-threads fixture's LLVM C program at `-O2` printed its right output and
+  a Wine page fault (a read of address 8 in one of its threads); 8 lane
+  reruns and 450 direct runs under Wine did not reproduce it.
 - **Calls a GCC `noexcept` table leaves out.** A call outside every call-site
   row of a `__gxx_personality_v0` frame ends the program. Both views end it
   (NEVERD_EH_TERMINATE) where the table is empty, as GCC builds a noexcept
