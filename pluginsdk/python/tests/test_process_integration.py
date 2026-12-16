@@ -502,8 +502,13 @@ class ProcessIntegrationTests(unittest.TestCase):
                 "arguments": [1, 58, 0, reverse + 2],
             }}
             failed = session.emulate_process(path, "android-aarch64-api28-v1", json.dumps(options))
-            self.assertEqual(failed["stop_reason"], "runtime_failure")
-            self.assertIn("FORTIFY", failed["diagnostic"])
+            # Bionic writes the diagnostic before requesting an async-safe
+            # log write. This request supplies no transport for that write.
+            function = "strrchr" if reverse else "strchr"
+            message = f"FORTIFY: {function}: prevented read past end of buffer\n"
+            self.assertEqual(failed["stop_reason"], "unsupported_service")
+            self.assertIn("async-safe text log write contract", failed["diagnostic"])
+            self.assertEqual(failed["stderr_hex"], message.encode().hex())
             self.assertEqual(failed["android"]["native_calls"][-1]["name"], name)
             self.assertIsNone(failed["android"]["native_calls"][-1]["result"])
         self.assertEqual(host.call("neverd_session_is_loaded", handle), 0)
