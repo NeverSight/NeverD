@@ -24111,12 +24111,13 @@ it built.
 `MsvcSourceEH.ADestructorThrowingDuringUnwindEndsTheProgram` translates a
 function whose cleanup destroys an object that throws while an exception
 unwinds the frame. The support library runs each unwind action under a filter
-that ends the program at a C++ exception, as `__FrameUnwindFilter` does, so
-the translated program prints the destructor's line and exits with status 3,
-as Microsoft's runtime ends the original. Wine's runtime runs the throwing
-destructor again instead, so the Wine lane holds the translation to that
-outcome (`MsvcFixture::WineDiffers`) and the native lane compares it with the
-original.
+that ends the program at a C++ exception, as `__FrameUnwindFilter` does.
+On Windows the fixture installs a terminate handler that prints `terminate`
+and exits with status 3. The original and both translations must reach that
+handler after the destructor's last line, independent of the CRT's default
+abort status. Wine's runtime runs the original throwing destructor again,
+so the Wine lane checks the translated program's destructor trace and exit
+status directly (`MsvcFixture::WineDiffers`).
 `COFFExceptionModel.FindsTheX64CookieCheckByItsBytes` finds an x64
 `__security_check_cookie` from the load configuration's cookie and its bytes,
 and no check where the compare reads another word or the success path

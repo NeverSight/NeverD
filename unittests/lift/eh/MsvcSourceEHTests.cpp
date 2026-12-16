@@ -472,6 +472,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
                                          "/EHs",
                                          "/MD",
                                          "/Zi",
+                                         "/DNEVERD_TEST_MSVC_RUNTIME",
                                          "/Fd" + Dir.file("fixture.pdb"),
                                          "/DmainCRTStartup=neverd_wine_entry"};
   // printf of the legacy C library, and the C++ library's
@@ -688,9 +689,15 @@ TEST(MsvcSourceEH, AScalarCatchRunsAsTheOriginalDoes) {
 /// translated frame's unwind action, run by the support library, throws
 /// out of it.
 constexpr const char *ThrowingCleanupFixture = R"cpp(
+#ifdef NEVERD_TEST_MSVC_RUNTIME
+#include <exception>
+#include <cstdio>
+#include <cstdlib>
+#else
 extern "C" int printf(const char *, ...);
 extern "C" int fflush(void *);
 extern "C" void exit(int);
+#endif
 
 struct Bad {
     int id;
@@ -722,6 +729,14 @@ extern "C" __declspec(noinline) int unwind_into(int value) {
 #endif
 
 int main() {
+#ifdef NEVERD_TEST_MSVC_RUNTIME
+    // Make terminate observable independently of the CRT's default abort status.
+    std::set_terminate([] {
+        printf("terminate\n");
+        fflush(nullptr);
+        std::_Exit(3);
+    });
+#endif
     printf("normal %d\n", unwind_into(0));
     fflush(0);
     printf("unwound %d\n", unwind_into(1));
@@ -736,7 +751,7 @@ TEST(MsvcSourceEH, ADestructorThrowingDuringUnwindEndsTheProgram) {
       {ThrowingCleanupFixture,
        {"unwind_into"},
        "~bad 0\nnormal 0\n~bad 1\n",
-       {},
+       "~bad 0\nnormal 0\n~bad 1\nterminate\n",
        3,
        "Wine's runtime runs the throwing destructor's unwind action again "
        "instead of ending the program"});
