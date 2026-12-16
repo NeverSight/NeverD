@@ -11,6 +11,7 @@
 #include "JSONText.h"
 #include "SessionImpl.h"
 
+#include "neverd/debug/MapDebugContextBase.h"
 #include "neverd/loader/IDA/IDADatabase.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPIPersist.h"
@@ -18,6 +19,8 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 
+#include <algorithm>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -222,13 +225,28 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
       return Fail("unknown option " + Field.first.str());
   if (Options->get("names") && !Options->getString("names"))
     return Fail("names must be a string");
-  for (const llvm::StringRef Key : {"comments", "dry_run", "persist"})
+  // comments, a mode or a boolean, is checked with its modes below.
+  for (const llvm::StringRef Key : {"dry_run", "persist"})
     if (Options->get(Key) && !Options->getBoolean(Key))
       return Fail(Key + " must be a boolean");
   const auto NamesMode = Options->getString("names").value_or("functions");
   if (NamesMode != "functions" && NamesMode != "all" && NamesMode != "none")
     return Fail("names must be functions, all or none");
-  const bool WithComments = Options->getBoolean("comments").value_or(true);
+  // Comments inside the database's functions by default: IDA keeps the
+  // comments its loaders write (an ELF header's fields, Go's metadata) as it
+  // keeps a user's.
+  std::string CommentsMode = "functions";
+  if (const auto *Comments = Options->get("comments")) {
+    if (const auto Mode = Comments->getAsString())
+      CommentsMode = Mode->str();
+    else if (const auto All = Comments->getAsBoolean())
+      CommentsMode = *All ? "all" : "none";
+    else
+      CommentsMode.clear();
+  }
+  if (CommentsMode != "functions" && CommentsMode != "all" &&
+      CommentsMode != "none")
+    return Fail("comments must be functions, all, none or a boolean");
   const bool DryRun = Options->getBoolean("dry_run").value_or(false);
   const bool Persist = Options->getBoolean("persist").value_or(true);
 
@@ -285,6 +303,10 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
         Refuse("the image maps nothing there");
         continue;
       }
+      if (isAutomaticNameOf(Name.Name, Name.Address)) {
+        Refuse("a name made up from its address");
+        continue;
+      }
       if (neverd_name_check(Sess, Name.Address, Name.Name.c_str()) != 0) {
         Refuse(neverd_last_error(Sess));
         continue;
@@ -303,15 +325,30 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
     }
 
   size_t Commented = 0;
-  if (WithComments) {
+  if (CommentsMode != "none") {
     auto Comments = Database->comments();
     if (!Comments)
       return Fail(llvm::toString(Comments.takeError()));
+    // The code of each function: its main range and its tail chunks.
+    std::map<uint64_t, uint64_t> Code;
+    if (CommentsMode == "functions") {
+      auto Tails = Database->functionTails();
+      if (!Tails)
+        return Fail(llvm::toString(Tails.takeError()));
+      for (const auto *Ranges : {&Functions->Items, &Tails->Items})
+        for (const auto &Range : *Ranges)
+          Code[Range.Start] = std::max(Code[Range.Start], Range.End);
+    }
+    const auto InFunction = [&](uint64_t Address) {
+      auto After = Code.upper_bound(Address);
+      return After != Code.begin() && Address < std::prev(After)->second;
+    };
     // One annotation an address: its regular comment, then its repeatable
     // one.
     std::map<uint64_t, std::string> Texts;
     for (const auto &Comment : Comments->Items) {
-      if (!S->Img.getSegmentFor(Comment.Address) || Comment.Text.empty())
+      if (!S->Img.getSegmentFor(Comment.Address) || Comment.Text.empty() ||
+          (CommentsMode == "functions" && !InFunction(Comment.Address)))
         continue;
       auto &Text = Texts[Comment.Address];
       if (!Text.empty())

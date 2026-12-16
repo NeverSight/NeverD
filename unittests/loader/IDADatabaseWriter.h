@@ -149,12 +149,27 @@ inline std::string packed(uint32_t Value) {
           char((Value >> 8) & 0xFF), char(Value & 0xFF)};
 }
 
-/// The record of a function's main range \p Start, \p Size bytes long.
-inline std::pair<std::string, std::string> functionRange(uint64_t Start,
-                                                         uint64_t Size) {
+/// \p Value packed as IDA packs a 16-bit value.
+inline std::string packedWord(uint16_t Value) {
+  if (Value < 0x80)
+    return std::string(1, char(Value));
+  if (Value < 0x4000)
+    return {char(0x80 | (Value >> 8)), char(Value & 0xFF)};
+  return {char(0xFF), char(Value >> 8), char(Value & 0xFF)};
+}
+
+/// IDA's flags of a function whose prologue and stack it analyzed, and of a
+/// tail chunk (FUNC_TAIL).
+constexpr uint16_t FunctionFlags = 0x5400, TailFlags = 0x8000;
+
+/// The record of a function's main range \p Start, \p Size bytes long, or
+/// of a tail chunk where \p Flags say so.
+inline std::pair<std::string, std::string>
+functionRange(uint64_t Start, uint64_t Size, uint16_t Flags = FunctionFlags) {
   return {key(FunctionsNode, 'S', Start),
           packed(uint32_t(Start)) + packed(uint32_t(Start >> 32)) +
-              packed(uint32_t(Size)) + packed(uint32_t(Size >> 32))};
+              packed(uint32_t(Size)) + packed(uint32_t(Size >> 32)) +
+              packedWord(Flags)};
 }
 
 } // namespace ida_test

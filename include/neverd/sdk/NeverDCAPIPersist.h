@@ -68,10 +68,11 @@ NEVERD_API int neverd_annotations_load(neverd_session_t Sess);
 // ===--------------------------------------------------------------------===//
 
 /// What the IDA 9 database (.i64) at \p Path states, read without IDA, a
-/// kind at a time.  Options: {"kind": "summary" (default), "names",
-/// "comments", "functions", "segments" or "records"; "offset"; "limit"
-/// (1-4096, 256 unless given); "prefix" (records whose key starts with it,
-/// as text with \xNN escapes)}.  A summary is {"version","records",
+/// kind at a time; its functions are their main ranges, not tail chunks.
+/// Options: {"kind": "summary" (default), "names", "comments", "functions",
+/// "segments" or "records"; "offset"; "limit" (1-4096, 256 unless given);
+/// "prefix" (records whose key starts with it, as text with \xNN escapes)}.  A
+/// summary is {"version","records",
 /// "input_md5","input_sha256","names","comments","functions","segments"},
 /// each list {"count","partial"}; a page is {"kind","items","total",
 /// "offset","next_offset","partial","unread"}, rows {"address","name"},
@@ -85,12 +86,16 @@ NEVERD_API const char *neverd_ida_database_json(const char *Path,
 /// Gives the loaded image the names and comments the IDA 9 database at
 /// \p Path states, once its SHA-256 of its input is the loaded file's.
 /// Options: {"names": "functions" (default; the names of the functions it
-/// states), "all" or "none"; "comments": true (default) or false;
-/// "dry_run": false; "persist": true (default; saved with the image's names
-/// and annotations, as neverd_rename_addr and neverd_annotations_save save
-/// them) or false (this session only)}.  A name neverd_name_check refuses, or
-/// one where the image maps nothing, is listed with why, not applied; regular
-/// and repeatable comments become the address's annotation.  Fails when most of
+/// states), "all" or "none"; "comments": "functions" (default; those in the
+/// code of its functions, tail chunks included, since IDA keeps the comments
+/// its loaders write as it keeps a user's), "all" or "none" (true and false
+/// read as "all" and "none"); "dry_run": false; "persist": true (default;
+/// saved with the image's names and annotations, as neverd_rename_addr and
+/// neverd_annotations_save save them) or false (this session only)}.  A name
+/// neverd_name_check refuses, one where the image maps nothing, or one made
+/// up from its address (`sub_1000` at 0x1000) is listed with why, not
+/// applied; regular and repeatable comments become the address's annotation.
+/// Fails when most of
 /// the database's functions lie where the image maps nothing, as for a
 /// rebased database.  Returns {"database":{"version","input_sha256"},
 /// "names":{"applied","unchanged","refused":[{"address","name","reason"}]},

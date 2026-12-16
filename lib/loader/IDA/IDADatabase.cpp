@@ -41,6 +41,9 @@ namespace {
 constexpr uint16_t kVersion = 910;
 constexpr uint64_t kSpecialNodes = 0xFF00000000000000ULL;
 constexpr llvm::StringLiteral kTreeSignature = "B-tree v2";
+/// A function record's flag that it holds a tail chunk of a function whose
+/// main range lies elsewhere (IDA's FUNC_TAIL).
+constexpr uint16_t kFunctionTail = 0x8000;
 
 llvm::Error fail(const llvm::Twine &Why) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -76,6 +79,34 @@ std::optional<uint32_t> unpackDword(llvm::StringRef &Data) {
     Size = 5;
     if (Data.size() >= Size)
       Value = (B(1) << 24) | (B(2) << 16) | (B(3) << 8) | B(4);
+  } else {
+    return std::nullopt;
+  }
+  if (Data.size() < Size)
+    return std::nullopt;
+  Data = Data.drop_front(Size);
+  return Value;
+}
+
+/// A 16-bit number IDA packs in one, two or three bytes.
+std::optional<uint16_t> unpackWord(llvm::StringRef &Data) {
+  if (Data.empty())
+    return std::nullopt;
+  const auto B = [&](size_t I) { return uint16_t(uint8_t(Data[I])); };
+  const uint8_t First = uint8_t(Data[0]);
+  size_t Size = 0;
+  uint16_t Value = 0;
+  if (First < 0x80) {
+    Size = 1;
+    Value = First;
+  } else if ((First & 0xC0) == 0x80) {
+    Size = 2;
+    if (Data.size() >= Size)
+      Value = uint16_t(((First & 0x3Fu) << 8) | B(1));
+  } else if (First == 0xFF) {
+    Size = 3;
+    if (Data.size() >= Size)
+      Value = uint16_t((B(1) << 8) | B(2));
   } else {
     return std::nullopt;
   }
@@ -135,8 +166,9 @@ Database::parse(std::unique_ptr<llvm::MemoryBuffer> Buffer) {
       llvm::StringRef(reinterpret_cast<const char *>(Bytes.data() + Tree) +
                           TreeHeader,
                       kTreeSignature.size()) != kTreeSignature)
-    return fail("no B-tree v2 where the header places ID0 (a packed "
-                "database must be unpacked by IDA first)");
+    return fail("no B-tree v2 where the header places ID0: its sections are "
+                "compressed, as IDA saves a database with PACK_DATABASE = 2 "
+                "(IDA saves it readable with PACK_DATABASE = 1)");
   D.PageSize = le16(Bytes.data() + Tree + 4);
   D.Root = le32(Bytes.data() + Tree + 6);
   D.Records = le32(Bytes.data() + Tree + 10);
@@ -309,7 +341,8 @@ llvm::Expected<Inventory<AddressComment>> Database::comments() const {
 }
 
 llvm::Expected<Inventory<AddressRange>>
-Database::rangesOf(llvm::StringRef Node, llvm::StringRef What) const {
+Database::rangesOf(llvm::StringRef Node, llvm::StringRef What,
+                   std::optional<bool> Tails) const {
   Inventory<AddressRange> Ranges;
   auto Id = nodeNamed(Node);
   if (!Id)
@@ -327,14 +360,19 @@ Database::rangesOf(llvm::StringRef Node, llvm::StringRef What) const {
         llvm::StringRef Packed = Value;
         const auto Start = unpackAddress(Packed);
         const auto Size = Start ? unpackAddress(Packed) : std::nullopt;
-        if (!Size || *Start != be64(Key, 10) || *Size > UINT64_MAX - *Start) {
+        // A function record's flags follow its range.
+        const auto Flags =
+            Size && Tails ? unpackWord(Packed) : std::optional<uint16_t>(0);
+        if (!Size || !Flags || *Start != be64(Key, 10) ||
+            *Size > UINT64_MAX - *Start) {
           if (Ranges.Unread.size() < limits::loader::kMaxIDAUnreadReasons)
             Ranges.Unread.push_back("the " + What.str() + " at 0x" +
                                     llvm::utohexstr(be64(Key, 10)) +
                                     " does not unpack");
           return true;
         }
-        Ranges.Items.push_back({*Start, *Start + *Size});
+        if (!Tails || bool(*Flags & kFunctionTail) == *Tails)
+          Ranges.Items.push_back({*Start, *Start + *Size});
         return true;
       }))
     return std::move(E);
@@ -342,11 +380,15 @@ Database::rangesOf(llvm::StringRef Node, llvm::StringRef What) const {
 }
 
 llvm::Expected<Inventory<AddressRange>> Database::functions() const {
-  return rangesOf("$ funcs", "function");
+  return rangesOf("$ funcs", "function", /*Tails=*/false);
+}
+
+llvm::Expected<Inventory<AddressRange>> Database::functionTails() const {
+  return rangesOf("$ funcs", "function", /*Tails=*/true);
 }
 
 llvm::Expected<Inventory<AddressRange>> Database::segments() const {
-  return rangesOf("$ segs", "segment");
+  return rangesOf("$ segs", "segment", std::nullopt);
 }
 
 llvm::Expected<std::string> Database::rootSupval(uint64_t Index,

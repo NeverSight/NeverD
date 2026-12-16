@@ -4600,7 +4600,8 @@ mismatches; a named one fails the load unless the request takes it unchecked.
 An IDA 9 database the caller names (`neverd_session_set_ida_database_path`,
 the command line's `--ida-database`) is read last and never found beside the
 image (`debug/IDADatabaseNames`): its function names, where the image maps
-code, fill what the image, a PDB or DWARF and a MAP leave unnamed. It must
+code and the name is not one IDA made up from the address, fill what the
+image, a PDB or DWARF and a MAP leave unnamed. It must
 record its input's SHA-256, and that must be the loaded file's; otherwise the
 load fails.
 
@@ -4650,17 +4651,24 @@ input changed or a file fails to load.
 without IDA: the records of its ID0 B-tree in key order, from pages of
 prefix-compressed keys, and from them the names of addresses, regular and
 repeatable comments, the ranges of the functions and segments, and the MD5 and
-SHA-256 of the input file the database describes. Another header version, a
-packed (compressed) database, or a tree whose pages, entries or keys do not fit
-where they are fails clearly. A record of a known kind that does not unpack is
+SHA-256 of the input file the database describes. A function is its main
+range; a record whose flags mark a tail chunk (code of a function whose main
+range lies elsewhere) is listed apart from the functions. Another header
+version, a database whose sections IDA compressed (as it saves with
+`PACK_DATABASE = 2`), or a tree whose pages, entries or keys do not fit where
+they are fails clearly. A record of a known kind that does not unpack is
 reported with the reason, and its list is marked partial.
 `neverd_ida_database_json` pages through what a database states, one kind at a
 time, without a session. A load can read a database's function names as debug
 information of names alone (see Debug information files), which saves nothing. `neverd_ida_import_json` gives a session's image the
-database's function names, or all of its names, and its comments, and only
-once the database's SHA-256 of its input is the loaded file's. A name the
-image's name check refuses, or one at an address the image does not map, is
-listed with the reason and not applied. A database most of whose functions lie
+database's function names, or all of its names, and the comments in its
+functions' code, or all of its comments, and only once the database's SHA-256
+of its input is the loaded file's. IDA keeps the comments its loaders write
+(the fields of an ELF header, Go's function metadata) as it keeps a user's, so
+comments outside the functions come only when asked for. A name the image's
+name check refuses, one at an address the image does not map, or one made up
+from its address (`MapAutomaticNames.def`) is listed with the reason and not
+applied. A database most of whose functions lie
 where the image maps nothing, such as a rebased one, is refused. A dry run
 reports the same without changing the session. The import is saved with the
 image's names and annotations, or, when the options ask, held for the session

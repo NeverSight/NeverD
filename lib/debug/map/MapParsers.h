@@ -44,10 +44,6 @@ inline bool isGNUldMapHeader(llvm::StringRef Line) {
   return Line.trim().starts_with("Linker script and memory map");
 }
 
-/// Whether \p Name is a name a disassembler made up from \p Addr
-/// (MapAutomaticNames.def), which says no more than the address.
-bool isAutomaticNameOf(llvm::StringRef Name, va_t Addr);
-
 //===----------------------------------------------------------------------===//
 // Per-format parsers
 //===----------------------------------------------------------------------===//

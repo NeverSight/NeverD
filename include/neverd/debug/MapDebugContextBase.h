@@ -22,6 +22,10 @@
 
 namespace neverd {
 
+/// Whether \p Name is a name a disassembler made up from \p Addr
+/// (MapAutomaticNames.def), which says no more than the address.
+bool isAutomaticNameOf(llvm::StringRef Name, va_t Addr);
+
 struct MapImageLayout;
 
 class MapDebugContextBase : public DebugContext {
