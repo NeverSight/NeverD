@@ -106,11 +106,18 @@ FileBackend::FileBackend(std::unique_ptr<worker::Engine> Owned,
     throw transport::Error("load_failed", Refusal);
   Hash = sha256(Path, Size);
   // The refusal names the file by where the host keeps it; the reader of
-  // these answers knows the file by its name.
+  // these answers knows the file by its name. Replace the longer spelling
+  // first: /var/... is a suffix of /private/var/... on macOS.
   const auto Name = utf8(Path.filename());
-  Failure = named(Refusal, utf8(Path), Name);
-  if (const auto Canonical = fs::canonical(Path, Error); !Error)
-    Failure = named(std::move(Failure), utf8(Canonical), Name);
+  auto Location = utf8(Path);
+  std::string Other;
+  if (const auto Canonical = fs::canonical(Path, Error);
+      !Error && Canonical != Path) {
+    Other = utf8(Canonical);
+    if (Other.size() > Location.size())
+      Location.swap(Other);
+  }
+  Failure = named(named(Refusal, Location, Name), Other, Name);
 }
 
 FileBackend::~FileBackend() = default;

@@ -145,6 +145,23 @@ def report(name, result, error):
     return json.loads(result["content"][0]["text"])
 
 
+def file_only(worker, image):
+    # Use the spelling supplied by the client. On macOS /var/... is a
+    # suffix of /private/var/..., so replacing it first leaves "/private".
+    data = b"Not an image: just data\n"
+    image.write_bytes(data)
+    with WorkerSession(worker, image) as nd:
+        listing = nd.request(
+            "analysis_tools_open", path=str(image.absolute()), sha256=sha256(data).hexdigest()
+        )
+        names = {entry["name"] for entry in listing["tools"]}
+        assert (QUERIES | GUEST_QUERIES) & names == {
+            "simplify_expression", "solve_constraints", "optimize_llvm_ir"
+        }, names
+        failure = nd.call("project_metadata")["load_error"]
+        assert "/" not in failure and "\\" not in failure, failure
+
+
 def analysis(session, server, image):
     # int f(int x) { if (x == 7) return 1; return 0; }
     original = elf(bytes.fromhex("83ff07 7506 b801000000 c3 31c0 c3"))
@@ -251,6 +268,8 @@ if __name__ == "__main__":
         else:
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
+                if session is WorkerSession:
+                    file_only(server, path / "notes.dat")
                 analysis(session, server, path / "branch.elf")
                 if args.guest != "skip":
                     emulation(session, server, path / "exit.elf", args.guest == "unicorn")
