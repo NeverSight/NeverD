@@ -429,6 +429,88 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void replyLimitLeavesTheConversationUsable_data() {
+    QTest::addColumn<bool>("side");
+    QTest::addColumn<bool>("queued");
+    QTest::newRow("main") << false << false;
+    QTest::newRow("side") << true << false;
+    QTest::newRow("pending main input") << false << true;
+    QTest::newRow("pending side input") << true << true;
+  }
+  void replyLimitLeavesTheConversationUsable() {
+    QFETCH(bool, side);
+    QFETCH(bool, queued);
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto send = [&](const QString &text) {
+      if (chat) {
+        chat->setDraft(text);
+        return workspace.sendSideRequest();
+      }
+      workspace.setDraft(text);
+      return workspace.sendRequest("");
+    };
+    const auto running = [&] {
+      return chat ? chat->running() : workspace.running();
+    };
+    const auto messages = [&] {
+      return chat ? chat->messages() : workspace.messages();
+    };
+    QVERIFY(send("Write a poem"));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    if (queued)
+      QVERIFY(send("Wait for me"));
+    const QJsonObject cutOff{
+        {"status", "incomplete"},
+        {"incomplete_details", QJsonObject{{"reason", "max_output_tokens"}}}};
+    server.sendJson(0, cutOff);
+    QTRY_COMPARE(server.Requests.size(), 2);
+    auto retry = cutOff;
+    retry["output"] = QJsonArray{
+        QJsonObject{
+            {"type", "message"},
+            {"content", QJsonArray{QJsonObject{{"type", "output_text"},
+                                               {"text", "First line"}}}}},
+        QJsonObject{{"type", "function_call"},
+                    {"arguments", "incomplete-call"}}};
+    server.sendJson(1, retry);
+    QTRY_VERIFY(!running());
+    QCOMPARE(server.Requests.size(), 2);
+    const auto reply = messages().last().toMap();
+    QCOMPARE(reply["status"].toString(), "interrupted");
+    QCOMPARE(reply["text"].toString().count("First line"), 1);
+    QVERIFY(!reply["text"].toString().contains("incomplete-call"));
+    QCOMPARE(chat ? chat->queuePaused() : workspace.queuePaused(), queued);
+    if (queued) {
+      const auto pending =
+          chat ? chat->pendingInputs() : workspace.pendingInputs();
+      QCOMPARE(pending.size(), 1);
+      QCOMPARE(pending.first().toMap()["text"].toString(), "Wait for me");
+    } else {
+      QVERIFY(send("What is 2 + 2?"));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      const auto next = QJsonDocument(server.Requests[2]).toJson();
+      QVERIFY(!next.contains("incomplete-call"));
+      QVERIFY(!next.contains("First line"));
+      server.respond(2, ModelProtocol::Responses, "Four");
+      QTRY_VERIFY(!running());
+      QCOMPARE(messages().at(1).toMap()["status"].toString(), "interrupted");
+      QCOMPARE(messages().last().toMap()["status"].toString(), "succeeded");
+      QCOMPARE(messages().last().toMap()["text"].toString(), "Four");
+    }
+    QVERIFY(workspace.prepareClose());
+  }
+
   void firstQuestionTitlesStayWithTheirConversation() {
     QTemporaryDir directory;
     ModelServer server;

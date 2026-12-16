@@ -288,10 +288,13 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
     r.Output = Final["output"].toArray();
-    for (const auto &item : r.Output)
+    for (const auto &item : r.Output) {
+      if (item.toObject()["type"] != "message")
+        continue;
       for (const auto &part : item.toObject()["content"].toArray())
         if (part.toObject()["type"] == "output_text")
           r.Text += part.toObject()["text"].toString();
+    }
     return r;
   }
   if (!streaming) {
@@ -389,22 +392,25 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Output = {message};
     blocks = message["tool_calls"].toArray();
   }
-  if (!result.Error.isEmpty())
+  // A length stop can carry public prose even without streaming. Never
+  // parse, validate or dispatch any calls from that unfinished turn.
+  if (!result.Error.isEmpty() && !result.OutputLimited)
     return result;
   QSet<QString> ids;
   for (const auto &value : blocks) {
     const auto block = value.toObject();
     const QString type = block["type"].toString();
-    if (type == "text")
+    if (Protocol == ModelProtocol::Messages && type == "text")
       result.Text += block["text"].toString();
-    if (type == "message")
+    if (Protocol == ModelProtocol::Responses && type == "message")
       for (const auto &part : block["content"].toArray()) {
         if (part.toObject()["type"] == "output_text")
           result.Text += part.toObject()["text"].toString();
         if (part.toObject()["type"] == "refusal")
           result.Text += part.toObject()["refusal"].toString();
       }
-    if (type != "function_call" && type != "tool_use" && type != "function")
+    if (result.OutputLimited ||
+        (type != "function_call" && type != "tool_use" && type != "function"))
       continue;
     ModelToolCall call;
     if (type == "tool_use") {

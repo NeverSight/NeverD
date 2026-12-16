@@ -167,8 +167,8 @@
         <translation>Arrestata</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>L’ultima esecuzione è stata interrotta e non è stata ripetuta automaticamente.</translation>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>Il turno è stato interrotto e non riprenderà automaticamente.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -2202,6 +2202,10 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>Il modello ha raggiunto il limite di output. Puoi inviare un altro messaggio qui.</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>Nessuna risposta dal servizio del modello. Nuovo tentativo (%1 di %2)</translation>

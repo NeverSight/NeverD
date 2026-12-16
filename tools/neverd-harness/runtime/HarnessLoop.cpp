@@ -309,11 +309,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         return;
       }
       if (turn.OutputLimited && !RequestedShorterReply) {
-        // The reply ran into the output allowance, which for a reasoning
-        // model includes its reasoning. None of it is kept: a call cut off
-        // inside its arguments cannot run, and half an answer is not one.
-        // Ask once for a turn that fits. A second cut-off in a row ends the
-        // task as the first did before.
+        // Ask once for a shorter reply. A cut-off call must never run,
+        // and the partial turn must not enter provider history.
         RequestedShorterReply = true;
         if (!StreamedText.isEmpty() && !OutputSchema)
           emit textDelta("\n\n");
@@ -326,7 +323,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
       }
-      finishModelFailure(turn.Text, turn.Error);
+      finishModelFailure(turn.Text, turn.Error, turn.OutputLimited);
       return;
     }
     RequestedShorterReply = false;
@@ -1036,10 +1033,21 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   return {};
 }
 
-void HarnessLoop::finishModelFailure(const QString &text,
-                                     const QString &error) {
+void HarnessLoop::finishModelFailure(const QString &text, const QString &error,
+                                     bool outputLimited) {
   if (Candidate.Receipt.isEmpty() || Cancelling || !PendingSteers.isEmpty()) {
-    complete(text, error);
+    if (outputLimited && !OutputSchema && !Cancelling) {
+      // Preserve public prose for the transcript only. Some providers send
+      // the last text in the terminal event instead of streaming it.
+      if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
+        emit textDelta(text.mid(StreamedText.size()));
+      complete({},
+               tr("The model reached its output limit. You can send "
+                  "another message here."),
+               true);
+      return;
+    }
+    complete(outputLimited ? QString{} : text, error);
     return;
   }
   // New observations can coexist with the snapshot. Withdrawing or replacing
@@ -1985,7 +1993,7 @@ void HarnessLoop::cancel() {
       complete({}, tr("Analysis cancelled."));
   });
 }
-void HarnessLoop::complete(QString text, QString error) {
+void HarnessLoop::complete(QString text, QString error, bool interrupted) {
   if (!Running || Completing)
     return;
   Completing = true;
@@ -2014,14 +2022,18 @@ void HarnessLoop::complete(QString text, QString error) {
       items.append(ProviderCodec::message("assistant", summary));
     Usage.Compacting = false;
     QString storageError;
-    if (!persist(summary, items, storageError))
+    if (!persist(summary, items, storageError)) {
+      interrupted = false;
       error = tr("Unable to persist Harness context: %1").arg(storageError);
+    }
   }
-  Tools.close([this, text = std::move(text), error = std::move(error)] {
+  Tools.close([this, text = std::move(text), error = std::move(error),
+               interrupted] {
     Running = false;
     --Budget->Active;
     Key.clear();
     Status = Cancelling                                     ? "cancelled"
+             : interrupted                                  ? "interrupted"
              : !error.isEmpty()                             ? "failed"
              : SubmittedResult.value("status") == "partial" ? "partial"
                                                             : "succeeded";

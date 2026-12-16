@@ -557,7 +557,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
                 for (const auto &entry : conversation["messages"].toArray())
                   if (entry.toObject()["id"] == messageId)
                     display = entry.toObject()["text"].toString();
-              display += "\n\n" + error;
+              if (!display.isEmpty())
+                display += "\n\n";
+              display += error;
             }
             const auto reviewError = runtime->reviewError();
             const auto interruption = error.isEmpty() ? reviewError : error;
@@ -570,7 +572,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
                                                   storageError, session.Id))
                 emit operationError(storageError);
             DirtyRuns.remove(session);
-            if (cancelled || !interruption.isEmpty())
+            if ((cancelled || !interruption.isEmpty()) &&
+                (runtime->resultStatus() != "interrupted" ||
+                 !current["pendingInputs"].toArray().isEmpty()))
               setQueuePaused(session, true);
             emit workspaceChanged();
             if (session == activeSession())

@@ -195,7 +195,7 @@ Surface {
                             required property var modelData
                             visible: !modelData.objectId || modelData.objectId === panel.backend.selectedObjectId
                             Layout.fillWidth: true
-                            Label { textFormat: Text.PlainText; text: modelData.label + " · " + ({queued: qsTr("Queued"), running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped")}[modelData.state] || qsTr("Preparing")); color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            Label { textFormat: Text.PlainText; text: modelData.label + " · " + ({queued: qsTr("Queued"), running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), interrupted: qsTranslate("GoalStrip", "Last run interrupted")}[modelData.state] || qsTr("Preparing")); color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             Label { textFormat: Text.PlainText; text: modelData.activity; color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             ContextMeter { usage: modelData.context || ({}) }
                         }

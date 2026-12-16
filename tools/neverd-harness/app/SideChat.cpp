@@ -66,12 +66,17 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
           }
         }
         Conversation["messages"] = messages;
-        if (cancelled || !error.isEmpty() || !Runtime.reviewError().isEmpty())
+        if ((cancelled || !error.isEmpty() ||
+             !Runtime.reviewError().isEmpty()) &&
+            (Runtime.resultStatus() != "interrupted" ||
+             !pendingInputs().isEmpty()))
           Conversation["queuePaused"] = true;
         if (!error.isEmpty()) {
           if (text.isEmpty())
             text = answer(MessageId);
-          text += "\n\n" + error;
+          if (!text.isEmpty())
+            text += "\n\n";
+          text += error;
         }
         updateAnswer(text, Runtime.resultStatus(), false, Runtime.turnUsage());
         QString storageError;

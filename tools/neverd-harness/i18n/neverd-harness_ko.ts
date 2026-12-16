@@ -167,8 +167,8 @@
         <translation>중지됨</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>마지막 실행이 중단되었으며 자동으로 다시 시도하지 않았습니다.</translation>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>이번 응답이 중단되었습니다. 자동으로 재개되지 않습니다.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -2202,6 +2202,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>모델의 출력 한도에 도달했습니다. 이 대화에서 계속 메시지를 보낼 수 있습니다.</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>모델 서비스가 응답하지 않습니다. 다시 시도 중(%1/%2)</translation>

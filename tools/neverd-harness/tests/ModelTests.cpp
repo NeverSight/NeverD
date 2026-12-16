@@ -6070,10 +6070,15 @@ private slots:
       QVERIFY2(done[0][1].toString().isEmpty(),
                qPrintable(done[0][1].toString()));
       QCOMPARE(done[0][0].toString(), "final answer");
+      QCOMPARE(loop.status(), "succeeded");
     } else {
       QTRY_COMPARE(done.size(), 1);
       QVERIFY(!done[0][1].toString().isEmpty());
       QCOMPARE(server.Requests.size(), reasons.size());
+      QCOMPARE(loop.status(), reasons.last() == "max_output_tokens"
+                                  ? "interrupted"
+                                  : "failed");
+      QVERIFY(loop.submittedResult().isEmpty());
     }
   }
 
@@ -6546,14 +6551,26 @@ private slots:
     };
     const auto messages = decode(
         ModelProtocol::Messages,
-        R"({"stop_reason":"max_tokens","content":[{"type":"tool_use"}]})");
+        R"({"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"visible"},{"type":"tool_use"}]})");
     QVERIFY(messages.OutputLimited);
+    QCOMPARE(messages.Text, "visible");
     QVERIFY(!messages.Error.isEmpty());
     QVERIFY(messages.Calls.isEmpty());
+    const auto responses = decode(
+        ModelProtocol::Responses,
+        R"({"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},
+            "output":[{"type":"reasoning","content":[{"type":"output_text","text":"hidden"}]},
+                      {"type":"message","content":[{"type":"output_text","text":"visible"}]},
+                      {"type":"function_call","arguments":"unfinished"}]})");
+    QVERIFY(responses.OutputLimited);
+    QCOMPARE(responses.Text, "visible");
+    QVERIFY(responses.Calls.isEmpty());
+    QVERIFY(!responses.InvalidToolArguments);
     const auto chat = decode(
         ModelProtocol::ChatCompletions,
         R"({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})");
     QVERIFY(chat.OutputLimited);
+    QCOMPARE(chat.Text, "partial");
     QVERIFY(!chat.Error.isEmpty());
     QVERIFY(chat.Calls.isEmpty());
     const auto failure = decode(

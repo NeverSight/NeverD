@@ -1362,11 +1362,15 @@ additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
-A reply cut off at the output limit is discarded, and the model is asked once
-for a shorter one, with a configured reasoning effort lowered for that
-request. A reasoning model's limit covers its reasoning, so one long thought
-can use it up before any call or answer. Two cut-offs in a row end the
-question with the provider's stop reason.
+When the provider reports an output limit, Harness asks once for a shorter
+reply, lowering the configured reasoning effort for that request. If the
+shorter reply also hits the limit, the chat marks the reply **interrupted**,
+not failed or complete. Public text remains visible, but unfinished replies
+and calls are not used as completed model turns. You can send another
+message in the same conversation. Pending messages wait for your decision;
+a persistent goal does not advance automatically. Structured output still
+requires a complete, validated answer. Other failures, including malformed
+responses, are not treated as output limits.
 
 ## Investigation interactions
 

@@ -202,6 +202,8 @@ void HarnessController::goalRunFinished(const SessionKey &session,
       goal.Status = "paused";
     else if (budget->LimitReached)
       goal.Status = "budget_exhausted";
+    else if (Runtimes.value(session)->resultStatus() == "interrupted")
+      goal.Status = "interrupted";
     else if (!error.isEmpty())
       goal.Status = "failed";
     else if (report.isEmpty()) {

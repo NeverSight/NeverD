@@ -111,12 +111,13 @@ private:
   void recordOperation(const ModelToolCall &call);
   void invokeNext();
   void finishText(const QString &text);
-  void finishModelFailure(const QString &text, const QString &error);
+  void finishModelFailure(const QString &text, const QString &error,
+                          bool outputLimited = false);
   void deliverSubmission();
   QJsonArray withInvestigation(QJsonArray history) const;
   QString requestInstructions() const;
   bool applySteering();
-  void complete(QString text, QString error = {});
+  void complete(QString text, QString error = {}, bool interrupted = false);
   bool audit(QJsonObject event);
   QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
   ModelProfile Profile;
