@@ -503,6 +503,21 @@ block by its start address and returns its geometry for counterpart navigation.
 
 ## Operations
 
+The read-only operations `symbolic_explore`, `concolic_execute`,
+`emulate_process`, `emulate_driver_init`, `simplify_expression`,
+`solve_constraints` and `optimize_llvm_ir` accept the closed schemas in
+[`AnalysisQueries.cpp`](../common/binary/AnalysisQueries.cpp), also used by the
+[MCP tool catalog](../neverd-mcp/README.md#bounded-analysis-tools). Use a
+hexadecimal function address on the worker wire; MCP resolves names first.
+All require an open session. Emulation checks the original input file's
+size and timestamp and reopens it, not an analysis overlay. No file path or
+external pass is selectable. The capability denotes an exported ABI entry;
+an SDK built without the emulator returns its build-option error on use.
+Payloads preserve the SDK reports, including `ok:false` diagnostics,
+nullable fields, unknown solver results and incomplete walks. An SDK setup
+failure without a report is a worker error. The MCP adapter marks
+`ok:false` reports as tool errors without discarding their details.
+
 Manual PDB loading uses `pdb_inspect` with `{path}` first. It returns
 `{path,stamp,verified,name_count,supports_unverified_analysis}` without changing
 the project. `pdb_load` takes `{path,stamp,mode}`: `verified` requires a matching

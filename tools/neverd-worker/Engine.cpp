@@ -17,6 +17,7 @@
 #include "TablePage.h"
 #include "TextFold.h"
 #include "UnwindQuery.h"
+#include "common/binary/Tools.h"
 
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
@@ -3466,13 +3467,17 @@ Json Engine::parsedBackendText(const std::string &text) const {
     throw Error("engine_error", "Engine returned malformed JSON");
   }
 }
-ProjectHistory &Engine::history() {
-  const auto path = utf8Path(ownedString(neverd_session_file_path(session_)));
+std::string Engine::checkedInputPath(const char *changed) const {
+  const auto input = ownedString(neverd_session_file_path(session_));
+  const auto path = utf8Path(input);
   if (fs::file_size(path) != loadedSize_ ||
       fs::last_write_time(path) != loadedTime_)
-    throw Error(
-        "input_changed",
-        "Input changed while the Session was open; reopen it before editing");
+    throw Error("input_changed", changed);
+  return input;
+}
+ProjectHistory &Engine::history() {
+  const auto input = checkedInputPath(
+      "Input changed while the Session was open; reopen it before editing");
   if (!history_) {
     const auto arch = folded(ownedString(neverd_session_arch_name(session_)));
     if (arch == "evm" || arch == "sbf")
@@ -3487,8 +3492,7 @@ ProjectHistory &Engine::history() {
                                       .value("hashes", Json::object())
                                       .value("sha256", std::string());
     history_ = std::make_unique<ProjectHistory>(
-        utf8Path(ownedString(neverd_session_file_path(session_))), hash,
-        version(), readOnly_, atomicWrite);
+        utf8Path(input), hash, version(), readOnly_, atomicWrite);
     // What the record says, the input's name, size and hash, holds while the
     // session keeps the input: once recorded, a later commit records it again.
     history_->onCommit([this, recorded = false]() mutable {
@@ -4293,10 +4297,7 @@ Json Engine::updateAnalysisNames(const Json &snapshot) {
         input.at("stamp"))
       throw Error("input_changed",
                   "A loaded debug file changed; restore analysis again");
-  const auto path = ownedString(neverd_session_file_path(session_));
-  if (fs::file_size(utf8Path(path)) != loadedSize_ ||
-      fs::last_write_time(utf8Path(path)) != loadedTime_)
-    throw Error("input_changed", "The analysis input changed; reopen it");
+  const auto path = checkedInputPath();
   // An owner that answered before its write reached the disk says so: the
   // replica takes what changed as the owner did, and reads the disk only for
   // what it cannot take so, once the write is there (awaitOwnerWrite).
@@ -7946,6 +7947,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     sectionsDirty_ = false;
     return metadata();
   }
+  if (const auto *query = binary_tools::findAnalysisQuery(operation))
+    return analysisQuery(*query, p);
   if (operation == "call_paths" || operation == "call_tree") {
     const auto query =
         operation == "call_paths" ? callPathsFunction() : callTreeFunction();

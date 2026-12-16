@@ -44,7 +44,7 @@ target_link_libraries(neverd_worker_format PUBLIC neverd_worker_protocol)
 target_include_directories(neverd_worker_format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_link_libraries(neverd_worker_graph PUBLIC neverd_worker_protocol)
 # The engine the worker serves, which neverd-mcp also runs in its own process.
-set(_worker_engine_sources Engine.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
+set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
   PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
   LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
   ProjectHistory.cpp Contributions.cpp ToolQueries.cpp ../common/binary/EngineBackend.cpp)

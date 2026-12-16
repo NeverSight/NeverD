@@ -393,6 +393,28 @@ MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
       {"read_bytes", {{"address", "0X10"}}},
       {"read_bytes", {{"address", "name\nwith a line"}}},
       {"read_decompilation", {{"address", "0x1"}, {"representation", "shell"}}},
+      {"read_decompilation",
+       {{"address", "0x1"},
+        {"source_options",
+         {{"llvm_optimization", "custom"}, {"llvm_passes", {"external"}}}}}},
+      {"symbolic_explore", {{"address", "f"}, {"max_steps", 0}}},
+      {"symbolic_explore", {{"address", "f"}, {"max_paths", 1000000}}},
+      {"concolic_execute",
+       {{"address", "f"},
+        {"register_seeds", {{{"offset", 0}, {"bytes", 1}, {"value", 0}}}}}},
+      {"concolic_execute",
+       {{"address", "f"},
+        {"register_seeds",
+         {{{"offset", 0}, {"bytes", 1}, {"value", "0x12"}, {"path", "a"}}}}}},
+      {"emulate_process", {{"profile", "linux-elf64-v1"}, {"path", "other"}}},
+      {"emulate_process",
+       {{"profile", "android-aarch64-api28-v1"},
+        {"android", {{"entry_symbol", "f"}, {"path", "other"}}}}},
+      {"emulate_driver_init", {{"scenario", Json::object()}}},
+      {"emulate_driver_init", {{"timeout_milliseconds", 0}}},
+      {"solve_constraints", {{"expression", std::string("1\0+0", 4)}}},
+      {"simplify_expression", {{"expression", "a"}, {"width", -1}}},
+      {"optimize_llvm_ir", {{"ir", "x"}, {"exhaustive", true}}},
       {"open", {{"path", "/new/input"}}},
       {"rename", {{"name", "new"}}},
       {"read_disassembly", Json::array()}};
@@ -444,6 +466,48 @@ MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
           "a workbench adds its own tools");
   require(Tools.back()["annotations"]["readOnlyHint"] == false,
           "navigation is no read");
+}
+
+MCP_TEST(AnalysisIsExplicitAndKeepsBoundedReports) {
+  FakeBackend Session(true);
+  Server Service(Session);
+  ready(Service);
+  for (const auto *Operation : {"emulate_process", "emulate_driver_init",
+                                "symbolic_explore", "optimize_llvm_ir"})
+    require(
+        rpcError(Service, request("resources/read",
+                                  {{"uri", std::string("neverd://project/") +
+                                               Operation}})) == -32002,
+        "resource reads cannot implicitly run an analysis");
+  require(Session.Calls.empty(), "no implicit worker call");
+
+  Session.Replies.push_back(
+      {{"status", "ok"},
+       {"revision", "42"},
+       {"payload", {{"address", "0x1020"}, {"function_address", "0x1000"}}}});
+  Session.Response["payload"] = {{"ok", true},
+                                 {"complete", false},
+                                 {"exact", false},
+                                 {"paths", Json::array()}};
+  auto Result = call(Service, "symbolic_explore",
+                     {{"address", "label"}, {"include_expressions", true}});
+  const auto Report = transport::parseJson(text(Result));
+  require(Session.Calls.size() == 2 &&
+              Session.Calls[0].Operation == "resolve" &&
+              Session.Calls[1].Operation == "symbolic_explore" &&
+              Session.Calls[1].Payload ==
+                  Json{{"address", "0x1000"}, {"include_expressions", true}},
+          "symbolic queries resolve names to the containing function");
+  require(!Result.at("isError").get<bool>() && Report["complete"] == false &&
+              Report["paths"] == Json::array() && Report["revision"] == "42",
+          "a partial report is evidence and retains empty arrays");
+
+  Session.Response["payload"] = {
+      {"ok", false}, {"error", "syntax"}, {"offset", 2}};
+  Result = call(Service, "solve_constraints", {{"expression", "x+"}});
+  require(Result["isError"] == true &&
+              transport::parseJson(text(Result))["offset"] == 2,
+          "typed SDK errors reach the tool caller");
 }
 
 MCP_TEST(ResourcesAreScopedAndPaginated) {

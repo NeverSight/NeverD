@@ -43,7 +43,14 @@ def run(executable):
         assert "analysis_tools_open" in client.hello["capabilities"]
         listed = ok(client, "analysis_tools_open", {"path": str(image), "sha256": identity})
         names = {entry["name"] for entry in listed["tools"]}
-        assert {"project_metadata", "inspect_binary_overview"} <= names, names
+        assert {"project_metadata", "inspect_binary_overview", "solve_constraints"} <= names, names
+        # This fixture's older ABI has no solver: it must surface a tool
+        # error, not report the constraint as undecidable or unsatisfiable.
+        missing = ok(client, "analysis_tool_call", {
+            "name": "solve_constraints", "arguments": {"expression": "x == 0"},
+        })
+        assert missing["isError"], missing
+        assert json.loads(missing["content"][0]["text"])["error"]["code"] == "unsupported", missing
 
         metadata = json.loads(tool(client, "project_metadata"))
         assert metadata["path"] == "plain.bin", metadata
@@ -56,8 +63,9 @@ def run(executable):
             reply = client.call("analysis_tool_call", {"name": name, "arguments": {}})
             assert str(root) not in json.dumps(reply, ensure_ascii=False), (name, reply)
 
-        # The worker's own answer is for the program that opened the input.
-        assert ok(client, "metadata")["path"] == str(image)
+        # The worker opens the canonical path (e.g. /var -> /private/var on
+        # macOS). Only the program that opened the input sees the directory.
+        assert Path(ok(client, "metadata")["path"]) == image.resolve()
 
         # A call that failed leaves the engine's error set until the next
         # call that reports through it. The layout views do not, so they

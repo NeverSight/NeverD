@@ -8,6 +8,7 @@
 #include "ToolQueries.h"
 #include "UnwindQuery.h"
 #include "WebEngine.h"
+#include "common/binary/Tools.h"
 
 #include "neverd/sdk/NeverDCAPIObjectInspector.h"
 #include "neverd/sdk/NeverDCAPISession.h"
@@ -588,6 +589,9 @@ Json hello() {
   }
   if (Engine::loadsDwarfFiles())
     result["capabilities"].push_back("dwarf_load");
+  for (const auto &query : neverd::binary_tools::analysisQueries())
+    if (engineSymbol<void (*)()>(query.Symbol))
+      result["capabilities"].push_back(query.Name);
   if (Engine::findsCallPaths())
     for (const char *operation : {"call_paths", "call_tree"})
       result["capabilities"].push_back(operation);

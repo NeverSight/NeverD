@@ -26,6 +26,10 @@
 #include <utility>
 #include <vector>
 
+namespace neverd::binary_tools {
+struct AnalysisQuery;
+}
+
 namespace neverd::worker {
 class ComparisonService;
 class LineageService;
@@ -169,6 +173,10 @@ public:
   Json originalCallSites(std::uint64_t address);
 
 private:
+  Json analysisQuery(const binary_tools::AnalysisQuery &query,
+                     const Json &payload);
+  std::string checkedInputPath(
+      const char *changed = "The analysis input changed; reopen it") const;
   Json executeImpl(const std::string &operation, const Json &payload,
                    EncodedPayload *encoded);
   std::unique_ptr<ComparisonService> comparison_;

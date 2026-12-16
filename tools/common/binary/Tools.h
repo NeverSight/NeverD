@@ -48,6 +48,21 @@ struct Tool {
   const Json &schema() const { return Listed.at("inputSchema"); }
 };
 
+/// Bounded SDK calls, available only through an explicit tool request.
+/// The raw worker request and the public tool share the same parameters.
+struct AnalysisQuery {
+  const char *Name;
+  const char *Symbol;
+  const char *Description;
+  Json Schema;
+};
+const std::vector<AnalysisQuery> &analysisQueries();
+const AnalysisQuery *findAnalysisQuery(std::string_view Operation);
+
+/// Schemas shared by the catalog and the Harness's direct actions.
+Json address();
+Json sourceOptionsSchema();
+
 /// The tools of every session.
 const std::vector<Tool> &projectTools();
 /// The tools of a workbench's shared session: its selection, and navigation.
@@ -77,10 +92,13 @@ bool truthy(const Json &Value);
 bool hexAddress(std::string_view Text);
 
 /// The text an agent reads for one worker response, and whether it reports
-/// an error.  \p Arguments are the tool's, for the shape they ask for.
+/// an error. An analysis report with ok=false is a tool error even when its
+/// transport succeeded. \p Arguments are the tool's, for the shape they ask
+/// for.
 std::pair<std::string, bool>
 compactResult(const std::string &Operation, const Json &Arguments,
-              const Json &Response, const reading::TemporaryNames *Numbers = nullptr);
+              const Json &Response,
+              const reading::TemporaryNames *Numbers = nullptr);
 
 } // namespace neverd::binary_tools
 

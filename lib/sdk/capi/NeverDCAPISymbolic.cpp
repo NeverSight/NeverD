@@ -12,13 +12,18 @@
 #include "SessionImpl.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPI.h"
+#include "neverd/solver/BitVectorSolver.h"
 #include "neverd/symbolic/SymExplore.h"
+#include "neverd/symbolic/SymParse.h"
 
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 
 #include <cstddef>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::sdk;
@@ -76,6 +81,39 @@ llvm::json::Object errorReport(llvm::StringRef Message) {
 } // namespace
 
 extern "C" {
+
+const char *neverd_solve_constraints_json_v1(const char *Expression,
+                                             unsigned Width) {
+  symbolic::SymContext Context;
+  const auto Parsed =
+      symbolic::parseSymExpr(Context, Expression ? Expression : "",
+                             Width ? Width : kDefaultSymbolicWidth);
+  if (!Parsed) {
+    auto Report = errorReport(Parsed.Error);
+    Report["offset"] = Parsed.ErrorOffset;
+    return dupStr(jsonToString(std::move(Report)));
+  }
+  solver::BitVectorModel Model;
+  const auto Status = solver::checkSat(Context, Parsed.Root, &Model,
+                                       solver::SolverOptions::sourceView());
+  if (Status == solver::SatResult::Invalid)
+    return dupStr(jsonToString(errorReport("invalid bitvector constraint")));
+  llvm::json::Object Report{{"ok", true},
+                            {"status", solver::satResultName(Status)}};
+  if (Status == solver::SatResult::Sat) {
+    llvm::json::Array Assignments;
+    for (const auto Id : Model.vars()) {
+      const auto &Var = Context.varInfo(Id);
+      const auto Hex =
+          llvm::toString(*Model.value(Id), 16, /*Signed=*/false,
+                         /*formatAsCLiteral=*/false, /*UpperCase=*/false);
+      Assignments.push_back(llvm::json::Object{
+          {"name", Var.Name}, {"width", Var.Width}, {"value", "0x" + Hex}});
+    }
+    Report["model"] = std::move(Assignments);
+  }
+  return dupStr(jsonToString(std::move(Report)));
+}
 
 const char *
 neverd_symbolic_explore_json(neverd_session_t Sess, neverd_va_t FuncEntry,

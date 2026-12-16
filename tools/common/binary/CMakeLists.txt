@@ -6,7 +6,7 @@ if(NOT TARGET neverd_source_reading)
 endif()
 find_package(Threads REQUIRED)
 
-add_library(neverd_binary_queries STATIC ARMModes.cpp Backend.cpp Queries.cpp Tools.cpp)
+add_library(neverd_binary_queries STATIC AnalysisQueries.cpp ARMModes.cpp Backend.cpp Queries.cpp Tools.cpp)
 target_compile_features(neverd_binary_queries PUBLIC cxx_std_20)
 target_include_directories(neverd_binary_queries PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/../.."

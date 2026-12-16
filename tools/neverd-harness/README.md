@@ -702,6 +702,23 @@ The conversation can query a registered object directly with `list_functions`,
 `list_xrefs` where supported by the MCP service. Each takes an `object_id` and
 returns paged engine evidence. If the ID is omitted, the current or sole
 object is used.
+
+The [bounded analysis tools](../neverd-mcp/README.md#bounded-analysis-tools)
+are native Harness actions, not shell commands: `symbolic_explore`,
+`concolic_execute`, `emulate_process`, `emulate_driver_init`,
+`simplify_expression`, `solve_constraints` and `optimize_llvm_ir`. Request them
+by name, or search in English or Chinese with `tool_search`. For example, call
+`solve_constraints` with `{"expression":"x + 1 == 0 && x > 0","width":8}`.
+Only `sat` carries a model. Do not treat `unknown` as `unsat` or a partial
+path exploration as exhaustive. Guest runs require the corresponding build
+options and use only the opened file, not edits or a host process.
+
+`read_decompilation` accepts `source_options` for per-request simplification
+and a selection of built-in LLVM-C passes. Use `representation: "llvm"` with
+`prelude: true`, `exact: true` and `format: "json"` to retrieve a module.
+Edit the returned text on a copy, then pass it to `optimize_llvm_ir`. Neither
+operation installs code, writes to the project or loads external passes.
+
 `list_strings` and `find_string_references` also accept `filters` with a `terms`
 array of 1 to 32 nonblank strings. Omit the single `filter` in this form.
 The model sees the nested constraints in the tool schema during eager and
@@ -1621,6 +1638,14 @@ with the product). It reads JSON from stdin so credentials need not be placed in
 command-line arguments or fixture files. It drives the same controller and
 runtime as the GUI. `tests/fixtures/message_codec.c` supplies a small PE library
 with checkable parser/checksum semantics for real ND/model acceptance.
+For a one-shot model/tool check, send `ephemeral: true` plus `model`,
+`apiKey`, `binary`, `worker`, `prompt` and `output` on stdin. Use `mcp` instead
+of `worker` to check an external provider. Optional `eager: true` sends all
+tool definitions immediately. This mode uses the production `ResearchRuntime`
+with a temporary project, without updating credentials or desktop settings.
+The output includes the answer and tool execution previews; use disposable
+fixtures since the selected model provider receives the evidence.
+
 Workspace tests additionally cover bundle/helper discovery, executable admission,
 foreign absolute-path preservation, and hash-checked object relocation while
 switching projects. Credential tests cover deferred settings commit, reload and

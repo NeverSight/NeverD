@@ -217,7 +217,8 @@ Queries::resolveAddress(const std::string &Operation, Json &Arguments,
   const bool CodeView =
       Operation == "decompile" || Operation == "cfg" ||
       Operation == "cfg_summary" || Operation == "stack_frame" ||
-      Operation == "function_type" || Operation == "source_variables";
+      Operation == "function_type" || Operation == "source_variables" ||
+      Operation == "symbolic_explore" || Operation == "concolic_execute";
   const auto &Entry = member(Found, "function_address");
   Arguments["address"] =
       CodeView && truthy(Entry) ? Entry : member(Found, "address");
@@ -658,7 +659,8 @@ Json Queries::readResource(const Json &Given) {
     Selected = running(workbenchTools(), Operation);
   else if (Authority == "project")
     Selected = running(projectTools(), Operation);
-  if (!Selected)
+  // A resource read must never initiate a solver, guest or IR transaction.
+  if (!Selected || findAnalysisQuery(Operation))
     throw QueryError{-32002, "Resource not found"};
   Json Arguments = Json::object();
   for (auto &[Key, Value] : parameters(Query)) {

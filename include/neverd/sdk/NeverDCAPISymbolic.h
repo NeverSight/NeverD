@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Bounded symbolic and concolic execution of native LowIR functions and the
-/// resource limits that bound each walk.
+/// Bounded symbolic and concolic execution of native LowIR functions and
+/// independent constraint solving over infix bitvector expressions.
 ///
 /// All returned strings are heap-allocated via strdup(); callers must
 /// free them with neverd_free_string().
@@ -60,6 +60,15 @@ typedef struct neverd_symbolic_explore_options {
 NEVERD_API const char *
 neverd_symbolic_explore_json(neverd_session_t Sess, neverd_va_t FuncEntry,
                              const neverd_symbolic_explore_options *Options);
+
+/// Decide one infix bitvector predicate without a loaded session. Use && to
+/// conjoin constraints. A wider expression holds when nonzero. Width is the
+/// default leaf width (zero selects the SDK default), as for simplify_expr.
+/// The bounded built-in solver reports status sat, unsat or unknown. Only sat
+/// has a model: an array of {name,width,value} with exact hexadecimal values.
+/// Parse errors have ok=false and a byte offset. Free with neverd_free_string.
+NEVERD_API const char *neverd_solve_constraints_json_v1(const char *Expression,
+                                                        unsigned Width);
 
 // ===--------------------------------------------------------------------===//
 // LowIR concolic branch flipping v1

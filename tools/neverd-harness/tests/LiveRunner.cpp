@@ -7,7 +7,9 @@
 /// Exercise the same controller as the GUI. Secrets enter only through stdin.
 //===----------------------------------------------------------------------===//
 #include "app/HarnessController.h"
+#include "models/Credentials.h"
 #include "project/MemoryStore.h"
+#include "runtime/ResearchRuntime.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -15,20 +17,77 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
 #include <cstdio>
 
 using namespace neverd::harness;
+
+// One-shot acceptance uses the production model/tool loop without updating a
+// controller profile or putting the stdin credential in the system keyring.
+static int ephemeralRun(QCoreApplication &app, const QJsonObject &options) {
+  QString error;
+  const auto profile =
+      ModelProfile::fromJson(options["model"].toObject(), error);
+  const auto key = options["apiKey"].toString();
+  if (!profile || !profile->validate(error) ||
+      !Credentials::validateKey(key, error) ||
+      (!key.isEmpty() && !profile->carriesKeysSafely())) {
+    QTextStream(stderr) << (error.isEmpty() ? "Unsafe model URL" : error)
+                        << '\n';
+    return 2;
+  }
+  QTemporaryDir directory;
+  auto project =
+      ProjectStore::create(directory.path(), "Harness live validation", error);
+  if (!project ||
+      !ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(options["binary"].toString()),
+          error)) {
+    QTextStream(stderr) << error << '\n';
+    return 2;
+  }
+  ResearchRuntime runtime;
+  QObject::connect(
+      &runtime, &ResearchRuntime::finished, &app,
+      [&](const QString &text, const QString &issue, bool cancelled) {
+        const QJsonObject result{
+            {"text", text},
+            {"error", issue},
+            {"cancelled", cancelled},
+            {"execution", QJsonArray::fromVariantList(runtime.execution())}};
+        const bool written = ProjectStore::writeJson(
+            options["output"].toString(), result, error);
+        if (!written)
+          QTextStream(stderr) << error << '\n';
+        app.exit(written && issue.isEmpty() && !cancelled ? 0 : 1);
+      });
+  ResearchRunOptions run;
+  run.WorkerPath = options["worker"].toString();
+  run.EagerTools = options["eager"].toBool();
+  run.UseMemory = false;
+  if (!runtime.start(*project, *profile, key, options["mcp"].toString(),
+                     options["prompt"].toString(), project->Objects.front().Id,
+                     {}, error, run)) {
+    QTextStream(stderr) << error << '\n';
+    return 2;
+  }
+  return app.exec();
+}
+
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
   QFile input;
-  input.open(stdin, QIODevice::ReadOnly);
+  if (!input.open(stdin, QIODevice::ReadOnly))
+    return 2;
   QJsonParseError parse;
   const auto document = QJsonDocument::fromJson(input.readAll(), &parse);
   if (parse.error != QJsonParseError::NoError || !document.isObject())
     return 2;
   const auto options = document.object();
+  if (options["ephemeral"].toBool())
+    return ephemeralRun(app, options);
   HarnessController controller(options["dataDir"].toString());
   QString error;
   bool failed = false;

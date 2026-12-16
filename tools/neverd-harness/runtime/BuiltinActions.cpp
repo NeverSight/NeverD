@@ -79,7 +79,11 @@ struct FunctionGroupsThisTurn {
 
 QJsonObject reuseFunctionSource(const QJsonObject &group,
                                 const QJsonObject &args) {
-  if (args["representation"] != "source" || args["offset"].toInteger() != 0)
+  // A grouped preview is only the default source view, not a caller's
+  // custom rendering or its whole module with declarations.
+  if (args["representation"] != "source" || args["offset"].toInteger() != 0 ||
+      args.contains("source_options") || args.contains("prelude") ||
+      args.contains("exact") || args.contains("format"))
     return {};
 
   const auto revision = group["revision"].toString();
@@ -347,7 +351,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     // it has.
     add("read_decompilation",
         "Read exact source, fast pseudocode for reading, or IR. Continue at "
-        "next_offset or skip declarations with body_offset.",
+        "next_offset or skip declarations with body_offset. For an editable "
+        "LLVM module use llvm, prelude=true, exact=true and format=json. "
+        "source_options.symbolic toggles source simplification; llvmc accepts "
+        "custom optimization with selected built-in llvm_passes.",
         {objectId, param("address", "Function name or hex VA"),
          QJsonObject{
              {"id", "representation"},
@@ -356,14 +363,40 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
              {"default", "source"},
              {"choices", QJsonArray{"source", "fast", "c", "rust", "go",
                                     "llvmc", "low", "med", "high", "llvm"}}},
+         QJsonObject{{"id", "source_options"},
+                     {"title", "Per-query source options"},
+                     {"type", "object"},
+                     {"default", QJsonObject{}},
+                     {"model_schema",
+                      NphTools::object(binary_tools::sourceOptionsSchema())}},
+         QJsonObject{{"id", "prelude"},
+                     {"title", "Include declarations"},
+                     {"type", "boolean"},
+                     {"default", false}},
+         QJsonObject{{"id", "exact"},
+                     {"title", "Keep the engine spelling"},
+                     {"type", "boolean"},
+                     {"default", false}},
+         QJsonObject{{"id", "format"},
+                     {"type", "choice"},
+                     {"title", "Code page format"},
+                     {"default", "text"},
+                     {"choices", QJsonArray{"text", "json"}}},
          offset,
          integer("limit", "Maximum output lines", 50, 1,
                  limits::binary_tools::
                      kToolsCatalogReadDecompilationLimitIntegerMaximum),
          revision},
         onObject([this, loop, functionGroups](const AnalysisObject &target,
-                                              Call call,
-                                              const QJsonObject &args) {
+                                              Call call, QJsonObject args) {
+          // Don't send defaults to older, explicitly configured providers.
+          if (args.value("source_options").toObject().isEmpty())
+            args.remove("source_options");
+          for (const auto *flag : {"prelude", "exact"})
+            if (!args.value(flag).toBool())
+              args.remove(flag);
+          if (args.value("format") == "text")
+            args.remove("format");
           const auto *engine = Engines.value(target.Id);
           const auto group = functionGroups->ByObject.constFind(target.Id);
           if (functionGroups->Step == loop->steps() &&
@@ -519,7 +552,7 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
        objectId},
       [this, loop, bound](Call call) { runScript(*loop, bound, call); });
 
-  if (!McpPath.isEmpty() || WorkerPath.isEmpty())
+  if (McpPath.isEmpty() && WorkerPath.isEmpty())
     return;
   const QHash<QString, QStringList> aliases{
       {"project_metadata", {"binary metadata", "文件概况", "文件信息"}},
@@ -539,10 +572,31 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       {"read_local_type",
        {"type layout", "struct fields", "类型布局", "结构体字段"}},
       {"read_unwind_frame", {"exception", "unwind", "异常", "展开信息"}},
+      {"symbolic_explore",
+       {"symbolic execution", "path predicates", "符号执行", "路径谓词"}},
+      {"concolic_execute",
+       {"concolic", "branch replay", "混合执行", "分支回放"}},
+      {"emulate_process",
+       {"process emulation", "guest process", "进程模拟", "模拟执行进程"}},
+      {"emulate_driver_init",
+       {"driver initialization", "driver emulation", "驱动初始化", "驱动模拟"}},
+      {"simplify_expression",
+       {"expression simplification", "simplify expression", "表达式化简",
+        "化简表达式"}},
+      {"solve_constraints",
+       {"constraint solver", "constraint solving", "约束求解", "求解约束"}},
+      {"optimize_llvm_ir",
+       {"IR edit", "LLVM optimization", "custom pass", "IR 修改", "IR 优化",
+        "自定义 Pass"}},
   };
   for (const auto &definition : binary_tools::projectTools()) {
     if (!error.isEmpty())
       return;
+    // External providers keep their own catalog via nd_tools. Offer the
+    // shared analysis queries directly as well, subject to discovery below.
+    if (!McpPath.isEmpty() &&
+        !binary_tools::findAnalysisQuery(definition.name()))
+      continue;
     const auto name = QString::fromStdString(definition.name());
     if (registered.contains(name))
       continue;

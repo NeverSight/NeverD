@@ -2606,6 +2606,46 @@
       }
     },
     {
+      "id": "symbolic.solver.bitvector-constraints",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "symbolic",
+      "targets": [
+        "infix bitvector predicates"
+      ],
+      "docs": [
+        "docs/solver.md",
+        "tools/neverd-mcp/README.md"
+      ],
+      "limitations": [
+        "the built-in solver is bounded; a width or work limit can return unknown, not a proof of unsatisfiability",
+        "only a satisfiable predicate yields a model; names are paired with bit widths and values are hexadecimal"
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.ConstraintResultsKeepWidthsAndIncompleteness",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_solve_constraints_json_v1"
+        ],
+        "python": [],
+        "cli": [],
+        "json": [
+          "neverd_solve_constraints_json_v1"
+        ]
+      }
+    },
+    {
       "id": "symbolic.execution.path-exploration",
       "kind": "analysis",
       "status": "experimental",

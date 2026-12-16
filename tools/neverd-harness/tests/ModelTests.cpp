@@ -1267,13 +1267,42 @@ private slots:
     profile.Model = "mock";
     profile.BaseUrl = server.url();
     ResearchRuntime runtime;
-    QVERIFY2(runtime.start(*project, profile, {}, fixture, "Inspect transform",
+    const auto prompt =
+        QStringLiteral("Inspect transform: "
+                       "符号执行、混合执行、进程模拟、驱动初始化、表达式化简、"
+                       "约束求解、IR 修改");
+    QVERIFY2(runtime.start(*project, profile, {}, fixture, prompt,
                            project->Objects.first().Id, {}, error),
              qPrintable(error));
     QTRY_COMPARE(server.Requests.size(), 1);
     QVERIFY(advertises(server.Requests[0], "inspect_binary"));
+    // A task can request deferred analyses in the user's language. An
+    // older provider must still remove them on discovery.
+    const QStringList queries{"symbolic_explore",    "concolic_execute",
+                              "emulate_process",     "emulate_driver_init",
+                              "simplify_expression", "solve_constraints",
+                              "optimize_llvm_ir"};
+    for (const auto &name : queries)
+      QVERIFY2(advertises(server.Requests[0], name), qPrintable(name));
+    QVERIFY(advertises(server.Requests[0], "read_decompilation"));
+    for (const auto &entry : server.Requests[0]["tools"].toArray()) {
+      const auto tool = entry.toObject();
+      if (tool["name"] != "read_decompilation")
+        continue;
+      const auto properties =
+          tool["parameters"].toObject()["properties"].toObject();
+      QVERIFY(properties.contains("prelude"));
+      QVERIFY(properties.contains("exact"));
+      QVERIFY(properties.contains("format"));
+      const auto options =
+          properties["source_options"].toObject()["properties"].toObject();
+      QVERIFY(options.contains("symbolic"));
+      QVERIFY(options.contains("llvm_passes"));
+    }
     server.respond(0, response({toolCall("inspect_binary", "unknown-layout")}));
     QTRY_COMPARE(server.Requests.size(), 2);
+    for (const auto &name : queries)
+      QVERIFY2(!advertises(server.Requests[1], name), qPrintable(name));
     QVERIFY(!advertises(server.Requests[1], "inspect_binary"));
     QVERIFY(!advertises(server.Requests[1], "list_functions"));
     QVERIFY(advertises(server.Requests[1], "read_file_bytes"));

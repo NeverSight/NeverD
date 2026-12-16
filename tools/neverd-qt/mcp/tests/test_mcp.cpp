@@ -81,10 +81,26 @@ private slots:
     QCOMPARE(response.value("request_id").toString(), "caller-id");
     QCOMPARE(response.value("revision").toString(), "71");
     // The attached binary queries reach this same session.
-    for (const char *operation :
-         {"resolve", "imports", "string_references", "call_paths", "call_tree",
-          "search", "cfg_summary", "function_type", "stack_frame",
-          "source_variables", "local_types", "local_type", "unwind_frame"}) {
+    for (const char *operation : {"resolve",
+                                  "imports",
+                                  "string_references",
+                                  "call_paths",
+                                  "call_tree",
+                                  "search",
+                                  "cfg_summary",
+                                  "function_type",
+                                  "stack_frame",
+                                  "source_variables",
+                                  "local_types",
+                                  "local_type",
+                                  "unwind_frame",
+                                  "symbolic_explore",
+                                  "concolic_execute",
+                                  "emulate_process",
+                                  "emulate_driver_init",
+                                  "simplify_expression",
+                                  "solve_constraints",
+                                  "optimize_llvm_ir"}) {
       const QString name = QString::fromLatin1(operation);
       sendFrame(socket, {{"protocol_major", 1},
                          {"request_id", name},

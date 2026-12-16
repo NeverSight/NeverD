@@ -2023,6 +2023,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_solve_constraints_json_v1",
+    "const char *",
+    ["const char *", "unsigned"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_emulate_driver_json",
     "const char *",
     ["neverd_session_t", "const char *", "const neverd_driver_options_v1 *"],

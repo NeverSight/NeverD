@@ -128,6 +128,40 @@ TEST(NeverDSemanticCAPI, StableEnumsAndNamesArePinned) {
                "invalid");
 }
 
+TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
+  auto Solve = [](const char *Expression) {
+    const char *JSON = neverd_solve_constraints_json_v1(Expression, 0);
+    auto Object = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Object;
+  };
+  const auto Sat = Solve("x#64 + 1#64 == 0#64");
+  EXPECT_EQ(Sat.getString("status"), "sat");
+  const auto *Model = Sat.getArray("model");
+  ASSERT_NE(Model, nullptr);
+  ASSERT_EQ(Model->size(), 1u);
+  const auto *Assignment = Model->front().getAsObject();
+  ASSERT_NE(Assignment, nullptr);
+  EXPECT_EQ(Assignment->getString("name"), "x");
+  EXPECT_EQ(Assignment->getInteger("width"), 64);
+  EXPECT_EQ(Assignment->getString("value"), "0xffffffffffffffff");
+
+  const auto Unsat = Solve("x == 0 && x == 1");
+  EXPECT_EQ(Unsat.getString("status"), "unsat");
+  EXPECT_EQ(Unsat.get("model"), nullptr);
+  // Legal syntax beyond the bounded bit-blaster's width is not a proof.
+  const auto Unknown = Solve("x#512 == 1#512");
+  EXPECT_EQ(Unknown.getString("status"), "unknown");
+  EXPECT_EQ(Unknown.get("model"), nullptr);
+  for (const char *Text : {static_cast<const char *>(nullptr), "x +"}) {
+    const auto Invalid = Solve(Text);
+    EXPECT_EQ(Invalid.getBoolean("ok"), false);
+    EXPECT_TRUE(Invalid.getString("error"));
+    EXPECT_TRUE(Invalid.getInteger("offset"));
+    EXPECT_EQ(Invalid.get("status"), nullptr);
+  }
+}
+
 TEST(NeverDSemanticCAPI, LegacySimplificationRemainsMBAOnly) {
   // For b = x & 1, both 0 >> 0 and 1 >> 1 equal zero. The variable
   // shift gives synthesis a one-node candidate outside the MBA rules.

@@ -916,6 +916,15 @@ add_custom_command(OUTPUT "${_driver_seh_v2_image}" "${_driver_seh_v2_object}"
   VERBATIM)
 list(APPEND _driver_outputs "${_driver_seh_v2_image}")
 add_custom_target(NeverDDriverFixtures DEPENDS ${_driver_outputs})
+if(TARGET neverd-mcp-process-tests AND NEVERD_EMULATION_BACKEND_UNICORN AND Python3_EXECUTABLE)
+  add_custom_target(NeverDMCPDriverFixture DEPENDS "${_driver_fixture_dir}/success.sys")
+  add_dependencies(neverd-mcp-process-tests NeverDMCPDriverFixture)
+  add_test(NAME NeverDMCPDriverInit COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/tools/neverd-mcp/tests/analysis_queries.py"
+    "$<TARGET_FILE:neverd-mcp>" --worker "$<TARGET_FILE:neverd-worker>"
+    --driver "${_driver_fixture_dir}/success.sys")
+  set_tests_properties(NeverDMCPDriverInit PROPERTIES TIMEOUT 60 LABELS "mcp")
+endif()
 
 # Microsoft kit files are optional external validation inputs. Never assume a
 # local ignored SDK directory exists, and keep missing coverage visible.

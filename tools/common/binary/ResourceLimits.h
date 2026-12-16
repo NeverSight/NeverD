@@ -19,6 +19,21 @@
 #include <cstdint>
 
 namespace neverd::limits::binary_tools {
+// Interactive analysis shares a serial worker with navigation. Restrict the
+// SDK's work budgets here; callers can lower them, never request exhaustive
+// searches. Text limits count Unicode code points, not encoded JSON bytes.
+inline constexpr unsigned kQueryMaxSteps = 16384;
+inline constexpr unsigned kQueryMaxPaths = 32;
+inline constexpr unsigned kQueryMaxVisits = 8;
+inline constexpr unsigned kQueryMaxFlipAttempts = 16;
+inline constexpr unsigned kQueryMaxRegisterSeeds = 64;
+inline constexpr unsigned kQueryMaxExpression = 4096;
+inline constexpr unsigned kQueryMaxWidth = 1024;
+inline constexpr unsigned kQueryMaxModule = 65536;
+inline constexpr unsigned kQueryMaxArguments = 32;
+inline constexpr unsigned kQueryMaxArgumentLength = 256;
+inline constexpr std::size_t kQueryDefaultStringLength = 4096;
+
 inline constexpr unsigned kMaxDecompilationLines =
     static_cast<unsigned>(::neverd::sdk::kMaxCodeViewPageLines);
 inline constexpr unsigned kMaxDecompilationPages = 512;
