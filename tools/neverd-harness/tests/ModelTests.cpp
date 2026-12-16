@@ -651,6 +651,62 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  // A file the engine cannot load is still the object's bytes.
+  void nativeWorkerReadsAFileItCannotLoad() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to read with the engine.");
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Data", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile data(directory.filePath("host folder/flag.enc"));
+    QVERIFY(QDir(directory.path()).mkpath("host folder"));
+    QVERIFY(data.open(QIODevice::WriteOnly));
+    data.write("ENC1\x13\x37 not an image");
+    data.close();
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(data.fileName()), error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    options.EagerTools = true;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Read the data file",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, response({toolCall("read_file_bytes", "bytes",
+                                         {{"file_offset", "0x0"}, {"size", 6}}),
+                                toolCall("read_disassembly", "code",
+                                         {{"address", "0x0"}, {"limit", 4}}),
+                                toolCall("project_metadata", "metadata", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 60000);
+    const auto output = [&](const QString &callId) {
+      for (const auto &entry : server.Requests[1]["input"].toArray()) {
+        auto row = entry.toObject();
+        if (row["type"] == "function_call_output" && row["call_id"] == callId)
+          return row["output"].toString();
+      }
+      return QString();
+    };
+    QVERIFY2(output("bytes").contains("454e43311337"),
+             qPrintable(output("bytes")));
+    QVERIFY2(output("code").contains("read_file_bytes") &&
+                 output("code").contains("not_loaded"),
+             qPrintable(output("code")));
+    QVERIFY2(output("metadata").contains("load_error"),
+             qPrintable(output("metadata")));
+    const auto sent = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY2(!sent.contains("host folder"), sent.constData());
+  }
+
   // What the model is sent about an object, and what is kept as evidence of
   // it, says which file was read and not which folder of the host holds it.
   void nativeWorkerAnswersNameFilesNotFolders() {

@@ -120,6 +120,11 @@ supply the mode: the person who loaded the image, under ARM/Thumb function
 modes. `project_metadata` lists the modes asserted that way as
 `arm_function_modes`, since they are that person's word and not the image's.
 
+An input the engine cannot load still starts a session: `project_metadata`
+gives its name, size, SHA-256 and the engine's reason as `load_error`,
+`read_file_bytes` reads it, and every other tool answers `not_loaded` with that
+reason.
+
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
 it left out; `prelude: true` returns them too. C and LLVM-C read in a lossless

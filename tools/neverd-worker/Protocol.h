@@ -33,6 +33,8 @@ inline constexpr std::size_t MaxFrameBytes = transport::MaxJsonBytes;
 
 std::string hexAddress(std::uint64_t value);
 std::uint64_t parseAddress(std::string_view text);
+/// \p count bytes as lowercase hexadecimal digit pairs.
+std::string hexBytes(const unsigned char *bytes, std::size_t count);
 void validateRequest(const Json &request);
 std::uint32_t frameSize(const unsigned char *header);
 std::string frame(const Json &message);

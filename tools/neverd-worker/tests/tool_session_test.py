@@ -86,6 +86,39 @@ def run(executable):
         stale = other.call("analysis_tools_open", {"path": str(image), "sha256": "0" * 64})
         assert stale["error"]["code"] == "stale_project", stale
 
+        unloadable(executable, root, clients)
+
+
+def mock_identity(data):
+    """The test engine's stand-in for SHA-256 (64-bit FNV-1a)."""
+    value = 0xcbf29ce484222325
+    for byte in data:
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return f"{value:016x}"
+
+
+def unloadable(executable, root, clients):
+    """A file the engine cannot load still opens: its identity and bytes
+    answer, and every image query says why there is no image."""
+    data = b"Not an image at all"
+    path = root / "bad-input.dat"
+    path.write_bytes(data)
+    client = Client(executable)
+    clients.callback(client.close)
+    listed = ok(client, "analysis_tools_open", {"path": str(path), "sha256": mock_identity(data)})
+    assert any(entry["name"] == "read_file_bytes" for entry in listed["tools"]), listed
+    metadata = json.loads(tool(client, "project_metadata"))
+    assert metadata["path"] == "bad-input.dat" and metadata["file_size"] == str(len(data)), metadata
+    assert metadata["load_error"] == "mock load failure", metadata
+    read = json.loads(tool(client, "read_file_bytes", {"file_offset": "0x4", "size": 2}))
+    assert read["data"] == data[4:6].hex() and read["bytes_read"] == 2, read
+    overview = json.loads(tool(client, "inspect_binary_overview"))
+    assert set(overview) <= {"metadata", "revision"}, overview
+    refused = ok(client, "analysis_tool_call",
+                 {"name": "read_disassembly", "arguments": {"address": "0x0"}})
+    text = refused["content"][0]["text"]
+    assert refused.get("isError") and "read_file_bytes" in text and str(root) not in text, refused
+
 
 if __name__ == "__main__":
     run(sys.argv[1])

@@ -16,36 +16,10 @@
 #include <stdexcept>
 
 namespace neverd::binary_tools {
-namespace {
-std::string utf8(const std::filesystem::path &Path) {
-  const auto Text = Path.u8string();
-  return std::string(Text.begin(), Text.end());
-}
-} // namespace
-
 EngineBackend::EngineBackend(worker::Engine &Session) : Engine(&Session) {}
 
-EngineBackend::EngineBackend(const std::filesystem::path &Input)
-    : OwnedEngine(std::make_unique<worker::Engine>()),
-      Engine(OwnedEngine.get()) {
-  std::error_code Error;
-  if (!std::filesystem::is_regular_file(Input, Error))
-    throw std::runtime_error("--file must name an existing local input file");
-  // The worker records canonical paths, as the workbench opens them.
-  auto Path = std::filesystem::canonical(Input, Error);
-  if (Error)
-    Path = std::filesystem::absolute(Input);
-  try {
-    // Never written back. Each function's analysis is prepared between
-    // requests because this engine answers the decompiles itself; the
-    // workbench skips that, as its analysis replicas cannot reuse it.
-    (void)Engine->executeResponse(
-        "open", {{"path", utf8(Path)}, {"read_only", true}, {"warm", true}});
-  } catch (const std::exception &Failure) {
-    throw std::runtime_error(std::string("Could not open input: ") +
-                             Failure.what());
-  }
-}
+EngineBackend::EngineBackend(std::unique_ptr<worker::Engine> Owned)
+    : OwnedEngine(std::move(Owned)), Engine(OwnedEngine.get()) {}
 
 EngineBackend::~EngineBackend() = default;
 

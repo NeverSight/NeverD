@@ -55,7 +55,7 @@ class EngineBackend final : public Backend {
   worker::Engine *Engine;
 
 public:
-  explicit EngineBackend(const std::filesystem::path &Input);
+  explicit EngineBackend(std::unique_ptr<worker::Engine> Owned);
   explicit EngineBackend(worker::Engine &Session);
   ~EngineBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
@@ -64,6 +64,34 @@ public:
   bool hasIdleWork() const override;
   bool idleStep() override;
 };
+
+/// An input the engine could not load, read as the file it is.  Its identity,
+/// size and bytes by file offset answer ("metadata", "file_bytes"); every
+/// other query is refused as not_loaded with the engine's reason.  The file
+/// is checked against the size and time it had when this was made.
+class FileBackend final : public Backend {
+  std::filesystem::path Path;
+  std::uintmax_t Size = 0;
+  std::filesystem::file_time_type Time;
+  std::string Hash;
+  std::string Failure;
+
+public:
+  /// \p Refusal is the engine's reason; a missing or unreadable file throws
+  /// it back as load_failed.
+  FileBackend(const std::filesystem::path &Input, const std::string &Refusal);
+  Json query(const std::string &Operation, const Json &Payload,
+             const std::optional<std::string> &ExpectedRevision) override;
+  bool attached() const override { return false; }
+};
+
+/// \p Input opened read-only in \p Session, or a FileBackend when the engine
+/// refuses the file's contents (load_failed).  Other failures throw.
+std::unique_ptr<Backend> openInput(worker::Engine &Session,
+                                   const std::string &Input);
+/// The same in an engine of this process; every failure throws a
+/// std::runtime_error that says the input could not be opened.
+std::unique_ptr<Backend> openInput(const std::filesystem::path &Input);
 
 /// A workbench session the user shared, reached through the credentials it
 /// wrote: a local socket, or a named pipe on Windows, and a token.

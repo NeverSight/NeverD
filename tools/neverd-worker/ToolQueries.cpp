@@ -38,9 +38,12 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     Json Metadata;
     std::unique_ptr<binary_tools::Backend> Next;
     if (Attachment.empty()) {
-      Metadata = Session.execute(
-          "open", {{"path", Path}, {"read_only", true}, {"warm", true}});
-      Next = std::make_unique<binary_tools::EngineBackend>(Session);
+      // An input the engine cannot load is still a file a reader may read.
+      Next = binary_tools::openInput(Session, Path);
+      auto Response = Next->query("metadata", Json::object(), std::nullopt);
+      if (Response.value("status", "") != "ok")
+        throw Error("load_failed", "Could not read the input's metadata");
+      Metadata = std::move(Response.at("payload"));
     } else {
       auto Attached =
           std::make_unique<binary_tools::AttachBackend>(std::filesystem::path(

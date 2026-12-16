@@ -333,6 +333,29 @@ MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
           "and any other failure is left alone");
 }
 
+MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"path", "notes.dat"},
+                        {"file_size", "24"},
+                        {"sha256", "ab"},
+                        {"load_error", "unknown binary format: notes.dat"}}}};
+  Session.Calls.clear();
+  const auto Overview =
+      transport::parseJson(text(call(Service, "inspect_binary_overview")));
+  require(Session.Calls.size() == 1 && Session.Calls[0].Operation == "metadata",
+          "no image query follows the metadata of a file without one");
+  require(Overview["metadata"]["load_error"] ==
+                  "unknown binary format: notes.dat" &&
+              !Overview.contains("sections") &&
+              !Overview["metadata"].contains("revision"),
+          "the overview is what the file is and why: " + Overview.dump());
+}
+
 MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
   FakeBackend Session;
   Server Service(Session);

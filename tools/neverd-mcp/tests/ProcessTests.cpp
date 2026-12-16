@@ -284,6 +284,55 @@ void session(const std::string &Binary, const std::string &Input) {
   require(Ended.Status == 0 && Ended.Output.empty(),
           "the server ends with its input: " + Ended.Diagnostics);
 }
+
+/// A file the engine cannot load still serves its identity and bytes, and
+/// every other tool says why it has no image.
+void unloadableFile(const std::string &Binary) {
+  const auto Folder = std::filesystem::temp_directory_path() /
+                      ("neverd-mcp-unloadable-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(Folder);
+  const auto Input = Folder / "notes.dat";
+  {
+    std::ofstream Out(Input, std::ios::binary);
+    Out << "Not an image: just data\n";
+  }
+  Process Server({Binary, "--stdio", "--file", Input.string()});
+  Server.send(request(1, "initialize",
+                      {{"protocolVersion", "2025-11-25"},
+                       {"capabilities", Json::object()},
+                       {"clientInfo", {{"name", "test"}, {"version", "1"}}}}));
+  require(Server.receive()["result"]["protocolVersion"] == "2025-11-25",
+          "an unloadable file still starts a session");
+  Server.send({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
+  const auto Metadata = neverd::transport::parseJson(
+      text(call(Server, 2, "project_metadata", Json::object())));
+  const auto Refusal = Metadata.value("load_error", std::string());
+  require(Metadata.value("sha256", std::string()).size() == 64 &&
+              Metadata.value("file_size", std::string()) == "24" &&
+              !Refusal.empty() &&
+              Refusal.find(Folder.string()) == std::string::npos,
+          "the file's identity and the engine's reason: " + Metadata.dump());
+  const auto Bytes = neverd::transport::parseJson(text(call(
+      Server, 3, "read_file_bytes", {{"file_offset", "0x0"}, {"size", 3}})));
+  require(Bytes.at("data") == "4e6f74" && Bytes.at("bytes_read") == 3,
+          "the file's bytes: " + Bytes.dump());
+  const auto Overview = neverd::transport::parseJson(
+      text(call(Server, 4, "inspect_binary_overview", Json::object())));
+  require(Overview.contains("metadata") && !Overview.contains("sections") &&
+              Overview["metadata"].contains("load_error"),
+          "the overview of a file without an image: " + Overview.dump());
+  const auto Refused =
+      call(Server, 5, "read_disassembly", {{"address", "0x0"}, {"limit", 4}});
+  require(Refused["isError"] == true &&
+              text(Refused).find("read_file_bytes") != std::string::npos &&
+              text(Refused).find(Folder.string()) == std::string::npos,
+          "an image query names the reason and what still reads: " +
+              text(Refused));
+  const auto Ended = Server.finish();
+  std::filesystem::remove_all(Folder);
+  require(Ended.Status == 0,
+          "the file session ends with its input: " + Ended.Diagnostics);
+}
 #endif
 } // namespace
 
@@ -308,6 +357,7 @@ int main(int Count, char **Arguments) {
                    : std::string(Arguments[0]);
     launchArguments(Arguments[1]);
     session(Arguments[1], Input);
+    unloadableFile(Arguments[1]);
   } catch (const std::exception &Failure) {
     std::cout << "FAIL " << Failure.what() << "\n";
     return 1;

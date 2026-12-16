@@ -390,15 +390,27 @@ Json Queries::overview(const Json &Arguments,
   const auto Limit =
       Arguments.value("limit", limits::binary_tools::DefaultOverviewRows);
   auto Metadata = std::move(Response["payload"]);
+  const auto Compact = [](const char *Operation, const Json &Part) {
+    auto Shown =
+        Json::parse(compactResult(Operation, Json::object(), Part).first);
+    // The overview states its revision once, beside its parts.
+    Shown.erase("revision");
+    return Shown;
+  };
+  // A file the engine could not load has no sections, functions or imports
+  // to list: what it is, and why, is the whole overview.
+  if (truthy(member(Metadata, "load_error"))) {
+    Response["payload"] = {
+        {"metadata",
+         Compact("metadata", {{"status", "ok"}, {"payload", Metadata}})}};
+    return Response;
+  }
   Json Sections = Session.query(
       "binary_layout", {{"view", "sections"}, {"limit", Limit}}, Revision);
   Json Functions = Session.query(
       "functions", {{"sort", "size"}, {"descending", true}, {"limit", Limit}},
       Revision);
   Json Imports = Session.query("imports", {{"limit", Limit}}, Revision);
-  const auto Compact = [](const char *Operation, const Json &Part) {
-    return Json::parse(compactResult(Operation, Json::object(), Part).first);
-  };
   Response["payload"] = {
       {"metadata",
        Compact("metadata", {{"status", "ok"}, {"payload", Metadata}})},

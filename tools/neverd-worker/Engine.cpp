@@ -6,6 +6,7 @@
 #include "Contributions.h"
 #include "EngineSymbols.h"
 #include "GraphSnapshot.h"
+#include "InputBytes.h"
 #include "InterpreterRecoveryView.h"
 #include "LineageService.h"
 #include "Listing.h"
@@ -155,17 +156,6 @@ std::string efiImageDisplayName(std::string_view processor,
 int cancellationRequested(void *context) {
   const auto &probe = *static_cast<const std::function<bool()> *>(context);
   return probe && probe();
-}
-
-std::string hexBytes(const unsigned char *bytes, std::size_t count) {
-  constexpr char digits[] = "0123456789abcdef";
-  std::string text;
-  text.reserve(count * 2);
-  for (std::size_t i = 0; i < count; ++i) {
-    text += digits[bytes[i] >> 4];
-    text += digits[bytes[i] & 15];
-  }
-  return text;
 }
 
 std::vector<unsigned char> sectionBytes(const std::string &hex) {
@@ -7156,45 +7146,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     return Json{{"language", options.value("language", "c")},
                 {"source", reply}};
   }
-  if (operation == "file_bytes") {
-    const auto offset = parseAddress(stringField(p, "file_offset"));
-    const auto size = sizeField(
-        p, "size",
-        ::neverd::limits::worker::
-            kEngineExecuteImplBytesSizeSizeSizeFieldDefault,
-        ::neverd::limits::worker::kEngineExecuteImplBytesSizeSizeSizeFieldMax);
-    if (!size || offset > loadedSize_)
-      throw Error(
-          "invalid_request",
-          "Size must be positive and the file offset must be within the input");
-    const auto path = utf8Path(ownedString(neverd_session_file_path(session_)));
-    const auto checkInput = [&] {
-      std::error_code ec;
-      if (fs::file_size(path, ec) != loadedSize_ || ec ||
-          fs::last_write_time(path, ec) != loadedTime_ || ec)
-        throw Error("input_changed", "The original input changed; reopen it");
-    };
-    checkInput();
-    std::ifstream input(path, std::ios::binary);
-    const auto count = std::min<std::uintmax_t>(size, loadedSize_ - offset);
-    std::vector<unsigned char> buffer(count);
-    if (!input.seekg(static_cast<std::streamoff>(offset)) ||
-        (count && !input.read(reinterpret_cast<char *>(buffer.data()),
-                              static_cast<std::streamsize>(count))))
-      throw Error("read_failed",
-                  "Cannot read the requested original-file range");
-    checkInput();
-    const auto end = offset + count;
-    return {{"file_offset", hexAddress(offset)},
-            {"file_size", hexAddress(loadedSize_)},
-            {"requested_size", size},
-            {"bytes_read", count},
-            {"encoding", "hex"},
-            {"data", hexBytes(buffer.data(), buffer.size())},
-            {"eof", end == loadedSize_},
-            {"next_file_offset",
-             end < loadedSize_ ? Json(hexAddress(end)) : Json(nullptr)}};
-  }
+  if (operation == "file_bytes")
+    return readInputBytes(
+        utf8Path(ownedString(neverd_session_file_path(session_))), loadedSize_,
+        loadedTime_, p);
   if (operation == "binary_layout") {
     const auto view = stringField(p, "view");
     SessionJsonFunction query = nullptr;

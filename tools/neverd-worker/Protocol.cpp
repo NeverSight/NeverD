@@ -31,6 +31,17 @@ std::string hexAddress(std::uint64_t value) {
   return std::string(buffer, result.ptr);
 }
 
+std::string hexBytes(const unsigned char *bytes, std::size_t count) {
+  constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  text.reserve(count * 2);
+  for (std::size_t i = 0; i < count; ++i) {
+    text += digits[bytes[i] >> 4];
+    text += digits[bytes[i] & 15];
+  }
+  return text;
+}
+
 std::uint64_t parseAddress(std::string_view text) {
   if (text.size() < 3 || text.size() > 18 || text[0] != '0' ||
       (text[1] != 'x' && text[1] != 'X'))
