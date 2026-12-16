@@ -71,7 +71,13 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
   }
   if (!definitions.isEmpty())
     result["tools"] = definitions;
-  if (!profile.ReasoningEffort.isEmpty()) {
+  if (profile.officialDeepSeekChat()) {
+    const auto effort = profile.ReasoningEffort;
+    result["thinking"] =
+        QJsonObject{{"type", effort == "off" ? "disabled" : "enabled"}};
+    if (!effort.isEmpty() && effort != "off")
+      result["reasoning_effort"] = effort == "medium" ? "high" : effort;
+  } else if (!profile.ReasoningEffort.isEmpty()) {
     if (profile.Protocol == ModelProtocol::ChatCompletions)
       result["reasoning_effort"] = profile.ReasoningEffort;
     else

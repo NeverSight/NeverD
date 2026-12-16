@@ -41,12 +41,15 @@ void requestConversationTitle(QObject &owner, ModelProfile profile,
                               const QString &key, const QString &question,
                               std::function<void(const QString &)> accept) {
   const auto text = prefix(question.trimmed(), kTitleQuestionCharacters);
-  if (text.isEmpty())
+  if (text.isEmpty() || chatCooldownMs(profile) > 0)
     return;
   profile.OutputTokens = std::min(profile.OutputTokens, kTitleOutputTokens);
   profile.TimeoutSeconds =
       std::min(profile.TimeoutSeconds, kTitleTimeoutSeconds);
-  profile.ReasoningEffort.clear();
+  if (profile.officialDeepSeekChat())
+    profile.useShortReplyEffort(true);
+  else
+    profile.ReasoningEffort.clear();
   auto *client = new ModelClient(&owner);
   QObject::connect(
       client, &ModelClient::finished, client,

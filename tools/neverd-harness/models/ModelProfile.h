@@ -32,9 +32,10 @@ struct ModelProfile {
   QJsonObject Capabilities;
   static QJsonObject capabilities(const QJsonObject &entry);
   bool deepSeekChat() const;
+  bool officialDeepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
-  bool supportsLowEffort() const;
+  void useShortReplyEffort(bool plainChat);
   // Store the last resolved limit as well as the choice to follow the server.
   static constexpr int kDefaultContextTokens = 128000;
   static constexpr int kDefaultOutputTokens = 8192;

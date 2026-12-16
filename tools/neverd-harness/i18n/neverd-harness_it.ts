@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>Altro output: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>Solo testo in questa chat: le risposte precedenti non hanno dati di ragionamento nativi. Avvia una conversazione senza cronologia.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Input: %1 stimati / %2 misurati</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Cache, successi / errori: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>Uscita chat: %1 · Massimo del server: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>Disattivato</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>La conversazione è troppo breve per essere compressa. Nessuna richiesta è stata inviata al modello.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Servizio occupato. Attesa di %1 s</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>Servizio occupato. Nuovo tentativo tra %1 s (%2 di %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Impossibile eliminare i dati della conversazione in %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Il tentativo previsto per %1 non è stato inviato. Controlla la domanda prima di inviarla di nuovo.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Il tentativo potrebbe essere stato inviato. Esito sconosciuto. Nessun nuovo invio.</translation>
     </message>
 </context>
 <context>

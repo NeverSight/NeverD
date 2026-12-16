@@ -109,7 +109,7 @@ private:
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
-  bool needsTextOnlyHistory() const;
+  bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool acceptContinuation(ModelTurn &turn);
   void sendTurn(const QString &instructions, const QJsonArray &input,
                 const QJsonArray &tools, const QJsonObject &estimate);
@@ -118,6 +118,9 @@ private:
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
   void scheduleRetry(const ModelTurn &turn);
+  void waitForRetry(QJsonObject event, int delay, int attempt);
+  bool startRetry();
+  bool endRetry(const QString &outcome);
   void beginCompaction(bool forReplay);
   QString checkpointHint() const;
   void keepHistory(const QString &reason);
@@ -185,6 +188,7 @@ private:
   int Steps = 0, CompactRequests = 0, SummaryRetries = 0;
   // Requests sent again in a row because the last one got no answer.
   int TransientRetries = 0;
+  QJsonObject Retry;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
   bool ReplayCheckpoint = false, CheckpointDeclined = false;

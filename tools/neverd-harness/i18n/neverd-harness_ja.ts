@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>その他の出力：%1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>この会話のみテキスト専用です。以前の回答に元の推論データがありません。新しい会話では履歴なしで開始できます。</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>入力：推定 %1 / 実測 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>キャッシュヒット / ミス：%1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>チャット出力上限：%1 · サーバー上限：%2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>オフ</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>サービスが混雑しています。%1 秒待機します</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>サービスが混雑しています。%1 秒後に再試行します（%2/%3）</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>%1 の会話データを削除できませんでした。</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>%1 に予定されていた再試行は送信されませんでした。再送信する前に質問を確認してください。</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>再試行は送信済みの可能性があり、結果は不明です。再送信はしていません。</translation>
     </message>
 </context>
 <context>

@@ -25,6 +25,12 @@ namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
                                             const QString &key);
 
+/// Explicit server minimum shared by chats on this Qt event loop. Never
+/// infer a common account across credentials, models or proxy routes.
+int chatCooldownMs(const ModelProfile &profile);
+void recordChatCooldown(const ModelProfile &profile, int httpStatus,
+                        int retryAfterSeconds);
+
 class ModelClient final : public QObject {
   Q_OBJECT
 public:

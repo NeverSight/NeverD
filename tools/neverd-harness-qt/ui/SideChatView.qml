@@ -161,7 +161,7 @@ ColumnLayout {
                     elide: Text.ElideRight
                 }
                 OutputRateLabel { session: view.chat }
-                ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}) }
+                ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}); sessionBackend: view.backend }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {
                     glyph: view.chat && view.chat.running ? "clock" : "send"

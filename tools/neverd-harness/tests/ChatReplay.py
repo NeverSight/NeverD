@@ -1,0 +1,808 @@
+#!/usr/bin/env python3
+"""Exercise ordinary chats through the shipped stdio workspace and loopback HTTP.
+
+No API account, live model, project objects or fixtures outside the temp tree.
+CTest supplies the wall-clock bound, including a hung CLI or missing response.
+"""
+
+import argparse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+DRAFT = "Part A: the wind.\n\n## Last line\n"
+TAIL = "Part B: BLUE-KITE"
+HEADING = "## Last line\n"
+QUESTION = "Finish the poem."
+RULE = "Keep BLUE-KITE as the closing word."
+NOTES = [f"Note {i}: " + "The wind. The sky. " * 2100 for i in range(1, 4)]
+SUMMARY = json.dumps(
+    dict(objective="Keep BLUE-KITE", facts=[], evidence=[], open_questions=[], next_steps=[])
+)
+USAGE = dict(
+    prompt_tokens=112,
+    completion_tokens=30,
+    prompt_cache_hit_tokens=90,
+    prompt_cache_miss_tokens=22,
+    completion_tokens_details=dict(reasoning_tokens=13),
+)
+BUSY = (503, "busy")
+OVERFLOW = (400, "context_length_exceeded")
+LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
+DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
+
+
+def chat(text, stop="stop", *, native=False, tokens=112, cached=90):
+    message = dict(role="assistant", content=text)
+    if native:
+        message["reasoning_content"] = "fixture-private"
+    usage = dict(
+        USAGE,
+        prompt_tokens=tokens,
+        prompt_cache_hit_tokens=cached,
+        prompt_cache_miss_tokens=tokens - cached,
+    )
+    return dict(choices=[dict(index=0, message=message, finish_reason=stop)], usage=usage)
+
+
+def frame(text, stop=None):
+    choice = dict(index=0, delta=dict(content=text), finish_reason=stop)
+    return (
+        b"data: "
+        + json.dumps(dict(choices=[choice], usage=USAGE if stop else None)).encode()
+        + b"\n\n"
+    )
+
+
+def stream(text, stop="stop", done=True):
+    return frame(text) + frame("", stop) + (b"data: [DONE]\n\n" if done else b"")
+
+
+def long_stream(width):
+    # Same logical reply with 800 versus 80,000 SSE envelopes.
+    body = dict(
+        id="fixture-long-chat-4dfb-8329-47e3-9c91-491ded57b3af",
+        object="chat.completion.chunk",
+        created=1780000000,
+        model="deepseek-flash",
+        choices=[dict(index=0, delta=dict(reasoning_content="x" * width), finish_reason=None)],
+        usage=None,
+    )
+    event = b"data: " + json.dumps(body, separators=(",", ":")).encode() + b"\n\n"
+    return event * (80000 // width) + stream("Stream completed.")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        server = self.server
+        index = len(server.requests)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        server.requests.append(body)
+        server.times.append(time.monotonic())
+        reply = server.plan[index] if index < len(server.plan) else (400, "unexpected_request")
+        try:
+            if isinstance(reply, str) and reply != "malformed":
+                self.chunked(reply)
+                return
+            status, code = reply if isinstance(reply, tuple) else (200, None)
+            self.send_response_only(status)
+            self.send_header("Date", DATE)
+            if code:
+                if status in (429, 503):
+                    self.send_header("Retry-After", code)
+                reply = dict(error=dict(code=code, message=code))
+            sse = isinstance(reply, bytes)
+            wire = (
+                reply
+                if sse
+                else b'{"choices":['
+                if reply == "malformed"
+                else json.dumps(reply).encode()
+            )
+            self.send_header("Content-Type", "text/event-stream" if sse else "application/json")
+            self.send_header("Content-Length", str(len(wire)))
+            self.end_headers()
+            self.wfile.write(wire)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # terminal event, timeout or deliberate process interruption
+
+    def chunked(self, mode):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def emit(data):
+            self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+
+        if mode in ("quiet", "heartbeats"):
+            for _ in range(7):
+                if mode == "heartbeats":
+                    emit(b": keep-alive\n\n")
+                time.sleep(0.25)
+        if mode in ("idle-text", "clean-eof", "abrupt"):
+            emit(frame("VISIBLE-042"))
+            if mode == "abrupt":
+                return
+        else:
+            emit(stream("VISIBLE-042"))
+        if mode in ("late-end", "idle-text"):
+            time.sleep(1.75)
+        self.wfile.write(b"0\r\n\r\n")
+
+
+class Workspace:
+    def __init__(self, cli, server, root):
+        self.cli, self.server, self.root = cli, server, root
+        self.book = root / "book"
+        self.proc = None
+
+    def open(self):
+        self.state, self.rows, self.notices, self.i = {}, [], [], 0
+        self.side, self.side_rows, self.side_id = {}, [], ""
+        self.proc = subprocess.Popen(
+            [
+                self.cli,
+                "serve",
+                "--stdio",
+                "--data-dir",
+                str(self.root / "home"),
+                "--language",
+                "zh-CN",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        self.send(command="initialize", protocol=1, mode="workspace")
+
+    def create(self, settings):
+        self.open()
+        assert self.invoke("createProject", "Text notes", str(self.book))
+        options = dict(
+            protocol="chat-completions",
+            model="deepseek-flash",
+            url=f"http://127.0.0.1:{self.server.server_port}/chat/completions",
+            timeoutSeconds=10,
+            contextTokens=64000,
+            outputTokens=4096,
+        )
+        options.update(settings)
+        assert self.invoke("updateModelSettings", options, "", False, "")
+
+    def close(self, crash=False):
+        if not self.proc:
+            return
+        if crash or self.proc.poll() is not None:
+            self.proc.kill()
+        self.proc.stdin.close()
+        try:
+            code = self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+            raise
+        self.proc.stdout.close()
+        self.proc = None
+        assert crash or code == 0, code
+
+    def reopen(self, crash=False):
+        side_id = self.side_id
+        self.close(crash)
+        self.open()
+        if side_id and side_id != self.side_id:
+            assert self.invoke("selectSideChat", side_id)
+
+    def read(self):
+        line = self.proc.stdout.readline()
+        assert line, "CLI closed"
+        msg = json.loads(line)
+        kind = msg["type"]
+        if kind == "workspace_state":
+            self.state.update(msg["values"])
+        elif kind == "workspace_messages":
+            self.rows[msg["from"] :] = msg["entries"]
+        elif kind == "side_chat":
+            self.side_id = msg["id"]
+            self.side.update(msg["values"])
+            if "tail" in msg:
+                tail = msg["tail"]
+                self.side_rows[tail["from"] :] = tail["entries"]
+        elif kind in ("error", "operation_error", "notice"):
+            self.notices.append(msg.get("text"))
+        return msg
+
+    def send(self, **data):
+        self.proc.stdin.write(json.dumps(data) + "\n")
+        self.proc.stdin.flush()
+        while True:
+            msg = self.read()
+            if msg["type"] in ("response", "ready"):
+                assert "error" not in msg, msg
+                return msg.get("result")
+
+    def invoke(self, name, *args):
+        self.i += 1
+        target = dict(sideChat=self.side_id) if name.startswith("side.") else {}
+        return self.send(command="invoke", id=self.i, method=name, arguments=args, **target)
+
+    def submit(self, text, side=False):
+        self.invoke("side.setDraft" if side else "setDraft", text)
+        assert self.invoke("sendSideRequest") if side else self.invoke("sendRequest", "")
+
+    def ask(self, text=QUESTION, side=False, status="succeeded"):
+        rows, state = (self.side_rows, self.side) if side else (self.rows, self.state)
+        count = len(rows)
+        self.submit(text, side)
+        while len(rows) == count or rows[-1]["status"] == "running" or state["running"]:
+            self.read()
+        row = rows[-1]
+        assert row["status"] == status, (row["status"], row["text"][:200])
+        return row
+
+    def export(self, side=False):
+        return self.invoke(
+            "sessionMarkdown",
+            self.state["activeId"],
+            self.state["activeProject"]["sessionId"],
+            self.side_id if side else "",
+        )
+
+    def compact(self, changed):
+        path = next(self.book.rglob("context.json"))
+        previous = path.read_bytes()
+        n = len(self.notices)
+        assert self.invoke("compactSession", False)
+        while self.state["running"] or len(self.notices) == n:
+            self.read()
+        assert (previous != path.read_bytes()) == changed, self.notices[-1]
+
+    @property
+    def requests(self):
+        return self.server.requests
+
+    @property
+    def last(self):
+        return self.requests[-1]["messages"]
+
+    @property
+    def usage(self):
+        return self.state["contextUsage"]
+
+    def journal(self, state):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for path in self.book.rglob("retry.json"):
+                entry = json.loads(path.read_bytes())
+                if entry["state"] == state:
+                    return entry
+            time.sleep(0.04)
+        raise AssertionError(f"Missing retry state: {state}")
+
+    def events(self):
+        return [
+            json.loads(line)
+            for path in self.book.rglob("events.jsonl")
+            for line in path.read_bytes().splitlines()
+            if line
+        ]
+
+
+@contextmanager
+def case(name, plan, **settings):
+    print("RUN", name, flush=True)
+    assert name not in passed, name
+    server.plan, server.requests, server.times = plan, [], []
+    with tempfile.TemporaryDirectory() as root:
+        c = Workspace(args.cli, server, Path(root))
+        try:
+            c.create(settings)
+            yield c
+            assert len(c.requests) == len(plan), (name, len(c.requests), len(plan))
+        finally:
+            c.close()
+    passed.add(name)
+
+
+def capacity(native=True, final=49500):
+    return [chat("Noted.", native=native, tokens=n) for n in (18000, 32000, final)]
+
+
+def pressure(c):
+    for text in NOTES:
+        c.ask(text)
+
+
+def counts(row, n=1, incomplete=False):
+    usage = row["turnUsage"]
+    for k, v in dict(
+        input=112 * n, output=30 * n, cached=90 * n, reasoningTokens=13 * n, incomplete=incomplete
+    ).items():
+        assert usage[k] == v, (k, usage)
+
+
+def initial():
+    cut, end = stream(DRAFT, "length"), stream(TAIL)
+    answer = DRAFT + TAIL
+    for name, opening, suffix in [
+        ("clean", [], end),
+        ("transport_then_length", [BUSY], end),
+        ("history_control", [chat("Yes")], end),
+        ("history_with_503", [BUSY, chat("Yes")], end),
+        ("overlap", [], stream(HEADING + TAIL)),
+        ("full_restart", [], stream(answer)),
+    ]:
+        with case(name, opening + [cut, suffix], **LEGACY) as c:
+            if name.startswith("history"):
+                c.ask(RULE)
+            assert c.ask()["text"] == answer
+            assert c.export().count(answer) == 1
+            assert any(DRAFT in m["content"] for m in c.last)
+            assert "Continue exactly" in str(c.last)
+            if name.startswith("history"):
+                assert RULE in str(c.last)
+    for done in (True, False):
+        with case("terminal_" + str(done), [stream("Last word", done=done)], **LEGACY) as c:
+            counts(c.ask(status="succeeded" if done else "failed"), incomplete=not done)
+    for name, plan, status, expected in [
+        ("continuation_503", [cut, BUSY], "failed", DRAFT),
+        ("double_length_next", [cut, stream(TAIL, "length")], "interrupted", answer),
+        ("continuation_busy_next", [cut, BUSY], "failed", DRAFT),
+        ("missing_done_next", [stream(DRAFT, done=False)], "failed", DRAFT),
+    ]:
+        follow = name.endswith("next")
+        with case(name, plan + ([chat("Final")] if follow else []), **LEGACY) as c:
+            assert c.ask(status=status)["text"].startswith(expected)
+            assert expected in c.export()
+            if follow:
+                c.ask("Continue")
+                assert c.last[-2]["content"] == "Unfinished reply:\n" + expected
+                assert c.last[-3]["content"] == QUESTION
+    for busy in (False, True):
+        with case(
+            "input_reject_" + str(busy), ([BUSY] if busy else []) + [OVERFLOW], **LEGACY
+        ) as c:
+            c.ask("Too big", status="interrupted")
+            assert c.state["draft"] == "Too big" and not c.state["queuePaused"]
+    interruptions("legacy", LEGACY)
+    with case("default_field", [chat("OK")], model="text-fixture") as c:
+        c.ask()
+        assert "max_completion_tokens" in c.requests[0]
+    tiny("short_manual", LEGACY)
+    history("profile_control", False, LEGACY)
+    history("profile_after_continue", True, LEGACY)
+    for busy in (False, True):
+        with case(
+            "capacity_" + str(busy),
+            capacity(False) + ([BUSY] if busy else []) + [chat(SUMMARY), chat("A short poem.")],
+            **LEGACY,
+        ) as c:
+            pressure(c)
+            assert c.ask()["text"] == "A short poem."
+            assert c.usage["compactions"] == 1
+    for header in ("120", "Sat, 01 Jan 2000 00:02:00 GMT"):
+        with case("cancel_" + header, [(429, header)], **LEGACY) as c:
+            c.submit("Hi")
+            retry = c.journal("scheduled")
+            assert retry["dueMs"] > time.time() * 1000 + 110000
+            c.invoke("cancelRun")
+            assert c.journal("ended")["outcome"] == "cancelled"
+            events = [e for e in c.events() if e["kind"] == "model_retry"]
+            assert len(events) == 1 and events[0]["delayMs"] == 120000
+
+
+def interruptions(prefix, settings):
+    for reason in ("aborted", "insufficient_system_resource"):
+        with case(
+            prefix + "_" + reason, [stream("Line unfinished", reason), chat("OK")], **settings
+        ) as c:
+            c.ask(status="interrupted")
+            assert not c.state["queuePaused"]
+            c.ask("New question")
+            assert c.last[-2]["content"] == "Unfinished reply:\nLine unfinished"
+
+
+def history(name, joined, settings, repeat=False):
+    plan = [chat("Start", native=True, stop="length" if joined else "stop")]
+    if joined:
+        plan.append(chat(" end", native=True))
+    plan.extend([chat("Next", native=True)] * (2 if repeat else 1))
+    with case(name, plan, **settings) as c:
+        c.ask()
+        for _ in range(2 if repeat else 1):
+            c.ask("More")
+            assert bool(c.requests[-1].get("tools")) != joined
+            assert ("fixture-private" in str(c.last)) != joined
+        if repeat:
+            assert bool(c.usage.get("textOnlyHistory")) == joined
+
+
+def tiny(name, settings):
+    with case(name, [chat("OK")], **settings) as c:
+        c.ask("Hi")
+        c.invoke("setDraft", "draft unaffected")
+        c.compact(False)
+        c.compact(False)
+        assert c.state["draft"] == "draft unaffected" and not c.state["queuePaused"]
+
+
+def summary_failures():
+    invalid = [chat("bad-checkpoint")] * 2
+    ok = chat("A short poem.")
+    for name, responses, status in [
+        ("summary_busy_exhausted", [BUSY] * 3 + [ok], "succeeded"),
+        ("summary_invalid", invalid + [ok], "succeeded"),
+        ("summary_bad_then_reject", invalid + [OVERFLOW], "interrupted"),
+        ("summary_auth", [(401, "unauthorized")], "failed"),
+        ("no_margin", invalid, "interrupted"),
+    ]:
+        with case(name, capacity(final=59800 if name == "no_margin" else 49500) + responses) as c:
+            pressure(c)
+            c.ask(status=status)
+            assert c.usage["compactions"] == 0
+            if status == "succeeded":
+                assert not c.state["queuePaused"] and "bad-checkpoint" not in str(c.last)
+                assert all(
+                    any(note.rstrip() in m.get("content", "") for m in c.last)
+                    for note in (NOTES[0], NOTES[-1])
+                )
+            if status == "interrupted":
+                assert c.state["draft"] == QUESTION and not c.state["queuePaused"]
+    with case("confirmed_overflow", [chat("OK"), OVERFLOW] + invalid) as c:
+        c.ask("Old text. " * 1800)
+        c.ask(status="interrupted")
+        assert c.state["draft"] == QUESTION
+    for continued in (False, True):
+        with case(
+            "no_done_" + str(continued),
+            ([stream(DRAFT, "length")] if continued else []) + [stream(TAIL, done=False)],
+        ) as c:
+            counts(c.ask(status="failed"), 2 if continued else 1, True)
+    history("continued", True, {})
+    history("ordinary", False, {})
+    with case("override", [chat("OK")], completionTokenField="max_completion_tokens") as c:
+        c.ask()
+        assert "max_completion_tokens" in c.requests[-1]
+    interruptions("native", {})
+    with case("content_filter", [stream("Part", "content_filter"), ok]) as c:
+        c.ask(status="failed")
+        c.ask("Next")
+        assert "Unfinished reply:" not in str(c.last)
+
+
+def reopen_cases():
+    a, b = "清晨，  \n", "蓝风筝。\n"
+    cut = chat(a, "length", native=True)
+    for side in (False, True):
+        for name, plan, status, expected in [
+            ("both_cut", [cut, chat(b, "length", native=True)], "interrupted", a + b),
+            ("503_first_restarted", [BUSY, cut, stream(a + b, "length")], "interrupted", a + b),
+            ("busy_suffix", [cut, BUSY], "failed", a),
+            ("abrupt_end", [stream(a, done=False)], "failed", a),
+            ("echo_abrupt_end", [cut, stream(a + b, done=False)], "failed", a + b),
+            ("held_prefix_eof", [cut, stream(a[:1], done=False)], "failed", a),
+        ]:
+            with case(("side_" if side else "main_") + name, plan + [chat("Last.")], **LEGACY) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask("写一首小诗", side, status)
+                assert row["text"].startswith(expected) and row["text"].count(a) == 1
+                assert expected in c.export(side)
+                c.reopen()
+                assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+                assert expected in c.export(side) and len(c.requests) == len(plan)
+                c.ask("继续", side)
+                assert c.last[-2] == dict(
+                    role="assistant", content="Unfinished reply:\n" + expected
+                )
+                assert c.last[-3]["content"] == "写一首小诗" and c.last[-1]["content"] == "继续"
+                assert "fixture-private" not in str(c.last) and "Continue exactly" not in str(
+                    c.last
+                )
+
+
+def sections():
+    for status, header in [(429, "3"), (503, "Sat, 01 Jan 2000 00:00:03 GMT")]:
+        with case(f"retry_{status}", [(status, header), chat("OK")]) as c:
+            c.ask()
+            assert server.times[1] - server.times[0] >= 3
+            assert c.requests[0] == c.requests[1]
+            stages = [e["retry"] for e in c.events() if "retry" in e]
+            assert [e["state"] for e in stages] == ["scheduled", "started", "ended"]
+            assert len({e["id"] for e in stages}) == 1 and stages[-1]["outcome"] == "completed"
+    with case("summary_delay", [chat("Spring. " * 1000), (503, "3"), chat(SUMMARY)]) as c:
+        c.ask()
+        c.compact(True)
+        assert server.times[2] - server.times[1] >= 3 and c.requests[1] == c.requests[2]
+        assert c.journal("ended")["summary"]
+    tiny("tiny_twice", {})
+    for name, opening, tail, expected, mode in [
+        ("stream", DRAFT, HEADING + TAIL, DRAFT + TAIL, "stop"),
+        ("nonstream", DRAFT, HEADING + TAIL, DRAFT + TAIL, "json"),
+        ("cut_again", DRAFT, HEADING + TAIL, DRAFT + TAIL, "length"),
+        ("abrupt_end", DRAFT, HEADING + TAIL, DRAFT + TAIL, "eof"),
+        (
+            "same_first_letter",
+            "### First\n\n" + HEADING,
+            HEADING + TAIL,
+            "### First\n\n" + HEADING + TAIL,
+            "stop",
+        ),
+        ("section", DRAFT + "春天", HEADING + "春天和风", DRAFT + "春天和风", "stop"),
+        ("verse", "chorus\nagain\n", "again\nthe end", "chorus\nagain\nagain\nthe end", "stop"),
+        ("code", "~~~\n" + HEADING, HEADING + "~~~", "~~~\n" + HEADING * 2 + "~~~", "stop"),
+        (
+            "near_match",
+            DRAFT,
+            HEADING.strip() + "  \n" + TAIL,
+            DRAFT + HEADING.strip() + "  \n" + TAIL,
+            "stop",
+        ),
+    ]:
+        if mode == "json":
+            reply = chat(tail, native=True)
+        else:
+            reply = b"".join(
+                b": keep-alive\n\n" + frame(s) for s in (tail[:1], tail[1:6], tail[6:])
+            )
+            reply += frame("", "stop" if mode == "eof" else mode)
+            if mode != "eof":
+                reply += b"data: [DONE]\n\n"
+        with case(name, [chat(opening, "length", native=True), reply, chat("OK")]) as c:
+            status = {"length": "interrupted", "eof": "failed"}.get(mode, "succeeded")
+            row = c.ask(status=status)
+            assert (
+                row["text"] == expected
+                if status == "succeeded"
+                else row["text"].startswith(expected)
+            )
+            assert c.export().count("## Last line") == expected.count("## Last line")
+            c.ask("More")
+            assert c.last[-2]["content"].endswith(expected)
+    opening = HEADING + "Part One\n" + HEADING
+    for mode in ("length", "stop", "eof"):
+        with case(
+            "echo_" + mode,
+            [
+                stream(opening, "length"),
+                stream(HEADING, "stop" if mode == "eof" else mode, mode != "eof"),
+                chat("OK"),
+            ],
+        ) as c:
+            c.ask(status="failed" if mode == "eof" else "interrupted")
+            assert c.export().count(HEADING) == 2
+            c.ask("Next")
+            assert c.last[-2]["content"].endswith(opening)
+
+
+def transport():
+    for mode in ("normal", "quiet", "heartbeats", "late-end", "idle-text", "clean-eof", "abrupt"):
+        status = {"idle-text": "interrupted", "abrupt": "interrupted", "clean-eof": "failed"}.get(
+            mode, "succeeded"
+        )
+        plan = [mode] + ([chat("SECOND-ATTEMPT")] if mode == "quiet" else []) + [chat("More")]
+        with case(mode, plan, timeoutSeconds=1) as c:
+            row = c.ask(status=status)
+            assert c.state["queuePaused"] == (mode == "clean-eof")
+            text = "SECOND-ATTEMPT" if mode == "quiet" else "VISIBLE-042"
+            assert row["text"].count(text) == 1 and text in c.export()
+            if status == "succeeded" and mode != "quiet":
+                counts(row)
+            else:
+                assert row["turnUsage"]["incomplete"]
+            assert len(c.requests) == len(plan) - 1
+            c.ask("Next")
+            assert c.last[-2]["content"] == (
+                text if status == "succeeded" else "Unfinished reply:\n" + text
+            )
+    for name, reply in [
+        ("bad-summary", chat("bad-checkpoint")),
+        ("bad-envelope", "malformed"),
+        ("empty-choices", {"choices": []}),
+        ("unauthorized", (401, "unauthorized")),
+        ("filtered", chat("", "content_filter")),
+    ]:
+        fail = name in ("unauthorized", "filtered")
+        with case(
+            name, capacity() + [reply] + ([] if fail else [reply, chat("A short poem.")])
+        ) as c:
+            pressure(c)
+            row = c.ask(status="failed" if fail else "succeeded")
+            assert c.usage["compactions"] == 0 and c.state["queuePaused"] == fail
+            assert all(
+                "Write a short handoff" in r["messages"][0]["content"]
+                for r in c.requests[3 : 4 if fail else 5]
+            )
+            if not fail:
+                assert row["text"] == "A short poem." and c.last[-1]["content"] == QUESTION
+                assert any(NOTES[0].rstrip() in m.get("content", "") for m in c.last)
+                assert "bad-checkpoint" not in str(c.last)
+    for effort in ("", "high"):
+        with case(
+            "gateway_" + (effort or "default"),
+            [chat("Spring. " * 1000), chat(SUMMARY)],
+            reasoningEffort=effort,
+        ) as c:
+            c.ask()
+            c.compact(True)
+            assert c.requests[0].get("reasoning_effort", "") == effort
+            assert c.requests[1].get("reasoning_effort", "") == ("low" if effort else "")
+            assert all("thinking" not in r for r in c.requests)
+    history("after-join", True, {}, True)
+    history("native-control", False, {}, True)
+    for width in (100, 1):
+        data = long_stream(width)
+        assert (len(data) > 16 * 1024 * 1024) == (width == 1)
+        with case(
+            f"frames_{80000 // width}",
+            [data],
+            timeoutSeconds=45,
+            contextTokens=1048576,
+            outputTokens=256000,
+        ) as c:
+            assert c.ask()["text"] == "Stream completed."
+            assert c.requests[0]["max_tokens"] == 256000 and not c.state["queuePaused"]
+
+
+def recovery():
+    with case("damaged_retry_record", [(429, "120")]) as c:
+        c.submit(QUESTION)
+        c.journal("scheduled")
+        c.close(crash=True)
+        next(c.book.rglob("retry.json")).write_bytes(b'{"state":')
+        c.open()
+        assert c.rows[-1]["status"] == "interrupted"
+        assert c.rows[-1]["retryState"] == "unknown"
+        assert "retryId" not in c.rows[-1] and not c.state["draft"]
+        assert c.rows[-1]["text"] in c.export()
+    with case("newer_draft", [(429, "120")]) as c:
+        c.submit(QUESTION)
+        c.journal("scheduled")
+        c.invoke("setDraft", RULE)
+        conversation = next(c.book.rglob("conversation.json"))
+        deadline = time.monotonic() + 8
+        while json.loads(conversation.read_bytes())["draft"] != RULE:
+            assert time.monotonic() < deadline, "draft was not saved"
+            time.sleep(0.05)
+        c.reopen(crash=True)
+        assert c.state["draft"] == RULE
+        assert c.rows[-1]["retryState"] == "paused"
+    with case("pending_input", [(429, "120")]) as c:
+        c.submit(QUESTION)
+        c.journal("scheduled")
+        c.submit(RULE)
+        c.reopen(crash=True)
+        assert c.rows[-1]["retryState"] == "paused"
+        assert c.state["queuePaused"] and not c.state["draft"]
+        assert [m["text"] for m in c.state["pendingInputs"]] == [RULE]
+    with case("different_session", [(429, "120")]) as c:
+        c.submit(QUESTION)
+        entry = c.journal("scheduled")
+        c.close(crash=True)
+        entry["sessionId"] = "b624f6a0-7b45-4e4c-b2e6-a36ec5cd0de9"
+        next(c.book.rglob("retry.json")).write_text(json.dumps(entry), encoding="utf-8")
+        c.open()
+        assert c.rows[-1]["status"] == "interrupted"
+        assert "retryState" not in c.rows[-1] and not c.state["draft"]
+
+
+def quality():
+    # The mock summary intentionally omits the correction. Its survival must
+    # come from retained user text, not an accommodating model.
+    correction = "北极星 Polaris: quantity corrected from 42 to 37. 请以 37 为准。"
+    plan = [chat("OK", native=True)]
+    for _ in range(3):
+        plan.extend(
+            [
+                chat("Noted", native=True, tokens=9000, cached=7000),
+                chat(SUMMARY),
+                chat("Next", native=True, tokens=900, cached=400),
+            ]
+        )
+    with case("three_compactions", plan) as c:
+        c.ask(correction)
+        for n in range(1, 4):
+            c.ask(f"Appendix {n}\n" + "Spring and summer. " * 1600)
+            c.compact(True)
+            if n == 2:
+                c.reopen()
+            c.ask("Read my correction")
+            assert any(correction in msg.get("content", "") for msg in c.last)
+            assert c.usage["compactions"] == n
+            assert c.usage["beforeCache"] == {"hit": 7000, "miss": 2000}
+            assert c.usage["afterCache"] == {"hit": 400, "miss": 500}
+            assert c.usage["estimatedInput"] > 0 and c.usage["input"] == 900
+    with case(
+        "text_scope",
+        [
+            chat("The wind", "length", native=True),
+            chat(" returns.", native=True),
+            chat("OK", native=True),
+        ],
+    ) as c:
+        c.ask()
+        c.reopen()
+        assert c.usage["textOnlyHistory"]
+        assert c.invoke("createSession", c.state["activeId"])
+        c.ask("Hello")
+        assert not c.usage.get("textOnlyHistory") and "The wind" not in str(c.last)
+    for side in (False, True):
+        for waiting in (True, False):
+            plan = [(429, "120")] if waiting else [BUSY, "quiet"]
+            with case(f"restart_{side}_{waiting}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.submit(QUESTION, side)
+                entry = c.journal("scheduled" if waiting else "started")
+                assert QUESTION not in str(entry)
+                deadline = time.monotonic() + 3
+                while len(c.requests) < len(plan) and time.monotonic() < deadline:
+                    time.sleep(0.03)
+                assert len(c.requests) == len(plan)
+                c.reopen(crash=True)
+                state = c.side if side else c.state
+                row = (c.side_rows if side else c.rows)[-1]
+                assert not state["running"] and row["status"] == "interrupted"
+                assert row["retryState"] == ("paused" if waiting else "unknown")
+                assert row["retryId"] == entry["id"] and row["retryDueMs"] == entry["dueMs"]
+                assert state["draft"] == (QUESTION if waiting else "")
+                assert row["text"] and row["text"] in c.export(side)
+                c.reopen()
+                assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+    with case("restart_preflight", capacity() + [(429, "120")]) as c:
+        pressure(c)
+        c.submit(QUESTION)
+        assert c.journal("scheduled")["summary"]
+        c.reopen(crash=True)
+        assert c.state["draft"] == QUESTION and c.rows[-1]["retryState"] == "paused"
+        assert c.usage["compactions"] == 0
+    with case("retry_cancel_restart", [(429, "120")]) as c:
+        c.submit(QUESTION)
+        c.journal("scheduled")
+        c.invoke("cancelRun")
+        assert c.journal("ended")["outcome"] == "cancelled"
+        while c.state["running"] or c.rows[-1]["status"] == "running":
+            c.read()
+        c.reopen()
+        assert "retryState" not in c.rows[-1] and not c.state["draft"]
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Chat replay requires Python assertions")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("cli")
+    groups = {
+        initial: 24,
+        summary_failures: 14,
+        reopen_cases: 12,
+        sections: 16,
+        transport: 18,
+        quality: 8,
+        recovery: 4,
+    }
+    parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
+    args = parser.parse_args()
+    passed = set()
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for run, count in groups.items():
+                if args.group and run.__name__ != args.group:
+                    continue
+                start = len(passed)
+                run()
+                assert len(passed) - start == count, run.__name__
+                print("PASS", run.__name__, count, flush=True)
+        finally:
+            server.shutdown()
+    print("Passed", len(passed), "workspace replays")

@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>مخرجات أخرى: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>النص فقط في هذه المحادثة لأن الردود السابقة لا تحتوي على بيانات الاستدلال الأصلية. ابدأ محادثة جديدة بلا سجل.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>الإدخال: %1 تقديري / %2 فعلي</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>إصابات ذاكرة التخزين المؤقت / إخفاقاتها: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>إخراج المحادثة: %1 · حد الخادم: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>إيقاف</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>الخدمة مشغولة. انتظار %1 ث</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>الخدمة مشغولة. إعادة المحاولة بعد %1 ث (%2 من %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>تعذر حذف بيانات المحادثة في %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>لم تُرسَل المحاولة المجدولة في %1. راجع السؤال قبل إعادة الإرسال.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>ربما أُرسلت المحاولة ونتيجتها غير معروفة. لم يُعَد إرسال أي شيء.</translation>
     </message>
 </context>
 <context>

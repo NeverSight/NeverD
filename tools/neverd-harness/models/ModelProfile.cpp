@@ -99,6 +99,11 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   return result;
 }
 
+bool ModelProfile::officialDeepSeekChat() const {
+  return Protocol == ModelProtocol::ChatCompletions &&
+         isDeepSeekServer(endpoint());
+}
+
 bool ModelProfile::deepSeekChat() const {
   return Protocol == ModelProtocol::ChatCompletions &&
          (endpoint().host() == "api.deepseek.com" ||
@@ -117,10 +122,16 @@ int ModelProfile::chatOutputLimit() const {
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
 }
 
-bool ModelProfile::supportsLowEffort() const {
+void ModelProfile::useShortReplyEffort(bool plainChat) {
+  if (ReasoningEffort == "off")
+    return;
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
-  return levels.isEmpty() ? !ReasoningEffort.isEmpty() : levels.contains("low");
+  const bool configured = !ReasoningEffort.isEmpty();
+  if (plainChat ? (levels.isEmpty() ? officialDeepSeekChat() || configured
+                                    : levels.contains("low"))
+                : configured)
+    ReasoningEffort = "low";
 }
 
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
@@ -131,11 +142,12 @@ int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
                                     model_limits::kCompactOutputDivisor));
   if (afterTruncation)
     return available;
+  const bool thinking = ReasoningEffort != "off" &&
+                        (officialDeepSeekChat() || !ReasoningEffort.isEmpty());
   const int initial =
-      ReasoningEffort.isEmpty()
-          ? model_limits::kCompactOutputTokens
-          : std::clamp(available / 2, model_limits::kCompactOutputTokens,
-                       model_limits::kReasoningCompactOutputTokens);
+      thinking ? std::clamp(available / 2, model_limits::kCompactOutputTokens,
+                            model_limits::kReasoningCompactOutputTokens)
+               : model_limits::kCompactOutputTokens;
   return std::min(initial, available);
 }
 qint64 ModelProfile::compactionThreshold() const {
@@ -224,7 +236,8 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   }
   if (!ReasoningEffort.isEmpty() && ReasoningEffort != "low" &&
       ReasoningEffort != "medium" && ReasoningEffort != "high" &&
-      ReasoningEffort != "max") {
+      ReasoningEffort != "max" &&
+      !(ReasoningEffort == "off" && officialDeepSeekChat())) {
     error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
                      "server default.");
     return false;
@@ -305,6 +318,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       result.endpoint().host() == "api.deepseek.com")
     result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
+  if (result.officialDeepSeekChat() && result.ReasoningEffort == "medium")
+    result.ReasoningEffort = "high";
   result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))

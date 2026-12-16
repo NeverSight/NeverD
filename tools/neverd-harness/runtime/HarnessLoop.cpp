@@ -14,10 +14,12 @@
 #include "project/ProjectStore.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QMap>
 #include <QTimer>
+#include <QUuid>
 #include <algorithm>
 #include <utility>
 
@@ -327,6 +329,11 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     settleRequest(turn);
     if (!Running || Completing)
       return;
+    if (!endRetry(ChatExpired            ? "expired"
+                  : turn.Cancelled       ? "cancelled"
+                  : turn.Error.isEmpty() ? "completed"
+                                         : "failed"))
+      return;
     if (ChatExpired && !Cancelling) {
       finishChatTimeout(turn.UnfinishedTextStream);
       return;
@@ -503,7 +510,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // Charge both calls, but don't calibrate the next chat to that smaller
     // input.
     if (ContinuationPrefix.isEmpty())
-      Usage.observe(Profile.Protocol, turn.Usage, nextRequest);
+      Usage.observe(Profile.Protocol, turn.Usage, nextRequest,
+                    PlainChat ? RequestEstimate : 0);
     else
       Usage.reset(nextRequest);
     if (Usage.Measured) {
@@ -584,14 +592,13 @@ QString HarnessLoop::visibleDraft() const {
          StreamedText.mid(replayLength(ContinuationPrefix, StreamedText));
 }
 
-bool HarnessLoop::needsTextOnlyHistory() const {
-  if (!AllowTextContinuation ||
-      Profile.Protocol != ModelProtocol::ChatCompletions)
+bool HarnessLoop::needsTextOnlyHistory(const QJsonArray &groups) const {
+  if (!PlainChat || Profile.Protocol != ModelProtocol::ChatCompletions)
     return false;
   // DeepSeek requires a native reasoning field on every prior assistant
   // message when tools are advertised, including ordinary prose turns.
   const bool deepSeek = Profile.deepSeekChat();
-  for (const auto &entry : PastGroups) {
+  for (const auto &entry : groups) {
     const auto group = entry.toObject();
     if (group["requiresTextOnly"].toBool())
       return true;
@@ -1514,8 +1521,11 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         CheckpointPreview = QJsonDocument::fromJson(Checkpoint.toUtf8())
                                 .object()["objective"]
                                 .toString();
-      if (previous["profile"] != Profile.identity())
+      if (previous["profile"] != Profile.identity()) {
         Usage.Measured = false;
+        Usage.BeforeCache = Usage.AfterCache = {};
+        Usage.AwaitingCacheSample = false;
+      }
     }
     for (const auto &entry : previous["groups"].toArray()) {
       const auto group = entry.toObject();
@@ -1542,6 +1552,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
       }
     }
   }
+  Usage.TextOnlyHistory = needsTextOnlyHistory(PastGroups);
   if (CompactOnly) {
     if (PastGroups.isEmpty()) {
       complete({}, tr("There is no earlier conversation to compact."));
@@ -1599,6 +1610,18 @@ QJsonArray HarnessLoop::withInvestigation(QJsonArray result) const {
 }
 bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
                                  const QJsonObject &request) {
+  if (AllowTextContinuation || CompactOnly || RecoveringOverflow ||
+      !ContinuationPrefix.isEmpty()) {
+    // A different conversation may have received (or extended) a 429.
+    // Waiting at this boundary consumes neither a step nor a local retry.
+    const int delay = chatCooldownMs(requestProfile);
+    if (delay > 0) {
+      Activity = tr("Service busy. Waiting %1 s").arg((delay - 1) / 1000 + 1);
+      waitForRetry({{"kind", "chat_rate_limit_wait"}}, delay,
+                   Retry.value("attempt").toInt());
+      return false;
+    }
+  }
   RequestSent = false;
   RequestEstimate = ContextUsage::estimate(request);
   if (Budget->TokenLimit > 0) {
@@ -1688,6 +1711,22 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   RequestSent = false;
   emit changed();
 }
+bool HarnessLoop::startRetry() {
+  if (Retry.isEmpty())
+    return true;
+  // Journal before posting. A crash between this write and the actual POST
+  // is indistinguishable from a lost response: never replay it on startup.
+  Retry["state"] = "started";
+  return audit({{"kind", "retry_started"}, {"retry", Retry}});
+}
+bool HarnessLoop::endRetry(const QString &outcome) {
+  if (Retry.isEmpty())
+    return true;
+  auto record = std::exchange(Retry, QJsonObject{});
+  record["state"] = "ended";
+  record["outcome"] = outcome;
+  return audit({{"kind", "retry_ended"}, {"retry", record}});
+}
 void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
   // A disconnected analysis or summary must not roll back completed reads.
   // The failed reply and any partial summary are not part of Current.
@@ -1709,18 +1748,32 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
                  : tr("No answer from the model service. Retrying (%1 of %2)")
                        .arg(attempt)
                        .arg(model_limits::kTransientRetries);
-  emit changed();
-  QJsonObject event{{"kind", summary ? "context_summary_retry" : "model_retry"},
-                    {"attempt", attempt},
-                    {"delayMs", delay}};
+  QJsonObject event{
+      {"kind", summary ? "context_summary_retry" : "model_retry"}};
   if (summary)
     event["offset"] = CompactOffset;
   else
     event["error"] = turn.Error;
-  if (audit(event))
-    QTimer::singleShot(delay, Qt::PreciseTimer, this,
-                       summary ? &HarnessLoop::compactNext
-                               : &HarnessLoop::next);
+  waitForRetry(event, delay, attempt);
+}
+void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt) {
+  const bool summary = Usage.Compacting;
+  event["attempt"] = attempt;
+  event["delayMs"] = delay;
+  if (PlainChat) {
+    if (Retry.isEmpty())
+      Retry["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    Retry["state"] = "scheduled";
+    Retry["summary"] = summary;
+    Retry["attempt"] = attempt;
+    Retry["dueMs"] = QDateTime::currentMSecsSinceEpoch() + delay;
+    event["retry"] = Retry;
+  }
+  if (!audit(event))
+    return;
+  emit changed();
+  QTimer::singleShot(delay, Qt::PreciseTimer, this,
+                     summary ? &HarnessLoop::compactNext : &HarnessLoop::next);
 }
 void HarnessLoop::next() {
   if (!Running || Completing)
@@ -1749,7 +1802,7 @@ void HarnessLoop::next() {
   }
   QString error;
   VisibleTools =
-      needsTextOnlyHistory()
+      AllowTextContinuation && Usage.TextOnlyHistory
           ? QJsonArray{}
           : Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
   if (!error.isEmpty()) {
@@ -1830,10 +1883,8 @@ void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
   auto requestProfile = Profile;
   // The turn after a cut-off reply has to fit. A configured reasoning effort
   // drops to low for that one request, as it does for a checkpoint.
-  if ((RequestedShorterReply || !ContinuationPrefix.isEmpty()) &&
-      (PlainChat ? requestProfile.supportsLowEffort()
-                 : !requestProfile.ReasoningEffort.isEmpty()))
-    requestProfile.ReasoningEffort = "low";
+  if (RequestedShorterReply || !ContinuationPrefix.isEmpty())
+    requestProfile.useShortReplyEffort(PlainChat);
   if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;
@@ -1853,6 +1904,8 @@ void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
     complete({}, tr("Analysis cancelled."));
     return;
   }
+  if (!startRetry())
+    return;
   RequestSent = true;
   StreamedText.clear();
   Client.startRequest(requestProfile, Key, request);
@@ -1976,9 +2029,16 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return;
   }
   QJsonArray requests;
+  const bool skipLong = PlainChat && Profile.deepSeekChat();
+  qint64 available =
+      skipLong ? target - retainedCost(RetainedGroups, RetainedCurrent) : 0;
   for (qsizetype i = groupsFrom; i > 0; --i) {
     const auto prompt = PastGroups[i - 1].toObject()["prompt"].toString();
-    if (prompt.isEmpty())
+    // UTF-8 JSON takes at least one byte per UTF-16 code unit. Avoid
+    // serializing a large history again for an obviously oversized paste.
+    if (prompt.isEmpty() ||
+        (skipLong &&
+         prompt.size() / model_limits::kEstimatedBytesPerToken > available))
       continue;
     auto candidate = requests;
     QJsonObject request{{"prompt", prompt},
@@ -1991,9 +2051,16 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     candidate.prepend(request);
     for (const auto &group : RetainedGroups)
       candidate.append(group);
-    if (retainedCost(candidate, RetainedCurrent) > target)
+    const auto cost = retainedCost(candidate, RetainedCurrent);
+    if (cost > target) {
+      // A long pasted document need not displace a short earlier correction.
+      // Skip whole requests only; never punch holes in the native suffix.
+      if (skipLong)
+        continue;
       break;
+    }
     requests.prepend(candidate.first());
+    available = target - cost;
   }
   for (qsizetype i = requests.size(); i > 0; --i)
     RetainedGroups.prepend(requests[i - 1]);
@@ -2143,7 +2210,10 @@ void HarnessLoop::compactNext() {
     Usage.Compacting = false;
     DeferredForRepair = false;
     ++Usage.Compactions;
+    if (PlainChat)
+      Usage.beginCacheComparison();
     Usage.reset(request);
+    Usage.TextOnlyHistory = needsTextOnlyHistory(PastGroups);
     Usage.After = Usage.Tokens;
     Usage.PreservedRequests = 0;
     for (const auto &group : RetainedGroups)
@@ -2184,9 +2254,7 @@ void HarnessLoop::compactNext() {
   }
   ModelProfile summaryProfile = Profile;
   // An independent transcript has no cached analysis prefix to preserve.
-  if (PlainChat ? summaryProfile.supportsLowEffort()
-                : !summaryProfile.ReasoningEffort.isEmpty())
-    summaryProfile.ReasoningEffort = "low";
+  summaryProfile.useShortReplyEffort(PlainChat);
   summaryProfile.OutputTokens =
       Profile.compactionOutputTokens(CompactOutputLimited);
   const QString system = compactionInstructions();
@@ -2273,6 +2341,8 @@ void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
     complete({}, tr("Analysis cancelled."));
     return;
   }
+  if (!startRetry())
+    return;
   RequestSent = true;
   Client.startRequest(profile, Key, request);
 }
@@ -2377,6 +2447,11 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
     groups.append(group);
   }
   auto usage = Usage.toJson(Profile);
+  // Earlier groups were checked on load or compaction. Only the newly
+  // appended turn can put a clean conversation into text-only mode.
+  if (!items.isEmpty() && !Usage.TextOnlyHistory &&
+      needsTextOnlyHistory({groups.last()}))
+    usage["textOnlyHistory"] = true;
   if (!CheckpointPreview.isEmpty())
     usage["checkpointPreview"] = CheckpointPreview;
   // Restoring a snapshot never resumes an in-flight summary request.
@@ -2438,9 +2513,12 @@ bool HarnessLoop::saveToolProgress() {
 }
 bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
                           QString &error) {
-  return SessionPath.isEmpty() ||
-         ProjectStore::writeJson(SessionPath, contextSnapshot(answer, items),
-                                 error);
+  if (SessionPath.isEmpty())
+    return true;
+  const auto snapshot = contextSnapshot(answer, items);
+  Usage.TextOnlyHistory =
+      snapshot["usage"].toObject()["textOnlyHistory"].toBool();
+  return ProjectStore::writeJson(SessionPath, snapshot, error);
 }
 void HarnessLoop::recordOperation(const ModelToolCall &call) {
   // Updating the checklist or retrying delivery is not a new observation.
@@ -2771,6 +2849,8 @@ void HarnessLoop::cancel() {
 void HarnessLoop::complete(QString text, QString error, bool interrupted,
                            const QString &draft) {
   if (!Running || Completing)
+    return;
+  if (!endRetry(Cancelling ? "cancelled" : ChatExpired ? "expired" : "stopped"))
     return;
   Completing = true;
   if (RequestReservation && !RequestSent) {

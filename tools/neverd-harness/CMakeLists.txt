@@ -106,6 +106,12 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME NeverDHarness.ChatReplay
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatReplay PROPERTIES
+    LABELS "NeverDHarness" TIMEOUT 300)
   add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES
     LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")

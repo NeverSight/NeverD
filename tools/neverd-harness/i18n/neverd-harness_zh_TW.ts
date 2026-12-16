@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>其他輸出：%1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>僅此對話使用純文字：先前的回覆缺少原生推理資料。建立新對話即可重新開始。</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>輸入：估計 %1 / 實測 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>快取命中 / 未命中：%1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>對話輸出上限：%1 · 伺服器上限：%2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>關閉</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>目前對話太短，壓縮無法節省空間。未傳送模型請求。</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>服務忙碌，等待 %1 秒</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>服務忙碌，將在 %1 秒後重試（%2/%3）</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>無法刪除 %1 中的對話資料。</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>排定於 %1 的重試尚未送出。請檢查問題後再送出。</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>重試可能已送出，結果未知。未再次送出。</translation>
     </message>
 </context>
 <context>

@@ -19,6 +19,11 @@
 #include <algorithm>
 
 namespace neverd::harness {
+bool isDeepSeekServer(const QUrl &server) {
+  return server.scheme() == "https" && server.host() == "api.deepseek.com" &&
+         server.port(443) == 443;
+}
+
 namespace {
 struct CatalogEntry {
   QString Host;

@@ -92,6 +92,7 @@ QVariantMap WorkspaceClient::modelDefaults(const QString &model,
   const auto limits =
       harness::modelDefaults(model, server, serverContext, serverOutput);
   return {{"known", limits.Known},
+          {"deepSeekServer", isDeepSeekServer(server)},
           {"contextTokens", limits.ContextTokens},
           {"outputTokens", limits.OutputTokens}};
 }

@@ -236,7 +236,8 @@ python scripts/build.py build-harness-cli --target neverd-harness
 ```
 
 Requires Qt 6.12+ Core, Gui, Quick, QuickControls2, Svg, Concurrent and Network, a C++20
-compiler, and CMake 3.24+. Tests additionally require Qt Test. The application
+compiler, and CMake 3.24+. Tests additionally require Qt Test and Python 3.10+
+for the offline chat replays. The application
 can be built independently of LLVM and the engine. Use a developer shell on
 Windows and set `CMAKE_PREFIX_PATH` to the desired Qt installation.
 
@@ -1311,9 +1312,20 @@ reports `effort.supported_levels` and `effort.default_level`, the picker shows
 the supported choices and labels the server default. Ordinary chat reserves
 the smaller of the configured output allowance and the advertised
 `max_output_tokens`; discovering a large maximum never raises the user's cap.
-An empty effort leaves normal replies at the server default. Text recovery
-and independent chat summaries request low effort only if the service lists
-it, or, for older servers, when an effort was configured.
+On Chat Completions at `https://api.deepseek.com` (default HTTPS port),
+[thinking](https://api-docs.deepseek.com/guides/thinking_mode/) and effort
+are separate. **Off** sends `thinking.type=disabled` without an effort.
+Otherwise Harness enables thinking and either leaves the main answer at the
+server default (high) or sends low, high or max. Saved medium maps to high.
+Independent chat summaries, short text recovery and generated titles prefer
+low, even with no effort metadata, unless thinking is off. These requests
+do not change the main answer setting.
+
+An alias or a model name containing “DeepSeek” does not opt a gateway into
+that wire format. On other routes, an empty effort leaves normal replies
+at the server default. Text recovery and independent chat summaries request
+low effort only if the service lists it or, without a list, an effort was
+configured. The provider-specific thinking switch is not sent to proxies.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -1342,6 +1354,12 @@ it is not cumulative billing. New messages/tool results use a byte-based delta
 estimate calibrated to that measurement, explicitly labelled approximate.
 Missing usage and a newly compacted context use an uncalibrated estimate.
 This is not an exact provider tokenizer. Output space is reserved separately.
+For a measured chat request the context meter compares estimated and actual
+input. After a checkpoint, it compares input cache hits and misses on the
+last measured turn before compaction and the first measured full turn after
+it. Summary requests don't count as post-compaction samples. A missing or
+inconsistent counter is not a measured zero. The comparison survives reopening
+the chat on the same profile.
 
 At 80% of the remaining input allowance, the loop creates a semantic checkpoint
 using the configured model and protocol. Checkpoint turns cannot execute tools.
@@ -1358,8 +1376,11 @@ current question, canonical system/object identity, and a budgeted suffix of
 recent complete exchanges remain in the next input. This can retain several
 recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
-keeps recent earlier user requests verbatim, marked as historical requests;
-the current request and its accepted corrections remain exact. Only the older
+keeps recent earlier user requests verbatim, marked as historical requests.
+In DeepSeek chats an oversized paste can be skipped in that portion so a
+short earlier correction still fits. This does not split the native suffix
+or guarantee that every old request survives. The current request and its
+accepted corrections remain exact. Only the older
 prefix and prior checkpoint are sent to the summarizer. Retained native tool
 evidence is not summarized again. The checkpoint
 preserves objectives, constraints, object IDs/hashes, evidenced facts/addresses,
@@ -1383,13 +1404,14 @@ audit records the request and the actual provider usage.
 
 For a cold or oversized history the runtime summarizes a plain-text
 transcript in bounded segments with an independent instruction and no tool
-definitions. This path uses low reasoning effort when the profile explicitly
-sets an effort. Both paths measure the idle timeout from meaningful stream
+definitions. This path uses the short-reply effort policy above.
+Both paths measure the idle timeout from meaningful stream
 progress and preserve the caller's effort for subsequent analysis.
 Checkpoint text and reasoning share the output budget. With explicit effort
+or default-on thinking on DeepSeek Chat,
 the initial allowance aims for half the available summary budget, bounded
 between 4,096 and 16,384 tokens and capped by the available budget.
-Profiles without explicit reasoning control keep the existing 4,096-token
+Other profiles, including thinking off, keep the existing 4,096-token
 target. Both paths respect the same model output and input limits.
 A checkpoint replaces the earlier state with an objective and short lists
 of facts, evidence references, open questions and immediate next steps.
@@ -1572,6 +1594,23 @@ already produced model output does not trigger this retry. Completed tool
 calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.
+
+For ordinary chat, `runs/<run-id>/retry.json` records the session, operation
+ID, due time, attempt and phase, not a key, prompt or request body. Reopening
+a chat **never sends a retry**. A scheduled retry is paused; a saved text
+question may return to an empty composer for review. A newer draft, attachment
+or queue takes priority. Once dispatch has started the result may be unknown,
+so there is no resend draft. A damaged retry record also leaves the chat
+readable without scheduling a request. Cancellation and completion close the
+record.
+
+[DeepSeek limits concurrency by account and model](https://api-docs.deepseek.com/quick_start/rate_limit/).
+Chats on the same event loop with the same saved credential ID and exact model
+on the official Chat endpoint honor a shared HTTP 429 `Retry-After` minimum.
+A later shorter wait cannot shorten it. Waiting does not consume an attempt
+or reserve tokens. The app cannot infer account identity across credentials.
+It does not share local backoff, HTTP 503 delays or proxy limits.
+
 Ordinary questions have no cumulative token ceiling. Long runs may incur
 additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout
@@ -1621,11 +1660,13 @@ requests advertising tools require native reasoning fields on earlier
 assistant messages. A joined or unfinished reply is public text only.
 When that history lacks the required fields, the next ordinary chat request
 uses a text-only exchange rather than inventing reasoning or replaying a
-partial operation.
+partial operation. The context meter explains when this affects the current
+history. Choose **New conversation** there to start with clean history; the
+original chat remains available.
 
 For other requests, including an empty response at the limit, Harness asks
-once for a shorter reply instead. Both recovery paths lower the configured
-reasoning effort for that request. If the limit is reached again, the chat
+once for a shorter reply instead. Both recovery paths use the short-reply
+policy without switching thinking back on. If the limit is reached again, the chat
 marks the reply **interrupted**, not failed or complete. Public text stays
 visible, but unfinished replies and calls are not used as completed model
 turns. You can send another message in the same conversation. Pending
@@ -1903,6 +1944,26 @@ Object hashes are checked when starting an analysis process; changed files are
 refused and must be registered explicitly as another object/version.
 
 ## Verification
+
+`NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
+Python 3.10+ (standard library only). It covers 84 earlier fault and control
+scenarios plus 12 cases for retention, cache samples, fresh history and
+restart safety. It checks request contents and counts, visible status, drafts,
+exports and subsequent turns. No provider account or live endpoint is needed.
+
+```sh
+ctest --test-dir build-harness -C Release -R '^NeverDHarness\.ChatReplay$' --output-on-failure
+# Focus on one group, for example:
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group quality
+```
+
+`deepSeekCompressionMeasurements` in the model tests compares four fixed
+text samples against counts from the [V4.1 Flash tokenizer](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/tokenizer.json).
+It measures the incremental JSON input estimate, not a billable chat template.
+Errors ranged from −5.4% (mixed text) to +51.9% (Chinese). This is not
+evidence for raising the trigger: at a 1,048,576-token window and a 256,000
+output reserve it stays at 634,060. Cache comparisons in replays use
+synthetic counters and do not measure a production hit rate.
 
 Orchestration tests cover ordinary runs exceeding four million tokens,
 independent tasks with and without an object, five requests sharing two

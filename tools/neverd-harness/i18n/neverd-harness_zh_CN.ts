@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>其他输出：%1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>仅当前会话使用纯文本：早先的回复缺少原生推理数据。新建会话可从空白历史开始。</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>输入：估算 %1 / 实测 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>缓存命中 / 未命中：%1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>对话输出上限：%1 · 服务端上限：%2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>当前对话太短，压缩无法节省空间。未发送模型请求。</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>服务繁忙，等待 %1 秒</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>服务繁忙，将在 %1 秒后重试（%2/%3）</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>无法删除 %1 中的会话数据。</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>计划在 %1 发起的重试尚未发送。请检查问题后再发送。</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>重试可能已发送，结果未知。没有再次发送。</translation>
     </message>
 </context>
 <context>

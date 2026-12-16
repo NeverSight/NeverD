@@ -7950,6 +7950,169 @@ private slots:
     if (progress)
       QCOMPARE(result.Text, QStringLiteral("Evidence received."));
   }
+  void deepSeekChatCooldown() {
+    ModelProfile p;
+    p.BaseUrl = "https://api.deepseek.com/v1";
+    p.Protocol = ModelProtocol::ChatCompletions;
+    p.Model = "deepseek-flash";
+    recordChatCooldown(p, 429, 120);
+    QCOMPARE(chatCooldownMs(p), 0);
+    p.CredentialId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    recordChatCooldown(p, 503, 120);
+    recordChatCooldown(p, 429, 0);
+    QCOMPARE(chatCooldownMs(p), 0);
+    auto proxy = p;
+    proxy.BaseUrl = "https://gateway.example.org/v1";
+    recordChatCooldown(proxy, 429, 120);
+    QCOMPARE(chatCooldownMs(p), 0);
+    recordChatCooldown(p, 429, 120);
+    recordChatCooldown(p, 429, 1);
+    QCOMPARE(chatCooldownMs(proxy), 0);
+    auto other = p;
+    other.Model += "-other";
+    QCOMPARE(chatCooldownMs(other), 0);
+    other = p;
+    other.CredentialId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QCOMPARE(chatCooldownMs(other), 0);
+    p.ReasoningEffort = "low";
+    QVERIFY(chatCooldownMs(p) > 60000);
+
+    // A second chat may wait on the same account without reserving tokens
+    // or sending anything. Deny any actual POST even on regression.
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("p", "s", p, "", budget);
+    loop.AllowTextContinuation = true;
+    QJsonObject waiting, ended;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      if (event["kind"] == "chat_rate_limit_wait")
+        waiting = event["retry"].toObject();
+      if (event["kind"] == "retry_ended")
+        ended = event["retry"].toObject();
+      return event["kind"] != "model_request";
+    };
+    loop.start("Write a poem", "About the wind", {});
+    QCOMPARE(waiting["state"].toString(), "scheduled");
+    QVERIFY(!QUuid(waiting["id"].toString()).isNull());
+    QCOMPARE(waiting["attempt"].toInt(-1), 0);
+    QCOMPARE(loop.steps(), 0);
+    QCOMPARE(budget->Reserved, 0);
+    loop.cancel();
+    QTRY_VERIFY(!loop.running());
+    QCOMPARE(ended["id"], waiting["id"]);
+    QCOMPARE(ended["outcome"].toString(), "cancelled");
+  }
+  void deepSeekThinking_data() {
+    QTest::addColumn<QString>("effort");
+    for (const auto *name : {"", "off", "low", "medium", "high", "max"})
+      QTest::newRow(*name ? name : "default") << QString(name);
+  }
+  void deepSeekThinking() {
+    QFETCH(QString, effort);
+    ModelProfile p;
+    p.Model = "deepseek-flash";
+    p.Protocol = ModelProtocol::ChatCompletions;
+    p.BaseUrl = "https://api.deepseek.com/v1";
+    p.ReasoningEffort = effort;
+    QString error;
+    const auto saved = ModelProfile::fromJson(p.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    const QString native = effort == "medium" ? "high" : effort;
+    QCOMPARE(saved->ReasoningEffort, native);
+    for (const auto *phase : {"main", "continue_text", "checkpoint"}) {
+      auto request = *saved;
+      const bool shorter = QString(phase) != "main";
+      if (shorter)
+        request.useShortReplyEffort(true);
+      if (QString(phase) == "checkpoint")
+        request.OutputTokens = saved->compactionOutputTokens();
+      const auto wire = ProviderCodec::request(request, phase, {}, {});
+      QCOMPARE(wire["thinking"].toObject()["type"].toString(),
+               effort == "off" ? "disabled" : "enabled");
+      if (effort == "off" || (!shorter && effort.isEmpty()))
+        QVERIFY(!wire.contains("reasoning_effort"));
+      else
+        QCOMPARE(wire["reasoning_effort"].toString(), shorter ? "low" : native);
+      QCOMPARE(wire["max_tokens"].toInt(), request.OutputTokens);
+    }
+    for (const auto *url : {"https://api.deepseek.com.example.org/v1",
+                            "https://api.deepseek.com:8443/v1",
+                            "https://gateway.example.org/v1"}) {
+      p.BaseUrl = url;
+      QVERIFY(!p.officialDeepSeekChat());
+      QCOMPARE(p.validate(error), effort != "off");
+      if (effort == "off")
+        continue;
+      const auto wire = ProviderCodec::request(p, {}, {}, {});
+      QVERIFY(!wire.contains("thinking"));
+      QCOMPARE(wire["reasoning_effort"].toString(), effort);
+      auto copy = p;
+      copy.useShortReplyEffort(true);
+      QCOMPARE(copy.ReasoningEffort, effort.isEmpty() ? "" : "low");
+    }
+  }
+  void deepSeekCompressionMeasurements() {
+    ModelProfile p;
+    p.Model = "deepseek-flash";
+    p.Protocol = ModelProtocol::ChatCompletions;
+    p.BaseUrl = "https://api.deepseek.com";
+    p.ContextTokens = 1048576;
+    p.OutputTokens = 256000;
+    QCOMPARE(p.compactionThreshold(), 634060);
+    // Offline DeepSeek-V4.1-Flash tokenizer, SHA256
+    // c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b. Measure
+    // an input delta, not the provider's private chat template.
+    const auto compare = [](const QString &sample, int tokens, int difference) {
+      const auto estimated =
+          ContextUsage::estimate({{"input", sample.repeated(256)}}) -
+          ContextUsage::estimate({{"input", ""}});
+      QCOMPARE(estimated - tokens, difference);
+    };
+    compare("请保留蓝风筝的名字，数量更正为 37 "
+            "只。不要把红风筝算在内。春天我们再去公园放风筝。\n",
+            6912, 3584);
+    compare("Please keep the name Blue Kite. Correction: there are 37 kites, "
+            "not 42. We will meet again in the park this spring.\n",
+            7936, 2048);
+    compare("```python\ndef count(items):\n    return sum(x[\"quantity\"] for "
+            "x in items if x[\"name\"] == \"Blue Kite\")\n```\n",
+            7680, 2133);
+    compare("春季计划 | BLUE-KITE-37 | total = 37. 仅保留蓝色，correction: not "
+            "42. ☀️\n",
+            7936, -427);
+
+    ContextUsage usage;
+    usage.observe(p.Protocol,
+                  {{"prompt_tokens", 100},
+                   {"completion_tokens", 10},
+                   {"prompt_cache_hit_tokens", 80},
+                   {"prompt_cache_miss_tokens", 20}},
+                  {}, 120);
+    ContextUsage reopened;
+    QVERIFY(reopened.restore(usage.toJson(p)));
+    reopened.beginCacheComparison();
+    reopened.reset({});
+    QVERIFY(usage.restore(reopened.toJson(p)));
+    usage.observe(p.Protocol,
+                  {{"prompt_tokens", 50},
+                   {"completion_tokens", 7},
+                   {"prompt_cache_hit_tokens", 0},
+                   {"prompt_cache_miss_tokens", 50}},
+                  {}, 65);
+    QCOMPARE(usage.BeforeCache.Hit, 80);
+    QCOMPARE(usage.BeforeCache.Miss, 20);
+    QCOMPARE(usage.AfterCache.Hit, 0);
+    QCOMPARE(usage.AfterCache.Miss, 50);
+    QCOMPARE(usage.EstimatedInput, 65);
+    usage.beginCacheComparison();
+    usage.reset({});
+    usage.observe(p.Protocol,
+                  {{"prompt_tokens", 50},
+                   {"completion_tokens", 7},
+                   {"prompt_cache_hit_tokens", 10},
+                   {"prompt_cache_miss_tokens", 50}},
+                  {});
+    QVERIFY(!usage.toJson(p).contains("afterCache"));
+  }
   void deepSeekChatFields() {
     ModelProfile profile;
     profile.Protocol = ModelProtocol::ChatCompletions;

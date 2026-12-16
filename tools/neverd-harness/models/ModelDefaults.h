@@ -15,6 +15,9 @@
 #include <QUrl>
 
 namespace neverd::harness {
+// A model name on a gateway does not imply DeepSeek's native wire options.
+bool isDeepSeekServer(const QUrl &server);
+
 struct ModelDefaults {
   int ContextTokens = 0;
   int OutputTokens = 0;

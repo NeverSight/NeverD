@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>기타 출력: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>이 대화에서만 텍스트를 사용합니다. 이전 답변에 원본 추론 데이터가 없습니다. 새 대화를 시작하면 기록 없이 진행할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>입력: 추정 %1 / 측정 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>캐시 적중 / 미스: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>채팅 출력 한도: %1 · 서버 한도: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>끄기</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>서비스 사용량이 많습니다. %1초 대기 중</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>서비스가 혼잡합니다. %1초 후 재시도합니다(%2/%3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>%1에서 대화 데이터를 삭제할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>%1에 예약된 재시도를 전송하지 않았습니다. 질문을 검토한 뒤 다시 보내세요.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>재시도를 이미 전송했을 수 있습니다. 결과는 알 수 없습니다. 추가 전송은 하지 않았습니다.</translation>
     </message>
 </context>
 <context>

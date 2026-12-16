@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>Otra salida: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>Solo texto en este chat: faltan datos de razonamiento nativos en respuestas anteriores. Inicia una conversación sin historial.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Entrada: %1 estimados / %2 medidos</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Aciertos / fallos de caché: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Revisión del análisis %3 · %4</translation>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>Salida del chat: %1 · Máximo del servidor: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>Desactivado</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>La conversación es demasiado corta para compactarla. No se envió ninguna solicitud al modelo.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Servicio ocupado. Esperando %1 s</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>Servicio ocupado. Se reintentará en %1 s (%2 de %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>No se pudieron eliminar los datos de la conversación en %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>No se envió el reintento programado para %1. Revisa la pregunta antes de volver a enviarla.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Puede que el reintento se haya enviado. Resultado desconocido. No se reenvió nada.</translation>
     </message>
 </context>
 <context>

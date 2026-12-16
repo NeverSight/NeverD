@@ -6,6 +6,7 @@ import NeverD.Harness
 ToolButton {
     id: meter
     property var usage: ({})
+    property var sessionBackend: null
     property bool compact: false
     property bool pinned: false
     readonly property bool known: usage.tokens !== undefined
@@ -97,6 +98,29 @@ ToolButton {
             Detail {
                 visible: !!meter.usage.awaitingOutput
                 text: qsTranslate("ExecutionView", "Waiting for the model…")
+            }
+            Detail {
+                visible: !!meter.usage.textOnlyHistory
+                text: qsTr("Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.")
+            }
+            ActionButton {
+                visible: !!meter.usage.textOnlyHistory && !!meter.sessionBackend
+                text: qsTranslate("ProjectSidebar", "New conversation")
+                glyph: "plus"
+                onClicked: {
+                    details.close()
+                    meter.sessionBackend.createSession(meter.sessionBackend.activeId)
+                }
+            }
+            Detail {
+                visible: !!meter.usage.estimatedInput
+                text: qsTr("Input: %1 estimated / %2 measured").arg(meter.number(meter.usage.estimatedInput)).arg(meter.number(meter.usage.input))
+            }
+            Detail {
+                visible: !!meter.usage.beforeCache && !!meter.usage.afterCache
+                text: qsTr("Cache hit / miss: %1 / %2 → %3 / %4")
+                    .arg(meter.number(meter.usage.beforeCache?.hit)).arg(meter.number(meter.usage.beforeCache?.miss))
+                    .arg(meter.number(meter.usage.afterCache?.hit)).arg(meter.number(meter.usage.afterCache?.miss))
             }
             Detail {
                 visible: meter.usage.reasoningTokens !== undefined || meter.usage.output > 0

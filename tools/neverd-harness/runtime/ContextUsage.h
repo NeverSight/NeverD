@@ -25,11 +25,20 @@ struct ContextUsage {
   bool Measured = false, Estimated = true, Compacting = false;
   // A provider can report a real zero or omit cache accounting entirely.
   bool CacheReported = false;
+  bool TextOnlyHistory = false;
+  // Provider measurements on either side of the last committed checkpoint.
+  // A missing measurement is not a zero-hit request.
+  struct CacheSample {
+    qint64 Hit = -1, Miss = -1;
+  } BeforeCache, AfterCache;
+  bool AwaitingCacheSample = false;
+  qint64 EstimatedInput = 0;
 
   static qint64 estimate(const QJsonObject &request);
   void prepare(const QJsonObject &request);
   void observe(ModelProtocol protocol, const QJsonObject &usage,
-               const QJsonObject &continuation);
+               const QJsonObject &continuation, qint64 estimateInput = 0);
+  void beginCacheComparison();
   qint64 uncachedReplay(qint64 firstInput) const;
   void reset(const QJsonObject &request);
   QJsonObject toJson(const ModelProfile &profile) const;

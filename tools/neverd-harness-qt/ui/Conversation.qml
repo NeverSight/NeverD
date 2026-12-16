@@ -318,7 +318,7 @@ Surface {
                     }
                     Item { Layout.fillWidth: true }
                     OutputRateLabel { session: conversation.backend }
-                    ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660 }
+                    ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660; sessionBackend: conversation.backend }
                     ActionButton {
                         visible: conversation.backend.running
                         glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")

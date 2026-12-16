@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>Другой вывод: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>В этом чате доступен только текст: в прошлых ответах нет исходных данных рассуждений. Начните новый чат без истории.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Ввод: оценка %1 / измерено %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Кэш, попадания / промахи: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</source>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>Вывод чата: %1 · Максимум сервера: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>Выкл.</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Сервис занят. Ожидание: %1 с</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>Сервис занят. Повтор через %1 с (%2 из %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Не удалось удалить данные диалога в %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Повторный запрос на %1 не отправлен. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Повторный запрос мог быть отправлен. Результат неизвестен. Новых отправок не было.</translation>
     </message>
 </context>
 <context>

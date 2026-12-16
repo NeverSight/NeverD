@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>Sonstige Ausgabe: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>Nur Text in diesem Chat: Früheren Antworten fehlen native Denkdaten. Beginnen Sie einen neuen Chat ohne Verlauf.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Eingabe: %1 geschätzt / %2 gemessen</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Cache-Treffer / Fehltreffer: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analyserevision %3 · %4</translation>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>Chat-Ausgabe: %1 · Servermaximum: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Diese Unterhaltung ist zu kurz zum Komprimieren. Es wurde keine Anfrage an das Modell gesendet.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Dienst ausgelastet. %1 s warten</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>Dienst ausgelastet. Neuer Versuch in %1 s (%2 von %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Die Unterhaltungsdaten unter %1 konnten nicht entfernt werden.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Der für %1 geplante Versuch wurde nicht gesendet. Prüfen Sie die Frage vor dem erneuten Senden.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Der Versuch wurde möglicherweise gesendet. Ergebnis unbekannt. Nichts wurde erneut gesendet.</translation>
     </message>
 </context>
 <context>

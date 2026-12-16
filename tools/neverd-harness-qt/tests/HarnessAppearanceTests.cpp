@@ -1736,6 +1736,20 @@ ApplicationWindow {
     QVERIFY(backend->property("listTicket").toInt() > 0);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
     QTRY_COMPARE(backend->property("listTicket").toInt(), 0);
+
+    // Selection is by wire value, not the index of a provider-specific row.
+    value("backend.modelSettings = {protocol:'chat-completions', "
+          "url:'https://api.deepseek.com/v1', model:'deepseek-flash', "
+          "contextTokens:1048576, outputTokens:256000, reasoningEffort:'off'}");
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "load"));
+    QCOMPARE(value("efforts.join(',')").toString(), ",off,low,high,max");
+    QCOMPARE(value("values().reasoningEffort").toString(), "off");
+    page->setProperty("selectedEffort", "medium");
+    QCOMPARE(value("values().reasoningEffort").toString(), "high");
+    value("backend.modelSettings.url = 'https://gateway.example.org/v1'");
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "load"));
+    QCOMPARE(value("efforts.join(',')").toString(), ",low,medium,high,max");
+    QCOMPARE(value("values().reasoningEffort").toString(), "");
   }
 
   void editAndSaveInTheAppearancePage() {

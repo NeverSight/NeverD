@@ -9,13 +9,18 @@ Dialog {
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
     property var capabilities: ({})
-    readonly property var efforts: [""].concat(capabilities.effort?.supported_levels || ["low", "medium", "high", "max"])
-    readonly property var effortLabels: ({"": qsTr("Server default"), low: qsTr("Low"), medium: qsTr("Medium"),
+    readonly property bool nativeChat: protocols[protocol.currentIndex] === "chat-completions" && !!defaults.deepSeekServer
+    property string selectedEffort: ""
+    readonly property var efforts: {
+        const levels = capabilities.effort?.supported_levels || ["low", "medium", "high", "max"]
+        if (!nativeChat) return [""].concat(levels)
+        return ["", "off"].concat(["low", "high", "max"].filter(key =>
+            levels.includes(key) || (key === "high" && levels.includes("medium"))))
+    }
+    readonly property var effortLabels: ({"": qsTr("Server default"), off: qsTr("Off"), low: qsTr("Low"), medium: qsTr("Medium"),
                                           high: qsTr("High"), max: qsTr("Maximum")})
     function applyCapabilities(caps) {
-        const selected = efforts[effort.currentIndex] || ""
         capabilities = caps || {}
-        effort.currentIndex = Math.max(0, efforts.indexOf(selected))
     }
     property var baseline: ({})
     property int lookupId: 0
@@ -144,7 +149,7 @@ Dialog {
         capabilities = baseline.capabilities || {}
         usingDefaults = !!baseline.useModelDefaults && defaults.known
         serverWindow = usingDefaults ? baseline.contextTokens : 0
-        effort.currentIndex = Math.max(0, efforts.indexOf(baseline.reasoningEffort || ""))
+        selectedEffort = baseline.reasoningEffort || ""
         mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
         followLimit.checked = !!baseline.followModelContext || !modelName.text
         checkLimit()
@@ -465,9 +470,12 @@ Dialog {
                 Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
                 ChoiceField {
                     id: effort
-                    model: dialog.efforts.map(key => key === "" && dialog.capabilities.effort?.default_level
-                        ? dialog.effortLabels[""] + " · " + dialog.effortLabels[dialog.capabilities.effort.default_level]
+                    readonly property string defaultKey: dialog.nativeChat ? "high" : (dialog.capabilities.effort?.default_level || "")
+                    model: dialog.efforts.map(key => key === "" && defaultKey
+                        ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
                         : dialog.effortLabels[key])
+                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeChat && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
+                    onActivated: index => dialog.selectedEffort = dialog.efforts[index]
                     Layout.fillWidth: true
                 }
                 Label { textFormat: Text.PlainText; text: qsTr("Anthropic API version"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }

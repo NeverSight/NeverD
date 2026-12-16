@@ -48,9 +48,13 @@ void ContextUsage::prepare(const QJsonObject &request) {
   Estimated = !Measured || local != Baseline;
 }
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
-                           const QJsonObject &continuation) {
+                           const QJsonObject &continuation,
+                           qint64 estimateInput) {
   OverlapEnd = 0;
   CacheReported = false;
+  const bool sample = AwaitingCacheSample;
+  AwaitingCacheSample = false;
+  EstimatedInput = 0;
   qint64 input = 0, output = 0, cached = 0, created = 0;
   const bool chat = protocol == ModelProtocol::ChatCompletions;
   if (!count(usage, chat ? "prompt_tokens" : "input_tokens", input) ||
@@ -78,6 +82,12 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
                         : count(details, "cached_tokens", cached);
     if (cached > input)
       CacheReported = false;
+    if (chat && usage.contains("prompt_cache_miss_tokens")) {
+      qint64 miss;
+      if (!count(usage, "prompt_cache_miss_tokens", miss) ||
+          miss != input - cached)
+        CacheReported = false;
+    }
     if (!CacheReported)
       cached = 0;
   }
@@ -86,10 +96,19 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
   Input = input;
   Output = output;
   Cached = cached;
+  EstimatedInput = estimateInput;
+  if (sample && CacheReported)
+    AfterCache = {cached, input - cached};
   Tokens = input + output;
   Baseline = estimate(continuation);
   Measured = true;
   Estimated = false;
+}
+void ContextUsage::beginCacheComparison() {
+  BeforeCache = Measured && CacheReported ? CacheSample{Cached, Input - Cached}
+                                          : CacheSample{};
+  AfterCache = {};
+  AwaitingCacheSample = true;
 }
 qint64 ContextUsage::uncachedReplay(qint64 firstInput) const {
   // Only charge the overlap of consecutive inputs. The fixed opening and
@@ -102,29 +121,46 @@ void ContextUsage::reset(const QJsonObject &request) {
   Measured = false;
   CacheReported = false;
   Input = Output = Cached = Baseline = OverlapEnd = 0;
+  EstimatedInput = 0;
   prepare(request);
 }
 QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
-  return {{"tokens", Tokens},
-          {"input", Input},
-          {"output", Output},
-          {"cached", Cached},
-          {"baseline", Baseline},
-          {"measured", Measured},
-          {"estimated", Estimated},
-          {"compacting", Compacting},
-          {"compactions", Compactions},
-          {"before", Before},
-          {"after", After},
-          {"retainedTurns", RetainedTurns},
-          {"retainedExchanges", RetainedExchanges},
-          {"preservedRequests", PreservedRequests},
-          {"summaryRequests", SummaryRequests},
-          {"window", profile.ContextTokens},
-          {"reserved", profile.OutputTokens},
-          {"trigger", profile.compactionThreshold()},
-          {"remainingToCompaction",
-           std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  QJsonObject result{
+      {"tokens", Tokens},
+      {"input", Input},
+      {"output", Output},
+      {"cached", Cached},
+      {"baseline", Baseline},
+      {"measured", Measured},
+      {"estimated", Estimated},
+      {"compacting", Compacting},
+      {"compactions", Compactions},
+      {"before", Before},
+      {"after", After},
+      {"retainedTurns", RetainedTurns},
+      {"retainedExchanges", RetainedExchanges},
+      {"preservedRequests", PreservedRequests},
+      {"summaryRequests", SummaryRequests},
+      {"window", profile.ContextTokens},
+      {"reserved", profile.OutputTokens},
+      {"trigger", profile.compactionThreshold()},
+      {"remainingToCompaction",
+       std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  if (TextOnlyHistory)
+    result["textOnlyHistory"] = true;
+  if (Measured && CacheReported)
+    result["cacheReported"] = true;
+  if (Measured && EstimatedInput)
+    result["estimatedInput"] = EstimatedInput;
+  if (AwaitingCacheSample)
+    result["awaitingCacheSample"] = true;
+  if (BeforeCache.Hit >= 0)
+    result["beforeCache"] =
+        QJsonObject{{"hit", BeforeCache.Hit}, {"miss", BeforeCache.Miss}};
+  if (AfterCache.Hit >= 0)
+    result["afterCache"] =
+        QJsonObject{{"hit", AfterCache.Hit}, {"miss", AfterCache.Miss}};
+  return result;
 }
 bool ContextUsage::restore(const QJsonObject &value) {
   ContextUsage candidate;
@@ -145,6 +181,20 @@ bool ContextUsage::restore(const QJsonObject &value) {
     return false;
   candidate.Measured = value["measured"].toBool();
   candidate.Estimated = value["estimated"].toBool();
+  candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
+  candidate.CacheReported = value["cacheReported"].toBool() &&
+                            candidate.Measured &&
+                            candidate.Cached <= candidate.Input;
+  candidate.AwaitingCacheSample = value["awaitingCacheSample"].toBool();
+  const auto sample = [&](const char *key, CacheSample &out) {
+    const auto data = value[key].toObject();
+    return !value.contains(key) ||
+           (count(data, "hit", out.Hit) && count(data, "miss", out.Miss));
+  };
+  if (!count(value, "estimatedInput", candidate.EstimatedInput, false) ||
+      !sample("beforeCache", candidate.BeforeCache) ||
+      !sample("afterCache", candidate.AfterCache))
+    return false;
   candidate.Compactions = int(compactions);
   *this = candidate;
   return true;

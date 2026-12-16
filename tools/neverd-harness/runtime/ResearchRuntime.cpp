@@ -99,6 +99,15 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
     error = AuditFile.errorString();
     return false;
   }
+  // One small, atomic projection per run. Reopening a chat must not scan
+  // the entire request log, restore a request body or share a timer.
+  if (event.value("retry").isObject()) {
+    auto retry = event["retry"].toObject();
+    retry["sessionId"] = SessionId;
+    if (!ProjectStore::writeJson(
+            QFileInfo(AuditFile).dir().filePath("retry.json"), retry, error))
+      return false;
+  }
   if (const auto index = Trace.observe(event)) {
     const auto row = Trace.record(*index);
     ++TraceRevision;

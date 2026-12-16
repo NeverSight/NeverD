@@ -592,6 +592,63 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
       return false;
     }
   }
+  // Only the interrupted run belonging to this conversation is relevant.
+  // Forks, completed turns and the pending-input queue never resume a POST.
+  auto messages = value["messages"].toArray();
+  for (qsizetype i = messages.size(); i > 0; --i) {
+    auto message = messages[i - 1].toObject();
+    if (message["role"] != "assistant" || message["status"] != "running" ||
+        !validId(message["runId"]))
+      continue;
+    const auto file =
+        QDir(stateDirectory(project))
+            .filePath("runs/" + message["runId"].toString() + "/retry.json");
+    if (!QFileInfo::exists(file))
+      break;
+    // This projection isn't the conversation. A damaged or unreadable
+    // record must neither hide saved messages nor restore a resend draft.
+    QJsonObject retry;
+    QString journalError;
+    const bool loaded = readJson(file, retry, journalError);
+    if (loaded &&
+        (retry["state"] == "ended" ||
+         (validId(retry["sessionId"]) && retry["sessionId"] != sessionId)))
+      break;
+    const auto due = QDateTime::fromMSecsSinceEpoch(retry["dueMs"].toInteger());
+    const bool known =
+        loaded && retry["sessionId"] == sessionId && validId(retry["id"]) &&
+        retry["dueMs"].toInteger() > 0 && due.isValid() &&
+        (retry["state"] == "scheduled" || retry["state"] == "started");
+    const bool waiting = known && retry["state"] == "scheduled";
+    const auto notice =
+        waiting ? Text::tr("Retry scheduled for %1 was not sent. Review the "
+                           "question before sending again.")
+                      .arg(due.toString(Qt::ISODate))
+                : Text::tr("The retry may have been sent. Its result is "
+                           "unknown. Nothing was sent again.");
+    auto text = message["text"].toString();
+    if (!text.isEmpty())
+      text += "\n\n";
+    message["text"] = text + notice;
+    message["retryState"] = waiting ? "paused" : "unknown";
+    if (known) {
+      message["retryId"] = retry["id"];
+      message["retryDueMs"] = retry["dueMs"];
+    }
+    messages[i - 1] = message;
+    value["messages"] = messages;
+    if (waiting && i == messages.size() && i > 1 &&
+        value["draft"].toString().isEmpty() &&
+        value["context"].toArray().isEmpty() &&
+        value["pendingInputs"].toArray().isEmpty()) {
+      const auto prompt = messages[i - 2].toObject();
+      if (prompt["role"] == "user" && prompt["status"] == "saved" &&
+          prompt["objectId"].toString().isEmpty() &&
+          prompt["context"].toArray().isEmpty())
+        value["draft"] = prompt["text"];
+    }
+    break;
+  }
   return true;
 }
 

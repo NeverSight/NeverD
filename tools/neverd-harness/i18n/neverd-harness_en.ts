@@ -288,6 +288,18 @@
         <source>Other output: %1</source>
         <translation>Other output: %1</translation>
     </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Input: %1 estimated / %2 measured</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Cache hit / miss: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1400,6 +1412,10 @@ Analysis revision %3 · %4</translation>
         <source>Chat output: %1 · Server maximum: %2</source>
         <translation>Chat output: %1 · Server maximum: %2</translation>
     </message>
+    <message>
+        <source>Off</source>
+        <translation>Off</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2283,6 +2299,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>This conversation is too short to compact. No model request was sent.</translation>
     </message>
     <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Service busy. Waiting %1 s</translation>
+    </message>
+    <message>
         <source>Service busy. Retrying in %1 s (%2 of %3)</source>
         <translation>Service busy. Retrying in %1 s (%2 of %3)</translation>
     </message>
@@ -2751,6 +2771,14 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Could not remove conversation data at %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Retry scheduled for %1 was not sent. Review the question before sending again.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>The retry may have been sent. Its result is unknown. Nothing was sent again.</translation>
     </message>
 </context>
 <context>
