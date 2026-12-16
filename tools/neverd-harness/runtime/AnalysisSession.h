@@ -43,6 +43,9 @@ public:
   bool supportsReadOnly(const QString &tool) const;
   QJsonArray tools() const { return Tools; }
   QString identity() const { return Identity; }
+  /// Whether the session is a workbench's that its user shares: its
+  /// revision then also moves with the user's edits.
+  bool attached() const { return Attached; }
   qint64 idleRequestId() const {
     return Ready && Pending.isEmpty() ? NextId : 0;
   }
@@ -64,6 +67,7 @@ private:
   int TimeoutMs = 0;
   Transport Mode = Transport::Worker;
   bool Ready = false;
+  bool Attached = false;
   QString Identity;
   /// Whether the provider said its answers name files rather than locate
   /// them (neverd.nameFiles); the worker's always do.

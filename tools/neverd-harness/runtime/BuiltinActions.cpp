@@ -1100,8 +1100,18 @@ struct ScriptInputs {
         return "Use complete, successful, single-page evidence from the same "
                "object.";
       Object = source["objectId"].toString();
-      const auto revision = source["revision"].toString();
-      const auto session = source["analysisSession"].toString();
+      // What a byte read returned does not depend on analysis, which is what
+      // moves a session's revision when no workbench shares it. The input
+      // file is the registered object itself in every session; the image's
+      // bytes stay those of one session, as only a writer changes them.
+      const auto tool = source["tool"].toString();
+      const bool fileBytes = tool == "read_file_bytes";
+      const bool imageBytes =
+          tool == "read_bytes" && !source["attachedSession"].toBool();
+      const auto revision =
+          fileBytes || imageBytes ? QString() : source["revision"].toString();
+      const auto session =
+          fileBytes ? QString() : source["analysisSession"].toString();
       if ((!Revision.isEmpty() && !revision.isEmpty() &&
            revision != Revision) ||
           (!Session.isEmpty() && !session.isEmpty() && session != Session))

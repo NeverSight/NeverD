@@ -14,14 +14,15 @@
 namespace neverd::harness {
 EvidenceCapture::EvidenceCapture(AnalysisSession *engine)
     : QObject(engine), Engine(engine) {}
-EvidenceCapture *
-EvidenceCapture::captureAndSave(AnalysisSession *engine, Project project,
-                                AnalysisObject object, QString runId,
-                                QString tool, QJsonObject arguments,
-                                QJsonObject result, AnalysisSession::Done done) {
+EvidenceCapture *EvidenceCapture::captureAndSave(
+    AnalysisSession *engine, Project project, AnalysisObject object,
+    QString runId, QString tool, QJsonObject arguments, QJsonObject result,
+    AnalysisSession::Done done) {
   auto evidence = EvidenceStore::descriptor(project, object, runId, tool,
                                             arguments, result);
   evidence["analysisSession"] = engine->identity();
+  if (engine->attached())
+    evidence["attachedSession"] = true;
   auto *capture = new EvidenceCapture(engine);
   connect(
       capture, &EvidenceCapture::finished, capture,

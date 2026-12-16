@@ -265,6 +265,7 @@ void AnalysisSession::start(const QString &executable,
                             const QString &attachment) {
   Mode = transport;
   TimeoutMs = timeoutSeconds * 1000;
+  Attached = !attachment.isEmpty();
   Identity = QUuid::createUuid().toString(QUuid::WithoutBraces);
   NamesFiles = false;
   FileName = QFileInfo(object.Path).fileName();

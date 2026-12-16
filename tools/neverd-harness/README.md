@@ -119,6 +119,12 @@ saved name such as `@morning`. JSON arrays and objects become Python data and
 other text remains a string. The existing `evidence_id` input is available
 separately as `evidence` and defaults to `None`.
 
+The records of one script come from one analysis revision of one session, so a
+script never mixes facts from two states of the analysis. Bytes are the
+exception, as analysis does not change them: `read_file_bytes` records read
+the object itself and go with any record, and `read_bytes` records go with
+any revision of their own session unless a workbench shares that session.
+
 For example, send these three argument objects in order to `run_python`.
 
 ```jsonl

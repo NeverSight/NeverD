@@ -3583,12 +3583,15 @@ private slots:
     QVERIFY(!label.isEmpty());
     const QJsonObject rows{{"chunks", QJsonArray{"@b", label}}};
     auto source = [&](const QString &revision, const QString &session,
-                      bool complete) {
+                      bool complete, const QString &tool = "observation",
+                      bool attached = false) {
       auto record = EvidenceStore::descriptor(
-          *project, project->Objects.first(), "prior", "observation", {}, {});
+          *project, project->Objects.first(), "prior", tool, {}, {});
       record["revision"] = revision;
       record["analysisSession"] = session;
       record["complete"] = complete;
+      if (attached)
+        record["attachedSession"] = true;
       if (!EvidenceStore::save(*project, record, "[1]", error))
         return QString{};
       return record["id"].toString();
@@ -3597,8 +3600,17 @@ private slots:
     const auto otherRevision = source("v2", "session", true);
     const auto otherSession = source("v1", "other", true);
     const auto incomplete = source("v1", "session", false);
+    // Analysis moves a session's revision and leaves bytes as they were.
+    const auto fileBytes = source("v2", "other", true, "read_file_bytes");
+    const auto imageBytes = source("v2", "session", true, "read_bytes");
+    const auto otherImage = source("v1", "other", true, "read_bytes");
+    const auto sharedBytes = source("v1", "session", true, "read_bytes", true);
+    const auto sharedLater = source("v2", "session", true, "read_bytes", true);
     QVERIFY2(!current.isEmpty() && !otherRevision.isEmpty() &&
-                 !otherSession.isEmpty() && !incomplete.isEmpty(),
+                 !otherSession.isEmpty() && !incomplete.isEmpty() &&
+                 !fileBytes.isEmpty() && !imageBytes.isEmpty() &&
+                 !otherImage.isEmpty() && !sharedBytes.isEmpty() &&
+                 !sharedLater.isEmpty(),
              qPrintable(error));
     const QString merge =
         "print(json.dumps(sources['chunks'][0]+sources['chunks'][1]))";
@@ -3611,6 +3623,14 @@ private slots:
              script("session", "print(0)", {},
                     {{"x", QJsonArray{current, otherSession}}}),
              script("incomplete", "print(0)", {}, {{"x", incomplete}}),
+             script("fileBytes", "print(1 // 0)", {},
+                    {{"x", QJsonArray{current, fileBytes}}}),
+             script("imageBytes", "print(1 // 0)", {},
+                    {{"x", QJsonArray{current, imageBytes}}}),
+             script("otherImage", "print(0)", {},
+                    {{"x", QJsonArray{current, otherImage}}}),
+             script("sharedBytes", "print(0)", {},
+                    {{"x", QJsonArray{sharedBytes, sharedLater}}}),
              script("dup", "print(0)", {}, {{"x", QJsonArray{label, "@a"}}}),
              script("bad", "print('text')", "bad"),
              script("count", merge, "joined", rows, {{"count", 4}}),
@@ -3654,8 +3674,15 @@ private slots:
       QVERIFY(!output(id).contains("evidence_id"));
     }
     QCOMPARE(output("count")["error_code"].toString(), "python_check");
-    for (const auto *id : {"revision", "session", "incomplete"})
+    for (const auto *id :
+         {"revision", "session", "incomplete", "otherImage", "sharedBytes"})
       QCOMPARE(output(id)["error_code"].toString(), "python_sources");
+    // The input file is the object in every session; an image's bytes stay
+    // those of the session no workbench shares, whatever its revision. These
+    // scripts take their sources and fail on their own.
+    for (const auto *id : {"fileBytes", "imageBytes"})
+      QVERIFY2(output(id)["error_code"] == "python_failed",
+               qPrintable(QJsonDocument(output(id)).toJson()));
     QCOMPARE(output("compare")["error_code"].toString(), "python_check");
     server.respond(step++,
                    response({submission("partial", "Incomplete", {},
