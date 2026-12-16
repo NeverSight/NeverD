@@ -1546,10 +1546,31 @@ expected byte count and SHA-256, not a successful result. If the process
 dies before the batch is saved, the next turn checks that one project file
 before contacting the model. A match restores the original path and byte
 count and records `report_recovered` in the new run, without invoking the
-tool or changing the old audit log. Earlier results in the batch stay
-paired; later calls remain interrupted. A confirmed in-progress report
-allows `submit_result` on the first resumed tool-enabled request, so a
-finished report does not require another read or write just to deliver it.
+tool or changing the old audit log.
+
+Two other writes use the same batch checkpoint:
+
+- `update_research_plan` saves fingerprints of the previous plan and the
+  validated replacement, including its run and unique write ID. Recovery
+  checks this conversation's plan. A match restores the active steps,
+  including any blockers. If the original is still in place the update
+  is reported as `not_applied`, not successful. An unrelated change stops
+  recovery rather than overwriting the plan.
+- `update_evidence_notes` saves the merged findings, questions and source
+  labels atomically with the interrupted batch. Restoring a label does
+  not count as observing its evidence in the new run. The model still has
+  to read a record before citing it.
+
+When a saved update is verified, the new run records `update_recovered`
+and restores `saved: true` to the matching call. Earlier results stay
+paired. Remaining report, plan, note and project-file or plan read calls
+are marked `not_started` **at the checkpoint**. On continuation the model
+can request the unfinished work in order. Harness never executes a tool
+from saved arguments on its own. Other interrupted calls, including
+approval requests, have no inferred outcome. A confirmed write allows
+`submit_result` on the first resumed tool-enabled request. Active plan
+and note state does not carry over to a new task after completion or
+to a forked side conversation.
 
 A missing file is reported as interrupted, not successful. A changed,
 partial or linked report stops recovery for inspection. Harness does not

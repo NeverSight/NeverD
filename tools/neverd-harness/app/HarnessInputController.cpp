@@ -61,6 +61,11 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     // exchange. Replay only the edited, public pair, as on a model switch.
     group.remove("requiresTextOnly");
     group.remove("pendingReport");
+    group.remove("pendingEffect");
+    if (i + 1 == groups.size()) {
+      context.remove("activePlan");
+      context.remove("investigationNotes");
+    }
     group["items"] = QJsonArray{ProviderCodec::message("user", prompt),
                                 ProviderCodec::message("assistant", answer)};
     groups[i] = group;

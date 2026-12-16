@@ -59,10 +59,23 @@ constexpr auto kTaskInProgress =
 
 // This is a pending marker, not a successful tool result. Only the matching
 // operation in the saved batch may be resolved when the session reopens.
-QJsonObject pendingReportResult(const QString &id) {
+QJsonObject pendingResult(const QJsonObject &pending) {
+  if (pending.contains("tool"))
+    return {{"error", "Update not confirmed."},
+            {"pending_update", pending["tool"]},
+            {"sha256", pending["sha256"]},
+            {"interrupted", true}};
   return {{"error", "Report creation not confirmed."},
-          {"pending_report_id", id},
+          {"pending_report_id", pending["id"]},
           {"interrupted", true}};
+}
+
+QString stateHash(const QJsonObject &state) {
+  return QString::fromLatin1(
+      QCryptographicHash::hash(
+          QJsonDocument(state).toJson(QJsonDocument::Compact),
+          QCryptographicHash::Sha256)
+          .toHex());
 }
 
 QJsonArray blockerKinds() {
@@ -695,10 +708,30 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
 
 bool HarnessLoop::updateInvestigation(const QJsonObject &changes,
                                       QString &error) {
-  return Notes.update(changes, error);
+  // Notes have no separate project file. Commit the merged state and the
+  // in-flight batch in one atomic replacement, before returning "saved".
+  auto previous = Notes;
+  if (!Notes.update(changes, error))
+    return false;
+  if (SessionPath.isEmpty() ||
+      prepareEffect({{"sha256", stateHash(Notes.snapshot())}}, error))
+    return true;
+  Notes = std::move(previous);
+  return false;
+}
+
+bool HarnessLoop::preparePlan(const QJsonObject &plan, QString &error) {
+  if (SessionPath.isEmpty())
+    return true;
+  QJsonObject before;
+  if (!ReadPlan(before, error))
+    return false;
+  return prepareEffect(
+      {{"before", stateHash(before)}, {"sha256", stateHash(plan)}}, error);
 }
 
 void HarnessLoop::recordPlan(const QJsonObject &plan) {
+  ActivePlan = stateHash(plan);
   PendingWork.clear();
   BlockedWork.clear();
   for (const auto &entry : plan["steps"].toArray()) {
@@ -1512,7 +1545,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
     SessionPath.clear();
     const auto groups = previous["groups"].toArray();
     if (!CompactOnly || previous["profile"] != Profile.identity() ||
-        previous.contains("reportPaths") ||
+        previous.contains("reportPaths") || previous.contains("activePlan") ||
+        previous.contains("investigationNotes") ||
         (!previous["checkpoint"].toString().isEmpty() &&
          !previous["plainCheckpoint"].toBool()) ||
         !std::all_of(groups.constBegin(), groups.constEnd(), [](const auto &g) {
@@ -1560,9 +1594,14 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         Usage.AwaitingCacheSample = false;
       }
     }
+    if (!restoreResearch(previous, error)) {
+      complete({}, error);
+      return;
+    }
     const bool native = previous["profile"] == Profile.identity();
     bool reconciled = false;
-    for (const auto &entry : previous["groups"].toArray()) {
+    const auto groups = previous["groups"].toArray();
+    for (const auto &entry : groups) {
       auto group = entry.toObject();
       if (!group["items"].isArray() || !group["prompt"].isString() ||
           !group["answer"].isString() ||
@@ -1570,8 +1609,14 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         complete({}, tr("Invalid saved Harness turn."));
         return;
       }
-      if (group.contains("pendingReport")) {
-        if (!recoverReport(group, native, error)) {
+      if (group.contains("pendingReport") || group.contains("pendingEffect")) {
+        if (PastGroups.size() + 1 != groups.size() ||
+            (group.contains("pendingReport") &&
+             group.contains("pendingEffect"))) {
+          complete({}, tr("Invalid interrupted tool batch."));
+          return;
+        }
+        if (!recoverEffect(group, native, error)) {
           complete({}, error);
           return;
         }
@@ -2544,16 +2589,17 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   CompactOffset = CompactEnd;
   QTimer::singleShot(0, this, &HarnessLoop::compactNext);
 }
-QJsonObject
-HarnessLoop::contextSnapshot(const QString &answer, const QJsonArray &items,
-                             const QJsonObject &pendingReport) const {
+QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
+                                         const QJsonArray &items,
+                                         const QJsonObject &pending) const {
   auto groups = PastGroups;
   if (!items.isEmpty()) {
     QJsonObject group{{"prompt", Prompt}, {"answer", answer}, {"items", items}};
     if (!TranscriptRunId.isEmpty())
       group["runId"] = TranscriptRunId;
-    if (!pendingReport.isEmpty())
-      group["pendingReport"] = pendingReport;
+    if (!pending.isEmpty())
+      group[pending.contains("tool") ? "pendingEffect" : "pendingReport"] =
+          pending;
     if (PublicReply)
       group["plainChat"] = true;
     if (PublicReply && RebuiltThinkingReply)
@@ -2581,6 +2627,10 @@ HarnessLoop::contextSnapshot(const QString &answer, const QJsonArray &items,
   // Normal completed turns need no extra state on the next user request.
   if (!Completing && !ReportPaths.isEmpty())
     result["reportPaths"] = QString::fromUtf8(ReportPaths);
+  if (!Completing && !ActivePlan.isEmpty())
+    result["activePlan"] = ActivePlan;
+  if (!Completing && Notes.hasNotes())
+    result["investigationNotes"] = Notes.snapshot();
   return result;
 }
 QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
@@ -2631,22 +2681,48 @@ bool HarnessLoop::prepareReport(const QString &reportId,
                                 const QByteArray &bytes, QString &error) {
   if (SessionPath.isEmpty())
     return true;
-  // write_report is a serial barrier. Earlier calls have real results;
-  // later calls have not run. Do not expose an unpaired provider message
-  // or claim the file exists before the write.
+  Q_ASSERT(Calls[NextCall - 1].Name == "write_report");
+  return prepareEffect(
+      {{"id", reportId},
+       {"bytes", bytes.size()},
+       {"sha256", QString::fromLatin1(QCryptographicHash::hash(
+                                          bytes, QCryptographicHash::Sha256)
+                                          .toHex())}},
+      error);
+}
+
+bool HarnessLoop::prepareEffect(QJsonObject pending, QString &error) {
+  // These writes are serial barriers. Preserve the real prefix, isolate the
+  // single unconfirmed effect and pair the untouched suffix in call order.
   const auto index = NextCall - 1;
-  Q_ASSERT(SerialCallActive && Calls[index].Name == "write_report");
+  Q_ASSERT(SerialCallActive && FinishedCalls.size() == index);
+  const auto &call = Calls[index];
+  pending["callId"] = call.Id;
+  if (call.Name != "write_report")
+    pending["tool"] = call.Name;
   auto items = Current;
   auto results = interruptedResults();
-  results[index] = pendingReportResult(reportId);
+  results[index] = pendingResult(pending);
+  QJsonArray remaining;
+  for (auto i = NextCall; i < Calls.size(); ++i) {
+    // A later write with its own checkpoint would have superseded this
+    // snapshot. Do not extend that inference to approvals or external tools.
+    const auto &name = Calls[i].Name;
+    if (name != "write_report" && name != "update_research_plan" &&
+        name != "update_evidence_notes" && name != "read_research_plan" &&
+        name != "read_project_file")
+      continue;
+    remaining.append(name);
+    results[i] = QJsonObject{
+        {"error", "Not started at the saved checkpoint. If continuing, request "
+                  "only unfinished operations, in order."},
+        {"interrupted", true},
+        {"not_started", true},
+        {"tool", name}};
+  }
+  if (!remaining.isEmpty())
+    pending["remaining"] = remaining;
   ProviderCodec::toolResults(Profile.Protocol, items, Calls, results);
-  const QJsonObject pending{
-      {"id", reportId},
-      {"callId", Calls[index].Id},
-      {"bytes", bytes.size()},
-      {"sha256", QString::fromLatin1(
-                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha256)
-                         .toHex())}};
   return ProjectStore::writeJson(
       SessionPath, contextSnapshot(kTaskInProgress, items, pending), error);
 }
@@ -2659,37 +2735,116 @@ void HarnessLoop::rememberReport(const QString &path) {
     ReportPaths += bytes + '\n';
 }
 
-bool HarnessLoop::recoverReport(QJsonObject &group, bool native,
+bool HarnessLoop::restoreResearch(const QJsonObject &context, QString &error) {
+  if (context.contains("investigationNotes") &&
+      !Notes.restore(context["investigationNotes"].toObject(), error))
+    return false;
+  // A plan from a completed, unrelated conversation is not active work.
+  const auto groups = context["groups"].toArray();
+  const auto last = groups.isEmpty() ? QJsonObject{} : groups.last().toObject();
+  const auto pending = last["pendingEffect"].toObject();
+  const bool writing = pending["tool"] == "update_research_plan";
+  const auto active = context["activePlan"];
+  if (!writing && active.isUndefined())
+    return true;
+  QJsonObject plan;
+  if (!ReadPlan) {
+    error = tr("No conversation plan is available for recovery.");
+    return false;
+  }
+  if (!ReadPlan(plan, error))
+    return false;
+  const auto digest = stateHash(plan);
+  // The atomic plan replacement can leave either the old or the new
+  // document. A third state is not evidence for either outcome.
+  if (writing && pending["sha256"] == digest &&
+      plan["runId"] == last["runId"]) {
+    recordPlan(plan);
+    return true;
+  }
+  if ((writing && pending["before"] != digest) ||
+      (!active.isUndefined() && active != digest)) {
+    error = tr("The research plan changed since the saved checkpoint.");
+    return false;
+  }
+  if (!active.isUndefined())
+    recordPlan(plan);
+  return true;
+}
+
+bool HarnessLoop::recoverEffect(QJsonObject &group, bool native,
                                 QString &error) {
-  const auto pending = group.take("pendingReport").toObject();
+  const bool report = group.contains("pendingReport");
+  const auto pending =
+      group.take(report ? "pendingReport" : "pendingEffect").toObject();
   const auto callId = pending["callId"].toString();
   const auto run = group.value("runId").toString();
-  QString path;
-  if (!ProjectStore::verifyReport(ProjectDirectory, run, pending, path, error))
+  const auto tool =
+      report ? QStringLiteral("write_report") : pending["tool"].toString();
+  if (callId.isEmpty() || QUuid(run).isNull() ||
+      (report && pending.contains("tool"))) {
+    error = tr("Invalid interrupted tool identity.");
     return false;
-  const bool found = !path.isEmpty();
-  const QJsonObject result =
-      found ? QJsonObject{{"path", path}, {"bytes", pending["bytes"]}}
-            : QJsonObject{{"error", "Interrupted report not found."},
-                          {"interrupted", true}};
+  }
+  QString kind, summary;
+  QJsonObject result;
+  if (report) {
+    QString path;
+    if (!ProjectStore::verifyReport(ProjectDirectory, run, pending, path,
+                                    error))
+      return false;
+    if (!path.isEmpty()) {
+      rememberReport(path);
+      result = {{"path", path}, {"bytes", pending["bytes"]}};
+      kind = "report_recovered";
+      summary = "Report already written: " + path;
+    } else {
+      result = {{"error", "Interrupted report not found."},
+                {"interrupted", true}};
+      kind = "report_missing";
+      summary = result["error"].toString();
+    }
+  } else {
+    const bool notes = tool == "update_evidence_notes";
+    if ((notes && (!Notes.hasNotes() ||
+                   pending["sha256"] != stateHash(Notes.snapshot()))) ||
+        (!notes && tool != "update_research_plan")) {
+      error = tr("Invalid interrupted research update.");
+      return false;
+    }
+    if (notes || (!ActivePlan.isEmpty() && pending["sha256"] == ActivePlan)) {
+      result = {{"saved", true}};
+      kind = "update_recovered";
+      summary = tool + " already saved.";
+    } else {
+      result = {{"error",
+                 "The previous plan is still in effect. If continuing, "
+                 "request this plan update before the remaining calls."},
+                {"not_applied", true},
+                {"interrupted", true}};
+      kind = "update_uncommitted";
+      summary = result["error"].toString();
+    }
+  }
   auto items = group.value("items").toArray();
-  if (callId.isEmpty() ||
-      (native && !ProviderCodec::replaceToolResult(
-                     Profile.Protocol, items, callId,
-                     pendingReportResult(pending["id"].toString()), result))) {
-    error = tr("Invalid pending report call.");
+  if (native &&
+      !ProviderCodec::replaceToolResult(Profile.Protocol, items, callId,
+                                        pendingResult(pending), result)) {
+    error = tr("Invalid pending tool call.");
     return false;
   }
   group["items"] = items;
   // A profile change replays only the public pair, not provider-native calls.
-  group["answer"] =
-      found ? "Report already written: " + path : result["error"].toString();
-  if (found)
-    rememberReport(path);
-  return audit({{"kind", found ? "report_recovered" : "report_missing"},
+  QStringList remaining;
+  for (const auto &name : pending["remaining"].toArray())
+    remaining.append(name.toString());
+  if (!remaining.isEmpty())
+    summary += " Not started at checkpoint: " + remaining.join(", ") + ".";
+  group["answer"] = summary;
+  return audit({{"kind", kind},
                 {"originRunId", run},
                 {"callId", callId},
-                {"tool", "write_report"},
+                {"tool", tool},
                 {"result", result}});
 }
 
@@ -2994,6 +3149,7 @@ bool HarnessLoop::applySteering() {
     ModelCheckpoint.clear();
     PendingWork.clear();
     BlockedWork.clear();
+    ActivePlan.clear();
     Candidate = {};
     Review = {};
     SubmittedResult = {};

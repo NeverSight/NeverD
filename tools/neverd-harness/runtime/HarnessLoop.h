@@ -71,10 +71,12 @@ public:
   QString ProjectDirectory;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
                      QString &error);
-  // A confirmed report in an unfinished session is already a tool turn.
+  // A confirmed write in an unfinished session is already a tool turn.
   bool canSubmitResult() const {
     return !AllowTextContinuation ||
-           (!Usage.TextOnlyHistory && !ReportPaths.isEmpty());
+           (!Usage.TextOnlyHistory &&
+            (!ReportPaths.isEmpty() || !ActivePlan.isEmpty() ||
+             Notes.hasNotes()));
   }
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
@@ -103,6 +105,8 @@ public:
     return SubmittedResult.value("review_error").toString();
   }
   bool updateInvestigation(const QJsonObject &changes, QString &error);
+  std::function<bool(QJsonObject &, QString &)> ReadPlan;
+  bool preparePlan(const QJsonObject &plan, QString &error);
   void recordPlan(const QJsonObject &plan);
   QString resolveEvidence(const QString &reference, QString &error) const;
   bool hasScriptResult(const QString &name) const {
@@ -148,12 +152,14 @@ private:
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
   QList<QJsonObject> interruptedResults() const;
+  bool prepareEffect(QJsonObject pending, QString &error);
   void rememberReport(const QString &path);
-  bool recoverReport(QJsonObject &group, bool native, QString &error);
+  bool restoreResearch(const QJsonObject &context, QString &error);
+  bool recoverEffect(QJsonObject &group, bool native, QString &error);
   bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error);
   QJsonObject contextSnapshot(const QString &answer, const QJsonArray &items,
-                              const QJsonObject &pendingReport = {}) const;
+                              const QJsonObject &pending = {}) const;
   void describeResearchTools();
   void describeDecompilationRepresentations();
   void recordOperation(const ModelToolCall &call);
@@ -239,6 +245,7 @@ private:
     bool Reminded = false;
   } PendingReview;
   QStringList PendingWork, BlockedWork;
+  QString ActivePlan;
   InvestigationNotes Notes;
   EvidenceReview Review;
   QSet<QString> ObservedEvidence;

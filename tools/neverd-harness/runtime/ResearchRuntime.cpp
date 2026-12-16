@@ -868,12 +868,15 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       plugin::ActionEffect::Artifact);
   configureSubtasks(loop, bound, depth, error);
   if (depth == 0) {
+    loop->ReadPlan = [this](QJsonObject &plan, QString &issue) {
+      return ResearchPlan::read(ProjectValue, SessionId, plan, issue);
+    };
     add("read_research_plan",
         "Read this conversation's persisted research steps and open questions.",
-        {}, [this, loop](Call call) {
+        {}, [loop](Call call) {
           QJsonObject plan;
           QString error;
-          if (!ResearchPlan::read(ProjectValue, SessionId, plan, error))
+          if (!loop->ReadPlan(plan, error))
             reply(call, {{"error", error}});
           else {
             plan["current_investigation"] = loop->investigation();
@@ -917,11 +920,18 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         "or blockers.",
         {param("plan", {}, model_limits::kMaxToolTextCharacters)},
         [this, loop](Call call) {
-          const auto plan =
+          auto plan =
               QJsonDocument::fromJson(argument(this, call, "plan").toUtf8())
                   .object();
+          // Two saves of identical content in the same run are distinct.
+          plan["writeId"] = uid();
           QString error;
-          if (!ResearchPlan::save(ProjectValue, SessionId, plan, RunId, error))
+          const auto prepare = [&](const QJsonObject &document) {
+            plan = document;
+            return loop->preparePlan(plan, error);
+          };
+          if (!ResearchPlan::save(ProjectValue, SessionId, plan, RunId, error,
+                                  prepare))
             reply(call, {{"error", error}});
           else {
             loop->recordPlan(plan);

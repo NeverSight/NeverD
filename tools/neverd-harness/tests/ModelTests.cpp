@@ -7541,6 +7541,157 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done.first()[1].toString().isEmpty());
   }
+  void restoredNotesKeepSourceBindings() {
+    InvestigationNotes notes;
+    notes.addSource("a", "read", "first", {"second"});
+    const QJsonObject finding{{"id", "check"},
+                              {"claim", "kept"},
+                              {"answers", QJsonArray{"outcome"}},
+                              {"sources", QJsonArray{"R1.2"}}};
+    QString error;
+    QVERIFY(notes.update(
+        {{"findings", QJsonArray{finding}}, {"questions", QJsonArray{"next"}}},
+        error));
+    InvestigationNotes restored;
+    QVERIFY(restored.restore(notes.snapshot(), error));
+    QCOMPARE(restored.singleEvidenceId("R1.2"), "second");
+    QCOMPARE(restored.addSource("b", "read", "third"), "R2");
+    auto invalid = notes.snapshot();
+    invalid["sources"] = QJsonObject{};
+    QVERIFY(!restored.restore(invalid, error));
+    QCOMPARE(restored.singleEvidenceId("R2"), "third");
+  }
+
+  void interruptedUpdate_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *mode : {"plan", "notes", "uncommitted", "changed-plan",
+                             "changed-notes", "wrong-call", "changed-prefix"})
+      QTest::newRow(mode) << QString::fromLatin1(mode);
+  }
+  void interruptedUpdate() {
+    QFETCH(QString, mode);
+    QTemporaryDir dir;
+    QString error;
+    auto project =
+        ProjectStore::create(dir.filePath("project"), "Batch", error);
+    QVERIFY2(project, qPrintable(error));
+    const auto root = ProjectStore::stateDirectory(*project);
+    const auto session = root + "/router/context.json";
+    const auto file = root + "/research-plan.json";
+    const bool notesLast =
+        mode == "notes" || mode == "changed-notes" || mode == "changed-prefix";
+    const auto note = toolCall(
+        "update_evidence_notes", "notes",
+        {{"notes", QJsonObject{{"findings", QJsonArray{}},
+                               {"questions", QJsonArray{"next shipment"}}}}});
+    const auto plan = toolCall("update_research_plan", "plan",
+                               {{"plan", R"({"steps":[],"questions":[]})"}});
+    const auto target = notesLast ? "notes" : "plan";
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QJsonObject atWrite;
+    {
+      ResearchRuntime runtime;
+      QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+      // Capture the actual atomic checkpoint before the batch can replace it.
+      connect(&runtime, &ResearchRuntime::executionRow, &runtime, [&] {
+        QJsonObject context;
+        if (!atWrite.isEmpty() ||
+            !ProjectStore::readJson(session, context, error, true))
+          return;
+        const auto groups = context.value("groups").toArray();
+        if (!groups.isEmpty() &&
+            groups.last().toObject()["pendingEffect"].toObject()["callId"] ==
+                target)
+          atWrite = context;
+      });
+      QVERIFY(runtime.start(*project, profile, "", {}, "Prepare shipment", {},
+                            {}, error));
+      QVERIFY(server.waitForRequest(0));
+      server.respond(0,
+                     response({notesLast ? plan : note, notesLast ? note : plan,
+                               toolCall("read_research_plan", "later")}));
+      QVERIFY(server.waitForRequest(1));
+      QVERIFY(!atWrite.isEmpty());
+      server.respond(1, response(answer("done")));
+      QTRY_COMPARE(finished.size(), 1);
+    }
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readJson(file, saved, error));
+    if (mode == "uncommitted")
+      QVERIFY(QFile::remove(file));
+    if (mode == "changed-plan" || mode == "changed-prefix") {
+      auto changed = saved;
+      changed["questions"] = QJsonArray{"external change"};
+      QVERIFY(ProjectStore::writeJson(file, changed, error));
+    }
+    if (mode == "changed-notes") {
+      auto changed = atWrite["investigationNotes"].toObject();
+      changed["questions"] = QJsonArray{};
+      atWrite["investigationNotes"] = changed;
+    }
+    if (mode == "wrong-call") {
+      auto groups = atWrite["groups"].toArray();
+      auto group = groups.last().toObject();
+      auto pending = group["pendingEffect"].toObject();
+      pending["callId"] = "notes";
+      group["pendingEffect"] = pending;
+      groups.replace(groups.size() - 1, group);
+      atWrite["groups"] = groups;
+    }
+    QVERIFY(ProjectStore::writeJson(session, atWrite, error));
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    QVERIFY(
+        runtime.start(*project, profile, "", {}, "Continue", {}, {}, error));
+    QJsonObject sealed;
+    if (mode.startsWith("changed-") || mode == "wrong-call") {
+      QTRY_COMPARE(finished.size(), 1);
+      QVERIFY(!finished.first()[1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), 2);
+      QVERIFY(ProjectStore::readJson(session, sealed, error));
+      QCOMPARE(sealed, atWrite);
+      return;
+    }
+    QVERIFY(server.waitForRequest(2));
+    QVERIFY(ProjectStore::readJson(session, sealed, error));
+    const auto bytes = QJsonDocument(sealed).toJson();
+    QVERIFY(!bytes.contains("pendingEffect"));
+    QVERIFY(!bytes.contains("pending_update"));
+    QVERIFY(runtime.execution().isEmpty());
+    QJsonObject outputs;
+    for (const auto &entry : server.Requests[2]["input"].toArray()) {
+      const auto item = entry.toObject();
+      if (item["type"] == "function_call_output")
+        outputs[item["call_id"].toString()] =
+            QJsonDocument::fromJson(item["output"].toString().toUtf8())
+                .object();
+    }
+    QCOMPARE(outputs.size(), 3);
+    QVERIFY(outputs["notes"].toObject()["saved"].toBool());
+    QCOMPARE(outputs["plan"].toObject()["saved"].toBool(),
+             mode != "uncommitted");
+    QCOMPARE(outputs["plan"].toObject()["interrupted"].toBool(),
+             mode == "uncommitted");
+    QCOMPARE(outputs["plan"].toObject()["not_applied"].toBool(),
+             mode == "uncommitted");
+    QVERIFY(outputs["later"].toObject()["not_started"].toBool());
+    QCOMPARE(QFileInfo::exists(file), mode != "uncommitted");
+    server.respond(2, response({toolCall("read_research_plan", "resume")}));
+    QVERIFY(server.waitForRequest(3));
+    const auto result = runtime.execution().last().toMap()["result"].toMap();
+    QCOMPARE(result["current_investigation"].toMap()["questions"].toList(),
+             QVariantList{"next shipment"});
+    if (mode != "uncommitted")
+      QCOMPARE(result["writeId"].toString(), saved["writeId"].toString());
+    server.respond(3, response(answer("done")));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY(ProjectStore::readJson(session, sealed, error));
+    QVERIFY(!sealed.contains("activePlan"));
+    QVERIFY(!sealed.contains("investigationNotes"));
+  }
   void failedToolProgressSaveStopsBeforeNextRequest() {
     QTemporaryDir directory;
     const auto path = directory.filePath("context.json");
