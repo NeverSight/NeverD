@@ -5922,8 +5922,9 @@ private slots:
                     .toObject();
     QVERIFY(draft["caveats"].toObject()["description"].toString().contains(
         "leave the answer complete"));
-    QVERIFY(draft["blocker"].toObject()["description"].toString().startsWith(
-        "Omit unless"));
+    const auto blocker = draft["blocker"].toObject()["description"].toString();
+    QVERIFY(blocker.startsWith("Omit unless"));
+    QVERIFY(blocker.contains("If unresolved is [], omit blocker"));
     server.respond(0,
                    response({toolCall("read_file_bytes", "r", {{"size", 4}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);

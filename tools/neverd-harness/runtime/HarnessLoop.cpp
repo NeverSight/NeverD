@@ -804,7 +804,9 @@ void HarnessLoop::describeResearchTools() {
         {"type", "string"},
         {"enum", blockerKinds()},
         {"description",
-         "Omit unless work stopped at an obstacle named in unresolved."}};
+         "Omit unless work stopped at an obstacle named in unresolved. "
+         "If unresolved is [], omit blocker. Failed checks in a completed "
+         "review are results, not obstacles to completing the review."}};
     // Project files and project-level calculations leave no record. Say where
     // such a result belongs before the model invents a citation for it.
     const QJsonObject findingList{

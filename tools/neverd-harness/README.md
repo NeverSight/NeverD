@@ -725,7 +725,9 @@ or an unresolved draft with no findings can also trigger review without a plan.
 If work cannot proceed, the submission may set `result.blocker` to
 `missing_input`, `permission`, `scope` or `tool_unavailable` and explain the
 reason in `unresolved`. This returns a partial result without asking the
-agent to cross that boundary. These fields belong to the submission envelope.
+agent to cross that boundary. A failed check in a completed review is a
+result, not an obstacle to finishing the review. Omit `blocker` when
+`unresolved` is empty. These fields belong to the submission envelope.
 The caller's `result.value` schema is unchanged.
 
 After requesting a review, the runtime evaluates a new draft afresh when a
