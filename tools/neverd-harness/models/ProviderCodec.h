@@ -31,6 +31,9 @@ struct ModelTurn {
   bool Cancelled = false;
   bool TimedOut = false;
   bool OutputLimited = false;
+  // Calls is deliberately empty on a length stop, even if a tool call
+  // started. Only plain public prose may be continued as text.
+  bool TextOnly = false;
   bool InvalidToolArguments = false;
   // The request got no answer, or a status that asks to come back later.
   // The same request may be sent again; RetryAfterSeconds is the provider's
@@ -66,6 +69,7 @@ private:
   QMap<int, QJsonObject> Blocks;
   QMap<int, QString> Arguments;
   bool Completed = false;
+  bool NonTextOutput = false;
   quint64 ProgressEvents = 0;
   qint64 StreamedBytes = 0;
 };

@@ -215,6 +215,13 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->OutputSchema = std::move(options.OutputSchema);
+  // Only a plain conversation input is eligible. Attached context changes
+  // the prompt; goals, structured tasks and child loops have their own
+  // contracts.
+  Root->AllowTextContinuation =
+      project.Objects.isEmpty() && objectId.isEmpty() &&
+      GuiAttachment.isEmpty() && !options.UserPrompt.isNull() &&
+      options.UserPrompt == prompt && Goal.isEmpty() && !Root->OutputSchema;
   // A model that read undecoded code from its bytes knows which functions
   // are ARM and which Thumb. The user can assert that only if the answer
   // says it, so an answer that does not is asked for it, once.

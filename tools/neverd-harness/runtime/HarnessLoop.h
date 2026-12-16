@@ -60,6 +60,7 @@ public:
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
+  bool AllowTextContinuation = false;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
@@ -93,6 +94,10 @@ signals:
 
 private:
   void next();
+  void appendText(const QString &text);
+  bool acceptContinuation(ModelTurn &turn);
+  void sendTurn(const QString &instructions, const QJsonArray &input,
+                const QJsonArray &tools, const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
                      const QJsonArray &current) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
@@ -124,6 +129,8 @@ private:
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
+  QString ContinuationPrefix;
+  bool MatchingPrefix = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;

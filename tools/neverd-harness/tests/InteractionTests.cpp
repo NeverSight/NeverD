@@ -125,6 +125,32 @@ public:
     }
     sendJson(index, value);
   }
+  void cutOff(int index, ModelProtocol protocol, const QString &text) {
+    if (protocol == ModelProtocol::Responses) {
+      const QJsonObject message{
+          {"type", "message"},
+          {"role", "assistant"},
+          {"content",
+           QJsonArray{QJsonObject{{"type", "output_text"}, {"text", text}}}}};
+      sendJson(
+          index,
+          {{"status", "incomplete"},
+           {"incomplete_details", QJsonObject{{"reason", "max_output_tokens"}}},
+           {"output",
+            QJsonArray{QJsonObject{{"type", "reasoning"},
+                                   {"encrypted_content", "private-draft"}},
+                       message}}});
+    } else if (protocol == ModelProtocol::Messages) {
+      sendJson(index, {{"stop_reason", "max_tokens"},
+                       {"content", QJsonArray{QJsonObject{{"type", "text"},
+                                                          {"text", text}}}}});
+    } else {
+      const QJsonObject choice{
+          {"finish_reason", "length"},
+          {"message", ProviderCodec::message("assistant", text)}};
+      sendJson(index, {{"choices", QJsonArray{choice}}});
+    }
+  }
   void sendJson(int index, const QJsonObject &value) {
     const auto data = QJsonDocument(value).toJson(QJsonDocument::Compact);
     auto *socket = Sockets[index].data();
@@ -425,6 +451,138 @@ private slots:
     QCOMPARE(read(), markdown);
     QCOMPARE(workspace.activeId(), current);
     QCOMPARE(workspace.draft(), "Current draft");
+    QCOMPARE(server.Requests.size(), 2);
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void continuePlainTextAtTheOutputLimit_data() {
+    QTest::addColumn<int>("wire");
+    QTest::addColumn<bool>("side");
+    QTest::newRow("main") << int(ModelProtocol::Responses) << false;
+    QTest::newRow("side restarts from the beginning")
+        << int(ModelProtocol::Responses) << true;
+    QTest::newRow("messages") << int(ModelProtocol::Messages) << false;
+    QTest::newRow("chat") << int(ModelProtocol::ChatCompletions) << false;
+  }
+  void continuePlainTextAtTheOutputLimit() {
+    QFETCH(int, wire);
+    QFETCH(bool, side);
+    const auto protocol = ModelProtocol(wire);
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile(protocol).toJson().toVariantMap(), "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto send = [&](const QString &text) {
+      if (chat) {
+        chat->setDraft(text);
+        return workspace.sendSideRequest();
+      }
+      workspace.setDraft(text);
+      return workspace.sendRequest("");
+    };
+    const auto running = [&] {
+      return chat ? chat->running() : workspace.running();
+    };
+    const auto messages = [&] {
+      return chat ? chat->messages() : workspace.messages();
+    };
+    const QString prefix = "月色明，  \n";
+    const QString ending = "鸟声清。";
+    QVERIFY(send("Write two lines"));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.cutOff(0, protocol, prefix);
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto retry = server.Requests[1];
+    QVERIFY(!retry.contains("tools"));
+    QVERIFY(!QJsonDocument(retry).toJson().contains("private-draft"));
+    const auto key =
+        protocol == ModelProtocol::Responses ? "input" : "messages";
+    const auto input = retry[key].toArray();
+    QVERIFY(input.size() >= 3);
+    QCOMPARE(input.at(input.size() - 2).toObject(),
+             ProviderCodec::message("assistant", prefix));
+    QTRY_COMPARE(messages().last().toMap()["text"].toString(), prefix);
+    server.respond(1, protocol, side ? prefix + ending : ending);
+    QTRY_VERIFY(!running());
+    QCOMPARE(messages().size(), 2);
+    QCOMPARE(messages().last().toMap()["status"].toString(), "succeeded");
+    QCOMPARE(messages().last().toMap()["text"].toString(), prefix + ending);
+    QVERIFY(send("Next question"));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    const auto history = server.Requests[2][key].toArray();
+    QCOMPARE(history.size(), server.Requests[0][key].toArray().size() + 2);
+    QCOMPARE(history.at(history.size() - 2).toObject(),
+             ProviderCodec::message("assistant", prefix + ending));
+    server.respond(2, protocol, "Next answer");
+    QTRY_VERIFY(!running());
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void textContinuationStops_data() {
+    QTest::addColumn<QString>("outcome");
+    for (const auto *name :
+         {"cut", "echo", "cancel", "tool", "attachment", "fence"})
+      QTest::newRow(name) << QString(name);
+  }
+  void textContinuationStops() {
+    QFETCH(QString, outcome);
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    if (outcome == "attachment")
+      workspace.attachSelection("Note", "Reference", false);
+    workspace.setDraft("Write two lines");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto protocol = ModelProtocol::Responses;
+    const QString prefix =
+        outcome == "fence" ? "~~~txt\nFirst line\n" : "First line";
+    server.cutOff(0, protocol, prefix);
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto retry = server.Requests[1];
+    if (outcome == "fence") {
+      server.respond(1, protocol, "~~~");
+      QTRY_VERIFY(!workspace.running());
+      const auto reply = workspace.messages().last().toMap();
+      QCOMPARE(reply["status"].toString(), "succeeded");
+      QCOMPARE(reply["text"].toString(), prefix + "~~~");
+    } else if (outcome == "attachment") {
+      QVERIFY(!QJsonDocument(retry).toJson().contains("First line"));
+      server.respond(1, protocol, "Short answer");
+      QTRY_VERIFY(!workspace.running());
+      QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
+               "Short answer");
+    } else {
+      QVERIFY(!retry.contains("tools"));
+      if (outcome == "cancel")
+        workspace.cancelRun();
+      else if (outcome == "tool")
+        server.respond(1, protocol, {}, {"unexpected"});
+      else if (outcome == "echo")
+        server.respond(1, protocol, "First line");
+      else
+        server.cutOff(1, protocol, "First line\nSecond");
+      QTRY_VERIFY(!workspace.running());
+      const auto reply = workspace.messages().last().toMap();
+      QCOMPARE(reply["status"].toString(),
+               outcome == "cancel" ? "cancelled" : "interrupted");
+      QCOMPARE(reply["text"].toString().count("First line"), 1);
+      if (outcome == "cut")
+        QVERIFY(reply["text"].toString().startsWith("First line\nSecond"));
+    }
     QCOMPARE(server.Requests.size(), 2);
     QVERIFY(workspace.prepareClose());
   }

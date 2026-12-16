@@ -6542,8 +6542,51 @@ private slots:
     const auto partial = truncated.finish(true, {});
     QVERIFY(partial.Error.contains("max_output_tokens"));
     QVERIFY(partial.OutputLimited);
+    QVERIFY(partial.TextOnly);
     QCOMPARE(partial.Usage["output_tokens"].toInt(), 8192);
     QVERIFY(partial.Calls.isEmpty());
+  }
+  void lengthStopRemembersUnfinishedStreamItems() {
+    ProviderCodec codec(ModelProtocol::Responses);
+    const auto feed = [&](const QJsonObject &event) {
+      return codec.feed(sseEvent(event), [](auto) {});
+    };
+    QVERIFY(feed({{"type", "response.output_text.delta"}, {"delta", "Draft"}}));
+    QVERIFY(feed(
+        {{"type", "response.function_call_arguments.delta"}, {"delta", "{"}}));
+    const QJsonObject response{
+        {"status", "incomplete"},
+        {"incomplete_details", QJsonObject{{"reason", "max_output_tokens"}}}};
+    QVERIFY(!feed({{"type", "response.incomplete"}, {"response", response}}));
+    const auto result = codec.finish(true, {});
+    QVERIFY(result.OutputLimited);
+    QVERIFY(!result.TextOnly);
+    QVERIFY(result.Calls.isEmpty());
+
+    ProviderCodec messages(ModelProtocol::Messages);
+    const auto block = [&](const QJsonObject &event) {
+      return messages.feed(sseEvent(event), [](auto) {});
+    };
+    QVERIFY(block(
+        {{"type", "content_block_start"},
+         {"index", 0},
+         {"content_block", QJsonObject{{"type", "text"}, {"text", "Draft"}}}}));
+    QVERIFY(block({{"type", "content_block_start"},
+                   {"index", 1},
+                   {"content_block", QJsonObject{{"type", "tool_use"}}}}));
+    QVERIFY(block({{"type", "content_block_delta"},
+                   {"index", 1},
+                   {"delta", QJsonObject{{"type", "input_json_delta"},
+                                         {"partial_json", "{"}}}}));
+    QVERIFY(block({{"type", "message_delta"},
+                   {"delta", QJsonObject{{"stop_reason", "max_tokens"}}}}));
+    QVERIFY(block({{"type", "message_stop"}}));
+    const auto stopped = messages.finish(true, {});
+    QVERIFY(stopped.OutputLimited);
+    QVERIFY(!stopped.TextOnly);
+    QVERIFY(!stopped.InvalidToolArguments);
+    QCOMPARE(stopped.Text, "Draft");
+    QVERIFY(stopped.Calls.isEmpty());
   }
   void onlyExplicitLengthStopsReportOutputLimits() {
     const auto decode = [](ModelProtocol protocol, const QByteArray &json) {
@@ -6553,6 +6596,7 @@ private slots:
         ModelProtocol::Messages,
         R"({"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"visible"},{"type":"tool_use"}]})");
     QVERIFY(messages.OutputLimited);
+    QVERIFY(!messages.TextOnly);
     QCOMPARE(messages.Text, "visible");
     QVERIFY(!messages.Error.isEmpty());
     QVERIFY(messages.Calls.isEmpty());
@@ -6563,6 +6607,7 @@ private slots:
                       {"type":"message","content":[{"type":"output_text","text":"visible"}]},
                       {"type":"function_call","arguments":"unfinished"}]})");
     QVERIFY(responses.OutputLimited);
+    QVERIFY(!responses.TextOnly);
     QCOMPARE(responses.Text, "visible");
     QVERIFY(responses.Calls.isEmpty());
     QVERIFY(!responses.InvalidToolArguments);
@@ -6570,6 +6615,7 @@ private slots:
         ModelProtocol::ChatCompletions,
         R"({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})");
     QVERIFY(chat.OutputLimited);
+    QVERIFY(chat.TextOnly);
     QCOMPARE(chat.Text, "partial");
     QVERIFY(!chat.Error.isEmpty());
     QVERIFY(chat.Calls.isEmpty());

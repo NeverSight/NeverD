@@ -1362,15 +1362,27 @@ additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
-When the provider reports an output limit, Harness asks once for a shorter
-reply, lowering the configured reasoning effort for that request. If the
-shorter reply also hits the limit, the chat marks the reply **interrupted**,
-not failed or complete. Public text remains visible, but unfinished replies
-and calls are not used as completed model turns. You can send another
-message in the same conversation. Pending messages wait for your decision;
-a persistent goal does not advance automatically. Structured output still
-requires a complete, validated answer. Other failures, including malformed
-responses, are not treated as output limits.
+
+When the provider reports an output limit, Harness allows one recovery
+request without increasing the configured limit. For an ordinary main or
+side chat with no project objects, workbench attachment or attached context,
+if the first response contains only public prose and no tool calls, Harness
+asks for just the missing text. This request has no tools and carries only
+the current question, the visible opening and a temporary instruction in
+its message history. A successful continuation becomes one assistant
+message, including in saved history and Markdown exports. Both requests
+count toward usage. Stop cancels the continuation.
+
+For other requests, including an empty response at the limit, Harness asks
+once for a shorter reply instead. Both recovery paths lower the configured
+reasoning effort for that request. If the limit is reached again, the chat
+marks the reply **interrupted**, not failed or complete. Public text stays
+visible, but unfinished replies and calls are not used as completed model
+turns. You can send another message in the same conversation. Pending
+messages wait for your decision; a persistent goal does not advance
+automatically. Structured output still requires a complete, validated
+answer. Other failures, including malformed responses, are not treated as
+output limits.
 
 ## Investigation interactions
 

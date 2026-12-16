@@ -13,6 +13,19 @@
 #include <QSet>
 
 namespace neverd::harness {
+namespace {
+bool textResponseItem(const QJsonObject &item) {
+  if (item["type"] == "reasoning")
+    return true;
+  if (item["type"] != "message")
+    return false;
+  for (const auto &part : item["content"].toArray())
+    if (part.toObject()["type"] != "output_text")
+      return false;
+  return true;
+}
+} // namespace
+
 ProviderCodec::ProviderCodec(ModelProtocol protocol) : Protocol(protocol) {}
 
 QJsonObject ProviderCodec::message(const QString &role, const QString &text) {
@@ -162,6 +175,14 @@ bool ProviderCodec::event(const QByteArray &data,
     return false;
   }
   if (Protocol == ModelProtocol::Responses) {
+    // Some gateways omit an unfinished item from the terminal response.
+    if (type == "response.function_call_arguments.delta" ||
+        type == "response.custom_tool_call_input.delta" ||
+        type == "response.refusal.delta" ||
+        ((type == "response.output_item.added" ||
+          type == "response.output_item.done") &&
+         !textResponseItem(obj["item"].toObject())))
+      NonTextOutput = true;
     if (type.endsWith(".delta") && !obj["delta"].toString().isEmpty())
       ++ProgressEvents;
     // Count decoded model output, excluding SSE framing, signatures and the
@@ -197,6 +218,8 @@ bool ProviderCodec::event(const QByteArray &data,
       return true;
     const auto choice = choices[0].toObject();
     const auto d = choice["delta"].toObject();
+    if (d["function_call"].isObject() || d["refusal"].isString())
+      NonTextOutput = true;
     const auto text = d["content"].toString();
     StreamedBytes += text.toUtf8().size() +
                      d["reasoning_content"].toString().toUtf8().size();
@@ -288,7 +311,9 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
     r.Output = Final["output"].toArray();
+    r.TextOnly = r.OutputLimited && !NonTextOutput;
     for (const auto &item : r.Output) {
+      r.TextOnly &= textResponseItem(item.toObject());
       if (item.toObject()["type"] != "message")
         continue;
       for (const auto &part : item.toObject()["content"].toArray())
@@ -314,15 +339,14 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   }
   if (Protocol == ModelProtocol::Responses)
     return decode(Final);
-  if (Protocol == ModelProtocol::Messages && StopReason == "max_tokens")
-    return decode({{"stop_reason", StopReason}, {"usage", Usage}});
   QJsonArray blocks;
   for (auto it = Blocks.begin(); it != Blocks.end(); ++it) {
     auto block = it.value();
     // Every tool_use block opens with "input": {} and an empty input delta;
     // a call without arguments may stream nothing more, so its input stays
     // the object the block opened with.
-    if (Protocol == ModelProtocol::Messages && Arguments.contains(it.key()) &&
+    if (Protocol == ModelProtocol::Messages && StopReason != "max_tokens" &&
+        Arguments.contains(it.key()) &&
         !Arguments[it.key()].trimmed().isEmpty()) {
       const auto parsed = QJsonDocument::fromJson(Arguments[it.key()].toUtf8());
       if (!parsed.isObject()) {
@@ -360,6 +384,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   }
   QJsonArray blocks;
   QString stop;
+  result.TextOnly = !NonTextOutput;
   if (Protocol == ModelProtocol::Responses) {
     stop = object["status"].toString();
     result.OutputLimited = stop == "incomplete" &&
@@ -391,6 +416,9 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Text = message["content"].toString();
     result.Output = {message};
     blocks = message["tool_calls"].toArray();
+    result.TextOnly &= blocks.isEmpty() &&
+                       !message["function_call"].isObject() &&
+                       !message["refusal"].isString();
   }
   // A length stop can carry public prose even without streaming. Never
   // parse, validate or dispatch any calls from that unfinished turn.
@@ -400,6 +428,11 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   for (const auto &value : blocks) {
     const auto block = value.toObject();
     const QString type = block["type"].toString();
+    if (Protocol == ModelProtocol::Messages)
+      result.TextOnly &=
+          type == "text" || type == "thinking" || type == "redacted_thinking";
+    if (Protocol == ModelProtocol::Responses)
+      result.TextOnly &= textResponseItem(block);
     if (Protocol == ModelProtocol::Messages && type == "text")
       result.Text += block["text"].toString();
     if (Protocol == ModelProtocol::Responses && type == "message")

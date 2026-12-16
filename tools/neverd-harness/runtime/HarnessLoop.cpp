@@ -244,12 +244,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   connect(&Client, &ModelClient::outputRateChanged, this,
           &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
-    if (!Usage.Compacting && !OutputSchema) {
-      StreamedText += text;
-      emit textDelta(text);
-    }
+    if (!Usage.Compacting && !OutputSchema)
+      appendText(text);
   });
-  connect(&Client, &ModelClient::finished, this, [this](const ModelTurn &turn) {
+  connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
     settleRequest(turn);
     if (!Running || Completing)
       return;
@@ -267,6 +265,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       acceptCompaction(turn);
       return;
     }
+    if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
+      return;
     if (!turn.Error.isEmpty()) {
       if (turn.Transient &&
           TransientRetries < model_limits::kTransientRetries) {
@@ -309,8 +309,20 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         return;
       }
       if (turn.OutputLimited && !RequestedShorterReply) {
-        // Ask once for a shorter reply. A cut-off call must never run,
-        // and the partial turn must not enter provider history.
+        // Spend the one retry on the missing text instead of starting over
+        // when the very first answer was plain prose. Never resume a call.
+        if (AllowTextContinuation && Steps == 1 && PendingSteers.isEmpty() &&
+            turn.TextOnly &&
+            (turn.Text.isEmpty() || turn.Text.startsWith(StreamedText))) {
+          if (turn.Text.size() > StreamedText.size())
+            appendText(turn.Text.mid(StreamedText.size()));
+          if (!StreamedText.trimmed().isEmpty()) {
+            ContinuationPrefix = StreamedText;
+            if (audit({{"kind", "output_limit_continue_text"}}))
+              QTimer::singleShot(0, this, &HarnessLoop::next);
+            return;
+          }
+        }
         RequestedShorterReply = true;
         if (!StreamedText.isEmpty() && !OutputSchema)
           emit textDelta("\n\n");
@@ -342,11 +354,17 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       for (const auto &item : turn.Output)
         Current.append(item);
     }
-    Usage.observe(Profile.Protocol, turn.Usage,
-                  ProviderCodec::request(Profile, requestInstructions(),
-                                         withInvestigation(history(
-                                             Checkpoint, PastGroups, Current)),
-                                         VisibleTools));
+    const auto nextRequest = ProviderCodec::request(
+        Profile, requestInstructions(),
+        withInvestigation(history(Checkpoint, PastGroups, Current)),
+        VisibleTools);
+    // The isolated completion did not see the full session or tool schemas.
+    // Charge both calls, but don't calibrate the next chat to that smaller
+    // input.
+    if (ContinuationPrefix.isEmpty())
+      Usage.observe(Profile.Protocol, turn.Usage, nextRequest);
+    else
+      Usage.reset(nextRequest);
     if (Usage.Measured) {
       if (FirstInput < 0)
         FirstInput = Usage.Input;
@@ -382,6 +400,52 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     invokeNext();
   });
 }
+
+void HarnessLoop::appendText(const QString &text) {
+  const auto offset = StreamedText.size();
+  StreamedText += text;
+  if (!MatchingPrefix) {
+    emit textDelta(text);
+    return;
+  }
+  // A provider can restart from the beginning. Hold only the matching
+  // leading deltas, not the rest of the stream. Never trim Markdown.
+  if (QStringView(ContinuationPrefix).mid(offset).startsWith(text))
+    return;
+  MatchingPrefix = false;
+  emit textDelta(StreamedText.startsWith(ContinuationPrefix)
+                     ? StreamedText.mid(ContinuationPrefix.size())
+                     : StreamedText);
+}
+
+bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
+  // This request can only supply prose. Do not send its errors or unsolicited
+  // calls into the ordinary retry, argument repair or dispatch paths.
+  if (!PendingSteers.isEmpty()) {
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+    return false;
+  }
+  if (!turn.Error.isEmpty() && !turn.OutputLimited) {
+    complete({}, turn.Error);
+    return false;
+  }
+  // A short ending can also be the opening of the draft (e.g. the closing
+  // Markdown fence). Suppress only a complete replay of the opening.
+  const bool restarted = turn.Text.startsWith(ContinuationPrefix);
+  const auto suffix =
+      QStringView(turn.Text).mid(restarted ? ContinuationPrefix.size() : 0);
+  if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
+    finishModelFailure(turn.TextOnly ? turn.Text : QString{}, {}, true);
+    return false;
+  }
+  if (!restarted)
+    turn.Text.prepend(ContinuationPrefix);
+  // Neither the temporary instruction nor a partial provider item belongs
+  // in the conversation. Store a single, complete assistant message.
+  turn.Output = {ProviderCodec::message("assistant", turn.Text)};
+  return true;
+}
+
 bool HarnessLoop::updateInvestigation(const QJsonObject &changes,
                                       QString &error) {
   return Notes.update(changes, error);
@@ -1040,7 +1104,10 @@ void HarnessLoop::finishModelFailure(const QString &text, const QString &error,
       // Preserve public prose for the transcript only. Some providers send
       // the last text in the terminal event instead of streaming it.
       if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
-        emit textDelta(text.mid(StreamedText.size()));
+        appendText(text.mid(StreamedText.size()));
+      if (MatchingPrefix && !StreamedText.isEmpty() &&
+          StreamedText.size() < ContinuationPrefix.size())
+        emit textDelta(StreamedText);
       complete({},
                tr("The model reached its output limit. You can send "
                   "another message here."),
@@ -1258,6 +1325,26 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
+  if (!ContinuationPrefix.isEmpty()) {
+    const QJsonArray input{
+        ProviderCodec::message("user", Prompt),
+        ProviderCodec::message("assistant", ContinuationPrefix),
+        ProviderCodec::message(
+            "user", "Continue exactly where the text stopped. Return only the "
+                    "missing text, without repeating the opening or calling "
+                    "tools. Finish concisely in this reply.")};
+    const auto instructions = requestInstructions();
+    const auto request =
+        ProviderCodec::request(Profile, instructions, input, {});
+    if (ContextUsage::estimate(request) >
+        Profile.ContextTokens - Profile.OutputTokens) {
+      finishModelFailure({}, {}, true);
+      return;
+    }
+    MatchingPrefix = true;
+    sendTurn(instructions, input, {}, request);
+    return;
+  }
   QString error;
   VisibleTools =
       Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
@@ -1269,7 +1356,7 @@ void HarnessLoop::next() {
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
   const QString instructions = requestInstructions();
-  auto request =
+  const auto request =
       ProviderCodec::request(Profile, instructions, History, VisibleTools);
   Usage.prepare(request);
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
@@ -1306,20 +1393,28 @@ void HarnessLoop::next() {
       return;
     }
   }
+  sendTurn(instructions, History, VisibleTools, request);
+}
+
+void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
+                           const QJsonArray &tools,
+                           const QJsonObject &estimate) {
   auto requestProfile = Profile;
   // The turn after a cut-off reply has to fit. A configured reasoning effort
   // drops to low for that one request, as it does for a checkpoint.
-  if (RequestedShorterReply && !requestProfile.ReasoningEffort.isEmpty())
+  if ((RequestedShorterReply || !ContinuationPrefix.isEmpty()) &&
+      !requestProfile.ReasoningEffort.isEmpty())
     requestProfile.ReasoningEffort = "low";
-  if (!reserveRequest(requestProfile, request))
+  if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;
   ++Budget->Steps;
-  request = ProviderCodec::request(requestProfile, instructions, History,
-                                   VisibleTools);
+  const auto request =
+      ProviderCodec::request(requestProfile, instructions, input, tools);
   if (!audit({{"kind", "model_request"},
               {"profile", Profile.toJson()},
-              {"phase", "analysis"},
+              {"phase",
+               ContinuationPrefix.isEmpty() ? "analysis" : "continue_text"},
               {"request", request}}))
     return;
   Activity = tr("Thinking · step %1").arg(Steps);
@@ -1950,6 +2045,9 @@ bool HarnessLoop::applySteering() {
     TransientRetries = 0;
     RequestedArgumentCorrection = false;
     RequestedShorterReply = false;
+    AllowTextContinuation = false;
+    ContinuationPrefix.clear();
+    MatchingPrefix = false;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
     CompletedCalls.clear();
