@@ -70,6 +70,7 @@
 #include <iterator>
 #include <limits>
 #include <queue>
+#include <set>
 #include <vector>
 
 #define DEBUG_TYPE "neverd-cfg-builder"
@@ -1039,6 +1040,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
   KeptOwnInteriorCallTargets.clear();
   OwnInteriorReturns.clear();
   X86PushedReturns.clear();
+  std::set<va_t> RefutedX86PushedReturns;
   OwnInteriorTailReturns.clear();
   RegistrationCallees.reset();
   X87CallEffects.reset();
@@ -1075,13 +1077,28 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
       Func = buildOnce(Img, Dec, EntryAddr, FuncName);
     }
     // A RET that pops a code address its own block stored goes there:
-    // decode where it goes, as for any other branch.  A round only adds
-    // RETs of the function's own code, so the rounds end.
+    // decode where it goes, as for any other branch.  The proof must hold in
+    // the graph the jump gives: where it no longer does, as when code at the
+    // jump's target jumps back to the RET past the STORE, the RET is lifted
+    // as a RET again, for good.  A round adds a RET of the function's own
+    // code or takes one back for good, so the rounds end.
     if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
-      bool Added = false;
-      for (const auto &[Address, Return] : classifyX86PushedReturns(Img, Func))
-        Added |= X86PushedReturns.emplace(Address, Return).second;
-      if (Added)
+      bool Changed = false;
+      const auto Proved = classifyX86PushedReturns(Img, Func);
+      for (auto It = X86PushedReturns.begin(); It != X86PushedReturns.end();) {
+        if (const auto Kept = Proved.find(It->first);
+            Kept != Proved.end() && Kept->second == It->second) {
+          ++It;
+          continue;
+        }
+        RefutedX86PushedReturns.insert(It->first);
+        It = X86PushedReturns.erase(It);
+        Changed = true;
+      }
+      for (const auto &[Address, Return] : Proved)
+        if (!RefutedX86PushedReturns.count(Address))
+          Changed |= X86PushedReturns.emplace(Address, Return).second;
+      if (Changed)
         continue;
     }
     if (OwnInteriorCallSites.empty()) {

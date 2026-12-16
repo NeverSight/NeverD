@@ -11,8 +11,10 @@
 /// `mov [esp], label; ret` leave, the RET goes to that address instead: a
 /// branch, whose code the CFG then decodes with the function's, or the tail
 /// call of another function where the RET leaves the stack pointer on the
-/// caller's return address.  Any other RET stays a return, for MedIR to prove
-/// what it pops (lowerX86ReturnTransfers).
+/// caller's return address.  A RET that pops its own address, as
+/// `call next; ret` leaves, runs again as itself: the release of its slot,
+/// then the RET.  Any other RET stays a return, for MedIR to prove what it
+/// pops (lowerX86ReturnTransfers).
 ///
 //===----------------------------------------------------------------------===//
 
@@ -125,20 +127,31 @@ CFGBuilder::classifyX86PushedReturns(const BinaryImage &Img,
   };
   for (size_t B = 0; B < Func.Blocks.size(); ++B) {
     const LowBlock &Block = Func.Blocks[B];
-    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+    if (Block.Ops.empty())
       continue;
-    const size_t Return = Block.Ops.size() - 1;
-    const va_t Address = Block.Ops[Return].Addr;
-    if (Return && Block.Ops[Return - 1].Addr == Address)
+    const va_t Address = Block.Ops.back().Addr;
+    // A RET lifted as its jump in an earlier round ends its block with the
+    // operations of that jump. It is proved again on this round's graph:
+    // the target its jump added, or any entry found since, may have split
+    // the block between the STORE and the RET.
+    const bool Rewritten = X86PushedReturns.count(Address);
+    size_t Return = Block.Ops.size() - 1;
+    if (Rewritten) {
+      while (Return && Block.Ops[Return - 1].Addr == Address)
+        --Return;
+    } else if (Block.Ops[Return].Opcode != NdOp::RETURN ||
+               (Return && Block.Ops[Return - 1].Addr == Address)) {
       continue;
+    }
     const auto Insn = Insns.find(Address);
-    if (Insn == Insns.end() || !Insn->second.IsRet || Insn->second.IsCall ||
-        Insn->second.IsCond)
+    if (Insn == Insns.end() ||
+        (!Rewritten &&
+         (!Insn->second.IsRet || Insn->second.IsCall || Insn->second.IsCond)))
       continue;
     const std::optional<uint16_t> Released =
         nearReturnRelease(Img, Address, Insn->second.Size, M.Width);
     if (!Released ||
-        llvm::none_of(llvm::ArrayRef(Block.Ops).drop_back(),
+        llvm::none_of(llvm::ArrayRef(Block.Ops).take_front(Return),
                       [](const LowOp &Op) { return Op.Opcode == NdOp::STORE; }))
       continue;
     // Offsets from the stack pointer the block starts with.
@@ -166,7 +179,10 @@ CFGBuilder::classifyX86PushedReturns(const BinaryImage &Img,
     const va_t Target = M.Width == 4 ? (*Value & 0xffffffffu) : *Value;
     if (!Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners))
       continue;
-    if (!isTailCallTarget(Target)) {
+    // `call next; ret` leaves the RET's own address in its slot: the RET
+    // jumps to itself and then runs again on the slot above. It is lifted as
+    // the release of its slot followed by the RET, which adds no branch.
+    if (Target == Address || !isTailCallTarget(Target)) {
       Found[Address] = {Target, *Released, false};
       continue;
     }
@@ -199,6 +215,16 @@ void CFGBuilder::rewriteX86PushedReturn(const BinaryImage &Img,
   Pop.addInput(SP);
   Pop.addInput(NdVar::scalar(It->second.Released, TRI.PointerSize));
   std::vector<LowOp> Ops{Pop};
+  if (Target == Rec.Addr) {
+    // The RET pops its own address, so it runs a second time, as itself.
+    Ops.push_back(Rec.Ops.front());
+    for (size_t I = 0; I < Ops.size(); ++I) {
+      Ops[I].Addr = Rec.Addr;
+      Ops[I].Seq = static_cast<int>(I);
+    }
+    Rec.Ops = std::move(Ops);
+    return;
+  }
   if (It->second.TailCall) {
     for (LowOp &Op : directTailCallOperations(Img.Arch, Rec.Addr, Target))
       Ops.push_back(std::move(Op));
