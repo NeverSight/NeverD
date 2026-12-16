@@ -743,6 +743,75 @@ private:
   }
   /// The value type whose method the call or newobj \p I names, as a type
   /// of this assembly's signatures; none for a class's.
+  /// Whether a non-virtual call of another assembly's instance method, the
+  /// MemberRef \p Row, may call other code than a virtual call of it: the
+  /// method is virtual and not final, and its type not sealed, as the
+  /// assembly that defines it says; so is one whose assembly is not among
+  /// the references, or no method of its name and arity there.
+  bool overridable(uint32_t Row) const {
+    const auto Unknown = [](llvm::Error E) {
+      llvm::consumeError(std::move(E));
+      return true;
+    };
+    auto Parent =
+        M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+    if (!Parent)
+      return Unknown(Parent.takeError());
+    RowRef Type = *Parent;
+    if (Type.Of == Table::TypeSpec) {
+      // A generic type's instance: the type it instantiates.
+      auto Blob = M.blob(M.cell(Table::TypeSpec, Type.Row, 0));
+      if (!Blob)
+        return Unknown(Blob.takeError());
+      auto Spec = parseTypeSpec(*Blob);
+      if (!Spec)
+        return Unknown(Spec.takeError());
+      if (Spec->Kind != ElementType::GenericInst || Spec->Args.empty())
+        return true;
+      Type = Spec->Args.front().Type;
+    }
+    std::optional<DefinedType> Defined;
+    if (Type.Of == Table::TypeDef && Type.Row &&
+        Type.Row <= M.rows(Table::TypeDef))
+      Defined = DefinedType{&M, Type.Row};
+    else if (Type.Of == Table::TypeRef && M.Referenced)
+      Defined = M.Referenced->resolve(M, Type.Row);
+    if (!Defined)
+      return true;
+    const Metadata &A = *Defined->Assembly;
+    constexpr uint32_t Sealed = 0x100, Virtual = 0x40, Final = 0x20;
+    if (A.cell(Table::TypeDef, Defined->TypeDef, 0) & Sealed)
+      return false;
+    auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
+    if (!Name)
+      return Unknown(Name.takeError());
+    auto Called = calleeSignature(M, 0x0A000000 | Row);
+    if (!Called)
+      return Unknown(Called.takeError());
+    bool Found = false;
+    const auto [Begin, End] = A.ownedRange(Table::TypeDef, Defined->TypeDef, 5);
+    for (uint32_t R = Begin; R < End; ++R) {
+      auto Method = A.string(A.cell(Table::MethodDef, R, 3));
+      if (!Method)
+        return Unknown(Method.takeError());
+      if (*Method != *Name)
+        continue;
+      // An overload of another arity is another method.
+      auto Blob = A.blob(A.cell(Table::MethodDef, R, 4));
+      if (!Blob)
+        return Unknown(Blob.takeError());
+      auto Sig = parseMethodSig(*Blob);
+      if (!Sig)
+        return Unknown(Sig.takeError());
+      if (Sig->Params.size() != Called->Params.size())
+        continue;
+      Found = true;
+      const uint32_t Flags = A.cell(Table::MethodDef, R, 2);
+      if ((Flags & Virtual) && !(Flags & Final))
+        return true;
+    }
+    return !Found;
+  }
   std::optional<SigType> methodValueType(const Instruction &I) const {
     const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
     RowRef Owner;
@@ -1937,15 +2006,16 @@ llvm::Error Lowering::call(const Instruction &I) {
   if (!New && !Virtual && Target->HasThis && Of == uint32_t(Table::MemberRef) &&
       !methodValueType(I)) {
     // Another assembly's instance method called as it is, not as the
-    // object's type overrides it: only for a constructor, which no type
-    // overrides, is the stand-in the same for both; and for a value type's
-    // method, which no type derives from to override.
+    // object's type overrides it, as a base call does: the method itself,
+    // where a type may override it; but a constructor, which no type
+    // overrides, a value type's method, which no type derives from to
+    // override, and a method that is not virtual call what a virtual call
+    // of them calls.
     auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
     if (!Name)
       return fail(I.Offset, llvm::toString(Name.takeError()));
-    if (*Name != ".ctor")
-      return fail(I.Offset, "a non-virtual call of another assembly's "
-                            "instance method is not lowered yet");
+    if (*Name != ".ctor" && overridable(Row))
+      Address = CILLayout::nonVirtualAddress(Row);
   }
   const auto Pass = [&](const SourceABIValueLocation &L, const NdVar &V) {
     if (L.Kind == SourceABICarrierKind::Stack) {

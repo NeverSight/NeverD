@@ -473,6 +473,16 @@ _Noreturn void throw_NullReferenceException(void) {
   raise("NullReferenceException");
 }
 void Animal__ctor(void *Self) { (void)Self; }
+// Animal's Sound itself, which Dog's override calls (a base call), and its
+// dispatch on the object's type; Paws, which no type overrides, is one
+// function however it is called.
+int32_t Animal__Sound__nonvirtual(void *Self) { return *(int32_t *)Self + 1; }
+int32_t Animal__Paws(void *Self) { return *(int32_t *)Self * 2; }
+int32_t Animal__Sound(void *Self) {
+  if (!Self)
+    raise("NullReferenceException");
+  return Dog__Sound(Self);
+}
 void Opt_Int32__ctor(void *Self, int32_t Value) {
   *(uint8_t *)Self = 1;
   *(int32_t *)((char *)Self + 4) = Value;
@@ -502,6 +512,8 @@ int main(void) {
   if (!setjmp(Env)) { printf("11 %lld\n", (long long)(U__AreaOf(7))); } else printf("11 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("12 %lld\n", (long long)(U__Pick(5))); } else printf("12 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("13 %lld\n", (long long)(U__Pick(-5))); } else printf("13 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("14 %lld\n", (long long)(U__Woof(4))); } else printf("14 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("15 %lld\n", (long long)(U__Walk(3))); } else printf("15 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -521,6 +533,8 @@ const char *const UsesExpected = R"(0 0
 11 21
 12 105
 13 -1
+14 52
+15 7
 )";
 
 /// The refusal of \p Method of \p Result, or none for a method it does not
@@ -672,6 +686,11 @@ TEST(CILRecovery, AnotherAssemblysTypesAreAsTheAssembliesItReferencesSay) {
   EXPECT_NE(C.find("uint8_t U__Up(uint8_t a0)"), std::string::npos) << C;
   EXPECT_NE(C.find("int64_t U__Widen(int64_t a0)"), std::string::npos) << C;
   EXPECT_NE(C.find("int32_t U__Twice(int16_t a0)"), std::string::npos) << C;
+  // A non-virtual call calls a method a type may override as it is, and
+  // one no type overrides as a virtual call would.
+  EXPECT_NE(C.find("Animal__Sound__nonvirtual("), std::string::npos) << C;
+  EXPECT_NE(C.find("Animal__Paws("), std::string::npos) << C;
+  EXPECT_EQ(C.find("Animal__Paws__nonvirtual"), std::string::npos) << C;
   const std::string Compiler = clang();
   if (Compiler.empty())
     GTEST_SKIP() << "clang is required";

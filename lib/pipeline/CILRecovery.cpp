@@ -321,6 +321,13 @@ Names nameAssembly(const Metadata &M, const std::set<uint32_t> &TypeTests,
     N.Functions.emplace(CILLayout::memberRefAddress(R),
                         Unique(identifier(Owner + "__" + memberName(Name)),
                                Sig ? &*Sig : nullptr));
+    // Its non-virtual call (`call`, as a base call makes), which calls the
+    // method itself.
+    if (Sig && Sig->HasThis && Name != ".ctor")
+      N.Functions.emplace(
+          CILLayout::nonVirtualAddress(R),
+          Unique(identifier(Owner + "__" + memberName(Name) + "__nonvirtual"),
+                 &*Sig));
   }
   // The dispatch callvirt makes to each method a derived type may override.
   for (uint32_t R = 1; R <= M.rows(Table::MethodDef); ++R) {
@@ -432,6 +439,8 @@ signatures(const Metadata &M, const std::set<uint32_t> &TypeTests,
   for (uint32_t R = 1; R <= M.rows(Table::MemberRef); ++R)
     if (const auto Sig = memberRefSig(M, R)) {
       Add(CILLayout::memberRefAddress(R), *Sig);
+      if (Sig->HasThis && text(M, M.cell(Table::MemberRef, R, 1)) != ".ctor")
+        Add(CILLayout::nonVirtualAddress(R), *Sig);
       if (text(M, M.cell(Table::MemberRef, R, 1)) == ".ctor")
         Add(CILLayout::newAddress(0x0A000000 | R), Allocation(*Sig));
     }

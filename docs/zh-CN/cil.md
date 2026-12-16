@@ -83,6 +83,7 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 由运行时提供的功能，在 C 中是按名字调用的函数：
 
 - `Type__new(arguments)` 分配一个对象，并运行参数类型对应的构造函数。
+- `Type__Method__nonvirtual(object, arguments)` 是其他程序集的实例方法本身：非虚调用（`call`，例如基类调用）调用的是它，而不是对象所属类型对它的重写。这适用于定义它的程序集表明其为虚方法且所在类型未密封的方法，以及其程序集不在引用目录中的方法；对没有类型能重写的方法的非虚调用，调用的是 `Type__Method`。
 - 用 `callvirt` 调用其他程序集的方法，调用的是对象所属类型中的该方法，并会先检查对象是否为空。
 - `Type__Method__virtual(object, arguments)` 先检查对象是否为空，再调用对象所属类型为本程序集的虚方法 `Type::Method` 提供的方法。
 - 对象的类型是 `Type`、派生自它或实现了它时，`Type__isinst(object)` 返回该对象，否则返回空。对象为空或 `isinst` 成立时，`Type__castclass(object)` 返回该对象，否则抛出 InvalidCastException。
@@ -123,6 +124,6 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 - 泛型方法、泛型类型自身的方法（它们不知道类型参数的具体类型）和泛型方法实例。
 - 异常处理：`try`、`catch`、`finally`、`fault` 和过滤器，以及 `leave` 和 `endfinally`。
 - 对引用类型使用 `box` 和 `unbox.any`、`ldtoken`、`ldvirtftn`、`calli`、`localloc`、`cpblk`、`initblk`、`ckfinite`、`break`，以及可变参数和类型化引用相关的指令。
-- 把其他程序集中类的实例方法当作其本身来调用（基类调用）、受约束的调用，以及可变参数和非托管调用约定。
+- 受约束的调用，以及可变参数和非托管调用约定。
 - 只能在 32 位进程中运行的程序集（`32BITREQUIRED`）中的 native int：这类方法会被略去，而不是按 64 位计算。
 - CIL 超过 512 KiB 的方法。

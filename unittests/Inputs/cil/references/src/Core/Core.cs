@@ -10,6 +10,8 @@ namespace Shared {
     public Level Kind;
     public Animal() { Tag = null; }
     public object Tagged() => Tag;
+    public virtual int Sound() => Legs + 1;
+    public int Paws() => Legs * 2;
   }
   public class Outer {
     public enum Inner : short { Down = -5, Up = 7 }

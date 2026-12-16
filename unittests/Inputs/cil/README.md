@@ -45,8 +45,8 @@ Rebuild them with `src/build.sh` from `src/`, with `dotnet` on the path.
 The same SDK gives the same bytes:
 
 ```text
-sha256 e765075f4551c6264ab0a8418c94b780076fe9690c1161e689b20026b6380f1d  Uses.dll
+sha256 3f76f973d6ca7e9d73d78d7a696eac7ea223a836eaaf5b46aa28abe5d17489cb  Uses.dll
 sha256 8f3eba29b56ef334251f7b438b69f3f4654b75fb2f38314aa11a8492fc9e6af9  Facade.dll
-sha256 155aef895f128ec83c094b37eaf0aad0ba35409cdc868d4f40f090b43bd0923e  Core.dll
-sha256 287036ad7e285eefc78831a487e34f2d768bd6c018aa544ff6dd7157b4c88464  ref/Facade.dll
+sha256 d0e55bc0d076cb81d8a5605993c0aa7bc2ff6450282b3abc5addddb6f0bace9b  Core.dll
+sha256 739463a9d6ff809d88050dd6520733e84ead2d53d344ad92e450ac0c8c151544  ref/Facade.dll
 ```

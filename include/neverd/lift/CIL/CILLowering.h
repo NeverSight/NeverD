@@ -90,6 +90,14 @@ struct CILLayout {
     return NewArrayBase + (va_t(TypeToken >> 24) << 40) +
            16 * va_t(TypeToken & 0xFFFFFF);
   }
+  /// A non-virtual call (`call`) of another assembly's instance method,
+  /// which calls that method itself rather than the object's type's
+  /// override of it, as a base call does, at NonVirtualBase plus 16 times
+  /// its MemberRef row.
+  static constexpr va_t NonVirtualBase = (va_t(1) << 56) + (va_t(1) << 49);
+  static va_t nonVirtualAddress(uint32_t MemberRef) {
+    return NonVirtualBase + 16 * va_t(MemberRef);
+  }
   static va_t dispatchAddress(uint32_t Method) {
     return DispatchBase + 16 * va_t(Method);
   }

@@ -3,6 +3,11 @@ using Shared;
 
 public class Dog : Animal {
   public int Barks;
+  // A base call: the base class's method itself, not the override.
+  public override int Sound() => base.Sound() * 10 + Barks;
+  // A call of a method no type overrides, which C# makes non-virtual on
+  // `this`: the method a virtual call of it calls.
+  public int Steps() => this.Paws() + Barks;
 }
 
 public static class U {
@@ -34,4 +39,16 @@ public static class U {
     return o.Or(-1) + (o.Has ? 100 : 0);
   }
   public static int Plain(int a) => a * 3;
+  public static int Woof(int a) {
+    var d = new Dog();
+    d.Legs = a;
+    d.Barks = 2;
+    return d.Sound();
+  }
+  public static int Walk(int a) {
+    var d = new Dog();
+    d.Legs = a;
+    d.Barks = 1;
+    return d.Steps();
+  }
 }

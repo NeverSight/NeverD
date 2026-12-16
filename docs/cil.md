@@ -161,6 +161,12 @@ What the runtime provides is a function the C calls by name:
 
 - `Type__new(arguments)` allocates an object and runs the constructor of
   those arguments' types.
+- `Type__Method__nonvirtual(object, arguments)` is another assembly's
+  instance method itself, which a non-virtual call (`call`, as a base call
+  makes) calls rather than the object's type's override of it: a method
+  the assembly that defines it says is virtual, in a type that is not
+  sealed, or one whose assembly is not among the references. A non-virtual
+  call of a method no type overrides calls `Type__Method`.
 - A call of another assembly's method by `callvirt` is that method as the
   object's type has it, which checks the object for null first.
 - `Type__Method__virtual(object, arguments)` calls the method the object's
@@ -246,8 +252,7 @@ These are not lowered yet; a method that uses one is left out and named:
 - `box` and `unbox.any` of a reference type, `ldtoken`, `ldvirtftn`, `calli`,
   `localloc`, `cpblk`, `initblk`, `ckfinite`, `break` and the vararg and
   typed-reference instructions.
-- A call of another assembly's class's instance method as itself (a base
-  call), a constrained call, and vararg and unmanaged calling conventions.
+- A constrained call, and vararg and unmanaged calling conventions.
 - A native integer of an assembly that runs only in a 32-bit process
   (`32BITREQUIRED`): such a method is left out rather than computed with 64
   bits.
