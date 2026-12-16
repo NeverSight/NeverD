@@ -81,7 +81,9 @@ ListView {
         HoverHandler { id: messageHover }
         ColumnLayout {
             id: messageColumn
-            width: parent.width
+            // Leave room for both ends of a code span at a wrapped line edge.
+            x: messageRow.fromUser ? 0 : Theme.spaceTiny
+            width: parent.width - 2 * x
             spacing: Theme.spaceTiny
             Label {
                 textFormat: Text.PlainText
@@ -100,7 +102,7 @@ ListView {
                 // fifths of the column; an answer takes the column.
                 Layout.preferredWidth: messageRow.fromUser
                     ? Math.min(messageRow.width * 0.8, Math.max(64, Math.ceil(userMetrics.advanceWidth) + 2 * Theme.spaceMedium + 2))
-                    : messageRow.width
+                    : messageColumn.width
                 Layout.alignment: messageRow.fromUser ? Qt.AlignRight : Qt.AlignLeft
                 implicitHeight: bubbleContent.implicitHeight + (messageRow.fromUser ? 22 : 0)
                 radius: messageRow.fromUser ? Math.min(Theme.largeRadius, height / 2) : 0

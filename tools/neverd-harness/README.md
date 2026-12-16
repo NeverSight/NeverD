@@ -348,7 +348,10 @@ commands or requests to the model.
 
 Controls use the bundled Noto families at a minimum of 14 logical pixels.
 Chat text is a step larger. Mixed Chinese and Latin text uses the bundled CJK
-fallback even in Markdown. Inline and fenced code use JetBrains Mono NL.
+fallback even in Markdown. Inline code uses bold JetBrains Mono NL on a
+rounded background that follows line wrapping. Fenced code keeps its own
+panel. Headings and bold text stand out from the body, links use the theme's
+link color, and horizontal rules separate table rows.
 The Windows build uses FreeType grayscale rendering when available unless
 you explicitly select a Qt platform backend.
 
@@ -1284,12 +1287,14 @@ have separate rings.
 The main and side chat composers show output tokens per second (TPS) next
 to the context ring. During streaming, ≈ marks a live estimate based on the
 last second of decoded output across active requests. It refreshes every
-half second and clears when output pauses. After a reply, the display shows
+half second. During pauses, tool calls and waits for a new reply, the label
+keeps the latest valid reading for the current conversation. Hover over it
+to distinguish a retained reading from a live estimate. After a reply, the display shows
 the total output tokens divided by the sum of model request durations.
 This includes first-token latency. Tool execution and approval waits are
 excluded. Parallel requests each contribute their own duration. Estimates
-remain marked when the provider omits usage. A dash means there is no
-current sample or no recorded model time for that conversation.
+remain marked when the provider omits usage. The label stays hidden until
+the conversation has a reading. Main and side chats keep separate readings.
 
 In a conversation, Harness displays public model updates as they arrive,
 including text sent alongside tool calls. The local status line reports the

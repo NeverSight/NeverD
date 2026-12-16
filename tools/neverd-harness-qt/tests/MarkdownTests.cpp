@@ -18,6 +18,53 @@ using namespace neverd::harness;
 class MarkdownTests : public QObject {
   Q_OBJECT
 private slots:
+  void emphasisAndInlineCodeKeepTheirOwnStyles() {
+    MarkdownDocument document;
+    const QString source = "Plain **strong** and `sample.id` [link](report.md)";
+    document.render(source, true, Qt::lightGray, Qt::black, Qt::cyan,
+                    Qt::white);
+    const auto &text = document.textDocument();
+    const auto plain = text.find("Plain").charFormat();
+    const auto strong = text.find("strong").charFormat();
+    const auto code = text.find("sample.id").charFormat();
+    QVERIFY(strong.fontWeight() > plain.fontWeight());
+    QVERIFY(strong.foreground() != plain.foreground());
+    QCOMPARE(text.find("link").charFormat().foreground().color(),
+             QColor(Qt::cyan));
+    QVERIFY(code.fontFixedPitch());
+    QCOMPARE(code.background().style(), Qt::NoBrush);
+    QCOMPARE(document.inlineCodeRects().size(), 1);
+    QCOMPARE(text.toPlainText(), "Plain strong and sample.id link");
+  }
+
+  void inlineCodeTracksWrappedLinesAndTableCells() {
+    MarkdownDocument document;
+    auto render = [&](const QString &s) {
+      document.render(s, true, Qt::lightGray, Qt::black, Qt::cyan, Qt::white);
+    };
+    render("Before `one two three four five six seven eight nine ten` after.");
+    auto *text = document.textDocument().find("Before").document();
+    text->setTextWidth(115);
+    const auto spans = document.inlineCodeRects();
+    QVERIFY(spans.size() > 1);
+    for (qsizetype i = 1; i < spans.size(); ++i)
+      QVERIFY(spans[i].toRectF().top() > spans[i - 1].toRectF().top());
+    text->setTextWidth(1000);
+    QCOMPARE(document.inlineCodeRects().size(), 1);
+    render("| Name | Value |\n| --- | --- |\n| Key | `second` |\n| Other | "
+           "data |");
+    const auto lines = document.tableRules();
+    QCOMPARE(lines.size(), 2);
+    const auto chips = document.inlineCodeRects();
+    QCOMPARE(chips.size(), 1);
+    const auto pill = chips.first().toRectF();
+    QVERIFY(pill.top() > lines.first().toRectF().top());
+    QVERIFY(pill.bottom() < lines.last().toRectF().top());
+    render("Only prose\n\n```\ncode\n```");
+    QVERIFY(document.inlineCodeRects().isEmpty());
+    QVERIFY(document.tableRules().isEmpty());
+  }
+
   void markdownUsesTheExplicitUiFont() {
     MarkdownDocument document;
     QFont font = QGuiApplication::font();
@@ -170,9 +217,14 @@ private slots:
     const auto last = panels.last().toMap();
     QCOMPARE(first["language"].toString(), QString("cpp"));
     QVERIFY(last["language"].toString().isEmpty());
-    QVERIFY(first["bounds"].toRectF().bottom() <= last["bounds"].toRectF().top());
+    const auto firstPanel = first["bounds"].toRectF();
+    const auto inlineSpans = document.inlineCodeRects();
+    QCOMPARE(inlineSpans.size(), 1);
+    QVERIFY(inlineSpans.first().toRectF().bottom() <= firstPanel.top());
+    QVERIFY(firstPanel.bottom() <= last["bounds"].toRectF().top());
     document.copyCodeAt(first["position"].toInt());
-    QCOMPARE(QGuiApplication::clipboard()->text(), QString("first();\nsecond();"));
+    QCOMPARE(QGuiApplication::clipboard()->text(),
+             QString("first();\nsecond();"));
     document.copyCodeAt(last["position"].toInt());
     QCOMPARE(QGuiApplication::clipboard()->text(), QString("end"));
     render("Only `inline` now.");

@@ -50,6 +50,11 @@ QtObject {
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : tint(text, 0.06)
     readonly property color code: graphite ? Qt.lighter(content, 1.38) : chrome("Window")
+    readonly property color prose: graphite ? Qt.lighter(chrome("Text"), 1.15) : text
+    readonly property color emphasis: chrome("TabActiveText")
+    readonly property color inlineCode: highContrast ? content : Qt.tint(content, tint(text, light ? 0.09 : 0.14))
+    readonly property color proseLink: chrome("Link")
+    readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color composer: graphite ? Qt.lighter(content, 1.46) : chrome("Base")
     readonly property color inputLine: highContrast ? inputBorder : tint(text, 0.17)

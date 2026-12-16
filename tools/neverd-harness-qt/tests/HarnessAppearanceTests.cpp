@@ -410,31 +410,64 @@ private slots:
     std::unique_ptr<QObject> label(component.create());
     QVERIFY2(label, qPrintable(component.errorString()));
     const auto text = [&] { return label->property("text").toString(); };
-    QCOMPARE(text(), "— TPS");
+    QVERIFY(text().isEmpty());
     QVariantMap usage{{"output", 125}, {"modelMs", 2000}, {"elapsedMs", 15000}};
     QVariantMap answer{
         {"role", "assistant"}, {"status", "succeeded"}, {"turnUsage", usage}};
-    QVariantMap session{{"running", false}, {"messages", QVariantList{answer}}};
+    QVariantMap session{{"running", false},
+                        {"messages", QVariantList{answer}},
+                        {"activeId", "project"},
+                        {"activeProject", QVariantMap{{"sessionId", "one"}}}};
     label->setProperty("session", session);
     QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
     session["running"] = true;
     session["contextUsage"] = QVariantMap{};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
     session["contextUsage"] =
         QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}};
     label->setProperty("session", session);
     QCOMPARE(text(), "≈" + QLocale().toString(28.7, 'f', 1) + " TPS");
+    const auto live = text();
+    session["contextUsage"] = QVariantMap{{"run", QVariantMap{{"liveTps", 0}}}};
+    label->setProperty("session", session);
+    QCOMPARE(text(), live);
+    session["contextUsage"] = QVariantMap{};
+    label->setProperty("session", session);
+    QCOMPARE(text(), live);
     session["running"] = false;
     answer["status"] = "cancelled";
     session["messages"] = QVariantList{answer};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), live);
     answer["status"] = "succeeded";
     answer["turnUsage"] = QVariantMap{{"elapsedMs", 2000}, {"output", 123}};
     session["messages"] = QVariantList{answer};
     label->setProperty("session", session);
-    QCOMPARE(text(), "— TPS");
+    QCOMPARE(text(), live);
+    session["activeProject"] = QVariantMap{{"sessionId", "two"}};
+    label->setProperty("session", session);
+    QVERIFY(text().isEmpty());
+    answer["turnUsage"] = usage;
+    session["messages"] = QVariantList{answer};
+    label->setProperty("session", session);
+    QCOMPARE(text(), QLocale().toString(62.5, 'f', 1) + " TPS");
+    label->setProperty("session", QVariantMap{{"id", "side"},
+                                              {"running", false},
+                                              {"messages", QVariantList{}}});
+    QVERIFY(text().isEmpty());
+    QVariantMap side{
+        {"id", "side"},
+        {"running", true},
+        {"contextUsage", QVariantMap{{"run", QVariantMap{{"liveTps", 28.7}}}}}};
+    label->setProperty("session", side);
+    QCOMPARE(text(), live);
+    side["contextUsage"] = QVariantMap{};
+    label->setProperty("session", side);
+    QCOMPARE(text(), live);
+    side["id"] = "other";
+    label->setProperty("session", side);
+    QVERIFY(text().isEmpty());
   }
 
   void contextPresetsKeepExactCustomLimits() {
