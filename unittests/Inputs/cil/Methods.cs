@@ -1,0 +1,114 @@
+// The methods the CIL recovery tests decompile, each a rule of CIL that C's
+// own operators would get wrong without care.
+using System;
+
+public enum Mode : byte { Off, On, Auto = 200 }
+
+public sealed class Counter {
+  public static Counter Make() => new Counter();
+  public int Twice(int a) => a * 2;
+}
+
+public sealed class Holder {
+  public int Value;
+}
+
+public static class L {
+  static int counter;
+  static byte small;
+  static double scale = 1.5;
+  static volatile int ready;
+
+  // Wrapping, checked and dividing arithmetic.
+  public static int Add(int a, int b) => a + b;
+  public static int AddChecked(int a, int b) => checked(a + b);
+  public static int Div(int a, int b) => a / b;
+  public static int Rem(int a, int b) => a % b;
+  public static uint DivU(uint a, uint b) => a / b;
+  public static long MulChecked(long a, long b) => checked(a * b);
+  public static ulong SubChecked(ulong a, ulong b) => checked(a - b);
+  public static long Widen(int a, long b) => a + b;
+  public static nint ShiftNative(nint a, int n) => a << n;
+  public static float Remainder(float a, float b) => a % b;
+
+  // Conversions: saturating, checked, through int32, from unsigned.
+  public static int ToInt(double d) => (int)d;
+  public static int ToIntChecked(double d) => checked((int)d);
+  public static byte ToByte(double d) => (byte)d;
+  public static uint ToUInt(float f) => (uint)f;
+  public static double FromULong(ulong u) => u;
+  public static short ToShortChecked(long a) => checked((short)a);
+
+  // Comparisons and branches on unordered floats.
+  public static bool Less(double a, double b) => a < b;
+  public static int AtLeast(double a, double b) {
+    if (a >= b)
+      return 1;
+    return 2;
+  }
+  public static int Below(uint a, uint b) => a < b ? 1 : 0;
+
+  // Control flow and calls.
+  public static int Pick(int a) {
+    switch (a) {
+    case 0: return 10;
+    case 1: return 20;
+    case 2: return 30;
+    case 4: return 50;
+    default: return -1;
+    }
+  }
+  public static int Sum(int n) {
+    int s = 0;
+    for (int i = 0; i < n; i++)
+      s += i;
+    return s;
+  }
+  public static long Fib(int n) => n < 2 ? n : Fib(n - 1) + Fib(n - 2);
+  public static double Many(int a, double b, int c, double d, int e, double f,
+                            int g, double h, int i, double j, int k, double l,
+                            int m, double n, int o, double p, int q, double r,
+                            int s, double t) =>
+      a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 +
+      j * 10 + k * 11 + l * 12 + m * 13 + n * 14 + o * 15 + p * 16 + q * 17 +
+      r * 18 + s * 19 + t * 20;
+  public static double CallMany(int a, double b) =>
+      Many(a, b, a + 1, b + 1, a + 2, b + 2, a + 3, b + 3, a + 4, b + 4,
+           a + 5, b + 5, a + 6, b + 6, a + 7, b + 7, a + 8, b + 8, a + 9,
+           b + 9);
+
+  // Static fields: a small one narrows what it stores; the initializer
+  // sets scale.
+  public static int Count(int a) {
+    counter += a;
+    return counter;
+  }
+  public static int Store(int a) {
+    small = (byte)a;
+    return small;
+  }
+  public static double Scaled(double a) => a * scale;
+  public static int Ready() => ready;
+  public static void SetReady(int a) => ready = a;
+
+  // An enum of this assembly is its underlying byte.
+  public static Mode Next(Mode m) =>
+      m == Mode.Auto ? Mode.Off : (Mode)((int)m + 1);
+
+  // Objects: an allocation, a call that checks its object, a throw.
+  public static int Doubled(int a) => Counter.Make().Twice(a);
+  public static int Use(Counter c, int a) => c.Twice(a);
+  public static void Hello() => Console.WriteLine("hello, CIL");
+  public static void Fail(string Message) =>
+      throw new InvalidOperationException(Message);
+
+  // What the lowering leaves out, and says why.
+  public static int Guarded(int a) {
+    try {
+      return 100 / a;
+    } catch (DivideByZeroException) {
+      return -1;
+    }
+  }
+  public static int Read(Holder h) => h.Value;
+}

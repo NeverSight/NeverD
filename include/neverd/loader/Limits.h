@@ -237,6 +237,31 @@ inline constexpr size_t kMaxIDATreeDepth = 64;
 /// The reasons one inventory keeps for the records it could not read.
 inline constexpr size_t kMaxIDAUnreadReasons = 64;
 
+// lib/loader/CIL/CILMetadata.cpp
+/// The largest CLI assembly read.
+inline constexpr uint64_t kMaxCILAssemblyBytes = uint64_t(1) << 30;
+/// The longest runtime version string a metadata root may hold (ECMA-335
+/// II.24.2.1 bounds it at 255 bytes, padded to four).
+inline constexpr uint32_t kMaxCILVersionBytes = 256;
+/// The most streams a metadata root may list, and the most data sections a
+/// method body may chain.
+inline constexpr unsigned kMaxCILStreams = 64;
+inline constexpr unsigned kMaxCILMethodDataSections = 64;
+/// The most rows a table may hold: a token's row number is 24 bits.
+inline constexpr uint32_t kMaxCILTableRows = 0xFFFFFF;
+// lib/loader/CIL/CILSignature.cpp
+/// The deepest a signature's types may nest, and the most parameters and
+/// locals one may list (an argument or local index is 16 bits).
+inline constexpr unsigned kMaxCILSignatureDepth = 64;
+inline constexpr uint32_t kMaxCILSignatureParams = 0xFFFF;
+inline constexpr uint32_t kMaxCILLocals = 0xFFFF;
+// lib/loader/CIL/CILCode.cpp
+/// The most instructions one method's code may hold, the most targets one
+/// switch may name, and the highest its stack may grow.
+inline constexpr size_t kMaxCILInstructions = size_t(1) << 22;
+inline constexpr uint32_t kMaxCILSwitchTargets = uint32_t(1) << 20;
+inline constexpr uint32_t kMaxCILStackHeight = 0xFFFF;
+
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.
 inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;

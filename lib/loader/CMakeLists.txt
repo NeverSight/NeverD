@@ -54,6 +54,10 @@ add_neverd_component_library(NeverDLoader
   Cxx/ItaniumRTTI.cpp
   Cxx/MicrosoftRTTI.cpp
   IDA/IDADatabase.cpp
+  CIL/CILCode.cpp
+  CIL/CILMetadata.cpp
+  CIL/CILNames.cpp
+  CIL/CILSignature.cpp
   Wasm/WasmCode.cpp
   Wasm/WasmModule.cpp
   COFF/COFFLoader.cpp
