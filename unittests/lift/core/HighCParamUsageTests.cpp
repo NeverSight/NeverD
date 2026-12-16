@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/lift/X86/X86Regs.h"
 
 using namespace neverd;
 
@@ -399,6 +400,62 @@ TEST(HighCParamUsage, AGoSignatureCountsNoParameterPositions) {
   HighCWriter Signed(DeclaredOut, Options, &Debug);
   EXPECT_EQ(Unsigned.emittedParamIndices(F), std::vector<size_t>({0, 5}));
   EXPECT_EQ(Signed.emittedParamIndices(F), std::vector<size_t>({0, 5}));
+}
+
+TEST(HighCParamUsage, ARecordsWordsAreNamedAndTypedAfterTheirMembers) {
+  // concatLen(a, b string), each string in two registers: Go's register ABI
+  // passes a in RAX and RBX and b in RCX and RDI, System V's a in RDI and
+  // RSI and b in RDX and RCX.  The function reads the lengths.
+  const auto Bytes = NdType::makePtr(NdType::makeInt(1, false));
+  for (bool Go : {true, false}) {
+    SCOPED_TRACE(Go);
+    auto String = NdType::makeStruct({Bytes, NdType::makeInt(8)}, 8);
+    ASSERT_TRUE(String);
+    String->SourceName = "string";
+    String->Passing = Go ? NdRecordPassing::Unknown : NdRecordPassing::ByValue;
+    String->ScalarLeaves = {{0, 8, false}, {8, 8, false}};
+    String->FieldDisplayNames = {"str", "len"};
+    String->FieldDisplayOffsets = {0, 8};
+    String->FieldDisplayTypes = {Bytes, NdType::makeInt(8)};
+    HighFunc F;
+    F.Name = "concatLen";
+    F.Entry = 0x401000;
+    F.ReturnType = NdType::makeInt(8);
+    const uint64_t Words[2][4] = {
+        {x86reg::RAX, x86reg::RBX, x86reg::RCX, x86reg::RDI},
+        {x86reg::RDI, x86reg::RSI, x86reg::RDX, x86reg::RCX}};
+    for (int I = 0; I < 4; ++I)
+      F.Params.push_back({"arg" + std::to_string(I), NdType::makeInt(8),
+                          Words[Go ? 0 : 1][I], I});
+    HighStmt Ret;
+    Ret.Kind = StmtKind::Return;
+    Ret.RetVal = HighExpr::makeBinop(NdOp::INT_ADD, makeParam(1), makeParam(3));
+    F.Body.push_back(Ret);
+    RecordParametersDebug Debug;
+    Debug.Function.Addr = F.Entry;
+    Debug.Function.Name = F.Name;
+    Debug.Function.ReturnType = NdType::makeInt(8);
+    Debug.Function.PlatformConvention = !Go;
+    if (Go)
+      Debug.Function.CallConv = DebugCallConv::GoRegisterABI;
+    Debug.Function.Params = {{"a", String}, {"b", String}};
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, &Debug);
+    Writer.writeAll({F});
+    EXPECT_NE(
+        Text.find(
+            "uint8_t* a_str, int64_t a_len, uint8_t* b_str, int64_t b_len"),
+        std::string::npos)
+        << Text;
+    const size_t Body = Text.rfind('{');
+    ASSERT_NE(Body, std::string::npos);
+    EXPECT_NE(Text.find("a_len", Body), std::string::npos) << Text;
+    EXPECT_NE(Text.find("b_len", Body), std::string::npos) << Text;
+  }
 }
 
 TEST(HighCParamUsage, RepeatedCallsReuseCompleteDefaultParameterQueries) {

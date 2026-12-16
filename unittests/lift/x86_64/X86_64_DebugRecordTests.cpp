@@ -33,9 +33,10 @@ TEST_F(X86_64_DebugRecords, RecordsCCannotSpellKeepMachineTypes) {
   const std::string Source((std::istreambuf_iterator<char>(Ifs)),
                            std::istreambuf_iterator<char>());
   // The record argument arrives in two registers; each is named for the
-  // offset of the bytes it holds.
+  // member it holds, with that member's type, or else for the offset of
+  // its bytes.
   for (const char *Definition :
-       {"flags_sum(Flags* f)", "flags_mode(int64_t f, int64_t f_8)",
+       {"flags_sum(Flags* f)", "flags_mode(Flags* f_next, int64_t f_8)",
         "flags_walk("})
     EXPECT_NE(Source.find(Definition), std::string::npos) << Source;
   // The returned record keeps the recovered result type, and says why.

@@ -5808,13 +5808,16 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   for (const HighParam &Param : Func.Params)
     HasRecordParamTypes |= MayBeRecord(Param.Type);
   // A bound source ABI spells its own parameters (sourceParameterType).  A
-  // function of a language with conventions of its own, such as Go, has no
-  // rules that say where its parameters arrive.
+  // function of a language with conventions of its own has no rules that say
+  // where its parameters arrive, but Go code compiled for Go's register ABI
+  // (bindDebugParams).
   const auto DebugFn = debugFunction(Func);
   if (DebugFn)
     for (const auto &Param : DebugFn->Params)
       HasRecordParamTypes |= MayBeRecord(Param.second);
-  if (!DebugFn || Func.SourceTypeHint || !DebugFn->PlatformConvention)
+  if (!DebugFn || Func.SourceTypeHint ||
+      (!DebugFn->PlatformConvention &&
+       DebugFn->CallConv != DebugCallConv::GoRegisterABI))
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {
@@ -5865,14 +5868,29 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
       ParamDebugNames[PI] = "result";
     if (B.Index < 0 || static_cast<size_t>(B.Index) >= Count)
       continue;
-    // A later piece of a value, such as a record's second register, is named
-    // after the value and where the piece starts in it.
-    const std::string &Name = DebugFn->Params[B.Index].first;
-    ParamDebugNames[PI] = Name.empty() || B.Whole || B.Offset == 0
-                              ? Name
-                              : Name + "_" + std::to_string(B.Offset);
-    if (!B.Whole)
+    // A piece of a record is named as both writers name it
+    // (debugParamName), with the type of the member it holds where it is
+    // the piece's.  Go marks the name of a parameter its source leaves
+    // unnamed (`~p0`) and of a generic function's dictionary (`.dict`); a
+    // name C cannot spell otherwise, or one of its keywords, is no name.
+    std::string Name =
+        llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
+    // GNU C also defines `unix` and `linux` as macros, which would replace
+    // the name.
+    if (Name.empty() || llvm::isDigit(Name.front()) ||
+        !llvm::all_of(Name,
+                      [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
+        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+      Name.clear();
+    const auto Member =
+        Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
+    ParamDebugNames[PI] = debugPieceName(Name, B, Member);
+    if (!B.Whole) {
+      if (Member && hasCValueLayout(Member->Type) && Func.Params[PI].Type &&
+          Func.Params[PI].Type->Size == B.Bytes)
+        EmittedParamTypes[PI] = Member->Type;
       continue;
+    }
     // A debug record's byte size alone does not describe a C type: a type C
     // cannot spell, such as a pointer to a record without a printable name or
     // validated fields, keeps the recovered machine parameter.

@@ -3701,7 +3701,7 @@ void LLVMCWriter::bindDebugArguments(const llvm::Function &Fn) {
   // every argument keeps its machine name then.
   std::set<std::string> Spelled;
   for (const DebugParamBinding &Binding : ArgDebugBindings) {
-    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding));
+    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding, Dbg));
     if (!ArgDebugNames.back().empty() &&
         !Spelled.insert(ArgDebugNames.back()).second) {
       ArgDebugNames.assign(ArgDebugBindings.size(), {});

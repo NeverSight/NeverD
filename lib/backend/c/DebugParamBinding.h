@@ -54,6 +54,8 @@ struct DebugParamBinding {
   bool Indirect = false;
   /// It holds the hidden pointer to the result's storage.
   bool Result = false;
+  /// The piece's bytes, where the convention's rules placed it; else 0.
+  uint16_t Bytes = 0;
 };
 
 struct DebugParamBindings {
@@ -72,17 +74,38 @@ stackParamOffset(Arch A, BinaryFormat F,
 
 /// Binds \p Signature's parameters to the recovered parameters at \p Sites,
 /// completing the signature's types through \p Dbg.  A function of a
-/// language with conventions of its own, such as Go, binds none.
+/// language with conventions of its own binds none, but Go code built for
+/// Go's register ABI, whose parameters placeGoParameters places.
 DebugParamBindings
 bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
                 llvm::ArrayRef<RecoveredParamSite> Sites,
                 const DebugContext *Dbg,
                 InstructionMode EntryMode = InstructionMode::Default);
 
+/// The member of a record parameter that the piece \p Binding holds, where
+/// one member is exactly the piece's bytes: its path as a name spells it
+/// (`len`, `hdr_size`) and its type, through \p Dbg.
+struct DebugParamMember {
+  std::string Spelled;
+  TypeRef Type;
+};
+std::optional<DebugParamMember>
+debugParamMember(const FunctionSym &Signature, const DebugParamBinding &Binding,
+                 const DebugContext *Dbg);
+
+/// The name the piece \p Binding of a parameter named \p Name reads as:
+/// `<name>_<member>` for a piece of a record one member is (\p Member),
+/// else `<name>_<offset>` for a later piece, else \p Name.
+std::string debugPieceName(llvm::StringRef Name,
+                           const DebugParamBinding &Binding,
+                           const std::optional<DebugParamMember> &Member);
+
 /// The name a recovered parameter reads as by \p Binding: `result`, the
-/// debug parameter's, `<name>_<offset>` for a later piece of one, or empty.
+/// debug parameter's or its piece's (debugPieceName), or empty.  HighC and
+/// LLVM-C name pieces alike.
 std::string debugParamName(const FunctionSym &Signature,
-                           const DebugParamBinding &Binding);
+                           const DebugParamBinding &Binding,
+                           const DebugContext *Dbg);
 
 } // namespace neverd
 
