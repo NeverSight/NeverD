@@ -116,17 +116,21 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
     emit outputRateChanged();
   });
   Timer.setSingleShot(true);
-  // Measure model progress, not connection liveness. SSE comments and
-  // keep-alive events must not hide a stalled response.
-  connect(&Timer, &QTimer::timeout, this, [this] {
+  QueueDeadline.setSingleShot(true);
+  QueueDeadline.setTimerType(Qt::PreciseTimer);
+  const auto timeout = [this] {
     TimedOut = true;
-    Failure = (awaitingOutput() ? tr("The server connected but did not start "
-                                     "replying within %1 seconds.")
-                                : tr("The model sent nothing for %1 seconds."))
-                  .arg(Timer.interval() / 1000);
+    Failure = awaitingOutput()
+                  ? tr("The server connected but did not start replying within "
+                       "%1 seconds.")
+                        .arg((RequestClock.elapsed() + 500) / 1000)
+                  : tr("The model sent nothing for %1 seconds.")
+                        .arg(Timer.interval() / 1000);
     if (Reply)
       Reply->abort();
-  });
+  };
+  connect(&Timer, &QTimer::timeout, this, timeout);
+  connect(&QueueDeadline, &QTimer::timeout, this, timeout);
 }
 void ModelClient::start(const ModelProfile &profile, const QString &key,
                         const QString &system, const QJsonArray &history,
@@ -153,7 +157,6 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Key = key;
   Body.clear();
   Failure.clear();
-  Received = 0;
   Streaming = false;
   Cancelled = false;
   TimedOut = false;
@@ -164,9 +167,11 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   RequestClock.start();
   Reply = Network.post(*request,
                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+  Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
   connect(Reply, &QNetworkReply::finished, this, [this] {
     Timer.stop();
+    QueueDeadline.stop();
     read();
     RateTimer.stop();
     LiveTps = 0;
@@ -174,14 +179,22 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     const auto elapsed = RequestClock.elapsed();
     const int status =
         Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    bool interrupted = TimedOut || Cancelled || Codec->exceededLimit();
     if (Cancelled) {
       turn.Error = tr("Analysis cancelled.");
       turn.Cancelled = true;
+    } else if (Codec->exceededLimit()) {
+      turn.Error = tr("Model response exceeds the %1-byte limit.")
+                       .arg(Codec->exceededLimit());
     } else if (!Failure.isEmpty()) {
       if (!Codec->error().isEmpty())
         turn = Codec->finish(Streaming, Body);
       else
         turn.Error = Failure;
+    } else if (Codec->completed()) {
+      // The protocol finished. Closing an outstanding HTTP read is local
+      // cleanup, not a user cancellation or a transport failure.
+      turn = Codec->finish(true, {});
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
@@ -199,6 +212,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
         turn.RetryAfterSeconds = seconds.value_or(0);
       }
     } else if (Reply->error() != QNetworkReply::NoError) {
+      interrupted = true;
       turn.Error = Reply->errorString();
       turn.Transient = transientFailure(Reply->error());
     } else
@@ -211,11 +225,21 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.UsageIncomplete = true;
     }
     turn.TimedOut = TimedOut;
-    // An idle connection with no body can use the same bounded retry as a
-    // dropped connection. Do not replay a partial reply on timeout.
-    if (TimedOut && !Cancelled && Received == 0 &&
+    // A queue comment isn't a model answer. Once generation has begun
+    // neither an idle timeout nor a dropped connection can replay the turn.
+    if (TimedOut && !Cancelled && Body.isEmpty() &&
+        (!Streaming || Codec->keepAlives()) &&
         (!status || (status >= 200 && status < 300)))
       turn.Transient = true;
+    if (Streaming && Codec->started() &&
+        (interrupted || turn.MalformedResponse)) {
+      turn.Transient = false;
+      turn.UsageIncomplete = true;
+      if (Codec->plainTextStream()) {
+        turn.UnfinishedTextStream = true;
+        turn.Interrupted = ModelTurn::Interruption::Stream;
+      }
+    }
     turn.RequestMs = elapsed;
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
@@ -225,44 +249,57 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     emit finished(turn);
   });
   Timer.start(profile.TimeoutSeconds * 1000);
+  if (profile.deepSeekChat())
+    QueueDeadline.start(model_limits::kDeepSeekQueueMs);
 }
 void ModelClient::read() {
-  if (!Reply)
+  if (!Reply || Cancelled || !Failure.isEmpty() || Codec->completed() ||
+      !Reply->isOpen())
     return;
   const bool waiting = awaitingOutput();
-  const auto bytes = Reply->isOpen() ? Reply->readAll() : QByteArray{};
-  Received += bytes.size();
-  if (Received > model_limits::kMaxResponseBytes) {
-    Failure = tr("Model response exceeds the configured size limit.");
-    if (Reply->isRunning())
-      Reply->abort();
+  const auto bytes = Reply->readAll();
+  if (bytes.isEmpty())
     return;
-  }
-  Streaming = Reply->header(QNetworkRequest::ContentTypeHeader)
-                  .toString()
-                  .startsWith("text/event-stream");
   const int status =
       Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  if (Streaming && status >= 200 && status < 300) {
+  Streaming = status >= 200 && status < 300 &&
+              Reply->header(QNetworkRequest::ContentTypeHeader)
+                  .toString()
+                  .startsWith("text/event-stream");
+  if (Streaming) {
     const auto previous = Codec->progressEvents();
+    const auto comments = Codec->keepAlives();
     if (!Codec->feed(bytes,
-                     [this](const QString &text) { emit textDelta(text); })) {
+                     [this](const QString &text) { emit textDelta(text); }) ||
+        Codec->completed()) {
       Failure = Codec->error();
       if (Reply->isRunning())
         Reply->abort();
-    } else {
-      // Until the first real event the original deadline bounds queue
-      // time. After that each model delta starts a new idle interval.
-      if (Timer.isActive() && previous != Codec->progressEvents())
-        Timer.start();
-      if (Timer.isActive() && waiting != awaitingOutput())
-        emit awaitingOutputChanged();
-      if (!RateTimer.isActive() && Codec->streamedBytes() > Latest.Bytes) {
-        Previous.Ms = Latest.Ms = RequestClock.elapsed();
-        RateTimer.start();
-      }
+      return;
+    }
+    // Only DeepSeek's queue comment can extend the initial idle wait,
+    // never its absolute deadline or a stall after the first output.
+    if (Codec->started())
+      QueueDeadline.stop();
+    if (Timer.isActive() &&
+        (previous != Codec->progressEvents() ||
+         (QueueDeadline.isActive() && comments != Codec->keepAlives())))
+      Timer.start();
+    if (Timer.isActive() && waiting != awaitingOutput())
+      emit awaitingOutputChanged();
+    if (!RateTimer.isActive() && Codec->streamedBytes() > Latest.Bytes) {
+      Previous.Ms = Latest.Ms = RequestClock.elapsed();
+      RateTimer.start();
     }
   } else {
+    QueueDeadline.stop();
+    if (bytes.size() > model_limits::kMaxResponseBytes - Body.size()) {
+      Failure = tr("Model response exceeds the %1-byte limit.")
+                    .arg(model_limits::kMaxResponseBytes);
+      if (Reply->isRunning())
+        Reply->abort();
+      return;
+    }
     Body += bytes;
     if (Timer.isActive() && !bytes.trimmed().isEmpty() && status >= 200 &&
         status < 300)

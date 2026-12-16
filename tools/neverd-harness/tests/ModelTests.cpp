@@ -5081,6 +5081,103 @@ private slots:
       QVERIFY(!body.contains("Visible line"));
     }
   }
+  void deepSeekChatStream_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *name : {"delayed-close", "queued", "idle", "dropped",
+                             "cancel", "deadline", "mixed", "oversize"})
+      QTest::newRow(name) << QString(name);
+  }
+  void deepSeekChatStream() {
+    QFETCH(QString, mode);
+    Server server;
+    QTemporaryDir dir;
+    const auto path = dir.filePath("context.json");
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    profile.TimeoutSeconds = mode == "deadline" ? 10 : 1;
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    loop.AllowTextContinuation = true;
+    loop.TransientRetryDelayMs = 5;
+    if (mode == "deadline")
+      loop.ChatTurnLimitMs = 1000;
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    QSignalSpy live(&loop, &HarnessLoop::textDelta);
+    loop.start("Test", "A short poem", path);
+    QVERIFY(server.waitForRequest(0));
+    auto *socket = server.Sockets[0].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+    const auto chunk = [&](const QByteArray &bytes) {
+      socket->write(QByteArray::number(bytes.size(), 16) + "\r\n" + bytes +
+                    "\r\n");
+    };
+    if (mode == "queued" || mode == "cancel") {
+      chunk(": keep-alive\r\n\r\n");
+      QTRY_VERIFY(loop.contextUsage().value("awaitingOutput").toBool());
+      if (mode == "cancel") {
+        loop.cancel();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(loop.status(), "cancelled");
+        QCOMPARE(server.Requests.size(), 1);
+        return;
+      }
+      for (int i = 0; i < 6; ++i) {
+        chunk(": keep-alive\n\n");
+        QTest::qWait(220);
+      }
+      QVERIFY(done.isEmpty());
+      QCOMPARE(server.Requests.size(), 1);
+    }
+    const bool complete = mode == "delayed-close" || mode == "queued";
+    QJsonObject delta{{"content", "Blue kite."},
+                      {"reasoning_content", "private-draft"}};
+    if (mode == "mixed")
+      delta["tool_calls"] = QJsonArray{QJsonObject{{"index", 0}}};
+    QJsonObject choice{{"delta", delta}};
+    if (complete)
+      choice["finish_reason"] = "stop";
+    const QJsonObject usage{{"prompt_tokens", 112}, {"completion_tokens", 30}};
+    chunk(sseEvent({{"choices", QJsonArray{choice}}, {"usage", usage}}));
+    QTRY_COMPARE(live.size(), 1);
+    if (complete)
+      chunk("data: [DONE]\n\n"); // No final HTTP chunk.
+    else if (mode == "dropped" || mode == "mixed")
+      socket->disconnectFromHost();
+    else if (mode == "oversize")
+      chunk(QByteArray(model_limits::kMaxEventBytes + 1, 'x') + "\n");
+    else if (mode == "idle")
+      for (int i = 0; i < 7 && done.isEmpty(); ++i) {
+        chunk(": keep-alive\n\n");
+        QTest::qWait(200);
+      }
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(server.Requests.size(), 1);
+    QCOMPARE(loop.status(), complete          ? "succeeded"
+                            : mode == "mixed" ? "failed"
+                                              : "interrupted");
+    QCOMPARE(budget->Turn.Input, 112);
+    QCOMPARE(budget->Turn.Output, 30);
+    QCOMPARE(budget->Turn.Incomplete, !complete);
+    QCOMPARE(budget->Reserved, 0);
+    QCOMPARE(done.first()[1].toString().isEmpty(), complete);
+    if (mode == "oversize")
+      QVERIFY(done.first()[1].toString().contains(
+          QString::number(model_limits::kMaxEventBytes)));
+    QJsonObject saved;
+    QString error;
+    QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+    const auto group = saved["groups"].toArray().last().toObject();
+    const auto answer = group["answer"].toString();
+    if (mode == "mixed")
+      QVERIFY(!answer.contains("Blue kite."));
+    else
+      QCOMPARE(answer,
+               complete ? "Blue kite." : "Unfinished reply:\nBlue kite.");
+    QVERIFY(!answer.contains("private-draft"));
+  }
   void idleRetryDoesNotReplayTools_data() {
     QTest::addColumn<bool>("partial");
     QTest::newRow("silent") << false;
@@ -6750,8 +6847,9 @@ private slots:
   }
   void plainChatCheckpointFailure_data() {
     QTest::addColumn<QString>("scenario");
-    for (const auto *name :
-         {"busy", "invalid", "no-margin", "rejected", "auth", "cancel"})
+    for (const auto *name : {"busy", "invalid", "no-margin", "rejected", "auth",
+                             "cancel", "bad-json", "empty-choices", "filtered",
+                             "refusal", "malformed-no-margin"})
       QTest::newRow(name) << QString(name);
   }
   void plainChatCheckpointFailure() {
@@ -6764,16 +6862,35 @@ private slots:
     profile.BaseUrl = server.url();
     profile.ContextTokens = 64000;
     profile.OutputTokens = 4096;
+    const bool malformed = scenario == "bad-json" ||
+                           scenario == "empty-choices" ||
+                           scenario == "malformed-no-margin";
+    const bool rejected = scenario == "filtered" || scenario == "refusal";
+    const bool chat = malformed || rejected;
+    const bool noMargin = scenario.endsWith("no-margin");
+    if (chat) {
+      profile.Model = "deepseek-flash";
+      profile.Protocol = ModelProtocol::ChatCompletions;
+      profile.BaseUrl.replace("/responses", "/chat/completions");
+    }
+    const auto reply = [&](const QString &text) {
+      if (!chat)
+        return response(answer(text));
+      const QJsonObject choice{
+          {"finish_reason", "stop"},
+          {"message", ProviderCodec::message("assistant", text)}};
+      return QJsonObject{{"choices", QJsonArray{choice}}};
+    };
     const QString original = QString(24000, u'春');
     HarnessLoop first("p", "s", profile, "", std::make_shared<RunBudget>());
     first.AllowTextContinuation = true;
     QSignalSpy saved(&first, &HarnessLoop::finished);
     first.start("system", original, path);
     QVERIFY(server.waitForRequest(0));
-    auto previous = response(answer("Remember the blue kite."));
-    previous["usage"] =
-        QJsonObject{{"input_tokens", scenario == "no-margin" ? 59800 : 49500},
-                    {"output_tokens", 10}};
+    auto previous = reply("Remember the blue kite.");
+    previous["usage"] = QJsonObject{
+        {chat ? "prompt_tokens" : "input_tokens", noMargin ? 59800 : 49500},
+        {chat ? "completion_tokens" : "output_tokens", 10}};
     server.respond(0, previous);
     QTRY_COMPARE(saved.size(), 1);
     QVERIFY(saved.first()[1].toString().isEmpty());
@@ -6785,27 +6902,53 @@ private slots:
     next.start("system", "Finish the poem", path);
     const auto busy = QJsonObject{{"error", QJsonObject{{"message", "busy"}}}};
     int index = 1;
-    const int failures = scenario == "busy"
-                             ? model_limits::kTransientRetries + 1
-                         : scenario == "cancel" || scenario == "auth" ? 1
-                                                                      : 2;
+    const int failures =
+        scenario == "busy" ? model_limits::kTransientRetries + 1
+        : scenario == "cancel" || scenario == "auth" || rejected ? 1
+                                                                 : 2;
     for (; index <= failures; ++index) {
       QVERIFY(server.waitForRequest(index));
-      QCOMPARE(server.Requests[index]["instructions"].toString(),
+      const auto request = server.Requests[index];
+      QCOMPARE(chat ? request["messages"]
+                          .toArray()
+                          .first()
+                          .toObject()["content"]
+                          .toString()
+                    : request["instructions"].toString(),
                compactionInstructions());
       if (scenario == "cancel")
         next.cancel();
       else if (scenario == "busy" || scenario == "auth")
         server.respond(index, busy, scenario == "busy" ? 503 : 401);
-      else
+      else if (scenario == "filtered")
+        server.respond(
+            index,
+            {{"choices",
+              QJsonArray{QJsonObject{{"finish_reason", "content_filter"}}}}});
+      else if (scenario == "refusal") {
+        const QJsonObject choice{{"message", QJsonObject{{"refusal", "No"}}},
+                                 {"finish_reason", "stop"}};
+        server.respond(index, {{"choices", QJsonArray{choice}}});
+      } else if (scenario == "empty-choices")
+        server.respond(index, {{"choices", QJsonArray{}}});
+      else if (malformed) {
+        server.Sockets[index]->write(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            "Connection: close\r\n\r\n{\"choices\":[");
+        server.Sockets[index]->disconnectFromHost();
+      } else
         server.respond(index, response(answer("bad-checkpoint")));
     }
-    if (scenario == "busy" || scenario == "invalid" || scenario == "rejected") {
+    if (scenario == "busy" || scenario == "invalid" || scenario == "rejected" ||
+        (malformed && !noMargin)) {
       QTRY_VERIFY(!done.isEmpty() || server.Requests.size() > index);
       QCOMPARE(server.Requests.size(), index + 1);
       const auto request = server.Requests[index];
-      QCOMPARE(request["instructions"].toString(), "system");
-      const auto history = request["input"].toArray();
+      auto history = request[chat ? "messages" : "input"].toArray();
+      if (chat)
+        QCOMPARE(history.takeAt(0).toObject()["content"].toString(), "system");
+      else
+        QCOMPARE(request["instructions"].toString(), "system");
       QCOMPARE(history.first().toObject()["content"].toString(), original);
       QCOMPARE(history.last().toObject()["content"].toString(),
                "Finish the poem");
@@ -6821,17 +6964,17 @@ private slots:
           QVERIFY(server.waitForRequest(index));
           QCOMPARE(server.Requests[index], request);
         }
-        server.respond(index, response(answer("A blue kite.")));
+        server.respond(index, reply("A blue kite."));
       }
       ++index;
     }
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(server.Requests.size(), index);
-    if (scenario == "no-margin" || scenario == "rejected") {
+    if (noMargin || scenario == "rejected") {
       QCOMPARE(next.status(), "interrupted");
       QCOMPARE(next.RejectedPrompt, "Finish the poem");
-    } else if (scenario == "auth" || scenario == "cancel") {
-      QCOMPARE(next.status(), scenario == "auth" ? "failed" : "cancelled");
+    } else if (scenario == "auth" || scenario == "cancel" || rejected) {
+      QCOMPARE(next.status(), scenario == "cancel" ? "cancelled" : "failed");
     } else {
       QCOMPARE(next.status(), "succeeded");
       QCOMPARE(done.first()[0].toString(), "A blue kite.");
@@ -7692,6 +7835,47 @@ private slots:
     ProviderCodec codec(ModelProtocol::Responses);
     QVERIFY(!codec.feed("data: [DONE]\n\n", [](auto) {}));
     QCOMPARE(codec.finish(true, {}).Error, "Unexpected stream terminator.");
+  }
+  void chatStreamByteLimits() {
+    const auto ignore = [](auto) {};
+    // Unfinished lines and events are bounded even across packet boundaries.
+    ProviderCodec line(ModelProtocol::ChatCompletions);
+    QVERIFY(line.feed(QByteArray(model_limits::kMaxEventBytes, 'x'), ignore));
+    QVERIFY(!line.feed("x\n", ignore));
+    QCOMPARE(line.exceededLimit(), model_limits::kMaxEventBytes);
+    ProviderCodec event(ModelProtocol::ChatCompletions);
+    const auto part =
+        "data: " + QByteArray(model_limits::kMaxEventBytes / 2, 'x') + "\n";
+    QVERIFY(event.feed(part, ignore));
+    QVERIFY(!event.feed(part, ignore));
+    QCOMPARE(event.exceededLimit(), model_limits::kMaxEventBytes);
+
+    // SSE overhead may cross the JSON body cap. The decoded budget includes
+    // reasoning and rejects the first excess byte before publishing it.
+    ProviderCodec chat(ModelProtocol::ChatCompletions);
+    const auto frame = [](const QJsonObject &delta) {
+      return sseEvent({{"choices", QJsonArray{QJsonObject{{"delta", delta}}}}});
+    };
+    const auto block =
+        frame({{"reasoning_content", QString(1024 * 1024, 'x')}});
+    for (int i = 0; i < model_limits::kMaxResponseBytes / (1024 * 1024); ++i)
+      QVERIFY(chat.feed(block, ignore));
+    QCOMPARE(chat.streamedBytes(), model_limits::kMaxResponseBytes);
+    QString visible;
+    QVERIFY(!chat.feed(frame({{"content", "x"}}),
+                       [&](auto text) { visible += text; }));
+    QVERIFY(visible.isEmpty());
+    QCOMPARE(chat.exceededLimit(), model_limits::kMaxResponseBytes);
+    QVERIFY(!chat.finish(true, {}).OutputLimited);
+
+    // Empty comments alone can still exhaust the absolute wire allowance.
+    ProviderCodec wire(ModelProtocol::ChatCompletions);
+    const QByteArray padding = ":" + QByteArray(1024 * 1024 - 2, ' ') + "\n";
+    for (qint64 i = 0; i < model_limits::kMaxChatStreamBytes;
+         i += padding.size())
+      QVERIFY(wire.feed(padding, ignore));
+    QVERIFY(!wire.feed("\n", ignore));
+    QCOMPARE(wire.exceededLimit(), model_limits::kMaxChatStreamBytes);
   }
   void chatThinkingAndArguments() {
     ProviderCodec codec(ModelProtocol::ChatCompletions);

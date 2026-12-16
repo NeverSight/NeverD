@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</source>
         <translation>أوقفت الخدمة هذا الرد. يمكنك المتابعة في هذه المحادثة.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>بلغ هذا الرد الحد الزمني. يمكنك المتابعة في هذه المحادثة.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>بلغ النموذج حد الإخراج. يمكنك إرسال رسالة أخرى هنا.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</source>
         <translation>أُلغي التحليل.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>تتجاوز استجابة النموذج حد الحجم المُكوَّن.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>تجاوز رد النموذج الحد البالغ %1 بايت.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

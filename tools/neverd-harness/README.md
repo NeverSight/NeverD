@@ -1245,11 +1245,22 @@ Type any exact value instead. Output must be positive and below the window.
 
 The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
-Before the first meaningful event the timeout bounds the initial wait;
-the context popup indicates a connected stream waiting for the model.
-After generation begins each real delta starts a new idle interval.
-Heartbeat events do not extend either deadline. A non-streaming successful
-response extends the timeout as non-whitespace body data arrives.
+The context popup shows when a connected stream is waiting for the model.
+Before generation starts, [DeepSeek queue comments](https://api-docs.deepseek.com/quick_start/rate_limit/)
+(`: keep-alive`) on DeepSeek Chat Completions connections reset the initial
+idle timeout, but never extend the ten-minute queue deadline. Other heartbeats
+do not extend it. After output starts, only model progress resets the idle
+timeout. A successful non-streaming response resets it on non-whitespace data.
+One four-hour deadline covers a plain chat reply, including automatic
+compression, backoff and continuation. It does not govern tool execution.
+You can stop while waiting; stopping never schedules a retry.
+
+JSON bodies are limited to 16 MiB. SSE lines and individual events are
+limited to 8 MiB each. Chat Completions streams have a separate 256 MiB
+wire budget for repeated frame metadata and a 16 MiB decoded budget for
+UTF-8 text, reasoning and call records. Other stream protocols keep the
+16 MiB wire limit. A byte-limit error names the limit in bytes and does
+not trigger an output-token continuation.
 
 **Check server limits** (or **Follow model context limit** in manual mode)
 starts enabled for new configurations. Selecting a model can use limits in
@@ -1417,13 +1428,16 @@ provider usage. Defaults live in `models/ModelProfile.h`.
 
 The automatic threshold is not the context limit. If a proactive summary for
 plain chat times out, exhausts its transient retries or fails to produce a
-useful checkpoint, Harness can answer with the original history. It requires
-a measured baseline, space for the full output and safety margin, and a
-local estimate that fits. It does not attempt the same compaction again on
+useful checkpoint, Harness can answer with the original history. A malformed
+HTTP 200 JSON response or empty Chat Completions choices array on this
+preflight uses the same single correction as an invalid checkpoint. If that
+fails, the original history and last committed checkpoint remain intact.
+Fallback requires a measured baseline, space for the full output and safety
+margin, and a local estimate that fits. Harness does not retry compaction on
 that question. If there is not enough room or the provider then rejects the
 input, the normal draft recovery rules apply. Explicit overflow recovery and
-manual compression never use this fallback. Cancelling, a refused credential
-or a storage failure never starts another answer.
+manual compression never use this fallback. Cancelling, a refused credential,
+an explicit content rejection or a storage failure never starts another answer.
 
 Context format v2 saves checkpoints and usage next to native groups; v1 histories
 remain readable. Original conversation and run JSONL records are not compacted.
@@ -1480,8 +1494,9 @@ without reporting usage, ≥ marks the known subtotal and — means unavailable.
 If the service sends usage before the final stream marker and the connection
 ends early, those counts still contribute once to the incomplete subtotal.
 For example, [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
-can report usage on the last choice before `[DONE]`. The counters do not
-make an incomplete stream a successful reply.
+can report usage on the last choice before `[DONE]`. A valid finish reason
+and that marker settle the reply once, without waiting for the HTTP connection
+to close. The counters alone do not make an incomplete stream successful.
 Older replies without these records have no usage line.
 
 The cache count is the number of input tokens served from the model
@@ -1494,8 +1509,9 @@ cache value is unavailable. The app leaves older usage lines unchanged.
 The ring measures the current context against the compaction trigger.
 The separate total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
-A model request that times out before any response body arrives, loses its
-connection or gets HTTP 408, 429, 500, 502, 503, 504 or 529 is sent again
+A model request that times out before any body or after only queue comments,
+loses its connection before generation, or gets HTTP 408, 429, 500, 502,
+503, 504 or 529 is sent again
 up to two more times. Local backoff starts at two seconds and doubles, up to
 thirty seconds. For both ordinary replies and summaries, a longer
 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
@@ -1505,8 +1521,9 @@ skew. Invalid or expired values leave local backoff in effect; a delay outside
 the timer range stops the retry rather than shortening it. You can cancel
 while waiting. This applies to [DeepSeek rate limits and service overload](https://api-docs.deepseek.com/quick_start/error_codes/)
 as well as other providers that send this header. A rejected
-request, a refused key or a timeout after a partial body does not trigger
-this retry. Completed tool calls stay in history and do not run again.
+request, a refused key, a partial JSON body on timeout or a stream that has
+already produced model output does not trigger this retry. Completed tool
+calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.
 Ordinary questions have no cumulative token ceiling. Long runs may incur
@@ -1545,7 +1562,8 @@ cancels the continuation.
 If the continuation hits the limit again or the service is unavailable,
 the next message can pick up from the saved public text, even after reopening
 the chat. This also applies when a plain text stream ends without its final
-event. Harness labels the saved text as unfinished, without sending the
+event, times out, disconnects or exceeds a byte limit. Harness labels the
+saved text as unfinished, without sending the
 diagnostic or the temporary continuation instruction back as part of the
 answer. The original message still shows its interrupted or failed status.
 No extra request is made to recover the draft.

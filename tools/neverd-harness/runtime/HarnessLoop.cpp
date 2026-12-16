@@ -312,6 +312,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     settleRequest(turn);
     if (!Running || Completing)
       return;
+    if (ChatExpired && !Cancelling) {
+      finishChatTimeout(turn.UnfinishedTextStream);
+      return;
+    }
     if (Cancelling || turn.Cancelled) {
       complete({}, tr("Analysis cancelled."));
       return;
@@ -341,6 +345,13 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         !turn.Output.isEmpty() &&
         turn.Output.first().toObject()["reasoning_content"].isString())
       RebuiltThinkingReply = true;
+    if (turn.UnfinishedTextStream && chatReply) {
+      complete({}, turn.Error,
+               RecoveringOverflow ||
+                   turn.Interrupted == ModelTurn::Interruption::Stream,
+               visibleDraft());
+      return;
+    }
     if (chatReply && turn.TextOnly &&
         turn.Interrupted != ModelTurn::Interruption::None) {
       // An explicit provider interruption is neither a length stop nor a
@@ -354,10 +365,6 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                               : tr("The service interrupted this reply. You "
                                    "can continue in this chat.");
       complete({}, reason, true, visibleDraft());
-      return;
-    }
-    if (turn.UnfinishedTextStream && chatReply) {
-      complete({}, turn.Error, RecoveringOverflow, visibleDraft());
       return;
     }
     if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
@@ -410,10 +417,6 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         // Keep its eventual reply eligible for public history and compaction.
         AllowTextContinuation = firstChatReply && StreamedText.isEmpty() &&
                                 turn.Output.isEmpty() && turn.Calls.isEmpty();
-        // Text that streamed before the connection broke stays in the live
-        // answer until the final one replaces it. Keep the next try apart.
-        if (!StreamedText.isEmpty() && !OutputSchema)
-          emit textDelta("\n\n");
         scheduleRetry(turn);
         return;
       }
@@ -1326,6 +1329,15 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   return {};
 }
 
+void HarnessLoop::finishChatTimeout(bool unfinishedText) {
+  complete(
+      {},
+      tr("This reply reached its time limit. You can continue in this chat."),
+      true,
+      unfinishedText && !Usage.Compacting ? visibleDraft()
+                                          : ContinuationPrefix);
+}
+
 void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
   // Some providers send the last text in the terminal event, not a delta.
   if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
@@ -1416,6 +1428,21 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
   }
   QString error;
   PlainChat = AllowTextContinuation || CompactOnly;
+  // One clock for the entire plain reply. Neither a summary, a Retry-After
+  // wait nor a continuation gets a fresh wall-clock allowance. The clock
+  // does not govern tool execution or other work after the first reply.
+  if (AllowTextContinuation)
+    QTimer::singleShot(ChatTurnLimitMs, Qt::PreciseTimer, this, [this] {
+      if (!Running || Completing || Cancelling ||
+          (!AllowTextContinuation && !RecoveringOverflow &&
+           ContinuationPrefix.isEmpty()))
+        return;
+      ChatExpired = true;
+      if (Client.running())
+        Client.cancel(); // Settle usage before saving a partial reply.
+      else
+        finishChatTimeout(false);
+    });
   if (!CompactOnly && !Tools.activate(error)) {
     complete({}, error);
     return;
@@ -2178,14 +2205,28 @@ void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
 void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   QString error = turn.Error;
   QString candidate;
-  if (error.isEmpty()) {
+  // A successful HTTP envelope can carry a refusal instead of text.
+  // Do not turn that into a checkpoint syntax error and retry it.
+  if (PlainChat && error.isEmpty() && !turn.TextOnly && turn.Calls.isEmpty())
+    error = tr("The model did not return a text reply.");
+  const bool received = error.isEmpty();
+  if (received) {
     if (!turn.Calls.isEmpty())
       error = "A checkpoint cannot contain tool calls.";
     else
       candidate = parseCheckpoint(turn.Text, error);
   }
   if (!error.isEmpty()) {
-    if (ReplayCheckpoint) {
+    const bool proactive = AllowTextContinuation && PendingSteers.isEmpty() &&
+                           !CompactOnly && !RecoveringOverflow;
+    // A broken response envelope uses the same single correction as a
+    // broken checkpoint, but only for optional plain-chat compaction.
+    const bool correctable = received || turn.TimedOut || turn.OutputLimited ||
+                             (proactive && turn.MalformedResponse);
+    const bool recoverable = correctable || turn.Transient ||
+                             turn.UnfinishedTextStream ||
+                             turn.Interrupted != ModelTurn::Interruption::None;
+    if (ReplayCheckpoint && (!PlainChat || (proactive && recoverable))) {
       keepHistory("checkpoint_failed");
       return;
     }
@@ -2197,8 +2238,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
       scheduleRetry(turn);
       return;
     }
-    if (CompactRetryReason.isEmpty() &&
-        (turn.Error.isEmpty() || turn.TimedOut || turn.OutputLimited)) {
+    if (CompactRetryReason.isEmpty() && correctable) {
       CompactRetryReason = error;
       // If the one-eighth share was the bottleneck, first try to keep
       // values and their source labels together. compactNext still sizes
@@ -2222,10 +2262,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
     // Never fall back from an explicit overflow, auth failure, content
     // rejection, cancellation or storage error. An invalid summary, timeout
     // or exhausted temporary outage need not discard a usable chat turn.
-    if (AllowTextContinuation && PendingSteers.isEmpty() &&
-        (turn.Error.isEmpty() || turn.Transient || turn.TimedOut ||
-         turn.OutputLimited || turn.UnfinishedTextStream ||
-         turn.Interrupted != ModelTurn::Interruption::None)) {
+    if (proactive && recoverable) {
       keepHistory("checkpoint_failed");
       return;
     }

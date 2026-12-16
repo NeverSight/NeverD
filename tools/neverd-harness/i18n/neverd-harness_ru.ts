@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Сервис прервал ответ. Вы можете продолжить в этом чате.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>Время для этого ответа истекло. Вы можете продолжить в этом чате.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Достигнут лимит вывода модели. Вы можете отправить ещё одно сообщение в этом чате.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Анализ отменён.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>Ответ модели превышает заданный лимит размера.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>Ответ модели превышает ограничение в %1 байт.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

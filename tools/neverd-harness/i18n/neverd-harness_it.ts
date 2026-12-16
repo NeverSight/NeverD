@@ -2283,6 +2283,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Il servizio ha interrotto questa risposta. Puoi continuare in questa chat.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>Il tempo a disposizione per questa risposta è scaduto. Puoi continuare in questa chat.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Il modello ha raggiunto il limite di output. Puoi inviare un altro messaggio qui.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Analisi annullata.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>La risposta del modello supera il limite di dimensione configurato.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>La risposta del modello supera il limite di %1 byte.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

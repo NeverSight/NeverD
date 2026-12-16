@@ -11,7 +11,6 @@
 
 #include <QJsonDocument>
 #include <QSet>
-#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -137,11 +136,27 @@ void ProviderCodec::toolResults(ModelProtocol protocol, QJsonArray &history,
     history.append(QJsonObject{{"role", "user"}, {"content", blocks}});
 }
 
+bool ProviderCodec::exceed(qint64 limit) {
+  ExceededLimit = limit;
+  Error = QString("Model stream exceeds %1 bytes.").arg(limit);
+  return false;
+}
+
 bool ProviderCodec::feed(const QByteArray &bytes,
                          const std::function<void(QString)> &delta) {
+  if (Completed || !Error.isEmpty())
+    return Error.isEmpty();
+  const auto limit = Protocol == ModelProtocol::ChatCompletions
+                         ? model_limits::kMaxChatStreamBytes
+                         : model_limits::kMaxResponseBytes;
+  if (bytes.size() > limit - WireBytes)
+    return exceed(limit);
+  WireBytes += bytes.size();
   Buffer += bytes;
   while (true) {
     const qsizetype end = Buffer.indexOf('\n');
+    if ((end < 0 ? Buffer.size() : end) > model_limits::kMaxEventBytes)
+      return exceed(model_limits::kMaxEventBytes);
     if (end < 0)
       break;
     QByteArray line = Buffer.left(end);
@@ -154,21 +169,20 @@ bool ProviderCodec::feed(const QByteArray &bytes,
         if (!event(EventData, delta))
           return false;
         EventData.clear();
+        if (Completed)
+          return true;
       }
+    } else if (line == ": keep-alive") {
+      ++KeepAlives;
     } else if (line.startsWith("data:")) {
       line.remove(0, 5);
       if (line.startsWith(' '))
         line.remove(0, 1);
-      EventData += line + '\n';
+      if (line.size() + 1 > model_limits::kMaxEventBytes - EventData.size())
+        return exceed(model_limits::kMaxEventBytes);
+      EventData += line;
+      EventData += '\n';
     }
-    if (EventData.size() > model_limits::kMaxEventBytes) {
-      Error = "Model stream event exceeds the configured size limit.";
-      return false;
-    }
-  }
-  if (Buffer.size() > model_limits::kMaxEventBytes) {
-    Error = "Model stream line exceeds the configured size limit.";
-    return false;
   }
   return Error.isEmpty();
 }
@@ -188,6 +202,7 @@ bool ProviderCodec::event(const QByteArray &data,
   const auto document = QJsonDocument::fromJson(data, &parse);
   if (parse.error != QJsonParseError::NoError || !document.isObject()) {
     Error = "Malformed model stream JSON.";
+    MalformedResponse = plainTextStream();
     return false;
   }
   const auto obj = document.object();
@@ -244,19 +259,30 @@ bool ProviderCodec::event(const QByteArray &data,
       return true;
     const auto choice = choices[0].toObject();
     const auto d = choice["delta"].toObject();
-    if (d["function_call"].isObject() || d["refusal"].isString())
+    if (choice["finish_reason"].isString())
+      StopReason = choice["finish_reason"].toString();
+    const auto calls = d["tool_calls"].toArray();
+    if (d["function_call"].isObject() || d["refusal"].isString() ||
+        !calls.isEmpty())
       NonTextOutput = true;
     const auto text = d["content"].toString();
-    StreamedBytes += text.toUtf8().size() +
-                     d["reasoning_content"].toString().toUtf8().size();
-    if (!text.isEmpty() || !d["reasoning_content"].toString().isEmpty() ||
-        !d["tool_calls"].toArray().isEmpty())
+    const auto reasoning = d["reasoning_content"].toString();
+    const auto bytes = text.toUtf8().size() + reasoning.toUtf8().size();
+    // Charge the complete call records (including IDs and indices) but not
+    // the repeated outer envelope. Check before retaining or emitting text.
+    ChatBytes += bytes;
+    if (!calls.isEmpty())
+      ChatBytes += QJsonDocument(calls).toJson(QJsonDocument::Compact).size();
+    if (ChatBytes > model_limits::kMaxResponseBytes)
+      return exceed(model_limits::kMaxResponseBytes);
+    StreamedBytes += bytes;
+    if (bytes || !calls.isEmpty())
       ++ProgressEvents;
     Text += text;
     if (!text.isEmpty())
       delta(text);
-    Reasoning += d["reasoning_content"].toString();
-    for (const auto &value : d["tool_calls"].toArray()) {
+    Reasoning += reasoning;
+    for (const auto &value : calls) {
       const auto call = value.toObject();
       const int index = call["index"].toInt(-1);
       if (index < 0) {
@@ -276,8 +302,6 @@ bool ProviderCodec::event(const QByteArray &data,
         }
       block["function"] = function;
     }
-    if (choice["finish_reason"].isString())
-      StopReason = choice["finish_reason"].toString();
   } else {
     const int index = obj["index"].toInt(-1);
     if (type == "message_start")
@@ -329,10 +353,24 @@ bool ProviderCodec::event(const QByteArray &data,
   return Error.isEmpty();
 }
 
+bool ProviderCodec::plainTextStream() const {
+  if (NonTextOutput)
+    return false;
+  if (Protocol == ModelProtocol::ChatCompletions)
+    return StopReason.isEmpty() || StopReason == "stop" ||
+           StopReason == "length";
+  if (Protocol == ModelProtocol::Messages)
+    for (const auto &block : Blocks)
+      if (!textMessageBlock(block))
+        return false;
+  return true;
+}
+
 ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Error.isEmpty()) {
     ModelTurn r;
     r.Error = Error;
+    r.MalformedResponse = MalformedResponse;
     r.ContextExceeded = !NonTextOutput && !ProgressEvents &&
                         contextExceeded(Final["error"].toObject());
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
@@ -356,6 +394,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     if (parse.error != QJsonParseError::NoError || !doc.isObject()) {
       ModelTurn r;
       r.Error = "Malformed model response JSON.";
+      r.MalformedResponse = true;
       return r;
     }
     return decode(doc.object());
@@ -367,14 +406,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     // [DONE]. Keep the measurement without accepting an unfinished reply.
     r.Usage = Usage;
     r.UsageIncomplete = true;
-    r.UnfinishedTextStream = !NonTextOutput;
-    if (Protocol == ModelProtocol::ChatCompletions)
-      r.UnfinishedTextStream &=
-          Blocks.isEmpty() && (StopReason.isEmpty() || StopReason == "stop" ||
-                               StopReason == "length");
-    if (Protocol == ModelProtocol::Messages)
-      for (const auto &block : std::as_const(Blocks))
-        r.UnfinishedTextStream &= textMessageBlock(block);
+    r.UnfinishedTextStream = plainTextStream();
     return r;
   }
   if (Protocol == ModelProtocol::Responses)
@@ -446,6 +478,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     const auto choices = object["choices"].toArray();
     if (choices.isEmpty()) {
       result.Error = "Missing model completion choice.";
+      result.MalformedResponse = object["choices"].isArray();
       return result;
     }
     const auto choice = choices[0].toObject();

@@ -2283,6 +2283,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Der Dienst hat diese Antwort unterbrochen. Du kannst in diesem Chat fortfahren.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>Das Zeitlimit für diese Antwort wurde erreicht. Sie können in diesem Chat fortfahren.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Das Modell hat sein Ausgabelimit erreicht. Sie können hier eine weitere Nachricht senden.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Analyse abgebrochen.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>Die Modellantwort überschreitet die konfigurierte Größenbegrenzung.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>Die Modellantwort überschreitet das Limit von %1 Byte.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

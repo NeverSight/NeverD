@@ -37,7 +37,7 @@ public:
   void cancel();
   bool running() const { return !Reply.isNull(); }
   bool awaitingOutput() const {
-    return running() && Streaming && Received && Codec->progressEvents() == 0;
+    return running() && Streaming && Codec->progressEvents() == 0;
   }
   double liveTps() const { return LiveTps; }
 signals:
@@ -50,7 +50,7 @@ private:
   void read();
   QNetworkAccessManager Network;
   QPointer<QNetworkReply> Reply;
-  QTimer Timer;
+  QTimer Timer, QueueDeadline;
   QTimer RateTimer;
   QElapsedTimer RequestClock;
   struct Sample {
@@ -60,7 +60,6 @@ private:
   std::unique_ptr<ProviderCodec> Codec;
   QByteArray Body;
   QString Key, Failure;
-  qint64 Received = 0;
   bool Streaming = false, Cancelled = false, TimedOut = false;
 };
 } // namespace neverd::harness

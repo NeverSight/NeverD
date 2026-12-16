@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</source>
         <translation>サービスによって応答が中断されました。このチャットで続行できます。</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>この返信は制限時間に達しました。このチャットで続行できます。</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>モデルの出力上限に達しました。この会話で引き続きメッセージを送信できます。</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</source>
         <translation>解析をキャンセルしました。</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>モデルの応答が設定されたサイズ上限を超えています。</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>モデルの応答が %1 バイトの上限を超えました。</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

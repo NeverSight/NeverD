@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>The service interrupted this reply. You can continue in this chat.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>This reply reached its time limit. You can continue in this chat.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>The model reached its output limit. You can send another message here.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>Analysis cancelled.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>Model response exceeds the configured size limit.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>Model response exceeds the %1-byte limit.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</source>
         <translation>서비스가 응답을 중단했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>이 답변의 제한 시간에 도달했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>모델의 출력 한도에 도달했습니다. 이 대화에서 계속 메시지를 보낼 수 있습니다.</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</source>
         <translation>분석이 취소되었습니다.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>모델 응답이 설정된 크기 한도를 초과합니다.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>모델 응답이 %1바이트 제한을 초과했습니다.</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

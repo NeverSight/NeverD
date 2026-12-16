@@ -68,6 +68,14 @@ struct ModelProfile {
 namespace model_limits {
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
+// A 256k completion can repeat hundreds of bytes of SSE metadata per token.
+// Budget up to 1 KiB per frame separately from the retained model output.
+inline constexpr qint64 kMaxChatStreamBytes = 256 * 1024 * 1024;
+// DeepSeek can send queue comments for up to ten minutes before inference.
+inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
+// Bound the entire plain reply, including preflight, backoff and continuation.
+// Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
+inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;

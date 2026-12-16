@@ -23,7 +23,7 @@ struct ModelToolCall {
   QJsonObject Arguments;
 };
 struct ModelTurn {
-  enum class Interruption { None, Aborted, Resources };
+  enum class Interruption { None, Aborted, Resources, Stream };
   Interruption Interrupted = Interruption::None;
   QString Text, Error;
   QJsonArray Output;
@@ -37,9 +37,11 @@ struct ModelTurn {
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
-  // EOF without a terminal event. Only the already displayed text deltas
+  // No terminal event. Only the already displayed text deltas
   // can be kept as an unfinished reply, never the provider's partial items.
   bool UnfinishedTextStream = false;
+  // An undecodable response envelope, not a provider error or refusal.
+  bool MalformedResponse = false;
   bool UsageIncomplete = false;
   bool InvalidToolArguments = false;
   // The request got no answer, or a status that asks to come back later.
@@ -64,10 +66,19 @@ public:
   ModelTurn finish(bool streaming, const QByteArray &body);
   QString error() const { return Error; }
   QJsonObject streamUsage() const { return Usage; }
+  bool completed() const { return Completed && Error.isEmpty(); }
+  bool plainTextStream() const;
+  bool started() const {
+    return ProgressEvents || NonTextOutput || !StopReason.isEmpty() ||
+           !Blocks.isEmpty() || !Usage.isEmpty();
+  }
+  quint64 keepAlives() const { return KeepAlives; }
+  qint64 exceededLimit() const { return ExceededLimit; }
   quint64 progressEvents() const { return ProgressEvents; }
   qint64 streamedBytes() const { return StreamedBytes; }
 
 private:
+  bool exceed(qint64 limit);
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
@@ -79,8 +90,9 @@ private:
   QMap<int, QString> Arguments;
   bool Completed = false;
   bool NonTextOutput = false;
-  quint64 ProgressEvents = 0;
-  qint64 StreamedBytes = 0;
+  bool MalformedResponse = false;
+  quint64 ProgressEvents = 0, KeepAlives = 0;
+  qint64 WireBytes = 0, StreamedBytes = 0, ChatBytes = 0, ExceededLimit = 0;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_MODELS_PROVIDERCODEC_H

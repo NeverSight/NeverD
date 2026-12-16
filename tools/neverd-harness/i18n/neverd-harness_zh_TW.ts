@@ -2283,6 +2283,10 @@ Notes, scripts and reports appear here.</source>
         <translation>服務中斷了這則回覆。你可以在此對話中繼續。</translation>
     </message>
     <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>本次回覆已達時間上限。你可以在此對話中繼續。</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>這則回覆已達模型輸出上限。你可以在此對話中繼續傳送訊息。</translation>
     </message>
@@ -2576,8 +2580,8 @@ Notes, scripts and reports appear here.</source>
         <translation>已取消分析。</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>模型回應超過設定的大小上限。</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>模型回應超出了 %1 位元組的上限。</translation>
     </message>
     <message>
         <source>The server connected but did not start replying within %1 seconds.</source>

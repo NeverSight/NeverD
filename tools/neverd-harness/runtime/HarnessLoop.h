@@ -68,6 +68,7 @@ public:
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
+  int ChatTurnLimitMs = model_limits::kMaxChatTurnMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
   // Canonical object ID for an independent read. Empty means a barrier.
@@ -102,6 +103,7 @@ private:
   void next();
   void appendText(const QString &text);
   QString visibleDraft() const;
+  void finishChatTimeout(bool unfinishedText);
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
@@ -188,6 +190,7 @@ private:
   // Aliases live as long as the loop, including across context checkpoints.
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
+  bool ChatExpired = false;
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
