@@ -780,30 +780,36 @@ struct InlineDispatch {
   }
 };
 
-/// The executable's Thumb entry can pass an untagged main through a GOT
-/// slot even when the linker merged its unwind recipe. Track the literal,
-/// ADR and two-register ADD feeding that load until the first transfer.
-/// Only the startup ABI identifies the loaded word as a function pointer.
-struct ThumbStartup {
+/// The executable's entry can pass main through a GOT slot to the C library's
+/// start routine, untagged even when the linker merged its unwind recipe.
+/// Track the literals, ADR and register ADDs, the PC among them, feeding that
+/// load until the first transfer. Only the startup ABI identifies the loaded
+/// word as a function pointer, and only in the argument register the routine
+/// takes main in: r0 for __libc_start_main, r2 for bionic's __libc_init.
+struct EntryStartup {
   va_t Next = InvalidVA;
-  std::set<va_t> Routines;
+  /// Start routine veneers, by the argument register that takes main.
+  std::map<va_t, unsigned> Routines;
   std::array<std::optional<uint32_t>, 16> Words{};
-  std::optional<va_t> ArgumentSlot;
+  /// The GOT slot each argument register was last loaded from.
+  std::array<std::optional<va_t>, 4> Slots{};
   va_t Call = InvalidVA;
   va_t Main = InvalidVA;
 
   void observe(const BinaryImage &Img, const cs_insn &Insn,
-               const InstructionFacts &F) {
+               const InstructionFacts &F, InstructionMode Mode) {
     const cs_arm &Arm = Insn.detail->arm;
     Next = InvalidVA;
     if (F.has(InstructionFacts::Conditional))
       return;
     if (F.has(InstructionFacts::Call)) {
-      if (!ArgumentSlot || !Routines.count(F.Target) ||
-          !Img.CodePtrRelocSlots.count(*ArgumentSlot))
+      const auto Routine = Routines.find(F.Target);
+      if (Routine == Routines.end() || !Slots[Routine->second] ||
+          !Img.CodePtrRelocSlots.count(*Slots[Routine->second]))
         return;
-      const auto *Sec = Img.getSectionFor(*ArgumentSlot);
-      const auto *Bytes = Img.readVA(*ArgumentSlot, sizeof(uint32_t));
+      const va_t Slot = *Slots[Routine->second];
+      const auto *Sec = Img.getSectionFor(Slot);
+      const auto *Bytes = Img.readVA(Slot, sizeof(uint32_t));
       if (Sec && Sec->Name == section_names::elf::Got && Bytes) {
         Call = Insn.address;
         Main = readLE<uint32_t>(Bytes);
@@ -818,22 +824,40 @@ struct ThumbStartup {
       const auto Index = gprIndex(Reg);
       return Index == kNoRegister ? std::nullopt : Words[Index];
     };
+    // An instruction reads the PC as its own address plus 8 in ARM state
+    // and plus 4 in Thumb state.
+    const uint32_t PC = static_cast<uint32_t>(Insn.address) +
+                        (Mode == InstructionMode::ARM ? 8 : 4);
     std::optional<uint32_t> Result;
     std::optional<va_t> Slot;
     uint8_t Dest = kNoRegister;
-    if (Arm.op_count == 2 && Arm.operands[0].type == ARM_OP_REG) {
+    if (Arm.op_count >= 2 && Arm.operands[0].type == ARM_OP_REG) {
       const auto &Op = Arm.operands[1];
       Dest = gprIndex(Arm.operands[0].reg);
       if (F.has(InstructionFacts::LoadsWord)) {
         Result = F.LoadedWord;
-      } else if (Insn.id == ARM_INS_ADR && Op.type == ARM_OP_IMM) {
+      } else if (F.has(InstructionFacts::AddsPC)) {
+        if (F.AddedRegister < Words.size())
+          if (const auto Added = Words[F.AddedRegister])
+            Result = PC + *Added;
+      } else if (Arm.op_count == 2 && Insn.id == ARM_INS_ADR &&
+                 Op.type == ARM_OP_IMM) {
         Result = thumbADR(Insn.address, Op.imm);
       } else if (Insn.id == ARM_INS_ADD && Op.type == ARM_OP_REG &&
                  Op.shift.type == ARM_SFT_INVALID) {
-        const auto Left = Word(Arm.operands[0].reg), Right = Word(Op.reg);
+        // ADD Rdn, Rm in Thumb state, ADD Rd, Rn, Rm in either.
+        const auto &Last = Arm.operands[Arm.op_count - 1];
+        const auto Left =
+            Word(Arm.op_count == 2 ? Arm.operands[0].reg : Op.reg);
+        const auto Right =
+            Arm.op_count == 2 ? Word(Op.reg)
+                              : (Arm.op_count == 3 && Last.type == ARM_OP_REG &&
+                                         Last.shift.type == ARM_SFT_INVALID
+                                     ? Word(Last.reg)
+                                     : std::nullopt);
         if (Left && Right)
           Result = *Left + *Right;
-      } else if (Insn.id == ARM_INS_LDR && Dest == gprIndex(ARM_REG_R0) &&
+      } else if (Arm.op_count == 2 && Insn.id == ARM_INS_LDR && Dest < 4 &&
                  Op.type == ARM_OP_MEM && !Insn.detail->writeback &&
                  !Op.subtracted && Op.mem.scale >= 0 &&
                  Op.shift.type == ARM_SFT_INVALID && !Op.mem.disp) {
@@ -843,12 +867,16 @@ struct ThumbStartup {
       }
     }
     for (size_t I = 0; I < Words.size(); ++I)
-      if (F.Written & (1u << I))
+      if (F.Written & (1u << I)) {
         Words[I].reset();
-    if (F.Written & gprBit(ARM_REG_R0))
-      ArgumentSlot = Slot;
-    if (Dest != kNoRegister && (F.Written & (1u << Dest)))
+        if (I < Slots.size())
+          Slots[I].reset();
+      }
+    if (Dest != kNoRegister && (F.Written & (1u << Dest))) {
       Words[Dest] = Result;
+      if (Dest < Slots.size())
+        Slots[Dest] = Slot;
+    }
   }
 };
 
@@ -1047,7 +1075,7 @@ struct ARMModeDiscovery::State {
   BinaryImage &Img;
   const char *Format;
   Disassemblers Dec;
-  ThumbStartup Startup;
+  EntryStartup Startup;
   InlineDispatch Dispatch;
   llvm::DenseMap<va_t, InlineDispatch> Dispatches;
   bool FollowedDispatch = false;
@@ -1147,8 +1175,11 @@ struct ARMModeDiscovery::State {
         Defined.try_emplace(Sym.Name, Sym.Addr);
     for (const auto &[Veneer, Import] : elf_loader::findARMPLTVeneers(Img)) {
       const std::string &Name = Img.Imports[Import].Name;
-      if (Img.Entry && libc::startRoutineMainParameter(Name) == 0) {
-        Startup.Routines.insert(Veneer);
+      // A main the routine takes in a register; one passed on the stack is
+      // not followed.
+      if (const auto Parameter = libc::startRoutineMainParameter(Name);
+          Img.Entry && Parameter && *Parameter < Startup.Slots.size()) {
+        Startup.Routines.emplace(Veneer, *Parameter);
         Startup.Next = Img.Entry;
       }
       if (libc::isNoReturnFunction(Name))
@@ -1464,12 +1495,12 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
     F.Flags |= InstructionFacts::AddsPC;
     F.AddedRegister = gprIndex(*Added);
   }
-  if (Mode == InstructionMode::Thumb && Cur == Startup.Next) {
+  if (Cur == Startup.Next) {
     if (F.has(InstructionFacts::LoadsWord) &&
         !fixedBytes(Cur + static_cast<va_t>(F.LiteralOffset), sizeof(uint32_t)))
       Startup.Next = InvalidVA;
     else
-      Startup.observe(Img, *Insn, F);
+      Startup.observe(Img, *Insn, F, Mode);
   }
   const bool Continuing =
       Dispatch.Expected != InlineDispatch::Step::Idle && Cur == Dispatch.Next;
@@ -1794,8 +1825,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
                                                   It->second.Mode == Mode &&
                                                   Start <= It->second.Begin)
           followDispatch(It->second, Cur, Pending);
-      if (Mode == InstructionMode::Thumb && Cur == Startup.Call &&
-          Start == Img.Entry)
+      // A tagged main is Thumb code a stored pointer already says so of.
+      if (Cur == Startup.Call && Start == Img.Entry)
         FollowARMAddress(Startup.Main, Cur);
       if (F.has(InstructionFacts::PopsPC) &&
           CallbackPairs.count({Start, Cur + F.Size})) {
