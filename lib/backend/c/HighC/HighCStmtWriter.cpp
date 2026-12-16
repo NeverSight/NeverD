@@ -1571,7 +1571,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         OS << ";\n";
         break;
       }
-    if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+    // An ordered store is an atomic one, which an assignment to the object
+    // is not: it keeps the memory helper below.
+    if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
+        Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*Stmt.StoreAddr)) {
         if (auto Name = imageObjectName(*VA)) {
           emitIndent(Indent);
