@@ -6160,7 +6160,11 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
               NestedChanged |=
                   dropUnusedTrailingAssigns(Stmt.Body, DropAt, Outer, Med);
             } else if (isConstTrue(*Rest)) {
+              // The outer test proves the inner one, whose else arm keeps it
+              // a test: nothing changes, and a change reported here would
+              // send every list above back over its children.
               ++J;
+              continue;
             } else {
               Stmt.Body[J].Cond = std::move(*Rest);
               NestedChanged |=

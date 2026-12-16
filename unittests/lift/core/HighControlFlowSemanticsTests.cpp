@@ -3083,6 +3083,43 @@ TEST(HighControlFlowSemantics, DeepStableContainersPreserveEveryReturnPath) {
   }
 }
 
+TEST(HighControlFlowSemantics, ImpliedTestsWithElseArmsDoNotRevisitTheirTree) {
+  // `if (x) { if (x) A else B }`: the outer test proves the inner one, whose
+  // else arm keeps it a test.  Reporting that as a change sent every list
+  // above back over its children: each level of such nesting multiplied the
+  // work by four, and a method of fourteen levels took minutes.
+  HighStmt Leaf = result(0x9000, HighExpr::makeConst(7, 8));
+  for (unsigned Depth = 0; Depth < 14; ++Depth) {
+    HighStmt Inner;
+    Inner.Kind = StmtKind::IfElse;
+    Inner.Addr = 0x2000 + 8 * Depth;
+    Inner.Cond = local(0);
+    Inner.Body.push_back(std::move(Leaf));
+    Inner.ElseBody.push_back(
+        result(0x3000 + 8 * Depth, HighExpr::makeConst(100 + Depth, 8)));
+    HighStmt Outer;
+    Outer.Kind = StmtKind::If;
+    Outer.Addr = 0x1000 + 8 * Depth;
+    Outer.Cond = local(0);
+    Outer.Body.push_back(std::move(Inner));
+    Leaf = std::move(Outer);
+  }
+  HighFunc F;
+  F.Body = {Leaf, result(0x8000, HighExpr::makeConst(99, 8))};
+  std::vector<std::optional<uint64_t>> Before;
+  for (uint64_t Input : {0u, 1u})
+    Before.push_back(execute(F, Input));
+  ASSERT_EQ(Before[0], 99u);
+  ASSERT_EQ(Before[1], 7u);
+  const auto Started = std::chrono::steady_clock::now();
+  structureIfElse(F, 10);
+  EXPECT_LT(std::chrono::steady_clock::now() - Started,
+            std::chrono::seconds(5));
+  size_t Index = 0;
+  for (uint64_t Input : {0u, 1u})
+    EXPECT_EQ(execute(F, Input), Before[Index++]);
+}
+
 TEST(HighControlFlowSemantics, ExternalElseTailIsNotCloned) {
   HighFunc F;
   F.Body = {conditional(0x1000, 0x1080), jump(0x1004, 0x1040),
