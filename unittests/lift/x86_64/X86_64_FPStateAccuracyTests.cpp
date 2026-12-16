@@ -127,6 +127,8 @@ for (unsigned rounding = 0; rounding < 4; ++rounding)
         Options.LiftMode = LLVM;
         Options.SourceProjection = LLVM;
         Options.NoOpt = NoOpt;
+        // The comparison holds every flag and NaN bit to the instruction's.
+        Options.ExactFloatingEnvironment = true;
         Options.EmitDumpOutput = false;
         Options.OnlyFunctionEntries = {Entry};
         auto Result = Pipeline().run(Image, Context, Options);

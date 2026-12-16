@@ -463,6 +463,8 @@ int main(void) {
       Options.LiftMode = LLVM;
       Options.SourceProjection = LLVM;
       Options.NoOpt = SourceNoOpt;
+      // These comparisons hold every flag and NaN bit to the instruction's.
+      Options.ExactFloatingEnvironment = true;
       Options.EmitDumpOutput = false;
       Options.OnlyFunctionEntries = {Entry};
       Options.OnlyFunctionEntries.insert(AdditionalFunctionEntries.begin(),

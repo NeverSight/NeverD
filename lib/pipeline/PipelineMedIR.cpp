@@ -2037,7 +2037,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setGoSupportLowering(Opts.usesSourceDeclarations() &&
                                Opts.allowsAnalysisRecovery());
     Local.setConstantDivisionRecovery(Opts.usesSourceDeclarations());
-    Local.setPlainX86Floating(Opts.usesSourceDeclarations());
+    Local.setPlainX86Floating(Opts.usesSourceDeclarations() &&
+                              !Opts.ExactFloatingEnvironment);
     Local.setSEHRuntimeMemory(&SEHRuntimeMemory);
     Local.setObjCBlockCaptureCallFields(&Opts.ObjCBlockCaptureFields);
     Local.setObjCBlockParameterReceivers(&Opts.ObjCBlockParameterReceivers);

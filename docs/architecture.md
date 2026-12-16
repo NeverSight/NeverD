@@ -19589,15 +19589,33 @@ truncation through the x86-indefinite conversion, rounding to an integral
 value, and comparisons, whose flags become the comparisons they hold for. A
 compare mask (`CMPSD`, `CMPSS` and their VEX forms, every predicate) is its
 comparison choosing all ones or zero, so the mask anded with one, or read
-through a narrower view, is the comparison. Such an operation rounds as the
-environment the function runs in says and raises the same flags there, as
-the C the function was compiled from did, with one exception: whether a
-comparison raises the invalid flag for a quiet NaN is the recompiling
-compiler's choice (C's Annex F makes `<` signaling, as GCC does; Clang makes
-it quiet unless its floating environment is strict).
+through a narrower view, is the comparison. Such an operation computes the
+instruction's number in every rounding mode, with denormals flushed or not,
+where the recompiled function runs as code of its own; a compiler that
+inlines it into code that changes the environment may move or fold it, as
+C's default `FENV_ACCESS OFF` allows. It keeps no more of the instruction
+than C's operation promises:
+
+- The status flags the function leaves its caller are the recompiled code's.
+  An operation nothing reads is gone; `MINSD` and `MAXSD` raise invalid for a
+  quiet NaN where the comparison they print as may not (C's Annex F makes `<`
+  signaling, as GCC does; Clang makes it quiet unless its floating
+  environment is strict); a conversion's range test can raise denormal; and
+  an optimizing compiler may compute on lanes the instruction left alone.
+- A NaN result is a NaN, but its sign and payload are the compiler's: which
+  operand's NaN a sum of two NaNs returns, and the sign of a NaN from a
+  difference the compiler computes as a sum with the negated operand.
+- Square root and rounding to an integral value call C's `sqrt` and
+  `roundeven` families, so the recompiled unit links the math library, and
+  where the compiler reports math errors in `errno`, a square root of a
+  negative number may set it.
+
 The instruction's MXCSR read and write go with it. Lifting, patching and
 analysis keep the completion scope above, and so does every function that
-touches the environment itself. HighIR folds a boolean combination of
+touches the environment itself. A source view built with
+`PipelineOptions::ExactFloatingEnvironment` keeps it in every function, for
+recompiled C that must reproduce the flags and NaN bits of each
+instruction. HighIR folds a boolean combination of
 comparisons of one floating pair into the fewest comparisons that hold for
 the same orderings (`foldFloatRelation`). FAST reads the instructions by the
 same rules.

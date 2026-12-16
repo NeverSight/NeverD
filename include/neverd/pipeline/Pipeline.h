@@ -153,6 +153,13 @@ struct PipelineOptions {
   bool DumpLlvm = false;
   bool EmitDumpOutput = true;
   bool NoOpt = false;
+  /// Source views keep each x86 floating instruction's MXCSR effect in every
+  /// function, as lifting and patching do. By default a function that leaves
+  /// the floating environment alone reads as C's operations
+  /// (readX86FloatingAsC), which keep its numbers but not the status flags
+  /// its caller may read, a NaN's sign and payload, or an operation nothing
+  /// reads. Recompiled C that must reproduce those asks for this.
+  bool ExactFloatingEnvironment = false;
   /// Optional HighIR expression rewriting; machine/ABI recovery is unaffected.
   bool SymbolicHighC = false;
   /// Whole-program LLVM-to-C source runs the symbolic optimizer, as
