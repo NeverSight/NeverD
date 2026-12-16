@@ -83,8 +83,8 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 由运行时提供的功能，在 C 中是按名字调用的函数：
 
 - `Type__new(arguments)` 分配一个对象，并运行参数类型对应的构造函数。
-- `Type__Method__nonvirtual(object, arguments)` 是其他程序集的实例方法本身：非虚调用（`call`，例如基类调用）调用的是它，而不是对象所属类型对它的重写。这适用于定义它的程序集表明其为虚方法且所在类型未密封的方法，以及其程序集不在引用目录中的方法；对没有类型能重写的方法的非虚调用，调用的是 `Type__Method`。
-- 受约束的调用（`constrained. Type callvirt Method`）取一个值的地址：对引用类型，在该地址所存的对象上调用方法；对实现了该方法的值类型，以该地址为 `this` 调用其实现，本程序集的方法直接调用，其他程序集的类型调用 `Type__Method(address, arguments)`（`Enumerator__Dispose`）；对未实现该方法的值类型（例如枚举的 `GetHashCode`），在 `Type__box(address)` 上调用该方法。类型的方法取自定义它的程序集，因此其他程序集的值类型需要其引用。
+- `Type__Method__nonvirtual(object, arguments)` 是其他程序集的实例方法本身：非虚调用（`call`，例如基类调用）调用的是它，而不是对象所属类型对它的重写。这适用于定义它的程序集表明其为虚方法且所在类型未密封的方法，以及其程序集不在引用目录中的方法；对没有类型能重写的方法的非虚调用，调用的是 `Type__Method`，即 callvirt 也调用的替身，因此若运行时的 `Type__Method` 会检查空对象，它也会检查 `call` 本不检查的空对象。
+- 受约束的调用（`constrained. Type callvirt Method`）取一个值的地址：对引用类型，在该地址所存的对象上调用方法；对实现了该方法的值类型，以该地址为 `this` 调用其实现，本程序集的方法直接调用，其他程序集的类型调用 `Type__Method(address, arguments)`（`Enumerator__Dispose`）；对未实现该方法的值类型（例如枚举的 `GetHashCode`），在 `Type__box(address)` 上调用该方法，这只可能发生在由 System.Object、System.ValueType 或 System.Enum 定义的方法上：值类型看似未实现其他方法时，该调用会被拒绝。类型的方法取自定义它的程序集，因此其他程序集的值类型需要其引用。
 - 用 `callvirt` 调用其他程序集的方法，调用的是对象所属类型中的该方法，并会先检查对象是否为空。
 - `Type__Method__virtual(object, arguments)` 先检查对象是否为空，再调用对象所属类型为本程序集的虚方法 `Type::Method` 提供的方法。
 - 对象的类型是 `Type`、派生自它或实现了它时，`Type__isinst(object)` 返回该对象，否则返回空。对象为空或 `isinst` 成立时，`Type__castclass(object)` 返回该对象，否则抛出 InvalidCastException。

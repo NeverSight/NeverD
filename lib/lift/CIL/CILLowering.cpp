@@ -3556,6 +3556,20 @@ bool isValueTypeSignature(const SigType &T) {
 }
 
 namespace {
+/// The full name of the type that owns the MemberRef \p Row, or empty for
+/// a parent that is no type.
+std::string memberRefOwnerName(const Metadata &M, uint32_t Row) {
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent) {
+    llvm::consumeError(Parent.takeError());
+    return {};
+  }
+  if (Parent->Of != Table::TypeRef && Parent->Of != Table::TypeDef)
+    return {};
+  return rowTypeName(M, *Parent);
+}
+
 /// Whether the signature types \p A, of \p MA, and \p B, of \p MB, are
 /// one type, as two assemblies name it; a parameter of B's type (!0) is the
 /// argument \p Arguments, of \p MA, give it.
@@ -3695,6 +3709,18 @@ ObjectLayouts::constrainedCall(uint32_t TypeToken, uint32_t MethodToken) const {
       Found.push_back(R);
   }
   if (Found.empty()) {
+    // Only a method System.Object, System.ValueType or System.Enum defines
+    // and the value type does not override is called on the value boxed
+    // (III.2.1): any other the value type must implement, so a method not
+    // found among its own is not guessed at, as a boxed copy would take a
+    // change the method makes.
+    const std::string Owner = Of == uint32_t(Table::MemberRef)
+                                  ? memberRefOwnerName(M, MethodRow)
+                                  : std::string();
+    if (Owner != "System.Object" && Owner != "System.ValueType" &&
+        Owner != "System.Enum")
+      return Refuse("a constrained call of a method its value type does not "
+                    "implement is not lowered yet");
     C.How = Kind::Boxed;
     return C;
   }

@@ -168,16 +168,20 @@ What the runtime provides is a function the C calls by name:
   makes) calls rather than the object's type's override of it: a method
   the assembly that defines it says is virtual, in a type that is not
   sealed, or one whose assembly is not among the references. A non-virtual
-  call of a method no type overrides calls `Type__Method`.
+  call of a method no type overrides calls `Type__Method`, the stand-in
+  callvirt calls too, so a runtime's `Type__Method` that checks for a
+  null object checks one `call` would not.
 - A constrained call (`constrained. Type callvirt Method`) takes the
   address of a value: of a reference type, it calls the method on the
   object the address holds; of a value type that implements the method,
   it calls that implementation with the address as `this`, this
   assembly's method or `Type__Method(address, arguments)` for another
   assembly's type (`Enumerator__Dispose`); of one that does not, such as
-  an enum's `GetHashCode`, it calls the method on `Type__box(address)`.
-  The type's methods come from the assembly that defines it, so another
-  assembly's value type needs its references.
+  an enum's `GetHashCode`, it calls the method on `Type__box(address)`,
+  which only a method System.Object, System.ValueType or System.Enum
+  defines can be: a value type that seems not to implement another is
+  refused. The type's methods come from the assembly that defines it, so
+  another assembly's value type needs its references.
 - A call of another assembly's method by `callvirt` is that method as the
   object's type has it, which checks the object for null first.
 - `Type__Method__virtual(object, arguments)` calls the method the object's

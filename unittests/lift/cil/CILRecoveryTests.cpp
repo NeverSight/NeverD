@@ -826,4 +826,8 @@ TEST(CILRecovery, AConstrainedCallTakesWhatItsTypeMakesOfTheMethod) {
   EXPECT_EQ(Implemented.How, Kind::Implemented) << Implemented.Why;
   EXPECT_EQ(Implemented.Address, cil::CILLayout::constrainedAddress(0));
   EXPECT_EQ(Layouts.constrainedCall(Animal, Sound).How, Kind::Reference);
+  // Only a method of Object, ValueType or Enum is called on the value
+  // boxed: Opt does not implement Animal's Sound, which a boxed copy would
+  // take as no call of it does, so the call is refused.
+  EXPECT_EQ(Layouts.constrainedCall(Opt, Sound).How, Kind::Refused);
 }
