@@ -41,6 +41,7 @@ public:
   QString id() const { return Id; }
   QString title() const { return Title; }
   QString draft() const { return Conversation["draft"].toString(); }
+  QJsonArray transcript() const { return Conversation["messages"].toArray(); }
   QVariantList messages() const;
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }

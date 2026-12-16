@@ -11,9 +11,15 @@
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 
+#include <QClipboard>
 #include <QDeadlineTimer>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QKeySequence>
+#include <QSaveFile>
 #include <QUrl>
 #include <utility>
 
@@ -123,6 +129,83 @@ QString WorkspaceClient::shortcutText(const QString &sequence) const {
       .toString(QKeySequence::NativeText);
 }
 
+bool WorkspaceClient::exportSession(const QString &projectId,
+                                    const QString &sessionId,
+                                    const QString &sideChatId,
+                                    const QUrl &destination) {
+  // Only the Save As dialog has asked the user to confirm a replacement.
+  const auto path = destination.toLocalFile();
+  if (path.isEmpty() || isRemotePath(path)) {
+    emit operationError(tr("Choose a local Markdown file."));
+    return false;
+  }
+  const auto bytes = sessionMarkdown(projectId, sessionId, sideChatId).toUtf8();
+  if (bytes.isEmpty())
+    return false;
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+      !file.commit()) {
+    emit operationError(
+        tr("Cannot export to %1: %2").arg(path, file.errorString()));
+    return false;
+  }
+  emit notice(tr("Conversation exported to %1.").arg(path));
+  return true;
+}
+
+bool WorkspaceClient::exportCurrentSession(const QString &fileName, bool side) {
+  if (side && !Side)
+    return false;
+  const auto project = activeProject();
+  const auto markdown =
+      sessionMarkdown(activeId(), project["sessionId"].toString(),
+                      side ? Side->id() : QString{});
+  if (markdown.isEmpty())
+    return false;
+  QString path = QDir::fromNativeSeparators(fileName.trimmed());
+  if (path.isEmpty()) {
+    QGuiApplication::clipboard()->setText(markdown);
+    emit notice(tr("Conversation copied to the clipboard."));
+    return true;
+  }
+  if (path.startsWith("~/"))
+    path = QDir::home().filePath(path.mid(2));
+  if (isRemotePath(path) || path.endsWith('/') || path == "~" ||
+      (!QDir::isAbsolutePath(path) && !QUrl(path).scheme().isEmpty())) {
+    emit operationError(tr("Choose a local Markdown file."));
+    return false;
+  }
+  const QFileInfo target(QDir(project["directory"].toString()), path);
+  if (target.isDir()) {
+    emit operationError(tr("Choose a local Markdown file."));
+    return false;
+  }
+  path = target.absoluteFilePath();
+  if (target.suffix().isEmpty())
+    path += ".md";
+  const auto directory = target.absolutePath();
+  if (!QDir().mkpath(directory)) {
+    emit operationError(tr("Cannot create directory: %1").arg(directory));
+    return false;
+  }
+  // A typed path never silently replaces an existing file.
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+    emit operationError(
+        tr("Cannot export to %1: %2").arg(path, file.errorString()));
+    return false;
+  }
+  const auto bytes = markdown.toUtf8();
+  if (file.write(bytes) != bytes.size() || !file.flush()) {
+    const auto error = file.errorString();
+    file.remove();
+    emit operationError(tr("Cannot export to %1: %2").arg(path, error));
+    return false;
+  }
+  emit notice(tr("Conversation exported to %1.").arg(path));
+  return true;
+}
+
 #define HARNESS_ACTION(Return, Name, Signature, Arguments)                     \
   Return WorkspaceClient::Name Signature {                                     \
     return call<Return>(#Name, wire::arguments Arguments);                     \
@@ -154,14 +237,11 @@ QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
   if (name == "createSideChat" || name == "createSideChatFromSelection" ||
       name == "selectSideChat")
     ShowChat = true;
-  // Typing in the main conversation sends the draft without waiting: the
-  // CLI saves it later on its own timer and sends no echo back, so a
-  // keystroke never waits on a busy CLI. The cached value answers the
-  // window meanwhile; the late reply's id no longer matches and is ignored.
-  // A side chat echoes its draft, so it keeps the ordered round trip.
+  // Main drafts are optimistic; side chats use an ordered round trip.
   if (name == "setDraft" && sideId.isEmpty()) {
     State["draft"] = args.at(0);
-    if (!Process.send(wire::invoke(++RequestId, name, args)))
+    PendingDraftId = ++RequestId;
+    if (!Process.send(wire::invoke(PendingDraftId, name, args)))
       fail(tr("Could not send a request to NeverD Harness CLI."));
     return {};
   }
@@ -203,7 +283,10 @@ void WorkspaceClient::receive(const QJsonObject &message) {
     return;
   }
   if (type == "response") {
-    if (message.value("id").toInteger() != RequestId || ReplyReceived)
+    const auto id = message.value("id").toInteger();
+    if (id == PendingDraftId)
+      PendingDraftId = 0;
+    if (id != RequestId || ReplyReceived)
       return;
     Reply = message.value("result");
     ReplyReceived = true;
@@ -211,7 +294,12 @@ void WorkspaceClient::receive(const QJsonObject &message) {
       Events.append(
           {{"type", "operation_error"}, {"text", message.value("error")}});
   } else if (type == "workspace_state") {
-    merge(State, message.value("values").toObject());
+    // The CLI publishes state before each reply. An older draft echo must
+    // not undo further typing or a completed slash command in the editor.
+    auto fields = message.value("values").toObject();
+    if (PendingDraftId)
+      fields.remove("draft");
+    merge(State, fields);
     for (const auto &signal : message.value("changed").toArray())
       Changed.insert(signal.toString().toLatin1());
   } else if (type == "workspace_messages") {

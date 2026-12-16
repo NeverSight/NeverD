@@ -8,10 +8,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "app/MarkdownDocument.h"
+#include "client/WorkspaceClient.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 
+#include <QClipboard>
+#include <QFile>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QLocale>
@@ -23,6 +26,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QtTest>
 #include <memory>
 
@@ -37,6 +41,17 @@ class HarnessAppearanceTests : public QObject {
     auto values = appearance.preferences();
     values["language"] = "en";
     return appearance.save(values);
+  }
+
+  static QQuickItem *visibleItem(QQuickItem *root, const QString &name) {
+    QList<QQuickItem *> items{root};
+    while (!items.isEmpty()) {
+      auto *item = items.takeLast();
+      if (item->objectName() == name && item->isVisible())
+        return item;
+      items.append(item->childItems());
+    }
+    return nullptr;
   }
 
 private slots:
@@ -554,6 +569,108 @@ ChatComposer {
     QCOMPARE(sends.count(), 4);
   }
 
+  void exportCommandsUseTheFocusedConversation() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    workspace.setDraft("Before the fork");
+    QVERIFY(workspace.saveRequest(""));
+    QVERIFY(workspace.createSideChat());
+    workspace.setDraft("Only in main");
+    QVERIFY(workspace.saveRequest(""));
+
+    QQmlEngine engine;
+    auto *context = engine.rootContext();
+    context->setContextProperty("appearance", &appearance);
+    context->setContextProperty("controller", &workspace);
+    context->setContextProperty("windowFrame",
+                                QVariantMap{{"shadowMargin", 0},
+                                            {"titleHeight", 36},
+                                            {"buttonWidth", 42},
+                                            {"maximized", false}});
+    context->setContextProperty("startupError", QString{});
+    context->setContextProperty("initialSidePanel", "chat");
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/Main.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    window->resize(1280, 760);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    const auto run = [&](const char *name, const QString &argument) {
+      auto *editor = window->findChild<QQuickItem *>(name);
+      QVERIFY(editor);
+      editor->forceActiveFocus();
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      editor->setProperty("text", "/exp");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/export ");
+      editor->setProperty("text", "/export" + argument);
+      QVERIFY(!editor->property("canSubmit").toBool());
+      QTest::keyClick(window, Qt::Key_Return);
+      QCOMPARE(sends.count(), 0);
+      QTRY_VERIFY(editor->property("text").toString().isEmpty());
+    };
+    run("sideChatComposer", " exports/侧边 chat@");
+    QFile side(directory.filePath("project/exports/侧边 chat@.md"));
+    QVERIFY(side.open(QIODevice::ReadOnly));
+    const auto branch = side.readAll();
+    QVERIFY(branch.contains("Before the fork"));
+    QVERIFY(branch.contains("Main conversation"));
+    QVERIFY(!branch.contains("Only in main"));
+
+    run("requestComposer", " exports/main notes");
+    QFile main(directory.filePath("project/exports/main notes.md"));
+    QVERIFY(main.open(QIODevice::ReadOnly));
+    const auto transcript = QString::fromUtf8(main.readAll());
+    QVERIFY(transcript.contains("Only in main"));
+    QVERIFY(!transcript.contains("/export"));
+    QCOMPARE(workspace.messages().size(), 2);
+    QVERIFY(workspace.sideChat()->messages().isEmpty());
+    // Never replace a developer's real desktop clipboard in a native run.
+    if (QGuiApplication::platformName() == "offscreen") {
+      run("requestComposer", "");
+      QCOMPARE(QGuiApplication::clipboard()->text(), transcript);
+
+      // The row menu targets that row, not the empty, newly selected chat.
+      QVERIFY(workspace.createSession(workspace.activeId()));
+      QTRY_VERIFY(visibleItem(
+          window->contentItem(),
+          "session:" + workspace.activeProject()["sessionId"].toString()));
+      QTRY_VERIFY(visibleItem(window->contentItem(), "session:"));
+      auto *row = visibleItem(window->contentItem(), "session:");
+      QTest::mouseClick(
+          window, Qt::RightButton, {},
+          row->mapToScene(row->boundingRect().center()).toPoint());
+      QTRY_VERIFY(visibleItem(window->contentItem(), "exportSession"));
+      auto *action = visibleItem(window->contentItem(), "exportSession");
+      QTest::mouseClick(
+          window, Qt::LeftButton, {},
+          action->mapToScene(action->boundingRect().center()).toPoint());
+      auto *dialog = window->findChild<QObject *>("exportSessionDialog");
+      QVERIFY(dialog);
+      QTRY_VERIFY(dialog->property("visible").toBool());
+      // Supply the result a platform picker would deliver. Calling accept()
+      // instead would reread the offscreen picker's empty filename field.
+      QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+      QFile saved(directory.filePath("from menu.md"));
+      QVERIFY(dialog->setProperty("selectedFile",
+                                  QUrl::fromLocalFile(saved.fileName())));
+      QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+      QVERIFY(saved.open(QIODevice::ReadOnly));
+      QCOMPARE(QString::fromUtf8(saved.readAll()), transcript);
+      QVERIFY(workspace.messages().isEmpty());
+    }
+    QVERIFY(workspace.prepareClose());
+  }
+
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -658,15 +775,8 @@ ProjectSidebar {
     QVERIFY(root);
     root->setParentItem(window.contentItem());
     window.show();
-    const auto find = [root](const QString &name) -> QQuickItem * {
-      QList<QQuickItem *> items{root};
-      while (!items.isEmpty()) {
-        auto *item = items.takeLast();
-        if (item->objectName() == name && item->isVisible())
-          return item;
-        items.append(item->childItems());
-      }
-      return nullptr;
+    const auto find = [root](const QString &name) {
+      return visibleItem(root, name);
     };
     const auto click = [&](const QString &name) {
       auto *item = find(name);
@@ -739,6 +849,7 @@ ApplicationWindow {
                 archived:[{id:"legacy",title:"Original question"}]}]
             function restoreSession(project, id) { host.action = "restore:" + project + "/" + id; return true }
         }
+        onExportRequested: (projectId, sessionId) => host.action = "export:" + projectId + "/" + sessionId
         onDeleteRequested: (projectId, sessionId, title) => host.action = "confirm:" + projectId + "/" + sessionId
     }
     Component.onCompleted: sheet.open()
@@ -751,15 +862,8 @@ ApplicationWindow {
     auto *view = qobject_cast<QQuickWindow *>(window.get());
     QVERIFY(view);
     view->show();
-    const auto find = [view](const QString &name) -> QQuickItem * {
-      QList<QQuickItem *> items{view->contentItem()};
-      while (!items.isEmpty()) {
-        auto *item = items.takeLast();
-        if (item->objectName() == name && item->isVisible())
-          return item;
-        items.append(item->childItems());
-      }
-      return nullptr;
+    const auto find = [view](const QString &name) {
+      return visibleItem(view->contentItem(), name);
     };
     const auto click = [&](const QString &name) {
       auto *item = find(name);
@@ -783,6 +887,8 @@ ApplicationWindow {
     click("settingsArchive");
     QTRY_VERIFY(find("restoreConversation"));
     QVERIFY(!find("saveWorkspaceSettings"));
+    click("exportConversation");
+    QCOMPARE(window->property("action").toString(), "export:p/legacy");
     click("deleteConversation");
     QCOMPARE(window->property("action").toString(), "confirm:p/legacy");
     click("restoreConversation");

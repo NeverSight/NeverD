@@ -91,6 +91,10 @@ HARNESS_ACTION(bool, removeProject,
                (const QString &directory, bool deleteRecords),
                (directory, deleteRecords))
 HARNESS_ACTION(bool, selectProject, (const QString &id), (id))
+HARNESS_ACTION(QString, sessionMarkdown,
+               (const QString &projectId, const QString &sessionId,
+                const QString &sideChatId),
+               (projectId, sessionId, sideChatId))
 HARNESS_ACTION(bool, archiveSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(bool, restoreSession,

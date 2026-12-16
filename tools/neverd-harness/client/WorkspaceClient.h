@@ -14,6 +14,7 @@
 
 #include <QSet>
 #include <QTimer>
+#include <QUrl>
 #include <type_traits>
 
 namespace neverd::harness {
@@ -159,6 +160,11 @@ public:
   Q_INVOKABLE bool removeProject(const QString &directory,
                                  bool deleteRecords = false);
   Q_INVOKABLE bool selectProject(const QString &id);
+  Q_INVOKABLE bool exportSession(const QString &projectId,
+                                 const QString &sessionId,
+                                 const QString &sideChatId,
+                                 const QUrl &destination);
+  Q_INVOKABLE bool exportCurrentSession(const QString &fileName, bool side);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool restoreSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool deleteSession(const QString &projectId, const QString &id);
@@ -272,6 +278,8 @@ signals:
 
 private:
   friend class SideChatClient;
+  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
+                          const QString &sideChatId);
   template <typename T> T call(const QString &name, const QJsonArray &args) {
     const auto result = request(name, args);
     if constexpr (!std::is_void_v<T>)
@@ -293,6 +301,7 @@ private:
   SideChatClient *Side = nullptr;
   QJsonValue Reply;
   qint64 RequestId = 0;
+  qint64 PendingDraftId = 0;
   bool Ready = false;
   bool Initialized = false;
   bool ReplyReceived = false;

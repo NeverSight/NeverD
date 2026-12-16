@@ -12,12 +12,13 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network)
 qt_standard_project_setup(REQUIRES 6.12)
 
-qt_add_executable(neverd-harness-qt WIN32 MACOSX_BUNDLE
-  main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
-  platform/HarnessWindowFrame.cpp
+set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
+qt_add_executable(neverd-harness-qt WIN32 MACOSX_BUNDLE
+  main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
+  platform/HarnessWindowFrame.cpp ${harness_client_sources})
 target_compile_features(neverd-harness-qt PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-qt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-qt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
@@ -122,7 +123,8 @@ if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
     platform/HarnessAppearance.cpp app/MarkdownDocument.cpp ${harness_contrast}
-    "${harness_dir}/platform/Translation.cpp" "${harness_dir}/platform/WorkbenchSettings.cpp")
+    ${harness_client_sources})
+  add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
   target_include_directories(NeverDHarnessAppearanceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"

@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>导出会话 · 复制到剪贴板或指定文件名</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Remove and delete</source>
         <translation>移除并删除</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>导出会话…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown 文件 (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>函数模式已保存。新的分析将按这些模式读取对象。</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>此会话中没有可导出的消息。</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>此会话已不可用。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI 发来的侧边聊天更新无效。</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>请选择本地 Markdown 文件。</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>无法导出到 %1：%2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>会话已复制到剪贴板。</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>会话已导出到 %1。</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>无法创建目录：%1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Notes, scripts and reports appear here.</source>
         <translation>逐次审批</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>将会话恢复到原项目，或永久删除。</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>导出、恢复或永久删除会话。</translation>
     </message>
     <message>
         <source>Restore conversation</source>

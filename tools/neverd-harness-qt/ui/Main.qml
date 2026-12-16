@@ -401,6 +401,7 @@ ApplicationWindow {
         backend: controller
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
+        onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         currentView: window.sideIndex
         onViewSelected: index => window.selectSide(index)
         onViewDismissed: index => window.dismissSide(index)
@@ -433,6 +434,11 @@ ApplicationWindow {
         property string sessionId
         property string sessionTitle
         property bool busy
+        ThemedMenuItem {
+            objectName: "exportSession"
+            text: qsTr("Export conversation…")
+            onTriggered: exportDialog.showFor(sessionMenu.projectId, sessionMenu.sessionId, "")
+        }
         ThemedMenuItem {
             visible: sessionMenu.busy
             enabled: false
@@ -530,6 +536,24 @@ ApplicationWindow {
         id: guiFileDialog
         title: qsTr("Select the NeverD workbench executable")
         onAccepted: settingsDialog.setWorkbenchPath(backend.pathFromUrl(selectedFile.toString()))
+    }
+    FileDialog {
+        id: exportDialog
+        objectName: "exportSessionDialog"
+        property string projectId
+        property string sessionId
+        property string sideChatId
+        function showFor(project, session, side) {
+            projectId = project
+            sessionId = session
+            sideChatId = side
+            open()
+        }
+        title: qsTr("Export conversation…")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("Markdown files (*.md *.markdown)")]
+        defaultSuffix: "md"
+        onAccepted: backend.exportSession(projectId, sessionId, sideChatId, selectedFile)
     }
     FileDialog {
         id: memoryFileDialog
@@ -692,6 +716,7 @@ ApplicationWindow {
         backend: controller
         onChooseWorkbench: guiFileDialog.open()
         onOpenModel: window.showModelSettings()
+        onExportRequested: (projectId, sessionId) => exportDialog.showFor(projectId, sessionId, "")
         onDeleteRequested: (projectId, sessionId, title) => window.confirmDeleteSession(projectId, sessionId, title)
     }
     Sheet {

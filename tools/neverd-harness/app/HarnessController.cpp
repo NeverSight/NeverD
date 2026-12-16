@@ -659,6 +659,57 @@ bool HarnessController::removeProject(const QString &directory,
   return true;
 }
 
+QString HarnessController::sessionMarkdown(const QString &projectId,
+                                           const QString &sessionId,
+                                           const QString &sideChatId) {
+  // Use the live transcript, including unflushed replies. Exporting a sidebar
+  // row must not activate that conversation or change the current draft.
+  const SessionKey session{projectId, sessionId};
+  const auto conversation = Conversations.constFind(session);
+  if (conversation == Conversations.cend() ||
+      (!sideChatId.isEmpty() &&
+       !SideChatIds.value(session).contains(sideChatId))) {
+    emit operationError(tr("This conversation is no longer available."));
+    return {};
+  }
+  const auto *side = sideChatId.isEmpty()
+                         ? nullptr
+                         : SideChats.value(projectId + '/' + sideChatId);
+  const auto entries =
+      side ? side->transcript() : conversation->value("messages").toArray();
+  if (entries.isEmpty()) {
+    emit operationError(tr("There are no messages to export."));
+    return {};
+  }
+
+  const auto title = side ? side->title() : conversationTitle(*conversation);
+  QString markdown = "# " + (title.isEmpty() ? "NeverD Harness" : title) + '\n';
+  for (const auto &entry : entries) {
+    const auto message = entry.toObject();
+    QString author = "NeverD";
+    if (message["role"] == "user")
+      author = message["goalId"].toString().isEmpty()
+                   ? QCoreApplication::translate("ChatTranscript", "You")
+                   : QCoreApplication::translate("ChatTranscript", "Goal");
+    else if (const int round = message["goalRound"].toInt(); round > 0)
+      author = QCoreApplication::translate("ChatTranscript",
+                                           "NeverD · Goal round %1")
+                   .arg(round);
+    if (message["inherited"].toBool())
+      author = QCoreApplication::translate("ChatTranscript",
+                                           "%1 · Main conversation")
+                   .arg(author);
+    markdown += "\n## " + author + " · " + message["createdAt"].toString();
+    const auto status = message["status"].toString();
+    if (status != "saved" && status != "succeeded")
+      markdown += " · " + status;
+    markdown += "\n\n";
+    markdown += message["text"].toString();
+    markdown += '\n';
+  }
+  return markdown;
+}
+
 bool HarnessController::archiveSession(const QString &projectId,
                                        const QString &id) {
   return changeSession({projectId, id}, SessionAction::Archive);

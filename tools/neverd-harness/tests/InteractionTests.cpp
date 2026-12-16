@@ -13,11 +13,13 @@
 #include "runtime/WorkerSession.h"
 
 #include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QUuid>
 #include <QtTest>
 
@@ -350,6 +352,80 @@ private slots:
     QCOMPARE(sessions.first().toMap()["title"].toString(), "First question");
     QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
              "First question");
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void exportSnapshotsTheRequestedSessionWithoutSwitching() {
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    const auto project = workspace.activeId();
+    const auto target = QUrl::fromLocalFile(directory.filePath("会话 #1.md"));
+    const auto read = [&] {
+      QFile file(target.toLocalFile());
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QVERIFY(!workspace.exportSession(project, "", "", target));
+    QVERIFY(!QFile::exists(target.toLocalFile()));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    workspace.attachSelection("Private attachment", "Reference", false);
+    workspace.setDraft("比较两个版本");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    workspace.setDraft("Still queued");
+    QVERIFY(workspace.submitRequest("", "queue"));
+    QVERIFY(workspace.exportSession(project, "", "", target));
+    const auto snapshot = read();
+    QVERIFY(snapshot.contains("running"));
+    QVERIFY(!snapshot.contains("Still queued"));
+    QCOMPARE(workspace.pendingInputs().size(), 1);
+    workspace.discardQueuedInput(
+        workspace.pendingInputs().first().toMap()["id"].toString());
+    const QString answer = "结果：\n\n```cpp\n  return 42;\n```";
+    server.respond(0, ModelProtocol::Responses, answer);
+    QTRY_VERIFY(!workspace.running());
+    QVERIFY(workspace.createSideChat());
+    const auto side = workspace.sideChat()->id();
+    workspace.sideChat()->setDraft("Side question");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 2);
+    server.respond(1, ModelProtocol::Responses, "Side answer");
+    QTRY_VERIFY(!workspace.sideChat()->running());
+    QVERIFY(workspace.exportCurrentSession("branch.md", true));
+    QFile branch(directory.filePath("project/branch.md"));
+    QVERIFY(branch.open(QIODevice::ReadOnly));
+    const auto branchText = branch.readAll();
+    QVERIFY(branchText.contains(answer.toUtf8()));
+    QVERIFY(branchText.contains("Side answer"));
+    QVERIFY(!workspace.exportCurrentSession(target.toLocalFile(), false));
+    QCOMPARE(read(), snapshot);
+
+    workspace.setDraft("Unsent draft");
+    QVERIFY(workspace.archiveSession(project, ""));
+    const auto replacement = workspace.activeProject()["sessionId"].toString();
+    QVERIFY(workspace.createProject("Other", directory.filePath("other")));
+    const auto current = workspace.activeId();
+    workspace.setDraft("Current draft");
+    QVERIFY(workspace.exportSession(project, "", "", target));
+    const auto markdown = read();
+    QVERIFY(markdown.contains(QString("比较两个版本").toUtf8()));
+    QVERIFY(markdown.contains(answer.toUtf8()));
+    QVERIFY(!markdown.contains("Private attachment"));
+    QVERIFY(!markdown.contains("draft"));
+    QVERIFY(!markdown.contains("Side answer"));
+    QVERIFY(!markdown.contains("turnUsage"));
+    QVERIFY(!workspace.exportSession(project, replacement, side, target));
+    QVERIFY(!workspace.exportSession(project, "../bad", "", target));
+    QVERIFY(workspace.deleteSession(project, ""));
+    QVERIFY(!workspace.exportSession(project, "", "", target));
+    QCOMPARE(read(), markdown);
+    QCOMPARE(workspace.activeId(), current);
+    QCOMPARE(workspace.draft(), "Current draft");
+    QCOMPARE(server.Requests.size(), 2);
     QVERIFY(workspace.prepareClose());
   }
 

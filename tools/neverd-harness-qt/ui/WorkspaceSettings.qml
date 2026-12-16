@@ -12,6 +12,7 @@ Popup {
     required property var frame
     signal chooseWorkbench()
     signal openModel()
+    signal exportRequested(string projectId, string sessionId)
     signal deleteRequested(string projectId, string sessionId, string title)
 
     anchors.centerIn: parent
@@ -38,7 +39,7 @@ Popup {
         qsTr("Manage the model, permissions and local paths."),
         qsTr("Choose a language, theme and font sizes."),
         qsTr("Choose what Harness remembers and shares across projects."),
-        qsTr("Restore a conversation to its project or delete it permanently.")
+        qsTr("Export, restore or permanently delete a conversation.")
     ]
     readonly property var archives: {
         const result = []
@@ -434,6 +435,12 @@ Popup {
                                         hint: qsTr("Restore conversation")
                                         text: settings.narrow ? "" : hint
                                         onClicked: settings.backend.restoreSession(entry.modelData.projectId, entry.modelData.id)
+                                    }
+                                    ActionButton {
+                                        objectName: "exportConversation"
+                                        glyph: "file_produce"
+                                        hint: qsTranslate("Main", "Export conversation…")
+                                        onClicked: settings.exportRequested(entry.modelData.projectId, entry.modelData.id)
                                     }
                                     ActionButton {
                                         objectName: "deleteConversation"

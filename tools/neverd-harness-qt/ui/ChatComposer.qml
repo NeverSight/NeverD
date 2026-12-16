@@ -6,10 +6,17 @@ TextArea {
     id: composer
     property var commands: []
     property Item commandAnchor: composer
+    readonly property var exportCommand: ({
+        key: "export", icon: "file_produce", acceptsText: true,
+        label: qsTr("Export conversation · clipboard or [file]"),
+        run: fileName => composer.exportRequested(fileName)
+    })
+    readonly property bool editingExportPath: commandMenu.query === exportCommand.key
     readonly property bool canSubmit: enabled && !inputMethodComposing && !commandMenu.local && text.trim().length > 0
     CommandMenu { id: commandMenu; editor: composer }
     ContextMenu.menu: EditMenu { editor: composer }
     signal submitRequested()
+    signal exportRequested(string fileName)
 
     // Leave a steady mark in the padding beside an empty prompt. Once there
     // is text, Qt positions the delegate and the desktop sets its blink rate.

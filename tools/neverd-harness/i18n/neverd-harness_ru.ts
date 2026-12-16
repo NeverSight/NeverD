@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>Экспорт диалога · буфер обмена или [файл]</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Remove and delete</source>
         <translation>Убрать и удалить</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>Экспортировать диалог…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Файлы Markdown (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>Режимы функций сохранены. Новый анализ читает объект с ними.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>Нет сообщений для экспорта.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>Этот диалог больше недоступен.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>Некорректное обновление журнала побочного чата от NeverD Harness CLI.</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>Выберите локальный файл Markdown.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>Не удалось экспортировать в %1: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>Диалог скопирован в буфер обмена.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>Диалог экспортирован в %1.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>Не удалось создать каталог: %1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Каждый раз запрашивать подтверждение</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>Верните диалог в исходный проект или удалите его навсегда.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>Экспортируйте, восстановите или навсегда удалите диалог.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

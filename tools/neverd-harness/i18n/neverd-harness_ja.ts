@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>会話をエクスポート · クリップボードまたは [ファイル]</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Remove and delete</source>
         <translation>記録ごと削除</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>会話をエクスポート…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown ファイル (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>関数モードを保存しました。新しい解析はこのモードで解析対象を読み込みます。</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>エクスポートするメッセージがありません。</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>この会話は利用できなくなりました。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI から受信したサイドチャットの会話記録の更新が無効です。</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>ローカルの Markdown ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>%1 にエクスポートできません：%2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>会話をクリップボードにコピーしました。</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>会話を %1 にエクスポートしました。</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>ディレクトリを作成できません：%1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Notes, scripts and reports appear here.</source>
         <translation>毎回承認が必要</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>元のプロジェクトに会話を復元するか、完全に削除します。</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>会話をエクスポート、復元、または完全に削除します。</translation>
     </message>
     <message>
         <source>Restore conversation</source>

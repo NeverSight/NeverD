@@ -219,6 +219,7 @@ Surface {
                             {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
                              run: () => conversation.panelRequested("chat")},
                             {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
+                            composer.exportCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
@@ -249,12 +250,13 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && text.endsWith("@")) {
+                            if (activeFocus && !editingExportPath && text.endsWith("@")) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }
                         }
                         Component.onCompleted: text = conversation.backend.draft
+                        onExportRequested: fileName => conversation.backend.exportCurrentSession(fileName, false)
                         onSubmitRequested: conversation.backend.sendRequest(scope.currentIndex > 0 ? scope.currentValue : "")
                     }
                 }

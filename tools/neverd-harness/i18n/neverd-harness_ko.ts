@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>대화 내보내기 · 클립보드 또는 [파일]</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Remove and delete</source>
         <translation>제거 및 삭제</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>대화 내보내기…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown 파일 (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>함수 모드를 저장했습니다. 새 분석은 이 모드로 대상을 읽습니다.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>내보낼 메시지가 없습니다.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>이 대화는 더 이상 사용할 수 없습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI에서 받은 사이드 채팅 대화 기록 업데이트가 잘못되었습니다.</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>로컬 Markdown 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>%1(으)로 내보낼 수 없습니다: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>대화를 클립보드에 복사했습니다.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>대화를 %1(으)로 내보냈습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>디렉터리를 만들 수 없습니다: %1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Notes, scripts and reports appear here.</source>
         <translation>매번 승인 필요</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>대화를 원래 프로젝트로 복원하거나 영구 삭제합니다.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>대화를 내보내거나 복원하거나 영구적으로 삭제합니다.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

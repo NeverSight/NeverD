@@ -7,6 +7,7 @@ ColumnLayout {
     id: view
     required property var backend
     signal contextRequested()
+    signal exportRequested(string sideChatId)
     readonly property var chat: backend.sideChat
     readonly property var objectApproval: chat ? backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && request.sideChatId === chat.id) || null : null
@@ -33,6 +34,12 @@ ColumnLayout {
             onModelChanged: Qt.callLater(view.syncChooser)
             onActivated: view.backend.selectSideChat(currentValue)
             Accessible.name: qsTr("Side chat history")
+        }
+        ActionButton {
+            glyph: "file_produce"
+            hint: qsTranslate("Main", "Export conversation…")
+            enabled: !!view.chat
+            onClicked: view.exportRequested(view.chat.id)
         }
         ActionButton { glyph: "plus"; hint: qsTr("New side chat from the main conversation"); onClicked: view.backend.createSideChat() }
     }
@@ -113,6 +120,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
+                        composer.exportCommand,
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
                          run: () => chooser.popup.open()}
                     ].concat(view.chat && view.chat.running ? [
@@ -125,8 +133,9 @@ ColumnLayout {
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
                         if (view.chat) view.chat.setDraft(text)
-                        if (activeFocus && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
+                        if (activeFocus && !editingExportPath && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
                     }
+                    onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }

@@ -115,6 +115,8 @@ public:
   bool openProject(const QString &directory);
   bool removeProject(const QString &directory, bool deleteRecords = false);
   bool selectProject(const QString &id);
+  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
+                          const QString &sideChatId);
   bool archiveSession(const QString &projectId, const QString &id);
   bool restoreSession(const QString &projectId, const QString &id);
   bool deleteSession(const QString &projectId, const QString &id);

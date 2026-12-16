@@ -21,6 +21,7 @@ Surface {
     signal addMemoryRequested(string objectId)
     signal editMemoryRequested(string objectId, string id, string text)
     signal transferRequested(string objectId, bool importing)
+    signal exportRequested(string sideChatId)
     signal contextRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
@@ -247,6 +248,7 @@ Surface {
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
             onContextRequested: panel.contextRequested()
+            onExportRequested: sideChatId => panel.exportRequested(sideChatId)
         }
     }
     function syncObject() {

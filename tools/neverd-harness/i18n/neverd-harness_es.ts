@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>Exportar conversación · portapapeles o [archivo]</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Remove and delete</source>
         <translation>Quitar y eliminar</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>Exportar conversación…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Archivos Markdown (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>Modos de función guardados. Los análisis nuevos leen el objeto con ellos.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>No hay mensajes para exportar.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>Esta conversación ya no está disponible.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>Actualización no válida del historial del chat lateral desde la NeverD Harness CLI.</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>Selecciona un archivo Markdown local.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>No se puede exportar a %1: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>Conversación copiada al portapapeles.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>Conversación exportada a %1.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>No se puede crear el directorio: %1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Preguntar cada vez</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>Restaura una conversación en su proyecto o elimínala definitivamente.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>Exporta, restaura o elimina permanentemente una conversación.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

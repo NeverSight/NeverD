@@ -340,6 +340,8 @@ commands or requests to the model.
   it does not start work.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker and `/history` opens the side conversation list.
+- **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
+  conversation as Markdown or saves it to a file.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -768,6 +770,13 @@ transcript updates and workbench tool execution arrive as events. Keep stdin
 open while receiving events. Closing it cancels active work and closes the
 session.
 
+In workspace mode, `sessionMarkdown(projectId, sessionId, sideChatId)` returns
+the [conversation snapshot](#export-a-conversation) without selecting it.
+Pass the session ID as listed (the original session uses `""`) and an empty
+side chat ID for the main conversation. Clipboard and file writes belong to
+the frontend. An empty or unavailable conversation returns an empty string
+and publishes an `operation_error`.
+
 A workspace client that presents approval requests can set
 `interactiveObjectApprovals: true` in `initialize`. It receives pending
 requests in `analysisObjectApprovals`, scoped by `projectId` and `sideChatId`,
@@ -823,9 +832,9 @@ button, and the menu key. `Ctrl+N` creates a project, `Ctrl+O` opens one,
 use Qt's native display format, including Command symbols on macOS.
 
 File and folder selection uses the operating system's native dialogs where
-available, including project directories, analysis objects, executable selection
-and memory import/export. Qt supplies its standard fallback on platforms without
-native dialog support.
+available, including project directories, analysis objects, executable selection,
+conversation export and memory import/export. Qt supplies its standard fallback
+on platforms without native dialog support.
 
 ## Project conversations
 
@@ -854,12 +863,13 @@ the draft and leaves running requests in their original conversations. A rotatin
 ring indicates an analysis in progress. A clock indicates a pending approval.
 To branch with the current history, use [Side chat](#side-conversations).
 
-Right-click a conversation or open its **⋯** menu to archive or delete it.
-Finish or stop ongoing analysis in the conversation and its side chats first.
+Right-click a conversation or open its **⋯** menu to export, archive or delete it.
+Before archiving or deleting, finish or stop analysis in that conversation
+and its side chats.
 **Workspace settings → Archived conversations** lists archives from all open
-projects. Search by title or project name, then restore the conversation to
-its original project or delete it. Each project keeps at least one visible
-conversation. Removing the last one starts an empty conversation.
+projects. Search by title or project name, then export the conversation,
+restore it to its original project or delete it. Each project keeps at least
+one visible conversation. Removing the last one starts an empty conversation.
 
 Deletion requires confirmation. It removes the conversation and its side
 chats, drafts, queued input, model context, research plan and goal history.
@@ -871,6 +881,28 @@ read version 1 cannot open projects using that index.
 Projects created before this feature keep their original conversation and side
 chats in place. The standalone workspace and headless project runs use the
 project's selected conversation. The workbench keeps its own separate chat.
+
+### Export a conversation
+
+Choose **⋯ → Export conversation…** to save the selected conversation as a
+UTF-8 Markdown file without switching chats. The same action is available in
+**Workspace settings → Archived conversations** and beside the side chat
+selector. You can export while a reply is still streaming.
+
+In either composer, press **Enter** after one of these local commands:
+
+- `/export` copies the transcript to the clipboard.
+- `/export notes/session 1.md` writes a new file under the project folder.
+  Spaces are part of the filename. Missing parent folders are created.
+- `/export ~/Documents/summary` writes `summary.md` in your Documents folder.
+  Absolute paths also work. Omit the extension to get `.md`. To replace an
+  existing file, use the save dialog instead.
+
+The snapshot keeps the title, speakers, timestamps, message Markdown and
+unfinished reply status. A side chat includes its inherited messages, marked
+as such, but not later main-chat turns. Drafts, queued inputs, attachments,
+model context and tool logs are excluded. Review the message text before
+sharing: anything already written in a message stays in the export.
 
 ## Storage and ownership
 
@@ -1567,6 +1599,9 @@ configured budgets.
 and relocation, independent per-project object IDs, export/import provenance,
 deduplication, mismatched-file and conflicting-record refusal, and malformed
 project admission. Native window captures verify QML startup and rendering.
+`NeverDHarness.Appearance` exercises the export menu and both chat composers
+against the CLI. `NeverDHarness.Interactions` checks transcript contents,
+running and archived conversations, and typed paths that already exist.
 `NeverDHarness.WindowFrame` checks the absence of a native caption while retaining
 the OS resize style, edge/corner hit tests (including maximized edges), and actual
 maximize/restore/minimize transitions on Windows.

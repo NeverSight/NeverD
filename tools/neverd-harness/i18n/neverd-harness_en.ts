@@ -99,6 +99,13 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>Export conversation · clipboard or [file]</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>%1 · Main conversation</source>
@@ -913,6 +920,14 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Remove and delete</source>
         <translation>Remove and delete</translation>
+    </message>
+    <message>
+        <source>Export conversation…</source>
+        <translation>Export conversation…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown files (*.md *.markdown)</translation>
     </message>
     <message>
         <source>Archive conversation</source>
@@ -2145,6 +2160,14 @@ Notes, scripts and reports appear here.</translation>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>Function modes saved. New analysis reads the object with them.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>There are no messages to export.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>This conversation is no longer available.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -2643,6 +2666,26 @@ Notes, scripts and reports appear here.</translation>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>Invalid side chat transcript update from NeverD Harness CLI.</translation>
     </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>Choose a local Markdown file.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>Cannot export to %1: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>Conversation copied to the clipboard.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>Conversation exported to %1.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>Cannot create directory: %1</translation>
+    </message>
 </context>
 <context>
     <name>WorkspaceSettings</name>
@@ -2747,8 +2790,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>Require approval each time</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>Restore a conversation to its project or delete it permanently.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>Export, restore or permanently delete a conversation.</translation>
     </message>
     <message>
         <source>Restore conversation</source>
