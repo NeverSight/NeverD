@@ -502,6 +502,9 @@ public:
   std::map<va_t, coff_loader::X64ThrowInfo> MsvcThrowInfos;
   /// The image's symbols of the functions those name outside the unit.
   std::map<va_t, std::string> MsvcFunctionSymbols;
+  /// Each catch funclet and the original code addresses it returns to its
+  /// parent's switch, including funclets with no handler data of their own.
+  std::set<std::pair<va_t, va_t>> MsvcCatchContinuations;
   /// Why the tables of a function have no executable C form, for those that
   /// keep their readable form (collectMsvcExceptionReferences).
   std::map<const HighFunc *, std::string> MsvcRefusals;

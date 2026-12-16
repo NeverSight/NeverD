@@ -9259,6 +9259,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   case ExprKind::Const: {
     if (InSegmentOffset)
       return constStr(E.ConstVal, E.Type);
+    // The catch returns the number its parent's switch compares, even
+    // when the Rust unit shares storage for the original image bytes.
+    if (CurrentFunc && !MsvcCatchContinuations.empty() &&
+        MsvcCatchContinuations.contains({CurrentFunc->Entry, E.ConstVal}))
+      return constStr(E.ConstVal, E.Type);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
