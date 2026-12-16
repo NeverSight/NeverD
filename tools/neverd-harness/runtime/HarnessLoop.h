@@ -160,6 +160,10 @@ private:
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
+  // The active task can carry small exact observations independently of
+  // the model's prose. Never ask the next summarizer to transcribe them.
+  QByteArray FileReadFacts;
+  QString CheckpointWithoutReads;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;

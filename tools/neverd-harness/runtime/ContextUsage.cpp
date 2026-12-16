@@ -211,7 +211,9 @@ QString compactionInstructions() {
       "exact research_source label, location and exact values. Use that "
       "label instead of repeating a UUID unless the ID itself is needed. "
       "Carry earlier requested records forward; never replace them with "
-      "totals. Keep exact IDs for unlabeled evidence, addresses, paths "
+      "totals. Copy short raw values verbatim, including leading zeros. "
+      "Do not calculate results or convert bases, units or encodings. "
+      "Keep exact IDs for unlabeled evidence, addresses, paths "
       "and saved results. Omit logs, code "
       "dumps, stale plans, resolved questions and recoverable detail. Keep "
       "only failures that change the next action.");

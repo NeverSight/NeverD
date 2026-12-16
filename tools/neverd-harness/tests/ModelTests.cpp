@@ -6816,15 +6816,27 @@ private slots:
     auto budget = std::make_shared<RunBudget>();
     HarnessLoop loop("project", "session", profile, "", budget);
     loop.TransientRetryDelayMs = 5;
+    loop.ReadResultEvidence = [](const QString &) { return QJsonObject{}; };
     QString error;
     int reads = 0;
     QVERIFY(loop.tools().add(
-        "inspect", "Read a batch", {},
+        "read_file_bytes", "Read a batch", {},
         [&](auto call) {
           ++reads;
           const int size = split && reads == 3 ? 35000 : 24000;
-          NphTools::succeed(call,
-                            {{"page", QString(size, 'x') + "end-of-receipt"}});
+          const QString data = reads == 1   ? "00170d" + QString(8186, '0')
+                               : reads == 2 ? QString(8192, 'a')
+                                            : QString("003100");
+          QJsonObject page{{"encoding", "hex"},
+                           {"file_offset", QString::number(reads)},
+                           {"bytes_read", int(data.size() / 2)},
+                           {"data", data}};
+          NphTools::succeed(
+              call,
+              {{"structuredContent", page},
+               {"evidence_id", "record-" + QString::number(reads)},
+               {"evidence_complete", reopen},
+               {"tail", QString(size - data.size(), 'x') + "end-of-receipt"}});
         },
         error));
     QSignalSpy done(&loop, &HarnessLoop::finished);
@@ -6839,7 +6851,8 @@ private slots:
       if (batch > 1)
         QVERIFY(QJsonDocument(task).toJson().contains(
             "through batch " + QByteArray::number(batch - 1)));
-      auto reply = response({toolCall("inspect", QString::number(batch))});
+      auto reply =
+          response({toolCall("read_file_bytes", QString::number(batch))});
       reply["usage"] =
           QJsonObject{{"input_tokens", 6500}, {"output_tokens", 150}};
       server.respond(step++, reply);
@@ -6848,6 +6861,7 @@ private slots:
       QCOMPARE(original["instructions"].toString(), compactionInstructions());
       QCOMPARE(original["max_output_tokens"].toInt(),
                batch == 4 ? profile.OutputTokens : 1800);
+      QVERIFY(!QJsonDocument(original).toJson().contains("00 17 0d"));
       if (batch == 2) {
         // A provider reported stop but omitted the final array terminator.
         const QString malformed =
@@ -6894,6 +6908,14 @@ private slots:
     QVERIFY(server.waitForRequest(step));
     const auto resumed = server.Requests[step];
     QVERIFY(QJsonDocument(resumed).toJson().contains("through batch 4"));
+    // No generated summary includes these values. Restoring a source
+    // must not depend on how the model interpreted its digits.
+    const auto evidence = QJsonDocument(resumed).toJson();
+    QCOMPARE(evidence.count("00 17 0d"), reopen ? 1 : 0);
+    QCOMPARE(evidence.contains("4093 x 00"), reopen);
+    QCOMPARE(evidence.contains("record-1"), reopen);
+    QVERIFY(!evidence.contains("aa aa aa"));
+    QCOMPARE(evidence.contains("record-4"), reopen);
     server.respond(step++, busy, 429);
     QVERIFY(server.waitForRequest(step));
     QCOMPARE(server.Requests[step], resumed);
@@ -6921,6 +6943,7 @@ private slots:
       QVERIFY(server.waitForRequest(step));
       const auto body = QJsonDocument(server.Requests[step]).toJson();
       QVERIFY(body.contains("through batch 4"));
+      QCOMPARE(body.count("00 17 0d"), 1);
       QVERIFY(body.contains("Continue from the last batch"));
       QVERIFY(!body.contains("discarded fragment"));
       QVERIFY(!body.contains("function_call"));

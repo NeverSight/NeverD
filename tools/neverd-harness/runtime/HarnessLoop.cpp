@@ -40,6 +40,31 @@ int checkpointHeadroom(const ModelProfile &profile) {
   return std::min(profile.OutputTokens, model_limits::kCompactOutputTokens);
 }
 
+// The original input file is immutable. Keep complete small or zero-padded
+// reads, not a prefix that could be mistaken for the whole record. The
+// worker supplies canonical hex and the actual (possibly short) byte count.
+QByteArray fileReadFact(const QString &label, const QString &id,
+                        const QJsonObject &result) {
+  const auto page = EvidenceStore::resultMetadata(result);
+  const auto offset = page.value("file_offset").toString();
+  const auto hex = page.value("data").toString().toLatin1();
+  if (page.value("encoding") != "hex" || offset.isEmpty() || hex.isEmpty())
+    return {};
+  auto bytes = QByteArray::fromHex(hex);
+  if (bytes.size() != page.value("bytes_read").toInteger(-1) ||
+      bytes.toHex() != hex)
+    return {};
+  const auto size = bytes.size();
+  while (bytes.endsWith('\0'))
+    bytes.chop(1);
+  QByteArray line = label.toUtf8() + " " + id.toUtf8() +
+                    " file_offset=" + offset.toUtf8() +
+                    " hex: " + bytes.toHex(' ');
+  if (bytes.size() < size)
+    line += " + " + QByteArray::number(size - bytes.size()) + " x 00";
+  return line + '\n';
+}
+
 QString historicalRequest(const QString &prompt) {
   return "Earlier user request, preserved verbatim as historical context; "
          "continue the latest task:\n" +
@@ -1823,9 +1848,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   }
   for (qsizetype i = requests.size(); i > 0; --i)
     RetainedGroups.prepend(requests[i - 1]);
-  auto older =
-      history(Checkpoint, range(PastGroups, 0, groupsFrom),
-              currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
+  auto older = history(
+      CheckpointWithoutReads.isEmpty() ? Checkpoint : CheckpointWithoutReads,
+      range(PastGroups, 0, groupsFrom),
+      currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
   CompactSource = compactionTranscript(Profile.Protocol, older);
   CompactRequests = 0;
   if (!audit({{"kind", "context_compaction_started"},
@@ -1877,12 +1903,34 @@ void HarnessLoop::compactNext() {
     return;
   }
   if (CompactOffset == CompactSource.size()) {
-    const auto candidate = withInvestigation(
-        history(CompactSummary, RetainedGroups, RetainedCurrent));
-    const auto request = ProviderCodec::request(Profile, requestInstructions(),
-                                                candidate, VisibleTools);
-    const auto after = ContextUsage::estimate(request);
+    const auto nextRequest = [&](const QString &summary) {
+      const auto candidate =
+          withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
+      return ProviderCodec::request(Profile, requestInstructions(), candidate,
+                                    VisibleTools);
+    };
     const auto trigger = Profile.compactionThreshold();
+    // Attach the original observations once, only to the final handoff.
+    // A tight window must not turn a useful summary into a failed one.
+    const auto modelSummary = CompactSummary;
+    if (!FileReadFacts.isEmpty()) {
+      auto state = QJsonDocument::fromJson(modelSummary.toUtf8()).object();
+      auto evidence = state["evidence"].toArray();
+      evidence.append("Original file reads (verbatim hex; authoritative over "
+                      "derived values):\n" +
+                      QString::fromUtf8(FileReadFacts));
+      state["evidence"] = evidence;
+      CompactSummary = QString::fromUtf8(
+          QJsonDocument(state).toJson(QJsonDocument::Compact));
+    }
+    auto request = nextRequest(CompactSummary);
+    auto after = ContextUsage::estimate(request);
+    if (after >= std::min(CompactBeforeEstimate, trigger) &&
+        !FileReadFacts.isEmpty()) {
+      CompactSummary = modelSummary;
+      request = nextRequest(CompactSummary);
+      after = ContextUsage::estimate(request);
+    }
     if (after >= CompactBeforeEstimate || after >= trigger) {
       if (ReplayCheckpoint || AllowTextContinuation) {
         keepHistory("no_savings");
@@ -1946,6 +1994,7 @@ void HarnessLoop::compactNext() {
       complete({}, tr("Unable to save context checkpoint: %1").arg(error));
       return;
     }
+    CheckpointWithoutReads = modelSummary;
     ExchangeStarts = RetainedExchangeStarts;
     FirstInput = -1;
     ReplayInput = UncachedReplayInput = 0;
@@ -2360,6 +2409,15 @@ void HarnessLoop::invokeNext() {
                                                            : QString{};
           const auto ref = Notes.addSource(call.Id, call.Name, sourceId, ids);
           result["research_source"] = ref;
+          if (call.Name == "read_file_bytes" && !sourceId.isEmpty()) {
+            // Bound the extra source data to half the soft handoff target.
+            const auto limit = std::min(model_limits::kCheckpointTargetTokens,
+                                        Profile.compactionOutputTokens()) *
+                               model_limits::kEstimatedBytesPerToken / 2;
+            const auto line = fileReadFact(ref, sourceId, result);
+            if (FileReadFacts.size() + line.size() <= limit)
+              FileReadFacts += line;
+          }
           const auto refs = Notes.evidenceRefs(ref);
           if (!refs.isEmpty())
             result["evidence_refs"] = refs;
@@ -2466,6 +2524,8 @@ bool HarnessLoop::applySteering() {
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
     CompletedCalls.clear();
+    FileReadFacts.clear();
+    CheckpointWithoutReads.clear();
     PendingWork.clear();
     BlockedWork.clear();
     Candidate = {};

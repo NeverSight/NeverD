@@ -1369,6 +1369,16 @@ byte estimate, the next request includes its estimated size and names any
 list larger than half the target. The loop never slices accepted evidence
 to meet this target or requests an extra turn just to shorten a valid reply.
 
+For completed `read_file_bytes` observations in the current task, the
+runtime also keeps a bounded list of original file offsets, source labels,
+evidence IDs and byte values. Hex bytes stay literal; a suffix of zero
+bytes is recorded as a repeat count. Only whole records fit, in receipt
+order, within half the soft checkpoint target by byte estimate. The list
+is attached once to the final checkpoint, not repeatedly transcribed by
+the summarizer. It is omitted if it would prevent compaction. Installed
+observations survive reopening as historical data; a new user direction
+starts a new list. This does not cache tool calls or change any receipt.
+
 The runtime permits one correction per segment. A syntax error gives the
 model a byte offset and a request for a complete new object, not the
 malformed draft. An idle timeout halves the source segment.
