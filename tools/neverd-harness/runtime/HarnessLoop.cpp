@@ -1570,6 +1570,16 @@ QJsonArray HarnessLoop::history(const QString &checkpoint,
       result.append(item);
   for (const auto &item : current)
     result.append(item);
+  // After the last native exchange is summarized, the original prompt
+  // can look like a fresh request to start at step one. Mark this replay
+  // only on the wire, not in the saved user turn or the next summary.
+  if (!checkpoint.isEmpty() && current.size() == 1 && !CompletedCalls.isEmpty())
+    result.append(ProviderCodec::message(
+        "user",
+        "Harness progress: the request above is already in progress, not a "
+        "restart. Resume at the first unfinished step using the checkpoint. "
+        "Do not repeat successful tool calls unless the task or changed "
+        "inputs require it."));
   return result;
 }
 QJsonArray HarnessLoop::withInvestigation(QJsonArray result) const {
@@ -1868,8 +1878,10 @@ QString HarnessLoop::checkpointHint() const {
   auto hint = checkpointGuidance(
       Profile, CompactSummary.isEmpty() ? Checkpoint : CompactSummary);
   if (!ReportPaths.isEmpty())
-    hint += " Preserve report titles and order. Harness attaches the exact "
-            "write_report paths; do not transcribe their UUIDs.";
+    hint += QString(" Preserve report titles and order. Harness attaches the "
+                    "first %1 successful write_report paths for this task. "
+                    "Omit those UUIDs, but keep any additional paths.")
+                .arg(ReportPaths.count('\n'));
   return hint;
 }
 void HarnessLoop::beginCompaction(bool forReplay) {

@@ -6894,6 +6894,7 @@ private slots:
     QVERIFY(continued.contains("call-3") &&
             continued.contains("EXACT_RECENT_3"));
     QVERIFY(!continued.contains("call-1"));
+    QVERIFY(!continued.contains("Harness progress:"));
     QCOMPARE(loop.contextUsage()["retainedExchanges"].toInt(), 2);
     QCOMPARE(calls, 3);
     server.respond(4, response(answer("Done")));
@@ -7166,8 +7167,13 @@ private slots:
       } else {
         QVERIFY(evidence.contains("second-result"));
         const auto input = request["input"].toArray();
-        QCOMPARE(input.last().toObject()["content"].toString(),
+        QCOMPARE(input.size(), 3);
+        QVERIFY(input.first().toObject()["content"].toString().contains(
+            "second-result"));
+        QCOMPARE(input[1].toObject()["content"].toString(),
                  "original question");
+        QVERIFY(input.last().toObject()["content"].toString().startsWith(
+            "Harness progress:"));
         // The oversized batch was summarized as a whole, no orphaned
         // call/result.
         for (const auto &item : input)
@@ -7180,6 +7186,10 @@ private slots:
     QVERIFY2(done[0][1].toString().isEmpty(),
              qPrintable(done[0][1].toString()));
     QCOMPARE(calls, 2);
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readJson(directory.filePath("context.json"), saved,
+                                   error));
+    QVERIFY(!QJsonDocument(saved).toJson().contains("Harness progress:"));
   }
   void submissionRepairBeforeCompaction_data() {
     QTest::addColumn<QString>("tool");
@@ -7471,9 +7481,20 @@ private slots:
       const auto task = server.Requests[step];
       QCOMPARE(task["max_output_tokens"].toInt(), profile.OutputTokens);
       QVERIFY(!task["tools"].toArray().isEmpty());
-      if (batch > 1)
+      const auto input = task["input"].toArray();
+      QVERIFY(!input.isEmpty());
+      const auto last = input.last().toObject()["content"].toString();
+      if (batch == 1) {
+        QCOMPARE(last, "Reconcile the ledger");
+      } else {
+        QVERIFY(input.size() >= 2);
+        QCOMPARE(input.at(input.size() - 2).toObject()["content"].toString(),
+                 "Reconcile the ledger");
+        QVERIFY(last.startsWith("Harness progress:"));
+        QVERIFY(last.contains("first unfinished step"));
         QVERIFY(QJsonDocument(task).toJson().contains(
             "through batch " + QByteArray::number(batch - 1)));
+      }
       auto reply =
           response({toolCall("read_file_bytes", QString::number(batch))});
       reply["usage"] =
@@ -7482,6 +7503,7 @@ private slots:
       QVERIFY(server.waitForRequest(step));
       const auto original = server.Requests[step];
       QCOMPARE(original["instructions"].toString(), compactionInstructions());
+      QVERIFY(!QJsonDocument(original).toJson().contains("Harness progress:"));
       QCOMPARE(original["max_output_tokens"].toInt(),
                batch == 4 ? profile.OutputTokens : 1800);
       QVERIFY(!QJsonDocument(original).toJson().contains("00 17 0d"));
@@ -7568,6 +7590,7 @@ private slots:
       QVERIFY(body.contains("through batch 4"));
       QCOMPARE(body.count("00 17 0d"), 1);
       QVERIFY(body.contains("Continue from the last batch"));
+      QVERIFY(!body.contains("Harness progress:"));
       QVERIFY(!body.contains("discarded fragment"));
       QVERIFY(!body.contains("function_call"));
       server.respond(step, response(answer("done")));

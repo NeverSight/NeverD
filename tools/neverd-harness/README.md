@@ -1398,6 +1398,12 @@ its location, values and source label. A running total does not replace
 these records. The handoff also distinguishes completed ranges from the
 next cursor. Its example ends with the objective string, but JSON field
 order does not affect validation.
+
+If compaction leaves only the original request after a successful tool
+exchange, Harness marks it as work in progress and asks the model to
+resume at the first unfinished step. This reminder is not a saved user
+message or a ban on rereading changed inputs. New requests do not inherit it.
+
 The visible JSON has a soft target of 2,048 tokens or the initial completion
 allowance, whichever is smaller. A larger retry allowance does not increase
 this target. If the previous checkpoint exceeds the target by the local
