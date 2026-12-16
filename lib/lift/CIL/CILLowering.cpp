@@ -332,6 +332,10 @@ private:
   va_t PC = 0;
   uint64_t NextTemp = 0;
   uint64_t Frame = 0;
+  /// The frame offset of each argument and local whose address the code
+  /// takes (ldarga, ldloca): it lives in that slot of the frame, not in a
+  /// variable, so the address reaches what it holds.
+  std::map<uint32_t, uint64_t> ArgSlots, LocalSlots;
   Kinds Stack;
   struct Live {
     NdVar Value;
@@ -940,6 +944,22 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
   case 0x10:
   case 0xFE0B:
     return Put(Arg(I.Integer), "an argument");
+  case 0x0F:
+  case 0xFE0A: { // ldarga: the argument's address
+    auto K = Arg(I.Integer);
+    if (!K)
+      return K.takeError();
+    S.push_back(StackKind::Ref);
+    return llvm::Error::success();
+  }
+  case 0x12:
+  case 0xFE0D: { // ldloca: the local's address
+    auto K = Local(I.Integer);
+    if (!K)
+      return K.takeError();
+    S.push_back(StackKind::Ref);
+    return llvm::Error::success();
+  }
   case 0x14: // ldnull
   case 0x72: // ldstr
     S.push_back(StackKind::Ref);
@@ -2032,17 +2052,40 @@ llvm::Error Lowering::conversion(const Instruction &I) {
 
 llvm::Error Lowering::lower(const Instruction &I) {
   const Opcode C = I.Code;
+  // A variable whose address the code takes is read and written in its
+  // frame slot.
+  const auto Load = [&](const NdVar &Var, const SigType &T,
+                        std::optional<uint64_t> Slot) {
+    if (!Slot) {
+      push(*stackKind(T), fromDeclared(Var, T));
+      return;
+    }
+    const NdVar V = temp(declaredBytes(T));
+    emit(NdOp::LOAD, V, {slotAddress(int64_t(*Slot))});
+    push(*stackKind(T), fromDeclared(V, T));
+  };
+  const auto Store = [&](const NdVar &Var, const SigType &T,
+                         std::optional<uint64_t> Slot) {
+    const NdVar V = toDeclared(operand(0), kindAt(0), T);
+    if (Slot)
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(*Slot)), V});
+    else
+      emit(NdOp::COPY, Var, {V});
+    pop(1);
+  };
+  const auto SlotOf = [](const std::map<uint32_t, uint64_t> &Slots,
+                         uint32_t N) -> std::optional<uint64_t> {
+    const auto It = Slots.find(N);
+    return It == Slots.end() ? std::nullopt : std::optional(It->second);
+  };
   const auto LoadArg = [&](uint32_t N) {
-    push(*stackKind(Sig.ParamTypes[N]),
-         fromDeclared(argVar(N), Sig.ParamTypes[N]));
+    Load(argVar(N), Sig.ParamTypes[N], SlotOf(ArgSlots, N));
   };
   const auto LoadLocal = [&](uint32_t N) {
-    push(*stackKind(Locals[N]), fromDeclared(localVar(N), Locals[N]));
+    Load(localVar(N), Locals[N], SlotOf(LocalSlots, N));
   };
   const auto StoreLocal = [&](uint32_t N) {
-    emit(NdOp::COPY, localVar(N),
-         {toDeclared(operand(0), kindAt(0), Locals[N])});
-    pop(1);
+    Store(localVar(N), Locals[N], SlotOf(LocalSlots, N));
   };
   switch (C) {
   case 0x00: // nop
@@ -2080,11 +2123,19 @@ llvm::Error Lowering::lower(const Instruction &I) {
   case 0x10:
   case 0xFE0B: {
     const uint32_t N = uint32_t(I.Integer);
-    emit(NdOp::COPY, argVar(N),
-         {toDeclared(operand(0), kindAt(0), Sig.ParamTypes[N])});
-    pop(1);
+    Store(argVar(N), Sig.ParamTypes[N], SlotOf(ArgSlots, N));
     return llvm::Error::success();
   }
+  case 0x0F:
+  case 0xFE0A: // ldarga
+    push(StackKind::Ref, slotAddress(int64_t(ArgSlots.at(uint32_t(I.Integer)))),
+         true);
+    return llvm::Error::success();
+  case 0x12:
+  case 0xFE0D: // ldloca
+    push(StackKind::Ref,
+         slotAddress(int64_t(LocalSlots.at(uint32_t(I.Integer)))), true);
+    return llvm::Error::success();
   case 0x14:
     pushNew(StackKind::Ref, NdVar::scalar(0, 8));
     return llvm::Error::success();
@@ -2506,7 +2557,21 @@ llvm::Expected<LowFunc> Lowering::run() {
       if (L.Kind == SourceABICarrierKind::Stack)
         Outgoing = std::max<uint64_t>(Outgoing, L.EntryStackOffset + 8);
   }
-  Frame = std::max<uint64_t>(16, (Outgoing + 15) & ~uint64_t(15));
+  // A slot above the outgoing arguments for each variable whose address the
+  // code takes.
+  uint64_t Slots = (Outgoing + 7) & ~uint64_t(7);
+  for (size_t Index = 0; Index < Code.Instructions.size(); ++Index) {
+    const Instruction &I = Code.Instructions[Index];
+    const bool Argument = I.Code == 0x0F || I.Code == 0xFE0A;
+    const bool Local = I.Code == 0x12 || I.Code == 0xFE0D;
+    if (!Entry[Index] || (!Argument && !Local))
+      continue;
+    if ((Argument ? ArgSlots : LocalSlots)
+            .emplace(uint32_t(I.Integer), Slots)
+            .second)
+      Slots += 8;
+  }
+  Frame = std::max<uint64_t>(16, (Slots + 15) & ~uint64_t(15));
   SideBase = CILLayout::codeAddress(Code.Method, Code.CodeSize);
   Current = newBlock(F.Entry);
   PC = F.Entry;
@@ -2521,14 +2586,21 @@ llvm::Expected<LowFunc> Lowering::run() {
       const NdVar V = temp(L.ValueBytes);
       emit(NdOp::LOAD, V, {slotAddress(int64_t(Frame) + L.EntryStackOffset)});
       emit(NdOp::COPY, argVar(K), {V});
-      continue;
+    } else {
+      emit(NdOp::COPY, argVar(K), {location(L)});
     }
-    emit(NdOp::COPY, argVar(K), {location(L)});
+    if (const auto Slot = ArgSlots.find(K); Slot != ArgSlots.end())
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(Slot->second)), argVar(K)});
   }
-  for (uint32_t K = 0; K < Locals.size(); ++K)
-    if (stackKind(Locals[K]))
-      emit(NdOp::COPY, localVar(K),
-           {NdVar::scalar(0, declaredBytes(Locals[K]))});
+  for (uint32_t K = 0; K < Locals.size(); ++K) {
+    if (!stackKind(Locals[K]))
+      continue;
+    const NdVar Zero = NdVar::scalar(0, declaredBytes(Locals[K]));
+    if (const auto Slot = LocalSlots.find(K); Slot != LocalSlots.end())
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(Slot->second)), Zero});
+    else
+      emit(NdOp::COPY, localVar(K), {Zero});
+  }
   // The arguments, the locals and the stack slots (and the one above the
   // stack a switch tests from) are variables of the whole method, a range
   // at most 0xFFF0 bytes at a time.

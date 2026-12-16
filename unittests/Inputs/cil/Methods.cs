@@ -173,6 +173,41 @@ public static class L {
     return a.Length;
   }
 
+  // A local or an argument whose address a call takes: the callee writes
+  // through it, and the caller reads what it wrote.
+  public static void AddThree(ref int x) { x += 3; }
+  public static void Twice(int v, out long x) { x = v * 2L; }
+  public static void Swap(ref byte a, ref byte b) {
+    byte t = a;
+    a = b;
+    b = t;
+  }
+  public static int RefLocal(int a) {
+    int b = a;
+    AddThree(ref b);
+    return b;
+  }
+  public static int RefArgument(int a) {
+    AddThree(ref a);
+    AddThree(ref a);
+    return a;
+  }
+  public static long OutLocal(int a) {
+    Twice(a, out long x);
+    return x;
+  }
+  public static int Swapped(int a, int b) {
+    byte x = (byte)a, y = (byte)b;
+    Swap(ref x, ref y);
+    return x * 1000 + y;
+  }
+  public static int RefCount(int n) {
+    int s = 0;
+    for (int i = 0; i < n; i++)
+      AddThree(ref s);
+    return s;
+  }
+
   // What the lowering leaves out, and says why.
   public static int Guarded(int a) {
     try {

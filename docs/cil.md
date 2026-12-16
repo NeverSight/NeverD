@@ -42,7 +42,9 @@ problem is and why. Their limits are in `neverd/loader/Limits.h`.
 - Shifts, bitwise operations, negation, comparisons and every branch,
   `switch` included.
 - Every conversion, unchecked and checked.
-- Arguments and locals, small integers and this assembly's enums included.
+- Arguments and locals, small integers and this assembly's enums included,
+  and their addresses (`ldarga`, `ldloca`), which a call can write through
+  (`ref` and `out` arguments).
 - Static fields, and the instance fields of this assembly's classes
   (`ldfld`, `stfld`, `ldflda`), volatile accesses included.
 - Calls of this assembly's methods and of other assemblies' methods by their
@@ -86,6 +88,10 @@ Types and values:
   its elements follow, each as wide as its type.
 - A method's parameters are `a0`, `a1`, and so on, after `this` for an
   instance method.
+- A local or an argument whose address the method takes lives in the
+  method's frame for the whole call, where the address points; the others
+  are C locals. The address is a C pointer, so a callee writes through it as
+  C# `ref` and `out` do.
 - Integer operations wrap; comparisons, divisions and conversions take the
   signedness of their instruction. An unordered float comparison
   (`clt.un`, `bge.un` and the rest) holds for NaN.
@@ -162,9 +168,8 @@ at the head of the unit, with its name, its token and the reason:
 These are not lowered yet; a method that uses one is left out and named:
 
 - Value types other than built-in ones and this assembly's enums: a struct
-  as a parameter, local, result, field or array element, another assembly's
-  enum (its underlying type is that assembly's to state), and addresses of
-  locals and arguments.
+  as a parameter, local, result, field or array element, and another
+  assembly's enum (its underlying type is that assembly's to state).
 - The fields of another assembly's class, and those of a class whose base
   class another assembly defines (the C does not know where the base's
   fields end), and a class with an explicit layout.

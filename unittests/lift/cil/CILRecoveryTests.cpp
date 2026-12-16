@@ -315,6 +315,12 @@ int main(void) {
   if (!setjmp(Env)) { printf("84 %lld\n", (long long)(L__Bump(2))); } else printf("84 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("85 %lld\n", (long long)(L__StoreShape(0))); } else printf("85 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("86 %lld\n", (long long)(L__StoreShape(1))); } else printf("86 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("87 %lld\n", (long long)(L__RefLocal(-4))); } else printf("87 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("88 %lld\n", (long long)(L__RefArgument(2147483646))); } else printf("88 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("89 %lld\n", (long long)(L__OutLocal(-1073741825))); } else printf("89 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("90 %lld\n", (long long)(L__Swapped(300, 7))); } else printf("90 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("91 %lld\n", (long long)(L__RefCount(5))); } else printf("91 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("92 %lld\n", (long long)(L__RefCount(0))); } else printf("92 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -408,6 +414,12 @@ const char *const Expected = R"(0 -2147483648
 84 x:IndexOutOfRangeException
 85 x:ArrayTypeMismatchException
 86 1
+87 -1
+88 -2147483644
+89 -2147483650
+90 7044
+91 15
+92 0
 )";
 
 } // namespace
@@ -436,7 +448,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 62u);
+  ASSERT_EQ(Result->Methods.size(), 70u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
     // The runtime provides a delegate's methods.
@@ -532,3 +544,4 @@ TEST(CILRecovery, AFileThatIsNoAssemblyFails) {
   EXPECT_NE(llvm::toString(Result.takeError()).find("CLI assembly"),
             std::string::npos);
 }
+
