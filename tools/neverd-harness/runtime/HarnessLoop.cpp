@@ -57,6 +57,14 @@ qsizetype replayLength(QStringView draft, QStringView reply,
 constexpr auto kTaskInProgress =
     "Task in progress; continue from the checkpoint.";
 
+// This is a pending marker, not a successful tool result. Only the matching
+// operation in the saved batch may be resolved when the session reopens.
+QJsonObject pendingReportResult(const QString &id) {
+  return {{"error", "Report creation not confirmed."},
+          {"pending_report_id", id},
+          {"interrupted", true}};
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -734,7 +742,7 @@ QString HarnessLoop::resolveEvidence(const QString &reference,
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
   if (ReadResultEvidence && !System.isEmpty()) {
-    if (AllowTextContinuation || RecoveringOverflow ||
+    if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())
       instructions +=
           "\nAnswer ordinary chat directly in the message body, in the "
@@ -1552,15 +1560,24 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         Usage.AwaitingCacheSample = false;
       }
     }
+    const bool native = previous["profile"] == Profile.identity();
+    bool reconciled = false;
     for (const auto &entry : previous["groups"].toArray()) {
-      const auto group = entry.toObject();
+      auto group = entry.toObject();
       if (!group["items"].isArray() || !group["prompt"].isString() ||
           !group["answer"].isString() ||
           (group.contains("requestOnly") && !group["requestOnly"].isBool())) {
         complete({}, tr("Invalid saved Harness turn."));
         return;
       }
-      if (previous["profile"] == Profile.identity())
+      if (group.contains("pendingReport")) {
+        if (!recoverReport(group, native, error)) {
+          complete({}, error);
+          return;
+        }
+        reconciled = true;
+      }
+      if (native)
         PastGroups.append(group);
       else {
         const bool requestOnly = group["requestOnly"].toBool();
@@ -1575,6 +1592,12 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
         migrated["items"] = items;
         PastGroups.append(migrated);
       }
+    }
+    // Seal recovery before a retry, a compaction or a second hard stop.
+    // Current is still empty, so failure cannot replace the saved intent.
+    if (reconciled && !persist({}, {}, error)) {
+      complete({}, tr("Unable to persist Harness context: %1").arg(error));
+      return;
     }
   }
   Usage.TextOnlyHistory = needsTextOnlyHistory(PastGroups);
@@ -2521,13 +2544,16 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   CompactOffset = CompactEnd;
   QTimer::singleShot(0, this, &HarnessLoop::compactNext);
 }
-QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
-                                         const QJsonArray &items) const {
+QJsonObject
+HarnessLoop::contextSnapshot(const QString &answer, const QJsonArray &items,
+                             const QJsonObject &pendingReport) const {
   auto groups = PastGroups;
   if (!items.isEmpty()) {
     QJsonObject group{{"prompt", Prompt}, {"answer", answer}, {"items", items}};
     if (!TranscriptRunId.isEmpty())
       group["runId"] = TranscriptRunId;
+    if (!pendingReport.isEmpty())
+      group["pendingReport"] = pendingReport;
     if (PublicReply)
       group["plainChat"] = true;
     if (PublicReply && RebuiltThinkingReply)
@@ -2590,6 +2616,83 @@ QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
   snapshot["usage"] = usage.toJson(Profile);
   return snapshot;
 }
+QList<QJsonObject> HarnessLoop::interruptedResults() const {
+  auto results = Results;
+  for (qsizetype i = 0; i < Calls.size(); ++i)
+    if (!FinishedCalls.contains(i))
+      results[i] = QJsonObject{
+          {"error", "Interrupted before a result was available. Do not "
+                    "infer completion or automatically repeat this call."},
+          {"interrupted", true}};
+  return results;
+}
+
+bool HarnessLoop::prepareReport(const QString &reportId,
+                                const QByteArray &bytes, QString &error) {
+  if (SessionPath.isEmpty())
+    return true;
+  // write_report is a serial barrier. Earlier calls have real results;
+  // later calls have not run. Do not expose an unpaired provider message
+  // or claim the file exists before the write.
+  const auto index = NextCall - 1;
+  Q_ASSERT(SerialCallActive && Calls[index].Name == "write_report");
+  auto items = Current;
+  auto results = interruptedResults();
+  results[index] = pendingReportResult(reportId);
+  ProviderCodec::toolResults(Profile.Protocol, items, Calls, results);
+  const QJsonObject pending{
+      {"id", reportId},
+      {"callId", Calls[index].Id},
+      {"bytes", bytes.size()},
+      {"sha256", QString::fromLatin1(
+                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha256)
+                         .toHex())}};
+  return ProjectStore::writeJson(
+      SessionPath, contextSnapshot(kTaskInProgress, items, pending), error);
+}
+
+void HarnessLoop::rememberReport(const QString &path) {
+  const auto bytes = path.toUtf8();
+  if (!bytes.isEmpty() &&
+      ReportPaths.size() + FileReadFacts.size() + bytes.size() + 1 <=
+          observationBudget(Profile))
+    ReportPaths += bytes + '\n';
+}
+
+bool HarnessLoop::recoverReport(QJsonObject &group, bool native,
+                                QString &error) {
+  const auto pending = group.take("pendingReport").toObject();
+  const auto callId = pending["callId"].toString();
+  const auto run = group.value("runId").toString();
+  QString path;
+  if (!ProjectStore::verifyReport(ProjectDirectory, run, pending, path, error))
+    return false;
+  const bool found = !path.isEmpty();
+  const QJsonObject result =
+      found ? QJsonObject{{"path", path}, {"bytes", pending["bytes"]}}
+            : QJsonObject{{"error", "Interrupted report not found."},
+                          {"interrupted", true}};
+  auto items = group.value("items").toArray();
+  if (callId.isEmpty() ||
+      (native && !ProviderCodec::replaceToolResult(
+                     Profile.Protocol, items, callId,
+                     pendingReportResult(pending["id"].toString()), result))) {
+    error = tr("Invalid pending report call.");
+    return false;
+  }
+  group["items"] = items;
+  // A profile change replays only the public pair, not provider-native calls.
+  group["answer"] =
+      found ? "Report already written: " + path : result["error"].toString();
+  if (found)
+    rememberReport(path);
+  return audit({{"kind", found ? "report_recovered" : "report_missing"},
+                {"originRunId", run},
+                {"callId", callId},
+                {"tool", "write_report"},
+                {"result", result}});
+}
+
 bool HarnessLoop::saveToolProgress() {
   QString error;
   if (persist(kTaskInProgress, Current, error)) {
@@ -2754,13 +2857,8 @@ void HarnessLoop::invokeNext() {
         if (!result.contains("error_code") &&
             !result.value("cancelled").toBool()) {
           recordOperation(call);
-          if (call.Name == "write_report") {
-            const auto path = result.value("path").toString().toUtf8();
-            if (!path.isEmpty() &&
-                ReportPaths.size() + FileReadFacts.size() + path.size() + 1 <=
-                    observationBudget(Profile))
-              ReportPaths += path + '\n';
-          }
+          if (call.Name == "write_report")
+            rememberReport(result.value("path").toString());
         }
         QJsonArray evidence;
         if (!evidenceId.isEmpty() && result.value("evidence_complete").toBool())
@@ -2958,16 +3056,9 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
       summary = PublicReply ? "Unfinished reply:\n" + draft
                             : text + "\nUnfinished task: " + error;
     QJsonArray items = Current;
-    if (!error.isEmpty() && !Calls.isEmpty()) {
-      auto results = Results;
-      for (qsizetype i = 0; i < Calls.size(); ++i)
-        if (!FinishedCalls.contains(i))
-          results[i] = QJsonObject{
-              {"error", "Interrupted before a result was available. Do not "
-                        "infer completion or automatically repeat this call."},
-              {"interrupted", true}};
-      ProviderCodec::toolResults(Profile.Protocol, items, Calls, results);
-    }
+    if (!error.isEmpty() && !Calls.isEmpty())
+      ProviderCodec::toolResults(Profile.Protocol, items, Calls,
+                                 interruptedResults());
     if (!error.isEmpty())
       items.append(ProviderCodec::message("assistant", summary));
     QString storageError;

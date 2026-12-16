@@ -340,6 +340,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->TranscriptRunId = RunId;
+  Root->ProjectDirectory = project.Directory;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
   Root->Prepared = std::move(ready);
@@ -630,7 +631,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           reply(call, response);
       },
       plugin::ActionEffect::Read, false,
-      [loop] { return !loop->AllowTextContinuation; });
+      [loop] { return loop->canSubmitResult(); });
   configureBuiltins(loop, bound, error);
   if (ImportObject)
     add(
@@ -841,16 +842,22 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       "Create a project Markdown report and return its relative path.",
       {param("title"), param("content", "Markdown content with evidence",
                              model_limits::kMaxToolTextCharacters)},
-      [this](Call call) {
+      [this, loop](Call call) {
         const QString text = "# " + argument(this, call, "title") + "\n\n" +
                              argument(this, call, "content") + "\n";
-        const QString name = "reports/" + RunId + "-" + uid() + ".md";
+        const QString id = uid();
+        const QString name = ProjectStore::reportPath(RunId, id);
         if (!QDir(ProjectValue.Directory).mkpath("reports")) {
           reply(call, {{"error", "Cannot create reports directory."}});
           return;
         }
         QFile file(QDir(ProjectValue.Directory).filePath(name));
         const auto bytes = text.toUtf8();
+        QString issue;
+        if (!loop->prepareReport(id, bytes, issue)) {
+          reply(call, {{"error", issue}});
+          return;
+        }
         if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
             file.write(bytes) != bytes.size() || !file.flush()) {
           reply(call, {{"error", "Cannot save report: " + file.errorString()}});

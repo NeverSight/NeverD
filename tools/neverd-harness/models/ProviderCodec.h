@@ -64,6 +64,10 @@ public:
   static void toolResults(ModelProtocol protocol, QJsonArray &history,
                           const QList<ModelToolCall> &calls,
                           const QList<QJsonObject> &results);
+  // Resolve only an exact placeholder in the interrupted batch.
+  static bool replaceToolResult(ModelProtocol protocol, QJsonArray &history,
+                                const QString &id, const QJsonObject &before,
+                                const QJsonObject &after);
   bool feed(const QByteArray &bytes, const std::function<void(QString)> &delta);
   ModelTurn finish(bool streaming, const QByteArray &body);
   QString error() const { return Error; }

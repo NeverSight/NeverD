@@ -7401,6 +7401,146 @@ private slots:
     QVERIFY(saved["checkpoint"].toString().contains(report));
     QVERIFY(!saved.contains("reportPaths"));
   }
+  void resolveOnlyThePendingNativeResult() {
+    const QList<ModelToolCall> calls{
+        {"a", "read", {}}, {"b", "write_report", {}}, {"c", "later", {}}};
+    const QJsonObject pending{{"error", "not confirmed"}};
+    const QJsonObject success{{"path", "reports/one.md"}, {"bytes", 17}};
+    const QJsonObject first{{"text", "earlier"}};
+    for (const auto protocol :
+         {ModelProtocol::Responses, ModelProtocol::Messages,
+          ModelProtocol::ChatCompletions}) {
+      QJsonArray items;
+      ProviderCodec::toolResults(protocol, items, calls,
+                                 {first, pending, pending});
+      QVERIFY(!ProviderCodec::replaceToolResult(protocol, items, "a", pending,
+                                                success));
+      QVERIFY(ProviderCodec::replaceToolResult(protocol, items, "b", pending,
+                                               success));
+      QVERIFY(!ProviderCodec::replaceToolResult(protocol, items, "b", pending,
+                                                success));
+      QJsonArray expected;
+      ProviderCodec::toolResults(protocol, expected, calls,
+                                 {first, success, pending});
+      QCOMPARE(items, expected);
+    }
+  }
+  void interruptedReport_data() {
+    QTest::addColumn<QString>("state");
+    for (const auto *name : {"saved", "missing", "modified", "wrong-call",
+                             "invalid-id", "new-profile"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+  void interruptedReport() {
+    QFETCH(QString, state);
+    QTemporaryDir directory;
+    QVERIFY(QDir(directory.path()).mkdir("reports"));
+    const auto path = directory.filePath("context.json");
+    const auto run = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto name = ProjectStore::reportPath(run, id);
+    const auto file = directory.filePath(name);
+    const QByteArray data = QString("# Wave A\n\n完成\n").toUtf8();
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QJsonObject atWrite;
+    QString error;
+    {
+      HarnessLoop loop("project", "session", profile, "",
+                       std::make_shared<RunBudget>());
+      loop.TranscriptRunId = run;
+      QVERIFY(loop.tools().add(
+          "read", "Read", {},
+          [](auto call) { NphTools::succeed(call, {{"text", "earlier"}}); },
+          error));
+      QVERIFY(loop.tools().add(
+          "write_report", "Write", {},
+          [&](auto call) {
+            QVERIFY(loop.prepareReport(id, data, error));
+            // Capture precisely the durable state before the action returns.
+            QVERIFY(ProjectStore::readJson(path, atWrite, error));
+            QVERIFY(!QJsonDocument(atWrite).toJson().contains(name.toUtf8()));
+            QFile output(file);
+            QVERIFY(output.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            QCOMPARE(output.write(data), data.size());
+            output.close();
+            NphTools::succeed(call, {{"path", name}, {"bytes", data.size()}});
+          },
+          error, neverd::plugin::ActionEffect::Artifact));
+      loop.start("Test", "Publish first report", path);
+      QVERIFY(server.waitForRequest(0));
+      server.respond(
+          0, response({toolCall("read", "a"), toolCall("write_report", "b"),
+                       toolCall("read", "c")}));
+      QVERIFY(server.waitForRequest(1));
+      QJsonObject saved;
+      QVERIFY(ProjectStore::readJson(path, saved, error));
+      QVERIFY(!QJsonDocument(saved).toJson().contains("pendingReport"));
+    }
+    if (state == "missing") {
+      QVERIFY(QFile::remove(file));
+    } else if (state == "modified") {
+      QFile out(file);
+      QVERIFY(out.open(QIODevice::WriteOnly));
+      QCOMPARE(out.write(QByteArray(data.size(), 'x')), data.size());
+    } else if (state == "wrong-call" || state == "invalid-id") {
+      auto groups = atWrite["groups"].toArray();
+      auto group = groups.last().toObject();
+      auto pending = group["pendingReport"].toObject();
+      if (state == "wrong-call")
+        pending["callId"] = "a";
+      else
+        pending["id"] = "../other";
+      group["pendingReport"] = pending;
+      groups.replace(groups.size() - 1, group);
+      atWrite["groups"] = groups;
+    } else if (state == "new-profile") {
+      profile.Model = "another";
+    }
+    QVERIFY(ProjectStore::writeJson(path, atWrite, error));
+    HarnessLoop next("project", "session", profile, "",
+                     std::make_shared<RunBudget>());
+    next.ProjectDirectory = directory.path();
+    next.AllowTextContinuation = true;
+    QVERIFY(!next.canSubmitResult());
+    QSignalSpy done(&next, &HarnessLoop::finished);
+    next.start("Test", "Continue", path);
+    QJsonObject sealed;
+    QVERIFY(ProjectStore::readJson(path, sealed, error));
+    if (state == "wrong-call" || state == "modified" || state == "invalid-id") {
+      QTRY_COMPARE(done.size(), 1);
+      QVERIFY(!done.first()[1].toString().isEmpty());
+      QCOMPARE(server.Requests.size(), 2);
+      QCOMPARE(sealed, atWrite);
+      return;
+    }
+    QVERIFY(server.waitForRequest(2));
+    const auto input = server.Requests[2]["input"].toArray();
+    const auto wire = QJsonDocument(input).toJson();
+    QCOMPARE(next.canSubmitResult(), state != "missing");
+    QVERIFY(!wire.contains("pending_report_id"));
+    QCOMPARE(wire.count(name.toUtf8()), state == "missing" ? 0 : 1);
+    QVERIFY(!QJsonDocument(sealed).toJson().contains("pendingReport"));
+    QCOMPARE(sealed["reportPaths"].toString().contains(name),
+             state != "missing");
+    if (state != "new-profile") {
+      QCOMPARE(input.size(), 8);
+      QVERIFY(input[4].toObject()["output"].toString().contains("earlier"));
+      QCOMPARE(input[5].toObject()["call_id"].toString(), "b");
+      const auto report = QJsonDocument::fromJson(
+                              input[5].toObject()["output"].toString().toUtf8())
+                              .object();
+      QCOMPARE(report["interrupted"].toBool(), state == "missing");
+      if (state != "missing")
+        QCOMPARE(report["bytes"].toInteger(), data.size());
+      QVERIFY(input[6].toObject()["output"].toString().contains("interrupted"));
+    }
+    server.respond(2, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done.first()[1].toString().isEmpty());
+  }
   void failedToolProgressSaveStopsBeforeNextRequest() {
     QTemporaryDir directory;
     const auto path = directory.filePath("context.json");

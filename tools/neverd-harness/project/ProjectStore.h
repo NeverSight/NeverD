@@ -87,6 +87,11 @@ public:
                        bool optional = false);
   static bool writeJson(const QString &path, const QJsonObject &value,
                         QString &error);
+  static QString reportPath(const QString &runId, const QString &reportId);
+  /// Reconcile an interrupted creation. A missing file is not a receipt.
+  static bool verifyReport(const QString &directory, const QString &runId,
+                           const QJsonObject &pending, QString &verifiedPath,
+                           QString &error);
   static bool readConversation(const Project &project, QJsonObject &value,
                                QString &error, const QString &sessionId = {});
   static bool saveConversation(const Project &project, const QJsonObject &value,

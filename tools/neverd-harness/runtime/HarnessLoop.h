@@ -67,6 +67,15 @@ public:
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
   QVariantMap contextUsage() const;
+  // The project root is supplied by the runtime, never by saved history.
+  QString ProjectDirectory;
+  bool prepareReport(const QString &reportId, const QByteArray &bytes,
+                     QString &error);
+  // A confirmed report in an unfinished session is already a tool turn.
+  bool canSubmitResult() const {
+    return !AllowTextContinuation ||
+           (!Usage.TextOnlyHistory && !ReportPaths.isEmpty());
+  }
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
@@ -138,10 +147,13 @@ private:
   void sendCheckpoint(ModelProfile profile, const QString &system,
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
+  QList<QJsonObject> interruptedResults() const;
+  void rememberReport(const QString &path);
+  bool recoverReport(QJsonObject &group, bool native, QString &error);
   bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error);
-  QJsonObject contextSnapshot(const QString &answer,
-                              const QJsonArray &items) const;
+  QJsonObject contextSnapshot(const QString &answer, const QJsonArray &items,
+                              const QJsonObject &pendingReport = {}) const;
   void describeResearchTools();
   void describeDecompilationRepresentations();
   void recordOperation(const ModelToolCall &call);

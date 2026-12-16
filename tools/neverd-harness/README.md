@@ -1527,9 +1527,24 @@ read-only batch does not force a disk write on every step. If a model or
 summary request needs a network retry, Harness first saves any unsaved
 completed reads alongside the last accepted checkpoint. A failed save
 stops the turn. Reopening with the same profile and asking to continue
-can therefore reuse the receipts, including exact report paths. This
-does not restart the old process, replay tools or guarantee recovery of
-an effect if the process died before the batch finished.
+can therefore reuse the receipts, including exact report paths.
+
+For `write_report`, Harness also saves an intent **before** creating the
+Markdown file. It identifies the run, call and report, and records the
+expected byte count and SHA-256, not a successful result. If the process
+dies before the batch is saved, the next turn checks that one project file
+before contacting the model. A match restores the original path and byte
+count and records `report_recovered` in the new run, without invoking the
+tool or changing the old audit log. Earlier results in the batch stay
+paired; later calls remain interrupted. A confirmed in-progress report
+allows `submit_result` on the first resumed tool-enabled request, so a
+finished report does not require another read or write just to deliver it.
+
+A missing file is reported as interrupted, not successful. A changed,
+partial or linked report stops recovery for inspection. Harness does not
+automatically recreate the file or deduplicate future requests by title.
+This recovery applies to saved conversations, not unsaved subtasks or
+arbitrary external effects.
 
 The composer ring shows **current context tokens / compaction threshold**, not
 cumulative billed usage. Hover for occupied tokens and the remaining distance
