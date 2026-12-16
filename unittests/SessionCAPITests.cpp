@@ -11668,6 +11668,114 @@ TEST_F(SessionCAPITest, ImageViewKeepsUnknownStorageOutOfStandaloneC) {
   }
 }
 
+TEST_F(SessionCAPITest, PartialSourceKeepsBothSidesOfAnUnliftedInstruction) {
+  // mov eax,esi; xacquire lock xadd [rdi],eax; mov eax,42; ret.
+  constexpr char Code[] = "\x89\xf0\xf2\xf0\x0f\xc1\x07\xb8\x2a\0\0\0\xc3";
+  const auto Path =
+      write("partial.elf",
+            makeNativeELF(false, 0x400000, {}, {Code, sizeof(Code) - 1}));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto View = takeString(neverd_decompile_image_view(Session, Entry));
+  ASSERT_FALSE(View.empty()) << takeString(neverd_last_error(Session));
+  const auto Asm = View.find("__asm { xacquire lock xadd");
+  ASSERT_NE(Asm, std::string::npos) << View;
+  EXPECT_LT(View.find("mov eax, esi"), Asm);
+  EXPECT_NE(
+      View.find("unsupported instruction at " + neverd::sdk::vaHex(Entry + 2)),
+      std::string::npos);
+  EXPECT_NE(View.find("mov eax, 0x2a", Asm), std::string::npos);
+  EXPECT_NE(View.find("return;", Asm), std::string::npos);
+  EXPECT_EQ(View.find("__asm", Asm + 1), std::string::npos);
+  for (const char *Stage : {"c", "llvmc", "source"}) {
+    SCOPED_TRACE(Stage);
+    std::vector<uint64_t> Addresses;
+    std::string Text;
+    size_t Offset = 0;
+    for (;;) {
+      auto Page =
+          takeView(neverd_ir_view_json(Session, Entry, Stage, Offset, 2));
+      ASSERT_EQ(Page.getBoolean("partial"), true);
+      ASSERT_TRUE(Page.getString("text"));
+      Text += Page.getString("text")->str();
+      ASSERT_NE(Page.getArray("rows"), nullptr);
+      for (const auto &R : *Page.getArray("rows")) {
+        const auto *Sites = R.getAsObject()->getArray("addresses");
+        ASSERT_NE(Sites, nullptr);
+        for (const auto &Site : *Sites)
+          Addresses.push_back(
+              std::stoull(Site.getAsString()->str(), nullptr, 16));
+      }
+      if (Page.getBoolean("complete").value_or(false))
+        break;
+      ASSERT_GT(Page.getInteger("next_offset").value_or(0), Offset);
+      Offset = *Page.getInteger("next_offset");
+    }
+    EXPECT_EQ(Text, View);
+    EXPECT_EQ(Addresses,
+              (std::vector<uint64_t>{Entry, Entry + 2, Entry + 7, Entry + 12}));
+  }
+  // Inspection must not populate the ordinary C, IR or LLVM caches.
+  EXPECT_TRUE(takeString(neverd_decompile(Session, Entry)).empty());
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("rejected-incomplete"),
+            std::string::npos);
+  EXPECT_TRUE(takeString(neverd_decompile_llvm(Session, Entry)).empty());
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("rejected-incomplete"),
+            std::string::npos);
+  for (const char *Stage : {"low", "med", "high", "llvm"}) {
+    EXPECT_EQ(neverd_ir_view_json(Session, Entry, Stage, 0, 10), nullptr);
+    EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
+  }
+}
+
+TEST_F(SessionCAPITest, PartialSourceMarksEachRefusalStartingAtTheEntry) {
+  // The CFG stops at the first XADD. The listing can still identify the
+  // second one without treating either as a no-op or losing the final RET.
+  const std::string Xadd = "\xf2\xf0\x0f\xc1\x07";
+  const auto Path =
+      write("multiple.elf", makeNativeELF(false, 0x400000, {},
+                                          Xadd + "\x89\xf0" + Xadd + "\xc3"));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto Page = takeView(neverd_ir_view_json(Session, Entry, "llvmc", 0, 20));
+  ASSERT_TRUE(Page.getString("text")) << takeString(neverd_last_error(Session));
+  const auto Text = *Page.getString("text");
+  EXPECT_EQ(Text.count("__asm { xacquire lock xadd"), 2u) << Text.str();
+  EXPECT_EQ(Text.count("unsupported instruction at"), 2u);
+  EXPECT_TRUE(Text.contains("mov eax, esi"));
+  EXPECT_TRUE(Text.contains("return;"));
+  EXPECT_EQ(takeString(neverd_decompile_image_view(Session, Entry)),
+            Text.str());
+  EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+
+  const auto Clean = write("reloaded.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Clean.c_str()), 1);
+  auto Full = takeView(neverd_ir_view_json(Session, Entry, "c", 0, 20));
+  EXPECT_FALSE(Full.getBoolean("partial").value_or(false));
+  ASSERT_TRUE(Full.getString("text"));
+  EXPECT_TRUE(Full.getString("text")->contains("return 7;"));
+}
+
+TEST_F(SessionCAPITest, PartialSourceResumesOnlyAtKnownInstructionBoundaries) {
+  // test ecx,ecx; je good; undecodable 0f 0c; good: mov eax,42; ret.
+  // The same tail without the incoming edge is not a resynchronization point.
+  for (bool Branch : {false, true}) {
+    constexpr char Tail[] = "\x0f\x0c\xb8\x2a\0\0\0\xc3";
+    std::string Code = Branch ? "\x85\xc9\x74\x02" : "\x89\xf0";
+    Code.append(Tail, sizeof(Tail) - 1);
+    const auto Path =
+        write("decode-gap.elf", makeNativeELF(false, 0x400000, {}, Code));
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    const auto Entry = neverd_session_entry_addr(Session);
+    const auto Text = takeString(neverd_decompile_image_view(Session, Entry));
+    ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+    EXPECT_NE(Text.find("decode failure at"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("__asm { .byte 0x0f }"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("mov eax, 0x2a") != std::string::npos, Branch) << Text;
+    EXPECT_EQ(Text.find("return;") != std::string::npos, Branch) << Text;
+  }
+}
+
 TEST_F(SessionCAPITest, CSourcePagesRetainCanonicalReturnAnchors) {
   for (bool AArch64 : {false, true}) {
     const uint64_t Base = AArch64 ? 0xffff800000400000ULL : 0x400000;

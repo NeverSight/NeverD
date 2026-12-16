@@ -393,6 +393,8 @@ struct Session {
     ImageViewC,
     LLVMC,
     LLVMCNoOpt,
+    // A listing for a refused body. Never a source for edits or export.
+    Partial,
     Cpp,
     Rust,
     Go

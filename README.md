@@ -205,6 +205,13 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimental: [Android](docs/android.md), [iOS](docs/ios.md) |
 | `patch` | binary | Rewrite machine code |
 
+For inspection, `decompile --func` (default C) and the workbench's C and
+LLVM-to-C pages keep a partial view when an instruction prevents a full lift.
+It shows instruction-local pseudocode and marks the refused sites with inline
+assembly and their addresses. An unknown length stops that path, not other
+known blocks. This listing is not recompilable C. `--check-all`, whole-unit
+output and native lifting still report the original refusal.
+
 ```bash
 # Pseudocode in the program's own language (C++, Rust, Go or C)
 neverd decompile --language=source -o out.rs rust-binary

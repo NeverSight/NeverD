@@ -8871,6 +8871,11 @@ single-line paging without spreading return addresses across the function.
 `SessionCAPITest.CSourcePagesRetainCanonicalReturnAnchors` and the real worker's
 native mapping test verify x64 and AArch64 high-VA source rows through small
 pages, including return instruction addresses distinct from the function entry.
+`SessionCAPITest.PartialSource*` checks a refused instruction between two
+valid instructions, an undecodable site with and without a branch past it,
+and the distinction between paged navigation and strict IR/C admission.
+`SessionCAPITest.ARecordedPrototypeSurvivesAnUnavailableBody` checks that a
+partial listing neither overrides a known prototype nor supplies a missing one.
 The controller's `tabFromCodeUsesSelectedInstruction` verifies that clicks and
 arrow keys take the assembly cursor along without focus or history changes, and
 both Tab directions; its optional native rows use the

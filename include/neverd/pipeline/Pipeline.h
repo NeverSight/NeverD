@@ -353,10 +353,10 @@ struct PipelineFunctionAudit {
   std::vector<va_t> UnprovenReturns;
   std::vector<va_t> TruncatedPaths;
   /// Final CFG instruction starts and unsupported original-instruction sites,
-  /// collected only for a DeferMedIR view. Rejected functions retain this
-  /// metadata; it grants neither LowIR admission nor executable instruction
-  /// semantics. A state-source consumer must independently relift the selected
-  /// bytes.
+  /// collected for DeferMedIR and incomplete display bodies. The listing
+  /// can resume at these sites; they grant neither LowIR admission nor
+  /// executable instruction semantics. A state-source consumer must
+  /// independently relift the selected bytes.
   std::vector<va_t> NativeInstructionAddresses;
   bool HasLowIR = false;
   bool HasMedIR = false;

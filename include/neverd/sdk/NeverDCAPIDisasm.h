@@ -403,7 +403,9 @@ NEVERD_API const char *neverd_decompile(neverd_session_t Sess,
                                         neverd_va_t FuncEntry);
 
 /// C for inspecting the loaded image. In a linked image, mapped data of
-/// unknown extent can retain its original virtual address. Free with
+/// unknown extent can retain its original virtual address. A local instruction
+/// refusal can return a marked partial listing with inline assembly instead
+/// of compilable C. Use neverd_decompile for strict output. Free with
 /// neverd_free_string.
 NEVERD_API const char *neverd_decompile_image_view(neverd_session_t Sess,
                                                    neverd_va_t FuncEntry);
@@ -513,8 +515,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// this page in it. An unknown mapping stays unfolded. C source pages also
 /// carry prelude {lines, end_byte} when the emitter recorded where the
 /// function's definition begins: the whole lines before it (includes, support
-/// types and declarations) and the byte where the definition starts. Source
-/// text is always complete code, identical to the legacy C emitter. The page
+/// types and declarations) and the byte where the definition starts. On an
+/// instruction refusal, C and LLVM-to-C inspection pages can instead contain
+/// partial:true and instruction-local pseudocode. Those row addresses refer
+/// to the original listing, not to lifted operations. complete still means
+/// the last page, not an assertion that every instruction lifted. The page
 /// text is capped at 2 MiB and the encoded page at 32 MiB. Low/Med retain no
 /// whole IR string for paging, while C caches the rendered function; that
 /// function may span more than 32 MiB across its pages. Object IDs are stable

@@ -17119,8 +17119,20 @@ LLVM-to-C projection has a separate analysis opt-in and retains the function
 marker, original image storage and an explicit unknown-target exit. Its source
 cache cannot satisfy a native LLVM request. Analysis-derived code
 references are not published into the shared image. Unsupported instruction
-semantics and malformed decoder inputs retain the same strict failures in
+semantics and malformed decoder inputs retain the same strict IR failures in
 both modes.
+
+Single-function inspection need not discard the rest of such a body.
+For a `RejectedIncomplete` decode or instruction refusal, the image C view
+and paged C/LLVM-to-C views use `sdk/capi/PartialSource.cpp`. The audit keeps
+the final instruction starts even on a run that did not stop at LowIR. The
+native listing can read past a known-width refusal; an undecodable byte
+does not imply the address of the next instruction. Independent CFG starts
+remain visible. Each row shows the instruction's own operations or a marked
+inline assembly statement, never a value propagated through the gap. Unproved
+return ownership and failures at later stages retain their diagnostics.
+This is a separate display cache, not an admitted function or a source edit
+map. Its pages have `partial: true`; `complete` still describes pagination.
 
 HighC and LLVMC share the annotation for an analysis dispatch's unknown-target
 exit with its source address and the original indirect jump, when the image
