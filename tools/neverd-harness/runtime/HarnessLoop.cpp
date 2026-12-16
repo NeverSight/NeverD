@@ -265,6 +265,9 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       acceptCompaction(turn);
       return;
     }
+    // A preflight summary counts towards usage but is not the first reply
+    // to the user. Consume eligibility only on a non-summary response.
+    const bool firstChatReply = std::exchange(AllowTextContinuation, false);
     if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
       return;
     if (!turn.Error.isEmpty()) {
@@ -311,8 +314,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       if (turn.OutputLimited && !RequestedShorterReply) {
         // Spend the one retry on the missing text instead of starting over
         // when the very first answer was plain prose. Never resume a call.
-        if (AllowTextContinuation && Steps == 1 && PendingSteers.isEmpty() &&
-            turn.TextOnly &&
+        if (firstChatReply && PendingSteers.isEmpty() && turn.TextOnly &&
             (turn.Text.isEmpty() || turn.Text.startsWith(StreamedText))) {
           if (turn.Text.size() > StreamedText.size())
             appendText(turn.Text.mid(StreamedText.size()));

@@ -9,6 +9,7 @@
 #include "platform/AppPaths.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
+#include "runtime/ContextUsage.h"
 #include "runtime/EvidenceCapture.h"
 #include "runtime/WorkerSession.h"
 
@@ -523,6 +524,56 @@ private slots:
              ProviderCodec::message("assistant", prefix + ending));
     server.respond(2, protocol, "Next answer");
     QTRY_VERIFY(!running());
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void summaryDoesNotConsumeTheFirstChatReply() {
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    auto profile = server.profile();
+    profile.ContextTokens = 64000;
+    profile.OutputTokens = 8192;
+    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                          false, ""));
+
+    // The first turn fits, but its measured usage triggers a checkpoint
+    // before the next question. The older text exceeds the retained suffix.
+    workspace.setDraft(QString(24000, u'春'));
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const QJsonObject message{
+        {"type", "message"},
+        {"role", "assistant"},
+        {"content",
+         QJsonArray{QJsonObject{{"type", "output_text"}, {"text", "Noted."}}}}};
+    server.sendJson(0, {{"status", "completed"},
+                        {"output", QJsonArray{message}},
+                        {"usage", QJsonObject{{"input_tokens", 52000},
+                                              {"output_tokens", 18}}}});
+    QTRY_VERIFY(!workspace.running());
+
+    workspace.setDraft("Write two lines about spring");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QCOMPARE(server.Requests[1]["instructions"].toString(),
+             compactionInstructions());
+    server.respond(
+        1, profile.Protocol,
+        R"({"objective":"Spring","facts":[],"evidence":[],"open_questions":[],"next_steps":[]})");
+    QTRY_COMPARE(server.Requests.size(), 3);
+    server.cutOff(2, profile.Protocol, "微风拂过，");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QVERIFY(!server.Requests[3].contains("tools"));
+    server.respond(3, profile.Protocol, "柳条轻摇。");
+    QTRY_VERIFY(!workspace.running());
+    const auto answer = workspace.messages().last().toMap();
+    QCOMPARE(answer["status"].toString(), "succeeded");
+    QCOMPARE(answer["text"].toString(), "微风拂过，柳条轻摇。");
+    QCOMPARE(server.Requests.size(), 4);
     QVERIFY(workspace.prepareClose());
   }
 

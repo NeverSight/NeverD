@@ -1366,8 +1366,9 @@ explicit token and round limits, shared by all of its subtasks.
 When the provider reports an output limit, Harness allows one recovery
 request without increasing the configured limit. For an ordinary main or
 side chat with no project objects, workbench attachment or attached context,
-if the first response contains only public prose and no tool calls, Harness
-asks for just the missing text. This request has no tools and carries only
+if the first reply contains only public prose and no tool calls, Harness
+asks for just the missing text. A context summary before the reply does
+not consume this opportunity. This request has no tools and carries only
 the current question, the visible opening and a temporary instruction in
 its message history. A successful continuation becomes one assistant
 message, including in saved history and Markdown exports. Both requests
