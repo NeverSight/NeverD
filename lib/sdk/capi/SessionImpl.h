@@ -961,20 +961,17 @@ struct Session {
       return;
     const auto Symbols = Img.getFunctionSymbols();
     Functions.reserve(Symbols.size());
-    // Loader boundary guesses are provisional. A completed detector run can
-    // refute one, but cannot withdraw a stated symbol or a user's identity.
-    // Keep this gate in rebuilding the list so lazy analysis cannot resurrect
-    // a rejected guess after discovery has reconciled the catalog.
-    std::unordered_set<va_t> Confirmed;
-    if (DiscoveredFunctions && llvm::any_of(Symbols, [](const Symbol *Sym) {
-          return Sym->IsBoundaryGuess;
-        })) {
-      Confirmed.reserve(DiscoveredFunctions->size());
+    // Loader boundary guesses are provisional, as the image keeps them
+    // (BinaryImage::boundaryGuessFunctionStarts). A completed detector run can
+    // refute one, but cannot withdraw a stated symbol, a guess that debug
+    // information names, or a user's identity. Keep this gate in rebuilding
+    // the list so lazy analysis cannot resurrect a rejected guess after
+    // discovery has reconciled the catalog.
+    std::set<va_t> Refuted;
+    if (DiscoveredFunctions) {
+      Refuted = Img.boundaryGuessFunctionStarts();
       for (const auto &[Entry, Name] : *DiscoveredFunctions)
-        Confirmed.insert(Entry);
-      for (const Symbol *Symbol : Symbols)
-        if (!Symbol->IsBoundaryGuess)
-          Confirmed.insert(Symbol->Addr);
+        Refuted.erase(Entry);
     }
     // The export each address names first, as findExportAt finds it, for
     // every symbol at once: an image can hold thousands of both.
@@ -983,8 +980,7 @@ struct Session {
     for (const Export &Exp : Img.Exports)
       ExportAt.try_emplace(Exp.Addr, &Exp);
     for (const Symbol *Symbol : Symbols) {
-      if (DiscoveredFunctions && Symbol->IsBoundaryGuess &&
-          !Confirmed.count(Symbol->Addr) && !Renames.count(Symbol->Addr) &&
+      if (Refuted.count(Symbol->Addr) && !Renames.count(Symbol->Addr) &&
           !FunctionEdits.count(Symbol->Addr))
         continue;
       // A name that states nothing gives way to the export there, as the

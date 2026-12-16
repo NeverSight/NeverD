@@ -1093,7 +1093,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                           MarkedEntries.count(Addr) != 0 ||
                           (!IsX64LinkedCodeAddresses &&
                            CodeNamedTargets.count(Addr) != 0),
-                      ARMUnwindCandidates.count(Addr) || ReferenceOnly, Names)
+                      ARMUnwindCandidates.count(Addr) || ReferenceOnly, Names,
+                      X64BoundaryGuesses.count(Addr) != 0 &&
+                          !CodeNamedTargets.count(Addr))
               ? 1
               : 0;
     };
@@ -1354,9 +1356,11 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 // verifyFunctionDecode
 //===----------------------------------------------------------------------===//
 
-bool FuncDetector::verifyFunctionDecode(
-    const BinaryImage &Img, Decoder &Dec, va_t Addr, bool KeepInconclusive,
-    bool RequireCallableExit, const libc::NoReturnTargetIndex *Names) {
+bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
+                                        va_t Addr, bool KeepInconclusive,
+                                        bool RequireCallableExit,
+                                        const libc::NoReturnTargetIndex *Names,
+                                        bool PaddingOnly) {
   if (!Img.isFunctionEntryCandidateAt(Addr))
     return false;
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
@@ -1390,6 +1394,7 @@ bool FuncDetector::verifyFunctionDecode(
       Dec.setText(true);
   });
   bool SawTerminator = false;
+  bool StateTransferEnd = false;
   for (int I = 0; I < kMaxInsns; ++I) {
     func_detect_detail::checkCancellation(Cancellation);
     size_t Off = static_cast<size_t>(Cur - Seg->VA);
@@ -1431,9 +1436,15 @@ bool FuncDetector::verifyFunctionDecode(
         Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
             Dec.currentMode())
       return false;
+    // Padding is a run of traps. A start only padding suggests whose first
+    // instruction is a trap too (`40 cc`, an int3 under a REX prefix) is more
+    // of it.
+    if (PaddingOnly && Cur == Addr && Dec.isResumableTrap(DI))
+      return false;
 
     if (Dec.isFunctionTerminator(DI)) {
       SawTerminator = true;
+      StateTransferEnd = Dec.isTerminalStateTransfer(DI);
       break;
     }
     Cur += Sz;
@@ -1446,8 +1457,11 @@ bool FuncDetector::verifyFunctionDecode(
   // conditional arm. Let the existing reachable probe establish a callable
   // exit before retaining that candidate. An exhausted or unsupported probe
   // cannot stand in for the missing evidence.
+  // A far, interrupt or system transfer returns to no caller. Code that only
+  // a prologue after padding begins, and that ends so, is no function unless
+  // a path of it shows a callable exit.
   const bool NeedsCallableExit =
-      RequireCallableExit ||
+      RequireCallableExit || (PaddingOnly && StateTransferEnd) ||
       (!SawTerminator && !KeepInconclusive &&
        !hasBoundedSemanticTerminator(Img, Dec, Addr, Cancellation, Names));
 

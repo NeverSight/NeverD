@@ -162,6 +162,12 @@ public:
   /// Whether \p I ends a function's straight-line decode (ret/jmp/ud2/...).
   static bool isFunctionTerminator(const cs_insn *I);
 
+  /// Whether \p I is a terminal state transfer: a far, interrupt or system
+  /// return, a far jump, or a system entry or secure initialization. These
+  /// leave the ordinary call/return domain (see liftControl) and return to no
+  /// caller of the code that runs them.
+  static bool isTerminalStateTransfer(const cs_insn *I);
+
   /// Whether \p I returns to its caller: the near `ret`. Far, interrupt and
   /// syscall returns are terminal state transfers (see liftControl), not
   /// returns to the caller of the lifted function.

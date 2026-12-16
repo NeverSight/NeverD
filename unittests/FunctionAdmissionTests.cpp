@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -259,6 +260,68 @@ TEST(FunctionAdmission, UnwindlessJumpTargetsUseActualChunkOwnership) {
         return F.Entry == Owner;
       }));
     }
+}
+
+TEST(FunctionAdmission, APaddingGuessThatEndsInAFarReturnNeedsAnExit) {
+  // After padding: `mov eax,1; jle <far jump>; popfq; retf`, where the jle
+  // reaches a far jump through memory. A far return returns to no caller, so
+  // a start that only the padding suggests needs a callable exit on a path,
+  // which the far jump cannot show. A direct call to the start is evidence
+  // of its own and keeps the earlier admission.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Guess = Primary + 0x20;
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<uint8_t> Code =
+        Called ? std::vector<uint8_t>{0xe8, 0x1b, 0, 0, 0, 0xc3} // call; ret
+               : std::vector<uint8_t>{0xc3};                     // ret
+    Code.resize(0x10, 0xcc);
+    Code.insert(Code.end(), {0xff, 0x2c, 0x24}); // jmp far [rsp]
+    Code.resize(0x20, 0xcc);
+    // mov eax,1; jle -0x17; popfq; retf
+    Code.insert(Code.end(), {0xb8, 1, 0, 0, 0, 0x7e, 0xe9, 0x9d, 0xcb});
+    BinaryImage Img = makeCodeFixture(Primary, Code);
+    Img.Entry = Primary;
+    Img.Symbols.push_back(Symbol::makeFunc(Primary));
+    Symbol Padding = Symbol::makeFunc(Guess);
+    Padding.IsBoundaryGuess = true;
+    Img.Symbols.push_back(Padding);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_TRUE(llvm::any_of(
+        Functions, [&](const auto &F) { return F.first == Primary; }));
+    EXPECT_EQ(llvm::any_of(Functions,
+                           [&](const auto &F) { return F.first == Guess; }),
+              Called);
+  }
+}
+
+TEST(FunctionAdmission, APaddingGuessThatIsATrapIsMorePadding) {
+  // `40 cc` after padding reads as a REX prefix, a prologue byte, but the
+  // instruction it begins is an int3. Only a direct call makes it an entry.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Guess = Primary + 0x10;
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<uint8_t> Code =
+        Called ? std::vector<uint8_t>{0xe8, 0x0b, 0, 0, 0, 0xc3} // call; ret
+               : std::vector<uint8_t>{0xc3};                     // ret
+    Code.resize(0x10, 0xcc);
+    Code.insert(Code.end(), {0x40, 0xcc, 0xc3}); // rex int3; ret
+    BinaryImage Img = makeCodeFixture(Primary, Code);
+    Img.Entry = Primary;
+    Img.Symbols.push_back(Symbol::makeFunc(Primary));
+    Symbol Padding = Symbol::makeFunc(Guess);
+    Padding.IsBoundaryGuess = true;
+    Img.Symbols.push_back(Padding);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_EQ(llvm::any_of(Functions,
+                           [&](const auto &F) { return F.first == Guess; }),
+              Called);
+  }
 }
 
 TEST(FunctionAdmission, UnwindlessEntriesStillRequireCompleteDecoding) {

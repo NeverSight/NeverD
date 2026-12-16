@@ -1860,8 +1860,14 @@ COFF `IMAGE_SCN_CNT_CODE` is instruction-storage evidence independently of
 page execute permission. Ownership, selected pipeline entries and SDK batch
 selection share that distinction without changing the image's page flags.
 A completed SDK discovery run reconciles provisional loader boundary guesses
-against the detector result. Stated symbols and user-created or renamed
-identities remain; a later catalog rebuild cannot resurrect a refuted guess.
+against the detector result: it refutes only the guesses
+`BinaryImage::boundaryGuessFunctionStarts` counts. Stated symbols, guesses that
+debug information names, and user-created or renamed identities remain; a later
+catalog rebuild cannot resurrect a refuted guess. `decompile --check-all`
+counts that reconciled list. A start that only padding suggests is more
+padding when its first instruction is a trap, and needs a callable exit when
+its straight-line decode ends in a far, interrupt or system transfer, which
+returns to no caller (`Decoder::isTerminalStateTransfer`).
 Patch/lift output requires every explicitly selected entry to survive into
 MedIR before LLVM emission. Automatically included exception callbacks cannot
 substitute for a rejected parent. Failures retain the entry's audit disposition

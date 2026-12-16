@@ -474,8 +474,8 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
 #if defined(__APPLE__)
                      "-fuse-ld=lld",
 #endif
-                     "-O1", "-fPIC", "-shared",
-                     "-nostdlib", Source.string(), "-o", Library.string()});
+                     "-O1", "-fPIC", "-shared", "-nostdlib", Source.string(),
+                     "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
                  << Built.err;
@@ -495,6 +495,55 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
   EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
 }
 
+TEST_F(ELFFunctionListingTest, TheCensusDecompilesTheFunctionsDiscoveryKeeps) {
+  // `mov eax,7; ret`, padding, and a prologue byte before a byte that does
+  // not decode: the loader guesses a function after the padding, which
+  // discovery refutes. The census reads the list discovery reconciles, as
+  // the workbench and fast-decompile do.
+  using namespace llvm::ELF;
+  using ELFT = llvm::object::ELF64LE;
+  constexpr uint64_t Code = 0x100;
+  const uint8_t Body[] = {0xb8, 7, 0, 0, 0, 0xc3, 0xcc, 0x55, 0x06};
+  std::vector<uint8_t> Bytes(Code + sizeof(Body), 0);
+  std::copy(std::begin(Body), std::end(Body), Bytes.begin() + Code);
+  ELFT::Ehdr Header{};
+  std::memcpy(Header.e_ident, ElfMagic, 4);
+  Header.e_ident[EI_CLASS] = ELFCLASS64;
+  Header.e_ident[EI_DATA] = ELFDATA2LSB;
+  Header.e_ident[EI_VERSION] = EV_CURRENT;
+  Header.e_type = ET_EXEC;
+  Header.e_machine = EM_X86_64;
+  Header.e_version = EV_CURRENT;
+  Header.e_entry = ImageBase + Code;
+  Header.e_phoff = sizeof(ELFT::Ehdr);
+  Header.e_ehsize = sizeof(ELFT::Ehdr);
+  Header.e_phentsize = sizeof(ELFT::Phdr);
+  Header.e_phnum = 1;
+  Header.e_shentsize = sizeof(ELFT::Shdr);
+  ELFT::Phdr Load{};
+  Load.p_type = PT_LOAD;
+  Load.p_flags = PF_R | PF_X;
+  Load.p_vaddr = ImageBase;
+  Load.p_paddr = ImageBase;
+  Load.p_filesz = Bytes.size();
+  Load.p_memsz = Bytes.size();
+  Load.p_align = 0x1000;
+  std::memcpy(Bytes.data(), &Header, sizeof(Header));
+  std::memcpy(Bytes.data() + sizeof(Header), &Load, sizeof(Load));
+  const fs::path Path = tmpFile("census.elf");
+  std::ofstream Output(Path, std::ios::binary);
+  Output.write(reinterpret_cast<const char *>(Bytes.data()),
+               static_cast<std::streamsize>(Bytes.size()));
+  Output.close();
+  ASSERT_TRUE(Output.good());
+  const RunResult Census =
+      exec(ndBin(), {"decompile", "--check-all", Path.string()});
+  EXPECT_TRUE(Census.ok()) << Census.err;
+  EXPECT_TRUE(Census.errContains("CENSUS summary denominator=1 "))
+      << Census.err;
+  EXPECT_TRUE(Census.errContains("CENSUS result ok")) << Census.err;
+}
+
 TEST_F(ELFFunctionListingTest, AnEntryInDataSaysItHoldsNoCode) {
   // An address of the image's data that a function is asked for at holds
   // no instruction: the failure names the section and says so.
@@ -507,8 +556,8 @@ TEST_F(ELFFunctionListingTest, AnEntryInDataSaysItHoldsNoCode) {
 #if defined(__APPLE__)
                      "-fuse-ld=lld",
 #endif
-                     "-O1", "-fPIC", "-shared",
-                     "-nostdlib", Source.string(), "-o", Library.string()});
+                     "-O1", "-fPIC", "-shared", "-nostdlib", Source.string(),
+                     "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
                  << Built.err;
@@ -746,13 +795,12 @@ shared_and:
 .size shared_and, .-shared_and
 )";
   const fs::path Library = tmpFile("carries.so");
-  const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu",
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu",
 #if defined(__APPLE__)
-                     "-fuse-ld=lld",
+                                    "-fuse-ld=lld",
 #endif
-                     "-fPIC", "-shared",
-                     "-nostdlib", "-o", Library.string(), Source.string()});
+                                    "-fPIC", "-shared", "-nostdlib", "-o",
+                                    Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
@@ -861,13 +909,12 @@ three:
   .double 3.0
 )";
   const fs::path Library = tmpFile("plain-sse.so");
-  const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu",
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu",
 #if defined(__APPLE__)
-                     "-fuse-ld=lld",
+                                    "-fuse-ld=lld",
 #endif
-                     "-fPIC", "-shared",
-                     "-nostdlib", "-o", Library.string(), Source.string()});
+                                    "-fPIC", "-shared", "-nostdlib", "-o",
+                                    Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   const auto Read = [&](const fs::path &Path) {
     std::ifstream Input(Path);
@@ -995,13 +1042,12 @@ kept:
 .size kept, .-kept
 )";
   const fs::path Library = tmpFile("compare-masks.so");
-  const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu",
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu",
 #if defined(__APPLE__)
-                     "-fuse-ld=lld",
+                                    "-fuse-ld=lld",
 #endif
-                     "-fPIC", "-shared",
-                     "-nostdlib", "-o", Library.string(), Source.string()});
+                                    "-fPIC", "-shared", "-nostdlib", "-o",
+                                    Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   const auto Read = [&](const fs::path &Path) {
     std::ifstream Input(Path);
@@ -1169,9 +1215,9 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
   EXPECT_EQ(Text.find("not_a_function"), std::string::npos) << Text;
   const fs::path DataOnly = tmpFile("ida-data-only.i64");
   Write(DataOnly, std::string(Digest.begin(), Digest.end()), /*OnlyData=*/true);
-  const auto NoCode =
-      exec(ndBin(), {"decompile", "--ida-database", DataOnly.string(), "-o",
-                     tmpFile("ida-data-only.c.out").string(), Library.string()});
+  const auto NoCode = exec(
+      ndBin(), {"decompile", "--ida-database", DataOnly.string(), "-o",
+                tmpFile("ida-data-only.c.out").string(), Library.string()});
   EXPECT_NE(NoCode.exitCode, 0);
   EXPECT_NE(NoCode.err.find("no function names where the image maps code"),
             std::string::npos)
@@ -1201,13 +1247,12 @@ int pick_checked(const char *xs, unsigned long n, unsigned long i) {
 }
 )";
   const fs::path Library = tmpFile("indexed.so");
-  const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu",
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu",
 #if defined(__APPLE__)
-                     "-fuse-ld=lld",
+                                    "-fuse-ld=lld",
 #endif
-                     "-O2", "-fPIC", "-shared",
-                     "-nostdlib", "-o", Library.string(), Source.string()});
+                                    "-O2", "-fPIC", "-shared", "-nostdlib",
+                                    "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
@@ -1501,8 +1546,8 @@ TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {
 #if defined(__APPLE__)
                      "-fuse-ld=lld",
 #endif
-                     "-O1", "-fPIC", "-shared",
-                     "-nostdlib", Source.string(), "-o", Library.string()});
+                     "-O1", "-fPIC", "-shared", "-nostdlib", Source.string(),
+                     "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
                  << Built.err;
