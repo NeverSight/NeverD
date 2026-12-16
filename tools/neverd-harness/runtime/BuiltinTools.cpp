@@ -33,15 +33,19 @@ namespace {
 QJsonObject findMatches(const QString &directory, const QString &glob,
                         const QString &query, int offset, int limit,
                         const std::atomic_bool &stop) {
-  const QDir root(directory);
+  // Compare entries and their root in the same namespace (e.g. on macOS
+  // /var is an alias for /private/var). Only resolve the chosen root;
+  // continue to exclude links and junctions below it.
+  const auto canonical = QDir(directory).canonicalPath();
   const QRegularExpression pattern(
       QRegularExpression::wildcardToRegularExpression(
           glob.isEmpty() ? QStringLiteral("*") : glob));
-  if (!root.exists() || !pattern.isValid() || glob.contains('/') ||
+  if (canonical.isEmpty() || !pattern.isValid() || glob.contains('/') ||
       glob.contains('\\') || query.contains('\n'))
     return {{"error", "Use an existing project, a filename glob and a "
                       "single-line literal query."}};
-  QStringList pending{root.absolutePath()};
+  const QDir root(canonical);
+  QStringList pending{canonical};
   QJsonArray matches;
   qint64 seen = 0;
   const auto append = [&](QJsonObject row) {

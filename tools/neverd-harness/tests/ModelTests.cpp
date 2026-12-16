@@ -1073,6 +1073,33 @@ private slots:
     QCOMPARE(server.Requests.size(), refused && !named ? 3 : 2);
   }
 
+#ifndef Q_OS_WIN
+  void projectSearchResolvesTheRootButNotChildLinks() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto project = dir.filePath("project");
+    const auto alias = dir.filePath("alias");
+    QVERIFY(QDir().mkpath(project + "/notes"));
+    QVERIFY(QFile::link(project, alias));
+    for (const auto &path :
+         {project + "/notes/log.txt", dir.filePath("outside.txt")}) {
+      QFile file(path);
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write("header\nobserved\n");
+    }
+    QVERIFY(QFile::link(dir.filePath("outside.txt"), project + "/link.txt"));
+    QVERIFY(QFile::link(project + "/notes", project + "/duplicate"));
+    QJsonObject page;
+    QObject owner;
+    builtin::search(&owner, alias, "*.txt", "observed", 0, 10,
+                    [&](auto result) { page = result; });
+    QTRY_VERIFY(!page.isEmpty());
+    const auto rows = page["matches"].toArray();
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().toObject()["path"].toString(), "notes/log.txt");
+    QCOMPARE(rows.first().toObject()["line"].toInt(), 2);
+  }
+#endif
   void builtinsUseTheNativeToolLoop_data() {
     QTest::addColumn<bool>("delegate");
     QTest::addColumn<bool>("implicit");
