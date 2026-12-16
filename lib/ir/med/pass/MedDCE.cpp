@@ -57,19 +57,20 @@ struct DCEValueKeyInfo : llvm::DenseMapInfo<std::pair<int, int>> {
 // A full-width nonzero count guarantees at least one comparison, regardless
 // of the incoming ZF. A test of the enclosing register is not sufficient for
 // an address-size override: the low part alone may still be zero.
-bool nonemptyRep(const MedFunc &Func, const MedBlock &B, const MedVar &Count) {
+bool nonemptyRep(const MedFunc &Func, const MedBlock &B, const MedVar &Count,
+                 const auto &BlockById) {
   if (Count.isConst())
     return (Count.ConstVal &
             llvm::maskTrailingOnes<uint64_t>(Count.Size * 8)) != 0;
   if (Count.Id < 0 || B.isFunctionEntry(Func.Entry) || B.Preds.size() != 1 ||
       !B.ExceptionalPreds.empty() || B.Role != MedBlockRole::Machine)
     return false;
-  const MedBlock &Pred = Func.Blocks[B.Preds.front()];
-  if (Pred.Succs.size() != 2 || Pred.Ops.size() < 2 ||
-      !Pred.ExceptionalSuccs.empty())
+  const auto *Pred = BlockById(B.Preds.front());
+  if (!Pred || Pred->Succs.size() != 2 || Pred->Ops.size() < 2 ||
+      !Pred->ExceptionalSuccs.empty())
     return false;
-  const auto &Branch = Pred.Ops.back();
-  const auto &Test = Pred.Ops[Pred.Ops.size() - 2];
+  const auto &Branch = Pred->Ops.back();
+  const auto &Test = Pred->Ops[Pred->Ops.size() - 2];
   if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
       !Branch.Inputs[0].isConst() ||
       (Test.Opcode != NdOp::INT_EQUAL && Test.Opcode != NdOp::INT_NOTEQUAL) ||
@@ -78,18 +79,22 @@ bool nonemptyRep(const MedFunc &Func, const MedBlock &B, const MedVar &Count) {
       !Test.Inputs[1].isConst() || Test.Inputs[1].ConstVal != 0)
     return false;
   const auto Target = Branch.Inputs[0].ConstVal;
-  const auto &Other =
-      Func.Blocks[Pred.Succs[Pred.Succs.front() == B.Id ? 1 : 0]];
-  return Other.Role == MedBlockRole::Machine &&
-         B.StartAddr != Other.StartAddr &&
-         Target == (Test.Opcode == NdOp::INT_NOTEQUAL ? B : Other).StartAddr;
+  const auto &Succs = Pred->Succs;
+  if (!llvm::is_contained(Succs, B.Id))
+    return false;
+  const auto *Other =
+      BlockById(Succs.front() == B.Id ? Succs.back() : Succs.front());
+  return Other && Other->Role == MedBlockRole::Machine &&
+         B.StartAddr != Other->StartAddr &&
+         Target == (Test.Opcode == NdOp::INT_NOTEQUAL ? B.StartAddr
+                                                      : Other->StartAddr);
 }
 
 // Normal completion of a nonempty SCAS/CMPS replaces all arithmetic flags.
 // Peel only the arithmetic contributions of X86LiftRepState's status pack;
 // DF selects the memory traversal and must survive, even when nonconstant.
 void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
-                   const auto &Defs) {
+                   const auto &Defs, const auto &BlockById) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (Id != Intrinsic::X86RepScasState && Id != Intrinsic::X86RepCmpsState)
     return;
@@ -97,7 +102,7 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
   const auto &Count = Op.Inputs[Id == Intrinsic::X86RepScasState ? 2 : 3];
   if (!B.ExceptionalSuccs.empty() || !x86RepShapeIsValid(Id, Shape) ||
       x86RepControl(Id, A, *Shape.Descriptor)->AddressBytes != Count.Size ||
-      !nonemptyRep(Func, B, Count))
+      !nonemptyRep(Func, B, Count, BlockById))
     return;
   auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
     if (V.Kind != MedVar::Temp || V.Id < 0)
@@ -972,9 +977,9 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       if (isEssential(Op)) {
         if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 6 &&
             Op.Inputs[0].isConst() && SourceReturnProjectionEnabled &&
-            !Func.SkippedSSA &&
+            !Func.SkippedSSA && UniqueBlockIds &&
             (TargetArch == Arch::X86 || TargetArch == Arch::X64))
-          trimRepStatus(Func, Blk, Op, TargetArch, OpDefs);
+          trimRepStatus(Func, Blk, Op, TargetArch, OpDefs, blockById);
         markInputs(Op);
       }
   while (!Worklist.empty()) {
