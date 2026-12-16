@@ -23,6 +23,9 @@ gives its name, `file_size`, `sha256` and the engine's reason as `load_error`,
 read no image (`solve_constraints`, `simplify_expression`, `optimize_llvm_ir`)
 answer as usual. Only those available tools are listed; direct calls that
 require an image still answer `not_loaded` with the reason.
+For such files the native `analysis_tools_open` response also includes the
+metadata's `load_error`, so an already requested image tool can be declined
+with that reason without dispatching an unlisted operation.
 Normal worker framing, request IDs and cancellation apply.
 
 The optional bounded analysis tools in the session catalog follow the

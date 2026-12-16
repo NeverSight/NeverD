@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 #include "AnalysisSession.h"
 
+#include "common/binary/Tools.h"
 #include "common/transport/Json.h"
 #include "models/ModelProfile.h"
 
@@ -321,6 +322,8 @@ void AnalysisSession::start(const QString &executable,
                   done({{"error", "ND returned an invalid tool catalog."}});
                   return;
                 }
+                if (Mode == Transport::Worker && !attached)
+                  LoadError = result["load_error"].toString().trimmed();
                 for (const auto &tool : result["tools"].toArray()) {
                   const auto name = tool.toObject().value("name").toString();
                   if (!attached ||
@@ -393,6 +396,16 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
     return 0;
   }
   if (!supportsReadOnly(tool)) {
+    if (!LoadError.isEmpty()) {
+      const auto *query = binary_tools::findAnalysisQuery(tool.toStdString());
+      if (!query || query->ReadsImage) {
+        done({{"error_code", "not_loaded"},
+              {"error", LoadError + ". No image to read. Use read_file_bytes "
+                                    "with a file offset."},
+              {"tool", tool}});
+        return 0;
+      }
+    }
     done({{"error_code", "nd_tool_unavailable"},
           {"error", "The analysis provider does not advertise this read-only "
                     "tool. Use the "

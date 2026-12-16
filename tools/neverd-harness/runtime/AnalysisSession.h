@@ -63,6 +63,7 @@ private:
   QHash<qint64, Done> Pending;
   QHash<qint64, QTimer *> Timers;
   QJsonArray Tools;
+  QString LoadError;
   qint64 NextId = 0;
   int TimeoutMs = 0;
   Transport Mode = Transport::Worker;

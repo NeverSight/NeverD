@@ -117,6 +117,7 @@ def unloadable(executable, root, clients):
     metadata = json.loads(tool(client, "project_metadata"))
     assert metadata["path"] == "bad-input.dat" and metadata["file_size"] == str(len(data)), metadata
     assert metadata["load_error"] == "mock load failure", metadata
+    assert listed["load_error"] == metadata["load_error"], listed
     read = json.loads(tool(client, "read_file_bytes", {"file_offset": "0x4", "size": 2}))
     assert read["data"] == data[4:6].hex() and read["bytes_read"] == 2, read
     overview = json.loads(tool(client, "inspect_binary_overview"))

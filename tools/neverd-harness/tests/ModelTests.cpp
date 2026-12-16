@@ -758,6 +758,11 @@ private slots:
              qPrintable(output("code")));
     QVERIFY2(output("metadata").contains("load_error"),
              qPrintable(output("metadata")));
+    QVERIFY(output("code").contains("flag.enc"));
+    QVERIFY(!advertises(server.Requests[1], "read_disassembly"));
+    QVERIFY(!advertises(server.Requests[1], "symbolic_explore"));
+    QVERIFY(advertises(server.Requests[1], "read_file_bytes"));
+    QVERIFY(advertises(server.Requests[1], "solve_constraints"));
     const auto sent = QJsonDocument(server.Requests[1]).toJson();
     QVERIFY2(!sent.contains("host folder"), sent.constData());
   }

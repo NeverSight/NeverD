@@ -64,7 +64,12 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     // reader without the host's file system, so they name files.
     Files = std::make_unique<binary_tools::NamedFilesBackend>(*Backend);
     Queries = std::make_unique<binary_tools::Queries>(*Files);
-    return Queries->listTools();
+    auto Catalog = Queries->listTools();
+    // A model can already have requested an image tool in the batch that
+    // opened this file. Let the client explain its absence without calling it.
+    if (!Backend->attached() && Metadata.contains("load_error"))
+      Catalog["load_error"] = std::move(Metadata["load_error"]);
+    return Catalog;
   }
   if (!Queries)
     throw Error("no_session", "Open a binary tool session first");
