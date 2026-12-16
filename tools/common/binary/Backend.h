@@ -29,6 +29,7 @@ class Engine;
 
 namespace neverd::binary_tools {
 using transport::Json;
+struct AnalysisQuery;
 
 class Backend {
 public:
@@ -41,6 +42,8 @@ public:
   /// Whether the session is a workbench's, which offers its selection and
   /// navigation.
   virtual bool attached() const = 0;
+  /// Discovery only. A direct call still reports the original SDK error.
+  virtual bool offersAnalysis(const AnalysisQuery &) const { return true; }
   /// Analysis that runs while no request waits: function discovery and the
   /// reference index, as the worker runs them between requests.  Each step
   /// is bounded, so a request waits for one step at most; a step that could
@@ -61,6 +64,7 @@ public:
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return false; }
+  bool offersAnalysis(const AnalysisQuery &Query) const override;
   bool hasIdleWork() const override;
   bool idleStep() override;
 };
@@ -107,6 +111,7 @@ class AttachBackend final : public Backend {
   struct Channel;
   std::unique_ptr<Channel> Session;
   std::uint64_t Serial = 0;
+  Json OptionalReads;
 
   Json next();
 
@@ -119,6 +124,7 @@ public:
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return true; }
+  bool offersAnalysis(const AnalysisQuery &Query) const override;
 };
 
 /// A session whose answers name the input and the files read with it by
@@ -139,6 +145,9 @@ public:
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return Inner.attached(); }
+  bool offersAnalysis(const AnalysisQuery &Query) const override {
+    return Inner.offersAnalysis(Query);
+  }
   bool hasIdleWork() const override { return Inner.hasIdleWork(); }
   bool idleStep() override { return Inner.idleStep(); }
 };

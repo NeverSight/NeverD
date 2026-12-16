@@ -6577,6 +6577,42 @@
       }
     },
     {
+      "id": "emulation.build-features",
+      "kind": "execution",
+      "status": "experimental",
+      "owner": "emulation",
+      "targets": [
+        "linked SDK"
+      ],
+      "docs": [
+        "tools/neverd-mcp/README.md"
+      ],
+      "limitations": [
+        "reports the compiled process and driver entry points only, not host availability or compatibility with an individual input"
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.EmulationFeaturesMatchLibraryConfiguration",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_emulation_features_v1"
+        ],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "emulation.cpu-configuration",
       "kind": "execution",
       "status": "experimental",

@@ -3619,6 +3619,9 @@ if(TARGET neverd_shared)
     LLVMSupport
   )
 
+  target_compile_definitions(NeverDSemanticCAPITests PRIVATE
+    TEST_CPU_EMULATION=$<BOOL:${NEVERD_ENABLE_CPU_EMULATION}>
+    TEST_DRIVER_EMULATION=$<BOOL:${NEVERD_ENABLE_DRIVER_EMULATION}>)
   add_dependencies(NeverDSemanticCAPITests neverd_shared)
 
   add_neverd_unittest(NeverDSafetyPatchCAPITests

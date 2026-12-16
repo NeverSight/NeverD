@@ -43,7 +43,10 @@ def run(executable):
         assert "analysis_tools_open" in client.hello["capabilities"]
         listed = ok(client, "analysis_tools_open", {"path": str(image), "sha256": identity})
         names = {entry["name"] for entry in listed["tools"]}
-        assert {"project_metadata", "inspect_binary_overview", "solve_constraints"} <= names, names
+        assert {"project_metadata", "inspect_binary_overview"} <= names, names
+        unavailable = {"solve_constraints", "emulate_process", "emulate_driver_init"}
+        assert unavailable.isdisjoint(client.hello["capabilities"]), client.hello
+        assert unavailable.isdisjoint(names), names
         # This fixture's older ABI has no solver: it must surface a tool
         # error, not report the constraint as undecidable or unsatisfiable.
         missing = ok(client, "analysis_tool_call", {

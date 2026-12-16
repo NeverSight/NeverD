@@ -24,6 +24,13 @@ read no image (`solve_constraints`, `simplify_expression`, `optimize_llvm_ir`)
 answer as usual, and every other tool answers `not_loaded` with the reason.
 Normal worker framing, request IDs and cancellation apply.
 
+The optional bounded analysis tools in the session catalog follow the
+serving engine, not the client. The worker checks the linked entry points
+and, for guest tools, the compiled emulation features. A shared workbench
+reports its worker's supported reads in the broker hello's `optional_reads`
+array. An empty array offers no optional analysis tools; an absent field
+preserves legacy discovery. Direct calls keep their original diagnostics.
+
 `neverd-worker` is a local child process, owns a native C ABI Session and an
 independent optional web session, and has no Qt
 or LLVM linkage of its own. The GUI must launch the bundled worker by explicit

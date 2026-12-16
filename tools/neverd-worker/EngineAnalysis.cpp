@@ -37,6 +37,23 @@ Function resolve(const binary_tools::AnalysisQuery &Query) {
 }
 } // namespace
 
+bool Engine::offersAnalysis(const binary_tools::AnalysisQuery &Query) {
+  if (!engineSymbol<void (*)()>(Query.Symbol))
+    return false;
+  // Old libraries exported guest stubs even in a build without emulation.
+  // Preserve symbol-based discovery when the linked SDK predates the mask.
+  const std::string_view Name = Query.Name;
+  if (Name != "emulate_process" && Name != "emulate_driver_init")
+    return true;
+  const auto Features = engineSymbol<decltype(&neverd_emulation_features_v1)>(
+      "neverd_emulation_features_v1");
+  if (!Features)
+    return true;
+  const auto Required = Name == "emulate_process" ? NEVERD_EMULATION_PROCESS
+                                                  : NEVERD_EMULATION_DRIVER;
+  return (Features() & Required) != 0;
+}
+
 Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
                            const Json &Payload) {
   try {

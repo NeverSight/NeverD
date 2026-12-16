@@ -10,9 +10,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "common/binary/Backend.h"
 #include "Testing.h"
+#include "common/binary/Backend.h"
+#include "common/binary/Queries.h"
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -248,6 +250,34 @@ std::string failure(const std::function<void()> &Run) {
   return {};
 }
 } // namespace
+
+MCP_TEST(AttachedOptionalReadsFollowTheServingWorker) {
+  for (const auto &Offered :
+       {Json(nullptr), Json::array(), Json::array({"solve_constraints"})}) {
+    Workbench Peer([Offered](Connection Socket) {
+      (void)receiveFrame(Socket);
+      Json Hello{{"protocol_major", 1}, {"type", "hello"}};
+      if (!Offered.is_null())
+        Hello["optional_reads"] = Offered;
+      sendFrame(Socket, Hello);
+      drain(Socket);
+    });
+    AttachBackend Session(Peer.Credentials);
+    NamedFilesBackend Files(Session);
+    Queries Service(Files);
+    const auto Tools = Service.listTools().at("tools");
+    const auto Has = [&](const char *Name) {
+      return std::any_of(Tools.begin(), Tools.end(), [&](const auto &Tool) {
+        return Tool.at("name") == Name;
+      });
+    };
+    require(Has("read_decompilation"), "ordinary reads are unaffected");
+    require(Has("solve_constraints") == (Offered.is_null() || !Offered.empty()),
+            "only an absent field implies a legacy broker");
+    require(Has("emulate_process") == Offered.is_null(),
+            "the client cannot lend its guest support to the workbench");
+  }
+}
 
 MCP_TEST(IdleEventsAndLoadProgressDoNotReplaceTheResult) {
   std::promise<Json> Request;

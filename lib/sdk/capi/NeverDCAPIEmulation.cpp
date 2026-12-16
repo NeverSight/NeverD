@@ -23,6 +23,17 @@
 using namespace neverd;
 using namespace neverd::sdk;
 
+extern "C" uint32_t neverd_emulation_features_v1(void) {
+  uint32_t Features = 0;
+#ifdef NEVERD_ENABLE_CPU_EMULATION
+  Features |= NEVERD_EMULATION_PROCESS;
+#endif
+#ifdef NEVERD_ENABLE_DRIVER_EMULATION
+  Features |= NEVERD_EMULATION_DRIVER;
+#endif
+  return Features;
+}
+
 namespace {
 
 const char *runDriver(neverd_session_t Sess, const char *Path,

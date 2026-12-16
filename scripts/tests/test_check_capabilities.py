@@ -3252,6 +3252,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "debug.hardware": "unsupported",
                 "debug.local": "unsupported",
                 "debug.remote": "unsupported",
+                "emulation.build-features": "experimental",
                 "emulation.cpu-configuration": "experimental",
                 "emulation.darwin-process": "experimental",
                 "emulation.linux-process": "experimental",
@@ -3267,6 +3268,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "semantic.synthesis.candidate": "supported",
                 "symbolic.execution.lowir-concolic": "experimental",
                 "symbolic.execution.path-exploration": "experimental",
+                "symbolic.solver.bitvector-constraints": "experimental",
                 "llvm.semantic.synthesis-rewrite": "supported",
                 "jvm.source-recovery": "experimental",
                 "lua.source-recovery": "experimental",
@@ -3446,6 +3448,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "json": [
                     "neverd_emulate_process_json"
                 ]
+            },
+            "emulation.build-features": {
+                "c": ["neverd_emulation_features_v1"],
+                "python": [],
+                "cli": [],
+                "json": [],
             },
             "emulation.cpu-configuration": {
                 "c": ["neverd_cpu_capabilities_json"],
@@ -3820,6 +3828,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd simplify --solver-timeout-ms",
                 ],
                 "json": ["neverd_synthesize_expr_json_v1"],
+            },
+            "symbolic.solver.bitvector-constraints": {
+                "c": ["neverd_solve_constraints_json_v1"],
+                "python": [],
+                "cli": [],
+                "json": ["neverd_solve_constraints_json_v1"],
             },
             "symbolic.execution.path-exploration": {
                 "c": ["neverd_symbolic_explore_json"],

@@ -200,6 +200,13 @@ Opening a resource does not start them. They use the worker's matching C ABI,
 not a shell, a second analysis project or a model-specific adapter. The
 examples below are `name` and `arguments` for a call, not a batch.
 
+Check `tools/list` for the tools available in the serving engine. The
+[SDK feature mask](../../include/neverd/sdk/NeverDCAPIEmulation.h)
+(`neverd_emulation_features_v1`) distinguishes compiled guest support from
+disabled stubs without running a guest. It does not guarantee a compatible
+input or host backend. Older SDKs without the mask retain symbol-based
+discovery. Attached clients use the workbench's advertised capabilities.
+
 | Name | Example arguments | Reading the result |
 | --- | --- | --- |
 | `symbolic_explore` | `{"address":"main","max_paths":8,"include_expressions":true}` | Native LowIR paths and predicates. Check `complete`, `liftComplete`, `exact` and `unmodelledOps`. |

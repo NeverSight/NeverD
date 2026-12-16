@@ -99,6 +99,7 @@ public:
   /// {state, done, total, generation} for heartbeats; null before a load.
   Json backgroundState() const;
   static std::string version();
+  static bool offersAnalysis(const binary_tools::AnalysisQuery &query);
   /// Whether the engine exposes its static x87 support matrix, independently
   /// of binary loading, host probing or execution.
   static bool supportsSafetyScan();

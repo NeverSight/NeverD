@@ -23,6 +23,10 @@ EngineBackend::EngineBackend(std::unique_ptr<worker::Engine> Owned)
 
 EngineBackend::~EngineBackend() = default;
 
+bool EngineBackend::offersAnalysis(const AnalysisQuery &Query) const {
+  return worker::Engine::offersAnalysis(Query);
+}
+
 Json EngineBackend::query(const std::string &Operation, const Json &Payload,
                           const std::optional<std::string> &ExpectedRevision) {
   // The worker's response, as its executor builds one.

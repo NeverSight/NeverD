@@ -2028,6 +2028,7 @@ _declare(
     ["const char *", "unsigned"],
     ownership=Ownership.OWNED_STRING,
 )
+_declare("neverd_emulation_features_v1", "uint32_t", [])
 _declare(
     "neverd_emulate_driver_json",
     "const char *",

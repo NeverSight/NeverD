@@ -7,8 +7,10 @@
 #include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDevirtualize.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
+#include "neverd/sdk/NeverDCAPIEmulation.h"
 #include "neverd/sdk/NeverDCAPILocalTypes.h"
 #include "neverd/sdk/NeverDCAPIPersist.h"
+#include "neverd/sdk/NeverDCAPIProcess.h"
 #include "neverd/sdk/NeverDCAPIQuery.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 #include "neverd/sdk/NeverDCAPISigs.h"
@@ -224,6 +226,17 @@ Json read(const std::filesystem::path &path) {
 }
 } // namespace
 extern "C" {
+// A default SDK still exports these entry points, but has no guest support.
+uint32_t neverd_emulation_features_v1(void) { return 0; }
+const char *neverd_emulate_process_json(neverd_session_t, const char *,
+                                        const char *, const char *) {
+  return nullptr;
+}
+const char *neverd_emulate_driver_json(neverd_session_t, const char *,
+                                       const neverd_driver_options_v1 *) {
+  return nullptr;
+}
+
 neverd_session_t neverd_session_create() {
   std::puts("native stdout: session created");
   std::fflush(stdout);

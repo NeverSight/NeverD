@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+_Static_assert(NEVERD_EMULATION_PROCESS == 1 && NEVERD_EMULATION_DRIVER == 2,
+               "emulation feature ABI drift");
 _Static_assert(NEVERD_PROOF_NOT_RUN == 0, "proof ABI drift");
 _Static_assert(NEVERD_PROOF_UNKNOWN == 3, "proof ABI drift");
 _Static_assert(NEVERD_PROOF_INVALID == 4, "proof ABI drift");

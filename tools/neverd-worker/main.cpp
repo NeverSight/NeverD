@@ -590,7 +590,7 @@ Json hello() {
   if (Engine::loadsDwarfFiles())
     result["capabilities"].push_back("dwarf_load");
   for (const auto &query : neverd::binary_tools::analysisQueries())
-    if (engineSymbol<void (*)()>(query.Symbol))
+    if (Engine::offersAnalysis(query))
       result["capabilities"].push_back(query.Name);
   if (Engine::findsCallPaths())
     for (const char *operation : {"call_paths", "call_tree"})

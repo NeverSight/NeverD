@@ -22,6 +22,13 @@
 extern "C" {
 #endif
 
+enum { NEVERD_EMULATION_PROCESS = 1u << 0, NEVERD_EMULATION_DRIVER = 1u << 1 };
+
+/// Bit mask of guest operations compiled into this library. The entry points
+/// also exist in builds without emulation. This does not probe the host or
+/// imply that an individual image, profile or backend is supported.
+NEVERD_API uint32_t neverd_emulation_features_v1(void);
+
 /// v1 requires struct_size == sizeof(neverd_driver_options_v1). All budgets
 /// must be positive. NULL Options selects 100000 instructions, 64 MiB of guest
 /// memory, 10000 recorded events, 5000 ms, and service name "NeverDDriver".

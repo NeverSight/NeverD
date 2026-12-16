@@ -169,8 +169,12 @@ Queries::Queries(Backend &Session, bool IncludeNavigation) : Session(Session) {
 
 Json Queries::listTools() const {
   Json Listed = Json::array();
-  for (const auto *Each : Tools)
+  for (const auto *Each : Tools) {
+    if (const auto *Query = findAnalysisQuery(Each->Operation);
+        Query && !Session.offersAnalysis(*Query))
+      continue;
     Listed.push_back(Each->Listed);
+  }
   return {{"tools", std::move(Listed)}};
 }
 

@@ -1836,8 +1836,11 @@ void MainWindow::connectSession() {
         close();
       },
       Qt::QueuedConnection);
-  connect(&session_, &Session::selectionChanged, &broker_,
-          &GuiSessionBroker::setSelection);
+  connect(&session_, &Session::selectionChanged, this,
+          [this](const QJsonObject &selection) {
+            broker_.setWorkerCapabilities(session_.workerCapabilities());
+            broker_.setSelection(selection);
+          });
   connect(&broker_, &GuiSessionBroker::queryRequested, &session_,
           &Session::externalQuery);
   connect(&session_, &Session::externalResponse, &broker_,

@@ -128,6 +128,14 @@ TEST(NeverDSemanticCAPI, StableEnumsAndNamesArePinned) {
                "invalid");
 }
 
+TEST(NeverDSemanticCAPI, EmulationFeaturesMatchLibraryConfiguration) {
+  const auto Features = neverd_emulation_features_v1();
+  EXPECT_EQ(bool(Features & NEVERD_EMULATION_PROCESS),
+            bool(TEST_CPU_EMULATION || TEST_DRIVER_EMULATION));
+  EXPECT_EQ(bool(Features & NEVERD_EMULATION_DRIVER),
+            bool(TEST_DRIVER_EMULATION));
+}
+
 TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
   auto Solve = [](const char *Expression) {
     const char *JSON = neverd_solve_constraints_json_v1(Expression, 0);

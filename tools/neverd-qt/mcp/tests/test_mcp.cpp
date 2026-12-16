@@ -33,6 +33,7 @@ private slots:
   void brokerIsExplicitAndRoutesSameSession() {
     GuiSessionBroker broker;
     QVERIFY(!broker.enabled());
+    broker.setWorkerCapabilities({"solve_constraints", "patch_apply"});
     broker.setSelection({{"project_id", "project-1"},
                          {"revision", "71"},
                          {"address", "0xffffffffffffffff"}});
@@ -52,7 +53,10 @@ private slots:
                        {"payload",
                         QJsonObject{{"token", credentials.value("token")}}}});
     QTRY_VERIFY(socket.bytesAvailable() > 4);
-    QCOMPARE(readFrame(socket).value("type").toString(), "hello");
+    const auto hello = readFrame(socket);
+    QCOMPARE(hello.value("type").toString(), "hello");
+    QCOMPARE(hello.value("optional_reads").toArray(),
+             QJsonArray{"solve_constraints"});
     sendFrame(socket, {{"protocol_major", 1},
                        {"request_id", "blocked"},
                        {"operation", "open"},

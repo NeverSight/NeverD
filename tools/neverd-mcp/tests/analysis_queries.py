@@ -18,10 +18,9 @@ QUERIES = {
     "concolic_execute",
     "simplify_expression",
     "solve_constraints",
-    "emulate_process",
-    "emulate_driver_init",
     "optimize_llvm_ir",
 }
+GUEST_QUERIES = {"emulate_process", "emulate_driver_init"}
 ENTRY = "0x400078"
 
 
@@ -92,7 +91,7 @@ class McpSession:
             clientInfo={"name": "neverd-harness", "version": "0.1"},
         )
         self.request("notifications/initialized")
-        check_catalog(self.request("tools/list"))
+        return check_catalog(self.request("tools/list"))
 
     def call(self, name, *, error=False, **args):
         result = self.request("tools/call", name=name, arguments=args)
@@ -118,11 +117,13 @@ class WorkerSession:
         return reply["payload"]
 
     def start(self):
-        assert QUERIES <= set(self.client.hello["capabilities"])
         identity = sha256(self.path.read_bytes()).hexdigest()
-        check_catalog(
+        offered = check_catalog(
             self.request("analysis_tools_open", path=str(self.path.resolve()), sha256=identity)
         )
+        capabilities = set(self.client.hello["capabilities"])
+        assert offered == capabilities & (QUERIES | GUEST_QUERIES), capabilities
+        return offered
 
     def call(self, name, *, error=False, **args):
         result = self.request("analysis_tool_call", name=name, arguments=args)
@@ -132,9 +133,11 @@ class WorkerSession:
 def check_catalog(listing):
     catalog = {t["name"]: t for t in listing["tools"]}
     assert not QUERIES - catalog.keys(), sorted(QUERIES - catalog.keys())
-    for name in QUERIES:
+    offered = (QUERIES | GUEST_QUERIES) & catalog.keys()
+    for name in offered:
         assert catalog[name]["annotations"]["readOnlyHint"]
         assert not catalog[name]["inputSchema"]["additionalProperties"]
+    return offered
 
 
 def report(name, result, error):
@@ -203,7 +206,10 @@ def emulation(session, server, image, enabled):
     image.write_bytes(elf(bytes.fromhex("bf07000000 b83c000000 0f05")))
     profile = "linux-elf64-v1"
     with session(server, image) as nd:
-        nd.start()
+        offered = nd.start()
+        assert ("emulate_process" in offered) == enabled, offered
+        if not enabled:
+            assert not GUEST_QUERIES & offered, offered
         run = nd.call("emulate_process", profile=profile, backend="unicorn", error=not enabled)
         if enabled:
             assert run["stop_reason"] == "exited" and run["exit_status"] == 7, run
@@ -232,7 +238,8 @@ if __name__ == "__main__":
     for session, server in providers:
         if args.driver:
             with session(server, args.driver) as nd:
-                nd.start()
+                offered = nd.start()
+                assert GUEST_QUERIES <= offered, offered
                 result = nd.call("emulate_driver_init")
                 assert result["stop_reason"] == "returned" and result["scenario_success"], (
                     result
