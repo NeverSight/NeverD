@@ -116,3 +116,40 @@ int main(int c, char **v) {
   EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
 #endif
 }
+
+// slot_set stores a pointer parameter whole into an integer member, which C
+// converts only by a cast; slot_move moves a 16-byte array member as one
+// value, which C neither reads nor assigns as one.  Both writers' C must be
+// C: each wrote one of them as a plain assignment.
+TEST_F(X86_64_DebugRecords, MembersTakeOnlyWhatCAssignsThem) {
+  ASSERT_TRUE(fs::exists(debugRecordsObj())) << debugRecordsObj();
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "debug_records_llvm.c" : "debug_records_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), debugRecordsObj().string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    ASSERT_NE(Source.find("slot_set("), std::string::npos) << Source;
+    ASSERT_NE(Source.find("slot_move("), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("= s->tag;"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("s->addr = p;"), std::string::npos) << Source;
+#if defined(__x86_64__) && !defined(_WIN32)
+    if (!hasCrossTargetClang())
+      continue;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+#endif
+  }
+}

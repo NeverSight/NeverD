@@ -7742,8 +7742,11 @@ HighCWriter::loadedMemberAccess(const HighExpr &Load) const {
           typedMemberAccess(Addr, Load.Type ? Load.Type->Size : 0,
                             /*EnterNestedAtZero=*/true, accessClassOf(&Load)))
     return Member;
+  // Nor is a record or an array that no scalar of the load's width reads
+  // the value: C reads no array as one, and an array read is its address.
   if (const TypeRef Type = typedMemberType(Addr);
-      Type && Type->Kind == NdTypeKind::Struct && !Type->IsEnum)
+      Type && ((Type->Kind == NdTypeKind::Struct && !Type->IsEnum) ||
+               Type->Kind == NdTypeKind::Array))
     return std::nullopt;
   return typedMemberAccess(Addr);
 }

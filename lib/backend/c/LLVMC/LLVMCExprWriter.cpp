@@ -2823,16 +2823,26 @@ NdAccessClass accessClassOf(const llvm::Type *Ty) {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedLoadAccess(const llvm::LoadInst &LI) const {
-  return typedRecordAccess(LI.getPointerOperand(), llvmAccessSize(LI.getType()),
-                           /*EnterNestedAtZero=*/true,
-                           accessClassOf(LI.getType()));
+  auto Access = typedRecordAccess(
+      LI.getPointerOperand(), llvmAccessSize(LI.getType()),
+      /*EnterNestedAtZero=*/true, accessClassOf(LI.getType()));
+  // C reads no array as one value, as a load of all a byte array's bytes
+  // would: they read as the machine's value instead.
+  if (Access && Access->Type && Access->Type->Kind == NdTypeKind::Array)
+    return std::nullopt;
+  return Access;
 }
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
   const llvm::Type *Value = SI.getValueOperand()->getType();
-  return typedRecordAccess(SI.getPointerOperand(), llvmAccessSize(Value),
-                           /*EnterNestedAtZero=*/true, accessClassOf(Value));
+  auto Access =
+      typedRecordAccess(SI.getPointerOperand(), llvmAccessSize(Value),
+                        /*EnterNestedAtZero=*/true, accessClassOf(Value));
+  // Nor does C assign an array as one value.
+  if (Access && Access->Type && Access->Type->Kind == NdTypeKind::Array)
+    return std::nullopt;
+  return Access;
 }
 
 std::optional<LLVMCWriter::TypedAccess>

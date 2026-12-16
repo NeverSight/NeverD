@@ -2534,23 +2534,25 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                     enumeratorDisplay(Member->Type, Constant->getZExtValue()))
               Value = *Name;
           // A member the unit's definitions declare takes their type, which
-          // C converts an integer or another pointer to only by a cast.
+          // C converts an integer or another pointer to only by a cast; a
+          // pointer parameter's name is a pointer, whatever the machine
+          // value it carries.
           const llvm::Type *Stored = SI->getValueOperand()->getType();
+          const bool StoredPointer =
+              Stored->isPointerTy() || ParamName != ValNames.end();
           if (Opts.RecordDefinitions && Member->Type &&
               !llvm::isa<llvm::ConstantPointerNull>(SI->getValueOperand()) &&
               !(llvm::isa<llvm::ConstantInt>(SI->getValueOperand()) &&
                 llvm::cast<llvm::ConstantInt>(SI->getValueOperand())
                     ->isZero()) &&
               ((Member->Type->Kind == NdTypeKind::Ptr &&
-                (Stored->isIntegerTy() || Stored->isPointerTy())) ||
-               (Member->Type->Kind == NdTypeKind::Int &&
-                Stored->isPointerTy())))
-            Value =
-                "(__typeof__(" + Member->Text + "))(" +
-                (Stored->isPointerTy() && Member->Type->Kind == NdTypeKind::Int
-                     ? "(uintptr_t)"
-                     : "") +
-                Value + ")";
+                (Stored->isIntegerTy() || StoredPointer)) ||
+               (Member->Type->Kind == NdTypeKind::Int && StoredPointer)))
+            Value = "(__typeof__(" + Member->Text + "))(" +
+                    (StoredPointer && Member->Type->Kind == NdTypeKind::Int
+                         ? "(uintptr_t)"
+                         : "") +
+                    Value + ")";
           OS << Member->Text << " = " << Value << ";\n";
         }
         return;
