@@ -277,6 +277,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // A preflight summary counts towards usage but is not the first reply
     // to the user. Consume eligibility only on a non-summary response.
     const bool firstChatReply = std::exchange(AllowTextContinuation, false);
+    if (turn.UnfinishedTextStream && PendingSteers.isEmpty() &&
+        (firstChatReply || RecoveringOverflow ||
+         !ContinuationPrefix.isEmpty())) {
+      complete({}, turn.Error, RecoveringOverflow, visibleDraft());
+      return;
+    }
     if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
       return;
     // An explicit input rejection is not an output cutoff. Only the first,
@@ -298,7 +304,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     if (RecoveringOverflow &&
         (!turn.Error.isEmpty() || !turn.TextOnly || !turn.Calls.isEmpty())) {
       if (turn.OutputLimited && turn.TextOnly)
-        finishModelFailure(turn.Text, {}, true);
+        finishOutputLimit(turn.Text, true);
       else
         complete({},
                  turn.Error.isEmpty()
@@ -478,6 +484,15 @@ void HarnessLoop::appendText(const QString &text) {
                      : StreamedText);
 }
 
+QString HarnessLoop::visibleDraft() const {
+  // While matching a possible replay, appendText hasn't shown those bytes.
+  if (MatchingPrefix)
+    return ContinuationPrefix;
+  if (StreamedText.startsWith(ContinuationPrefix))
+    return StreamedText;
+  return ContinuationPrefix + StreamedText;
+}
+
 QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
   QJsonArray input{
       ProviderCodec::message("user", Prompt),
@@ -532,7 +547,7 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     return false;
   }
   if (!turn.Error.isEmpty() && !turn.OutputLimited) {
-    complete({}, turn.Error);
+    complete({}, turn.Error, false, ContinuationPrefix);
     return false;
   }
   // A short ending can also be the opening of the draft (e.g. the closing
@@ -541,7 +556,7 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   const auto suffix =
       QStringView(turn.Text).mid(restarted ? ContinuationPrefix.size() : 0);
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
-    finishModelFailure(turn.TextOnly ? turn.Text : QString{}, {}, true);
+    finishOutputLimit(turn.TextOnly ? turn.Text : QString{}, turn.TextOnly);
     return false;
   }
   if (!restarted)
@@ -1203,21 +1218,26 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
   return {};
 }
 
+void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
+  // Some providers send the last text in the terminal event, not a delta.
+  if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
+    appendText(text.mid(StreamedText.size()));
+  if (MatchingPrefix && !StreamedText.isEmpty() &&
+      StreamedText.size() < ContinuationPrefix.size()) {
+    MatchingPrefix = false;
+    emit textDelta(StreamedText);
+  }
+  complete({},
+           tr("The model reached its output limit. You can send "
+              "another message here."),
+           true, plainText ? visibleDraft() : ContinuationPrefix);
+}
+
 void HarnessLoop::finishModelFailure(const QString &text, const QString &error,
                                      bool outputLimited) {
   if (Candidate.Receipt.isEmpty() || Cancelling || !PendingSteers.isEmpty()) {
     if (outputLimited && !OutputSchema && !Cancelling) {
-      // Preserve public prose for the transcript only. Some providers send
-      // the last text in the terminal event instead of streaming it.
-      if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
-        appendText(text.mid(StreamedText.size()));
-      if (MatchingPrefix && !StreamedText.isEmpty() &&
-          StreamedText.size() < ContinuationPrefix.size())
-        emit textDelta(StreamedText);
-      complete({},
-               tr("The model reached its output limit. You can send "
-                  "another message here."),
-               true);
+      finishOutputLimit(text, false);
       return;
     }
     complete(outputLimited ? QString{} : text, error);
@@ -2374,7 +2394,8 @@ void HarnessLoop::cancel() {
       complete({}, tr("Analysis cancelled."));
   });
 }
-void HarnessLoop::complete(QString text, QString error, bool interrupted) {
+void HarnessLoop::complete(QString text, QString error, bool interrupted,
+                           const QString &draft) {
   if (!Running || Completing)
     return;
   Completing = true;
@@ -2383,14 +2404,17 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted) {
     RequestReservation = 0;
   }
   // Current is initialized only after the saved context has been validated.
-  // A failed load must never overwrite that file. Failed/cancelled turns keep
-  // their question and visible diagnosis, without unmatched native tool calls.
+  // A failed load must never overwrite that file.
   Usage.Compacting = false;
+  // Keep diagnostics in the UI. Only an explicitly supplied, public draft
+  // may be replayed as unfinished text on the user's next request.
   if (!error.isEmpty() || Cancelling)
-    PublicReply = false;
+    PublicReply = !Cancelling && !QStringView(draft).trimmed().isEmpty();
   if (!SessionPath.isEmpty() && !Current.isEmpty()) {
-    const QString summary =
-        error.isEmpty() ? text : text + "\nUnfinished task: " + error;
+    QString summary = text;
+    if (!error.isEmpty())
+      summary = PublicReply ? "Unfinished reply:\n" + draft
+                            : text + "\nUnfinished task: " + error;
     QJsonArray items = Current;
     if (!error.isEmpty() && !Calls.isEmpty()) {
       auto results = Results;
@@ -2410,21 +2434,21 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted) {
       error = tr("Unable to persist Harness context: %1").arg(storageError);
     }
   }
-  Tools.close([this, text = std::move(text), error = std::move(error),
-               interrupted] {
-    Running = false;
-    --Budget->Active;
-    Key.clear();
-    Status = Cancelling                                     ? "cancelled"
-             : interrupted                                  ? "interrupted"
-             : !error.isEmpty()                             ? "failed"
-             : SubmittedResult.value("status") == "partial" ? "partial"
-                                                            : "succeeded";
-    Activity = Status == "partial" ? tr("Partially completed")
-               : error.isEmpty()   ? tr("Completed")
-                                   : error;
-    emit changed();
-    emit finished(text, error, Cancelling);
-  });
+  Tools.close(
+      [this, text = std::move(text), error = std::move(error), interrupted] {
+        Running = false;
+        --Budget->Active;
+        Key.clear();
+        Status = Cancelling                                     ? "cancelled"
+                 : interrupted                                  ? "interrupted"
+                 : !error.isEmpty()                             ? "failed"
+                 : SubmittedResult.value("status") == "partial" ? "partial"
+                                                                : "succeeded";
+        Activity = Status == "partial" ? tr("Partially completed")
+                   : error.isEmpty()   ? tr("Completed")
+                                       : error;
+        emit changed();
+        emit finished(text, error, Cancelling);
+      });
 }
 } // namespace neverd::harness

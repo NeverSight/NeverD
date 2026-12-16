@@ -101,6 +101,8 @@ signals:
 private:
   void next();
   void appendText(const QString &text);
+  QString visibleDraft() const;
+  void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
   bool acceptContinuation(ModelTurn &turn);
@@ -131,7 +133,8 @@ private:
   QJsonArray withInvestigation(QJsonArray history) const;
   QString requestInstructions() const;
   bool applySteering();
-  void complete(QString text, QString error = {}, bool interrupted = false);
+  void complete(QString text, QString error = {}, bool interrupted = false,
+                const QString &draft = {});
   bool audit(QJsonObject event);
   QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
   ModelProfile Profile;

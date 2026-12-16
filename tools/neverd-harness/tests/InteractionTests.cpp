@@ -780,8 +780,8 @@ private slots:
 
   void textContinuationStops_data() {
     QTest::addColumn<QString>("outcome");
-    for (const auto *name :
-         {"cut", "echo", "cancel", "tool", "attachment", "fence"})
+    for (const auto *name : {"cut", "suffix", "busy", "echo", "cancel", "tool",
+                             "attachment", "fence"})
       QTest::newRow(name) << QString(name);
   }
   void textContinuationStops() {
@@ -825,17 +825,44 @@ private slots:
         server.respond(1, protocol, {}, {"unexpected"});
       else if (outcome == "echo")
         server.respond(1, protocol, "First line");
+      else if (outcome == "busy")
+        server.sendJson(1, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
+      else if (outcome == "suffix")
+        server.cutOff(1, protocol, "\nSecond");
       else
         server.cutOff(1, protocol, "First line\nSecond");
       QTRY_VERIFY(!workspace.running());
       const auto reply = workspace.messages().last().toMap();
-      QCOMPARE(reply["status"].toString(),
-               outcome == "cancel" ? "cancelled" : "interrupted");
+      QCOMPARE(reply["status"].toString(), outcome == "cancel" ? "cancelled"
+                                           : outcome == "busy" ? "failed"
+                                                               : "interrupted");
       QCOMPARE(reply["text"].toString().count("First line"), 1);
-      if (outcome == "cut")
+      if (outcome == "cut" || outcome == "suffix")
         QVERIFY(reply["text"].toString().startsWith("First line\nSecond"));
     }
     QCOMPARE(server.Requests.size(), 2);
+    if (outcome == "cut" || outcome == "suffix" || outcome == "busy" ||
+        outcome == "echo") {
+      workspace.setDraft("Continue from the last line");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      const auto input = server.Requests[2]["input"].toArray();
+      QCOMPARE(input.size(), server.Requests[0]["input"].toArray().size() + 2);
+      const auto partial = input.at(input.size() - 2).toObject();
+      const auto body = partial["content"].toString();
+      QCOMPARE(partial, ProviderCodec::message("assistant", body));
+      QVERIFY(body.contains("Unfinished"));
+      QCOMPARE(body.count(prefix), 1);
+      QVERIFY(body.endsWith(outcome == "cut" || outcome == "suffix"
+                                ? "First line\nSecond"
+                                : "First line"));
+      const auto wire = QJsonDocument(input).toJson();
+      QVERIFY(!wire.contains("private-draft"));
+      QVERIFY(!wire.contains("Continue exactly"));
+      QVERIFY(!wire.contains("HTTP 503"));
+      server.respond(2, protocol, "Last line.");
+      QTRY_VERIFY(!workspace.running());
+    }
     QVERIFY(workspace.prepareClose());
   }
 

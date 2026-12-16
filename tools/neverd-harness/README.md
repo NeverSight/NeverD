@@ -1435,11 +1435,20 @@ side chat with no project objects, workbench attachment or attached context,
 if the first reply contains only public prose and no tool calls, Harness
 asks for just the missing text. A context summary before the reply does
 not consume this opportunity. This request has no tools. It includes recent
-completed public chat pairs and a text-only checkpoint when they fit, the current question, the visible
-opening and a temporary instruction. It does not copy native reasoning,
-tool calls or old unclassified turns. A successful continuation becomes one assistant
-message, including in saved history and Markdown exports. Both requests
-count toward usage. Stop cancels the continuation.
+public chat pairs and a text-only checkpoint when they fit, the current
+question, the visible opening and a temporary instruction. It does not copy
+native reasoning, tool calls or old unclassified turns. A successful
+continuation becomes one assistant message, including in saved history and
+Markdown exports. Both requests count toward usage. Stop cancels the
+continuation.
+
+If the continuation hits the limit again or the service is unavailable,
+the next message can pick up from the saved public text, even after reopening
+the chat. This also applies when a plain text stream ends without its final
+event. Harness labels the saved text as unfinished, without sending the
+diagnostic or the temporary continuation instruction back as part of the
+answer. The original message still shows its interrupted or failed status.
+No extra request is made to recover the draft.
 
 For other requests, including an empty response at the limit, Harness asks
 once for a shorter reply instead. Both recovery paths lower the configured

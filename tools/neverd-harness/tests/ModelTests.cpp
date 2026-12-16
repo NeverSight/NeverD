@@ -4509,7 +4509,13 @@ private slots:
       QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
   }
 
+  void retryPreservesPlainChatForCompaction_data() {
+    QTest::addColumn<QString>("outcome");
+    for (const auto *name : {"answer", "output_limit", "input_overflow"})
+      QTest::newRow(name) << QString(name);
+  }
   void retryPreservesPlainChatForCompaction() {
+    QFETCH(QString, outcome);
     Server server;
     QTemporaryDir directory;
     const auto path = directory.filePath("context.json");
@@ -4526,7 +4532,32 @@ private slots:
     server.respond(0, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
     QTRY_COMPARE(server.Requests.size(), 2);
     QCOMPARE(server.Requests[1], server.Requests[0]);
-    server.respond(1, response(answer("Recovered")));
+    if (outcome == "input_overflow") {
+      server.respond(
+          1, {{"error", QJsonObject{{"code", "context_length_exceeded"}}}},
+          400);
+      QTRY_COMPARE(done.size(), 1);
+      QCOMPARE(loop.status(), "interrupted");
+      QCOMPARE(loop.RejectedPrompt, "Question");
+      QCOMPARE(server.Requests.size(), 2);
+      return;
+    }
+    if (outcome == "output_limit") {
+      server.respond(1, {{"status", "incomplete"},
+                         {"incomplete_details",
+                          QJsonObject{{"reason", "max_output_tokens"}}},
+                         {"output", answer("First ")}});
+      QVERIFY(server.waitForRequest(2));
+      const auto retry = server.Requests[2];
+      QVERIFY(!retry.contains("tools"));
+      const auto input = retry["input"].toArray();
+      QVERIFY(input.size() >= 3);
+      QCOMPARE(input.at(input.size() - 2).toObject(),
+               ProviderCodec::message("assistant", "First "));
+      server.respond(2, response(answer("line.")));
+    } else {
+      server.respond(1, response(answer("Recovered")));
+    }
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
     QJsonObject saved;
@@ -4535,6 +4566,76 @@ private slots:
     const auto groups = saved["groups"].toArray();
     QCOMPARE(groups.size(), 1);
     QVERIFY(groups.first().toObject()["plainChat"].toBool());
+    if (outcome == "output_limit")
+      QCOMPARE(groups.first().toObject()["answer"].toString(), "First line.");
+  }
+  void streamEndsBeforeDone_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *name :
+         {"plain", "continuation", "mixed", "filtered", "other"})
+      QTest::newRow(name) << QString(name);
+  }
+  void streamEndsBeforeDone() {
+    QFETCH(QString, mode);
+    Server server;
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = mode != "other";
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", path);
+    QVERIFY(server.waitForRequest(0));
+    int index = 0;
+    if (mode == "continuation") {
+      const QJsonObject choice{
+          {"finish_reason", "length"},
+          {"message", ProviderCodec::message("assistant", "Opening\n")}};
+      server.respond(0, {{"choices", QJsonArray{choice}}});
+      index = 1;
+      QVERIFY(server.waitForRequest(index));
+    }
+    QJsonObject delta{{"content", "Visible line  \n"},
+                      {"reasoning_content", "private-draft"}};
+    if (mode == "mixed")
+      delta["tool_calls"] =
+          QJsonArray{QJsonObject{{"index", 0}, {"id", "unfinished-call"}}};
+    QJsonObject choice{{"delta", delta}};
+    if (mode != "mixed")
+      choice["finish_reason"] = mode == "filtered" ? "content_filter" : "stop";
+    auto *socket = server.Sockets[index].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n");
+    socket->write(sseEvent({{"choices", QJsonArray{choice}}}));
+    socket->disconnectFromHost();
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(loop.status(), "failed");
+    QVERIFY(done[0][1].toString().contains("without a completion event"));
+    QJsonObject saved;
+    QString error;
+    QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+    const auto group = saved["groups"].toArray().last().toObject();
+    const auto items = group["items"].toArray();
+    QCOMPARE(items.size(), 2);
+    const auto body = group["answer"].toString();
+    QCOMPARE(items.last().toObject(),
+             ProviderCodec::message("assistant", body));
+    QVERIFY(!body.contains("private-draft"));
+    QVERIFY(!body.contains("unfinished-call"));
+    const bool plain = mode == "plain" || mode == "continuation";
+    QCOMPARE(group["plainChat"].toBool(), plain);
+    if (plain) {
+      QVERIFY(body.contains("Unfinished"));
+      QVERIFY(!body.contains("without a completion event"));
+      QVERIFY(body.endsWith(mode == "plain" ? "Visible line  \n"
+                                            : "Opening\nVisible line  \n"));
+    } else {
+      QVERIFY(!body.contains("Visible line"));
+    }
   }
   void idleRetryDoesNotReplayTools_data() {
     QTest::addColumn<bool>("partial");
@@ -7050,7 +7151,22 @@ private slots:
     QVERIFY(codec.feed(sseEvent({{"type", "response.output_text.delta"},
                                  {"delta", "partial"}}),
                        [](auto) {}));
-    QVERIFY(!codec.finish(true, {}).Error.isEmpty());
+    const auto unfinished = codec.finish(true, {});
+    QVERIFY(!unfinished.Error.isEmpty());
+    QVERIFY(unfinished.UnfinishedTextStream);
+    QVERIFY(unfinished.Calls.isEmpty());
+    for (const auto &type : {QString("text"), QString("tool_use")}) {
+      ProviderCodec messages(ModelProtocol::Messages);
+      QVERIFY(messages.feed(
+          sseEvent({{"type", "content_block_start"},
+                    {"index", 0},
+                    {"content_block", QJsonObject{{"type", type}}}}),
+          [](auto) {}));
+      const auto partial = messages.finish(true, {});
+      QVERIFY(!partial.Error.isEmpty());
+      QCOMPARE(partial.UnfinishedTextStream, type == "text");
+      QVERIFY(partial.Calls.isEmpty());
+    }
     ProviderCodec malformed(ModelProtocol::Responses);
     const auto body =
         QJsonDocument(response({QJsonObject{{"type", "function_call"},

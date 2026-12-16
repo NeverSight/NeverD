@@ -35,6 +35,9 @@ struct ModelTurn {
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
+  // EOF without a terminal event. Only the already displayed text deltas
+  // can be kept as an unfinished reply, never the provider's partial items.
+  bool UnfinishedTextStream = false;
   bool InvalidToolArguments = false;
   // The request got no answer, or a status that asks to come back later.
   // The same request may be sent again; RetryAfterSeconds is the provider's

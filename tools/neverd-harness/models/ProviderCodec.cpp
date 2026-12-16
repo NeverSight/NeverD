@@ -11,9 +11,14 @@
 
 #include <QJsonDocument>
 #include <QSet>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
+bool textMessageBlock(const QJsonObject &block) {
+  const auto type = block["type"].toString();
+  return type == "text" || type == "thinking" || type == "redacted_thinking";
+}
 bool textResponseItem(const QJsonObject &item) {
   if (item["type"] == "reasoning")
     return true;
@@ -350,6 +355,14 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Completed) {
     ModelTurn r;
     r.Error = "Model stream ended without a completion event.";
+    r.UnfinishedTextStream = !NonTextOutput;
+    if (Protocol == ModelProtocol::ChatCompletions)
+      r.UnfinishedTextStream &=
+          Blocks.isEmpty() && (StopReason.isEmpty() || StopReason == "stop" ||
+                               StopReason == "length");
+    if (Protocol == ModelProtocol::Messages)
+      for (const auto &block : std::as_const(Blocks))
+        r.UnfinishedTextStream &= textMessageBlock(block);
     return r;
   }
   if (Protocol == ModelProtocol::Responses)
@@ -445,8 +458,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     const auto block = value.toObject();
     const QString type = block["type"].toString();
     if (Protocol == ModelProtocol::Messages)
-      result.TextOnly &=
-          type == "text" || type == "thinking" || type == "redacted_thinking";
+      result.TextOnly &= textMessageBlock(block);
     if (Protocol == ModelProtocol::Responses)
       result.TextOnly &= textResponseItem(block);
     if (Protocol == ModelProtocol::Messages && type == "text")
