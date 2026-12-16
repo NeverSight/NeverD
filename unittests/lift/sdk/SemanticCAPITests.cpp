@@ -11,12 +11,14 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/JSON.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -168,6 +170,77 @@ TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
     EXPECT_TRUE(Invalid.getInteger("offset"));
     EXPECT_EQ(Invalid.get("status"), nullptr);
   }
+}
+
+TEST(NeverDSemanticCAPI, ConstraintListsSayWhetherOthersExist) {
+  auto Solve = [](const char *Expression, unsigned Width,
+                  const neverd_solve_constraints_options_v2 *Options) {
+    const char *JSON =
+        neverd_solve_constraints_json_v2(Expression, Width, Options);
+    auto Object = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Object;
+  };
+  auto Values = [](const llvm::json::Object &Report) {
+    std::vector<std::string> Found;
+    if (const auto *Models = Report.getArray("models"))
+      for (const auto &Model : *Models)
+        Found.push_back(Model.getAsArray()
+                            ->front()
+                            .getAsObject()
+                            ->getString("value")
+                            ->str());
+    return Found;
+  };
+  neverd_solve_constraints_options_v2 Options{};
+  Options.struct_size = sizeof(Options);
+  // x * x == 4 has exactly eight 8-bit roots, the x equal to 2 or -2
+  // modulo 64.
+  Options.models = 9;
+  const auto All = Solve("x * x == 4", 8, &Options);
+  EXPECT_EQ(All.getString("status"), "sat");
+  auto Roots = Values(All);
+  std::sort(Roots.begin(), Roots.end());
+  EXPECT_EQ(Roots, (std::vector<std::string>{"0x2", "0x3e", "0x42", "0x7e",
+                                             "0x82", "0xbe", "0xc2", "0xfe"}));
+  EXPECT_EQ(All.getBoolean("exhausted"), true);
+  EXPECT_EQ(*All.get("model"), All.getArray("models")->front());
+  // Asked for fewer, the answer does not claim there are no others.
+  Options.models = 2;
+  const auto Some = Solve("x * x == 4", 8, &Options);
+  EXPECT_EQ(Values(Some).size(), 2u);
+  EXPECT_EQ(Some.getBoolean("exhausted"), false);
+  // An odd factor is invertible: one root, proved unique.
+  const auto Unique = Solve("x * 3 == 7", 8, &Options);
+  EXPECT_EQ(Values(Unique), (std::vector<std::string>{"0xad"}));
+  EXPECT_EQ(Unique.getBoolean("exhausted"), true);
+
+  // A caller built against a shorter struct is read only that far: budgets
+  // beyond it, which would leave the search undecided, are not read.
+  Options.max_conflicts = 1;
+  Options.max_propagations = 1;
+  Options.max_watch_visits = 1;
+  Options.struct_size = offsetof(neverd_solve_constraints_options_v2, models) +
+                        sizeof(Options.models);
+  EXPECT_EQ(Solve("x * x == 4", 8, &Options).getString("status"), "sat");
+
+  // A cancel probe stops a search that needs one.
+  Options = {};
+  Options.struct_size = sizeof(Options);
+  Options.cancel = [](void *) { return 1; };
+  const auto Stopped =
+      Solve("x * y == 0x7fffffff && x > 1 && y > 1", 32, &Options);
+  EXPECT_EQ(Stopped.getString("status"), "unknown");
+  EXPECT_EQ(Stopped.getBoolean("stopped"), true);
+  EXPECT_TRUE(Stopped.getString("reason"));
+
+  Options.cancel = nullptr;
+  Options.models = NEVERD_SOLVE_CONSTRAINTS_MAX_MODELS_V2 + 1;
+  EXPECT_EQ(Solve("x == 1", 8, &Options).getBoolean("ok"), false);
+  // No options reads as version 1, with the list added.
+  const auto Plain = Solve("x == 1", 8, nullptr);
+  EXPECT_EQ(Plain.getString("status"), "sat");
+  EXPECT_EQ(Values(Plain), (std::vector<std::string>{"0x1"}));
 }
 
 TEST(NeverDSemanticCAPI, LegacySimplificationRemainsMBAOnly) {

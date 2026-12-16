@@ -16,8 +16,10 @@
 #ifndef NEVERD_SDK_CAPI_SYMBOLIC_H
 #define NEVERD_SDK_CAPI_SYMBOLIC_H
 
+#include "neverd/sdk/NeverDCAPISession.h"
 #include "neverd/sdk/NeverDCAPITypes.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -65,10 +67,50 @@ neverd_symbolic_explore_json(neverd_session_t Sess, neverd_va_t FuncEntry,
 /// conjoin constraints. A wider expression holds when nonzero. Width is the
 /// default leaf width (zero selects the SDK default), as for simplify_expr.
 /// The bounded built-in solver reports status sat, unsat or unknown. Only sat
-/// has a model: an array of {name,width,value} with exact hexadecimal values.
+/// has a model: an array of {name,width,value} with exact hexadecimal values,
+/// naming every variable of the expression; one the predicate leaves free is
+/// zero. An unknown answer carries its "reason".
 /// Parse errors have ok=false and a byte offset. Free with neverd_free_string.
 NEVERD_API const char *neverd_solve_constraints_json_v1(const char *Expression,
                                                         unsigned Width);
+
+/// The most models one call of neverd_solve_constraints_json_v2 lists.
+#define NEVERD_SOLVE_CONSTRAINTS_MAX_MODELS_V2 64u
+
+/// Search budgets of neverd_solve_constraints_json_v2 and how many distinct
+/// models it lists.  Zero the struct and set `struct_size`; a field left zero,
+/// or absent from an older append-only prefix, takes the default of
+/// neverd_solve_constraints_json_v1: one model and its bounded budgets.
+typedef struct neverd_solve_constraints_options_v2 {
+  size_t struct_size;
+  /// Distinct models to list, 1 to NEVERD_SOLVE_CONSTRAINTS_MAX_MODELS_V2.
+  unsigned models;
+  /// What each search may spend: conflicts, propagated literals and visits
+  /// of watched clauses.  Exhausting one answers unknown.
+  uint64_t max_conflicts;
+  uint64_t max_propagations;
+  uint64_t max_watch_visits;
+  /// Gates the encoding of the constraints may create.
+  uint64_t max_gates;
+  /// Asked during the search with `context`; nonzero stops it, and the report
+  /// says "stopped".  NULL never asks.  Both are borrowed for the call.
+  neverd_cancel_probe_fn cancel;
+  void *context;
+} neverd_solve_constraints_options_v2;
+
+/// neverd_solve_constraints_json_v1 with search budgets, a way to stop it,
+/// and up to `models` distinct models, so a caller tells a unique answer from
+/// one of many.  The budgets cover the whole call, every model's search
+/// together.  The report adds "models", each spelled as "model" is, and
+/// "exhausted": true when no model besides those listed exists, proved after
+/// the last one.  "model" is the first of them.  A budget or a stop that comes
+/// after a model keeps the models found, with exhausted false and a "reason";
+/// an unknown answer also carries its "reason", and "stopped": true when the
+/// cancel probe ended it.  \p Options may be null.  Free with
+/// neverd_free_string.
+NEVERD_API const char *neverd_solve_constraints_json_v2(
+    const char *Expression, unsigned Width,
+    const neverd_solve_constraints_options_v2 *Options);
 
 // ===--------------------------------------------------------------------===//
 // LowIR concolic branch flipping v1

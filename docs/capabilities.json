@@ -2619,7 +2619,8 @@
       ],
       "limitations": [
         "the built-in solver is bounded; a width or work limit can return unknown, not a proof of unsatisfiability",
-        "only a satisfiable predicate yields a model; names are paired with bit widths and values are hexadecimal"
+        "only a satisfiable predicate yields a model; names are paired with bit widths and values are hexadecimal",
+        "a list of models proves there are no others only when it reports exhausted"
       ],
       "tests": [
         {
@@ -2632,16 +2633,51 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.ConstraintListsSayWhetherOthersExist",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSolverTests",
+          "source": "unittests/solver/ConstraintSolverTests.cpp",
+          "filter": "ConstraintSolver.ListsDistinctSolutionsAndProvesThereAreNoMore",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSolverTests",
+          "source": "unittests/solver/ConstraintSolverTests.cpp",
+          "filter": "ConstraintSolver.AnInterruptStopsTheSearch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
-          "neverd_solve_constraints_json_v1"
+          "neverd_solve_constraints_json_v1",
+          "neverd_solve_constraints_json_v2"
         ],
         "python": [],
         "cli": [],
         "json": [
-          "neverd_solve_constraints_json_v1"
+          "neverd_solve_constraints_json_v1",
+          "neverd_solve_constraints_json_v2"
         ]
       }
     },
