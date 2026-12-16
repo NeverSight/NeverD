@@ -30,9 +30,11 @@
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
 #include <atomic>
@@ -191,77 +193,69 @@ void visitInstructionReferences(const BinaryImage &Img,
           Visit(InstructionRef{*Target, Flow.Kind, 0});
 }
 
-llvm::json::Object nativeInstructionRow(Session *S, const DecodedInsn &DI,
-                                        const uint8_t *Bytes, int Sz,
-                                        unsigned Options,
-                                        InstructionFlowScratch &Scratch) {
-  const TargetRegInfo &Registers = getTargetRegInfo(S->Img.Arch);
-  std::string BytesHex;
-  for (int J = 0; J < Sz; ++J) {
-    char Buf[4];
-    snprintf(Buf, sizeof(Buf), "%02x", Bytes[J]);
-    BytesHex += Buf;
+// Raw listings stream these fields in the order json::Object prints them.
+// Recovered pages and IR keep an owned object to add or replace facts.
+template <typename Visitor>
+void visitNativeInstructionFields(Session &S, const DecodedInsn &DI,
+                                  const uint8_t *Bytes, int Sz,
+                                  unsigned Options,
+                                  InstructionFlowScratch &Scratch,
+                                  Visitor Emit) {
+  Emit("addr", vaHex(DI.Addr));
+  Emit("bytes", llvm::toHex(llvm::ArrayRef(Bytes, Sz), /*LowerCase=*/true));
+  const InstructionText Text = instructionText(DI.Raw, S.Img.Arch);
+  if (DI.Raw && !S.OperandFormats.empty()) {
+    auto Display = displayOperands(S, S.Dec, DI, Text.Operands);
+    if (Display != Text.Operands)
+      Emit("display_op_str", std::move(Display));
   }
 
-  llvm::json::Object Obj;
-  Obj["addr"] = vaHex(DI.Addr);
-  Obj["size"] = Sz;
-  const InstructionText Text = instructionText(DI.Raw, S->Img.Arch);
-  Obj["mnemonic"] = Text.Mnemonic.str();
-  Obj["op_str"] = Text.Operands.str();
-  if (DI.Raw && !S->OperandFormats.empty()) {
-    const auto Display = displayOperands(*S, S->Dec, DI, Text.Operands);
-    if (Display != Text.Operands)
-      Obj["display_op_str"] = Display;
-  }
-  Obj["bytes"] = BytesHex;
+  const auto *Registers =
+      (Options & NEVERD_DISASM_STACK) ? &getTargetRegInfo(S.Img.Arch) : nullptr;
+  const bool IncludeFlow = Options & NEVERD_DISASM_FLOW;
+  const auto Flow = IncludeFlow || Registers
+                        ? Scratch.summarize(S.Img, S.Dec, DI, Registers)
+                        : InstructionFlow{};
+  if (IncludeFlow && !Flow.Kind.empty())
+    Emit("flow", Flow.Kind.str());
+  Emit("mnemonic", Text.Mnemonic.str());
+  Emit("op_str", Text.Operands.str());
   if ((Options & NEVERD_DISASM_OPERANDS) &&
-      (S->Img.Arch == Arch::X86 || S->Img.Arch == Arch::X64) && DI.Raw &&
+      (S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64) && DI.Raw &&
       DI.Raw->detail) {
     llvm::json::Array Bits;
     const auto &Operands = DI.Raw->detail->x86;
+    Bits.reserve(Operands.op_count);
     for (unsigned I = 0; I < Operands.op_count; ++I)
-      Bits.push_back(Operands.operands[I].size * 8);
-    Obj["operand_bits"] = std::move(Bits);
+      Bits.emplace_back(Operands.operands[I].size * 8);
+    Emit("operand_bits", std::move(Bits));
   }
-  if (Options & (NEVERD_DISASM_FLOW | NEVERD_DISASM_STACK)) {
-    const InstructionFlow Flow =
-        Scratch.summarize(S->Img, S->Dec, DI,
-                          Options & NEVERD_DISASM_STACK ? &Registers : nullptr);
-    if (Options & NEVERD_DISASM_FLOW) {
-      if (!Flow.Kind.empty())
-        Obj["flow"] = Flow.Kind.str();
-      if (Flow.Target != InvalidVA)
-        Obj["target"] = vaHex(Flow.Target);
-      if (!Flow.Refs.empty()) {
-        llvm::json::Array Refs;
-        visitInstructionReferences(
-            S->Img, Flow, [&](const InstructionRef &Ref) {
-              llvm::json::Object Row{{"to", vaHex(Ref.To)},
-                                     {"kind", Ref.Kind.str()}};
-              if (Ref.Bytes)
-                Row["size"] = static_cast<int64_t>(Ref.Bytes);
-              Refs.push_back(std::move(Row));
-            });
-        Obj["refs"] = std::move(Refs);
-      }
-    }
-    if (Options & NEVERD_DISASM_STACK) {
-      const char *Base =
-          Flow.Stack.Base && Registers.GetRegName
-              ? Registers.GetRegName(*Flow.Stack.Base, Registers.PointerSize)
-              : nullptr;
-      if (Flow.Stack.Unknown || (Flow.Stack.Base && !Base)) {
-        Obj["sp"] = nullptr;
-      } else {
-        Obj["sp"] = Flow.Stack.Delta;
-        // Spelled like the operand text.
-        if (Base)
-          Obj["sp_base"] = llvm::StringRef(Base).lower();
-      }
+  if (IncludeFlow && !Flow.Refs.empty()) {
+    llvm::json::Array Refs;
+    visitInstructionReferences(S.Img, Flow, [&](const InstructionRef &Ref) {
+      llvm::json::Object Row{{"to", vaHex(Ref.To)}, {"kind", Ref.Kind.str()}};
+      if (Ref.Bytes)
+        Row["size"] = static_cast<int64_t>(Ref.Bytes);
+      Refs.push_back(std::move(Row));
+    });
+    Emit("refs", std::move(Refs));
+  }
+  Emit("size", Sz);
+  if (Registers) {
+    const char *Base =
+        Flow.Stack.Base && Registers->GetRegName
+            ? Registers->GetRegName(*Flow.Stack.Base, Registers->PointerSize)
+            : nullptr;
+    if (Flow.Stack.Unknown || (Flow.Stack.Base && !Base)) {
+      Emit("sp", nullptr);
+    } else {
+      Emit("sp", Flow.Stack.Delta);
+      if (Base)
+        Emit("sp_base", llvm::StringRef(Base).lower());
     }
   }
-  return Obj;
+  if (IncludeFlow && Flow.Target != InvalidVA)
+    Emit("target", vaHex(Flow.Target));
 }
 
 const LowFunc *recoveredFunction(Session &S, va_t Entry) {
@@ -294,7 +288,13 @@ recoveredInstructionRow(Session &S, va_t Address, uint16_t Size,
     S.setError("recovered instruction boundary disagrees with the decoder");
     return std::nullopt;
   }
-  return nativeInstructionRow(&S, Instruction, Bytes, Size, Options, Scratch);
+  llvm::json::Object Row;
+  visitNativeInstructionFields(
+      S, Instruction, Bytes, Size, Options, Scratch,
+      [&](llvm::StringRef Key, llvm::json::Value Value) {
+        Row[Key] = std::move(Value);
+      });
+  return Row;
 }
 
 llvm::json::Object irOperand(const NdVar &Value,
@@ -506,7 +506,6 @@ const char *neverd_disasm_json_ex(neverd_session_t Sess, neverd_va_t Addr,
   if (!S->synchronizeFunctions())
     return dupStr(std::string("[]"));
 
-  llvm::json::Array Arr;
   uint64_t Span = 0;
   for (const auto &F : S->Functions) {
     if (F.Entry == Addr) {
@@ -521,18 +520,31 @@ const char *neverd_disasm_json_ex(neverd_session_t Sess, neverd_va_t Addr,
                       : ::neverd::sdk::
                             kNeverDCAPIDisasmNeverdDisasmJsonExLimitDefault);
 
+  // A linear listing needs no later edits. Finish each row while the
+  // decoder still owns its text, without building and sorting a JSON tree.
+  std::string Buf;
+  llvm::raw_string_ostream OS(Buf);
+  llvm::json::OStream J(OS);
   InstructionFlowScratch Scratch;
+  J.arrayBegin();
   const bool ModeKnown = decodeNativeRange(
       S->Img, S->Dec, Addr, Span, Limit,
       [&](const DecodedInsn &DI, const uint8_t *Bytes, int Sz) {
-        auto Obj = nativeInstructionRow(S, DI, Bytes, Sz, Options, Scratch);
-        Arr.push_back(std::move(Obj));
+        J.objectBegin();
+        visitNativeInstructionFields(
+            *S, DI, Bytes, Sz, Options, Scratch,
+            [&](llvm::StringRef Key, const llvm::json::Value &Value) {
+              J.attribute(Key, Value);
+            });
+        J.objectEnd();
         return true;
       });
+  J.arrayEnd();
+  OS.flush();
   if (!ModeKnown)
     S->setError("unknown or conflicting instruction mode at address");
 
-  return dupStr(jsonToString(llvm::json::Value(std::move(Arr))));
+  return dupStr(Buf);
 }
 
 // ===--------------------------------------------------------------------===//

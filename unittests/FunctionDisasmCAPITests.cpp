@@ -108,6 +108,47 @@ protected:
   }
 };
 
+TEST_F(FunctionDisasmCAPI, RawRowsKeepCanonicalFieldsAcrossOptions) {
+  // A RIP-relative load, leave, direct jump and ret, then a truncated prefix.
+  load(62, {0x48, 0x8b, 0x3d, 0x00, 0x01, 0x00, 0x00, 0xc9, 0xeb, 0x00, 0xc3,
+            0x66});
+  for (unsigned Options = 0; Options < 8; ++Options) {
+    SCOPED_TRACE(Options);
+    const char *Raw = neverd_disasm_json_ex(Session, Entry, 12, Options);
+    ASSERT_NE(Raw, nullptr);
+    const std::string Text(Raw);
+    const auto Result = take(Raw);
+    const auto *Rows = Result.getAsArray();
+    ASSERT_NE(Rows, nullptr);
+    ASSERT_EQ(Rows->size(), 4u);
+    std::string Canonical;
+    llvm::raw_string_ostream(Canonical) << Result;
+    EXPECT_EQ(Text, Canonical);
+    const auto *Load = Rows->front().getAsObject();
+    const auto *Leave = (*Rows)[1].getAsObject();
+    const auto *Jump = (*Rows)[2].getAsObject();
+    ASSERT_TRUE(Load && Leave && Jump);
+    EXPECT_EQ(Load->getString("bytes"), "488b3d00010000");
+    EXPECT_EQ(Load->getString("mnemonic"), "mov");
+    EXPECT_EQ(Leave->getString("mnemonic"), "leave");
+    EXPECT_EQ(Jump->getString("bytes"), "eb00");
+    EXPECT_EQ(Load->getArray("operand_bits") != nullptr,
+              bool(Options & NEVERD_DISASM_OPERANDS));
+    EXPECT_EQ(Load->getArray("refs") != nullptr,
+              bool(Options & NEVERD_DISASM_FLOW));
+    EXPECT_EQ(Leave->get("sp") != nullptr, bool(Options & NEVERD_DISASM_STACK));
+    EXPECT_EQ(Jump->get("target") != nullptr,
+              bool(Options & NEVERD_DISASM_FLOW));
+    if (Options & NEVERD_DISASM_STACK)
+      EXPECT_EQ(Leave->getString("sp_base"), "rbp");
+    if (Options & NEVERD_DISASM_FLOW)
+      EXPECT_EQ(Jump->getString("target"), "0x400082");
+  }
+  auto Tail = take(neverd_disasm_json(Session, Entry + 11, 1));
+  ASSERT_NE(Tail.getAsArray(), nullptr);
+  EXPECT_TRUE(Tail.getAsArray()->empty());
+}
+
 TEST_F(FunctionDisasmCAPI, PagesFollowTheCFGAndRawDecodeStaysLinear) {
   auto First = take(
       neverd_function_disasm_json(Session, Entry, 0, 3, NEVERD_DISASM_FLOW));
