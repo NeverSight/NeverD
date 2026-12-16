@@ -1149,11 +1149,13 @@ void ResearchRuntime::queryEngine(AnalysisSession *engine,
         if (call->snapshot().CancelRequested ||
             plugin::terminal(call->snapshot().Phase))
           return;
-        if (arm_function_modes::refusedForMode(result) &&
-            !ModeRefusals.contains(target.Name))
-          ModeRefusals.append(target.Name);
-        if (arm_function_modes::refusedFunction(result))
+        // A function NeverD names is one the person can assert a mode for;
+        // bytes at a bare address may be a literal pool.
+        if (arm_function_modes::refusedFunction(result)) {
           UnknownModeObjects.insert(target.Id);
+          if (!ModeRefusals.contains(target.Name))
+            ModeRefusals.append(target.Name);
+        }
         // The session's assumptions after this call, all of them.
         if (tool == binary_tools::arm_modes::AssumeOperation)
           if (const auto assumed = arm_function_modes::assumedModes(result)) {

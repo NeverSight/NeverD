@@ -197,13 +197,6 @@ QString unsupported() {
                   "NeverD loads by its own format. This object is not one.");
 }
 
-bool refusedForMode(const QJsonObject &result) {
-  const auto answer =
-      QJsonDocument::fromJson(EvidenceStore::resultText(result).toUtf8());
-  return answer.object()["error"].toObject()["code"].toString() ==
-         binary_tools::arm_modes::UnknownModeCode;
-}
-
 std::optional<QString> refusedFunction(const QJsonObject &result) {
   const auto error =
       QJsonDocument::fromJson(EvidenceStore::resultText(result).toUtf8())

@@ -1455,13 +1455,18 @@ private slots:
   void anAnswerNamesTheModesNeverDWasNotTold_data() {
     QTest::addColumn<bool>("refused");
     QTest::addColumn<bool>("named");
-    QTest::newRow("refused and left out") << true << false;
-    QTest::newRow("refused and named") << true << true;
-    QTest::newRow("nothing refused") << false << false;
+    QTest::addColumn<QString>("address");
+    QTest::newRow("refused and left out") << true << false << "mode_fixture";
+    QTest::newRow("refused and named") << true << true << "mode_fixture";
+    QTest::newRow("nothing refused") << false << false << "0x1000";
+    // Bytes at a bare address may be a literal pool: nothing to assert.
+    QTest::newRow("bare address refused")
+        << false << false << "bare_mode_fixture";
   }
   void anAnswerNamesTheModesNeverDWasNotTold() {
     QFETCH(bool, refused);
     QFETCH(bool, named);
+    QFETCH(QString, address);
     Server server;
     QTemporaryDir directory;
     QString error;
@@ -1499,14 +1504,13 @@ private slots:
       return QJsonObject{};
     };
     server.respond(
-        0,
-        response({toolCall("read_decompilation", "code",
-                           {{"address", refused ? "mode_fixture" : "0x1000"}}),
-                  toolCall("read_file_bytes", "bytes", {{"size", 4}})}));
+        0, response(
+               {toolCall("read_decompilation", "code", {{"address", address}}),
+                toolCall("read_file_bytes", "bytes", {{"size", 4}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
     QCOMPARE(output(1, "code")["error"].toString().contains(
                  "instruction_mode_unknown"),
-             refused);
+             address != "0x1000");
     const QJsonArray findings{QJsonObject{
         {"claim", "The check was read from the bytes"},
         {"evidence_ids", QJsonArray{output(1, "bytes")["evidence_id"]}}}};
