@@ -723,6 +723,17 @@ TEST(MachineInstructionText, TrapsEndTheFlowWithTheirCode) {
       intrinsicCall(Intrinsic::Brk, {}, NdType::makeVoid())));
 }
 
+TEST(MachineInstructionText, HighCPrintsATrapWithoutArchitectureHeaders) {
+  // UDF is the compiler's own __builtin_trap(), which no header declares:
+  // the unit includes none of the architecture's, as LLVM C's llvm.trap.
+  const std::string C = highCOf(
+      callOf(intrinsicCall(Intrinsic::Udf_A64, {HighExpr::makeConst(0x1234, 2)},
+                           NdType::makeVoid())),
+      NdType::makeVoid());
+  EXPECT_NE(C.find("__builtin_trap()"), std::string::npos) << C;
+  EXPECT_EQ(C.find("#include <arm_"), std::string::npos) << C;
+}
+
 TEST(MachineInstructionText, HighCPrintsSystemInstructions) {
   // ACLE names the register an MRS reads and an MSR writes.
   HighStmt Read;

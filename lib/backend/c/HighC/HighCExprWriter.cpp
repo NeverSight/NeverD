@@ -2394,9 +2394,11 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
         E.IndirectTarget->IntrinsicId == Intrinsic::A64_AuthBranch)
       Refuse("a call that passes it has no plain target");
     const TypeRef ReturnType = callResultType(E);
-    Callee = aarch64PAuthRawCalleeC(
+    Callee =
         indirectCalleeStr(*E.IndirectTarget, ReturnType ? ReturnType : E.Type,
-                          indirectCallFunctionType(E)));
+                          indirectCallFunctionType(E));
+    if (wrapsRawAArch64Calls())
+      Callee = aarch64PAuthRawCalleeC(Callee);
   }
   // The arguments beside the storage, each in its register's C type.
   std::vector<std::string> Types, Arguments;
@@ -3082,7 +3084,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     const TypeRef ReturnType = callResultType(E);
     Name = indirectCalleeStr(
         *E.IndirectTarget, ReturnType ? ReturnType : E.Type, IndirectPrototype);
-    if (Opts.TheArch == Arch::AArch64 &&
+    if (wrapsRawAArch64Calls() &&
         E.IndirectTarget->IntrinsicId != Intrinsic::A64_AuthBranch)
       Name = aarch64PAuthRawCalleeC(Name);
     if (Opts.EmitComments)

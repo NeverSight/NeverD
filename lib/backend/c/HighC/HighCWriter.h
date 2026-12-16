@@ -1707,6 +1707,11 @@ public:
   /// Whether the signature \p Func is emitted with is one C takes for a
   /// hosted program's main.
   bool takesMainSignature(const HighFunc &Func) const;
+  /// Whether an indirect call's raw machine target takes the AArch64
+  /// pointer authentication wrapper (__neverd_aarch64_raw_call).
+  bool wrapsRawAArch64Calls() const {
+    return Opts.TheArch == Arch::AArch64 && !Opts.PortableCarrier;
+  }
   /// The C name each defined function's symbol spells, for its comment.
   std::map<const HighFunc *, std::string> FunctionSymbolNames;
   std::map<std::string, std::string, std::less<>>

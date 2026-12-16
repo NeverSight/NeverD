@@ -214,7 +214,7 @@ std::string HighCWriter::renderSourceCallExpr(const HighExpr &E) {
         throw std::invalid_argument(
             "The original call-site target is unresolved");
       Callee = llvm::formatv(kTypedSourceCallee, PointerType, Target).str();
-      if (E.IsIndirectCall && Opts.TheArch == Arch::AArch64)
+      if (E.IsIndirectCall && wrapsRawAArch64Calls())
         Callee = aarch64PAuthRawCalleeC(Callee);
     }
     return Callee;
