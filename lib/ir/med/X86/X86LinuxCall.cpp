@@ -968,7 +968,121 @@ struct ParavirtIndex {
   }
 };
 
+// arch/x86/entry/entry_64.S: PUSH_AND_CLEAR_REGS save_ret=1 swaps the
+// CALL return address out of the way, saves the GPRs and tests the saved
+// CS. Require the actual layout, not just the local assembly label.
+bool savesExceptionFrame(const BinaryImage &Image, const Symbol &S) {
+  constexpr uint8_t Save[] = {
+      0x56, 0x48, 0x8b, 0x74, 0x24, 8,    0x48, 0x89, 0x7c, 0x24, 8,
+      0x52, 0x51, 0x50, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
+      0x53, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x56,
+      0x31, 0xf6, 0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x45, 0x31,
+      0xc9, 0x45, 0x31, 0xd2, 0x45, 0x31, 0xdb, 0x31, 0xdb, 0x31, 0xed,
+      0x45, 0x31, 0xe4, 0x45, 0x31, 0xed, 0x45, 0x31, 0xf6, 0x45, 0x31,
+      0xff, 0xf6, 0x84, 0x24, 0x90, 0,    0,    0,    3};
+  if (S.Size <= sizeof(Save) || !Image.isCodeRange(S.Addr, S.Size) ||
+      Image.hasBytePatchIn(S.Addr, S.Size))
+    return false;
+  const auto *Code = Image.readVA(S.Addr, sizeof(Save));
+  return Code && std::equal(std::begin(Save), std::end(Save), Code);
+}
+
+// error_return tests CS and branches to the kernel or user restore path.
+// Only the kernel POP_REGS path skips orig_ax after the final DI pop.
+// Check the linked branch targets as well as this exact stack layout.
+bool restoresExceptionFrame(const BinaryImage &Image, const Symbol &Return,
+                            va_t Kernel, va_t User) {
+  constexpr uint8_t Test[] = {0xf6, 0x84, 0x24, 17 * 8, 0, 0, 0, 3, 0x0f, 0x84};
+  constexpr uint8_t Restore[] = {0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41,
+                                 0x5c, 0x5d, 0x5b, 0x41, 0x5b, 0x41, 0x5a,
+                                 0x41, 0x59, 0x41, 0x58, 0x58, 0x59, 0x5a,
+                                 0x5e, 0x5f, 0x48, 0x83, 0xc4, 8};
+  constexpr unsigned Next = sizeof(Test) + 4;
+  constexpr unsigned Length = Next + 5;
+  if (Return.Size < Length || !Image.isCodeRange(Return.Addr, Length) ||
+      !Image.isCodeRange(Kernel, sizeof(Restore)) ||
+      !Image.isCodeAddress(User) || Image.hasBytePatchIn(Return.Addr, Length) ||
+      Image.hasBytePatchIn(Kernel, sizeof(Restore)) ||
+      Image.functionHasBytePatch(User))
+    return false;
+  const auto *Code = Image.readVA(Return.Addr, Length);
+  const auto *Pops = Image.readVA(Kernel, sizeof(Restore));
+  if (!Code || !Pops || !std::equal(std::begin(Test), std::end(Test), Code) ||
+      !std::equal(std::begin(Restore), std::end(Restore), Pops))
+    return false;
+  const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Code + Next, 5,
+                                       Return.Addr + Next, {.Jumps = true});
+  const DirectBranch Taken{
+      .Base = Return.Addr + Next,
+      .Displacement = static_cast<int32_t>(
+          llvm::support::endian::read32le(Code + sizeof(Test)))};
+  return Jump && Jump->target() == User && Taken.target() == Kernel;
+}
+
+// Verify both ends of idtentry_body. A vector starts with CLD and
+// optionally supplies orig_ax; its handler consumes the returned pt_regs
+// as the new SP. A Xen shim additionally pops RCX and R11 before jumping.
+void indexExceptionFrames(const BinaryImage &Image, X86LinuxCalls &Calls,
+                          va_t Save, llvm::ArrayRef<const Symbol *> Entries) {
+  using Frame = X86LinuxCalls::ExceptionFrame;
+  constexpr uint8_t Switch[] = {0x48, 0x89, 0xc4, 0x48, 0x89, 0xe7};
+  constexpr unsigned Branch = 5;
+  struct Shim {
+    va_t Entry, Site, Target;
+    bool Push;
+  };
+  llvm::SmallVector<Shim, 8> Shims;
+  for (const auto *S : Entries) {
+    if (S->Size < 8 || !Image.isCodeRange(S->Addr, S->Size) ||
+        Image.hasBytePatchIn(S->Addr, S->Size))
+      continue;
+    const auto *Code = Image.readVA(S->Addr, S->Size);
+    if (!Code)
+      continue;
+    // IRQ stubs push an immediate vector number in the orig_ax slot.
+    // The opposite direction is a Xen shim restoring CX and R11.
+    const bool Push = (S->Name == "irq_entries_start" ||
+                       S->Name == "spurious_entries_start") &&
+                      Code[0] == 0x6a && Code[7] == 0xcc;
+    if (Push || (Code[0] == 0x59 && Code[1] == 0x41 && Code[2] == 0x5b)) {
+      const unsigned Prefix = Push ? 2 : 3;
+      auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Code + Prefix,
+                                     Branch, S->Addr + Prefix, {.Jumps = true});
+      if (Jump && Jump->target())
+        Shims.push_back({S->Addr, S->Addr + Prefix, *Jump->target(), Push});
+      continue;
+    }
+    unsigned I = 0;
+    while (I < 3 && Code[I] == 0x90)
+      ++I;
+    if (Code[I++] != 0xfc)
+      continue;
+    const bool Sentinel = Code[I] == 0x6a && Code[I + 1] == 0xff;
+    if (Sentinel)
+      I += 2;
+    if (S->Size < I + Branch + sizeof(Switch) ||
+        !std::equal(std::begin(Switch), std::end(Switch), Code + I + Branch))
+      continue;
+    const auto Call = decodeDirectBranch(Image.Arch, Image.Mode, Code + I,
+                                         Branch, S->Addr + I, {.Calls = true});
+    if (Call && Call->target() == Save)
+      Calls.ExceptionFrames.try_emplace(
+          S->Addr, Frame{S->Addr + I, Save, Sentinel ? 2u : 3u, false});
+  }
+  for (auto [Addr, Site, Target, Push] : Shims) {
+    auto It = Calls.ExceptionFrames.find(Target);
+    if (It != Calls.ExceptionFrames.end() && !It->second.Tail &&
+        (!Push || It->second.Words == 3))
+      Calls.ExceptionFrames.try_emplace(
+          Addr, Frame{Site, Target, It->second.Words, true});
+  }
+}
+
 void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
+  std::optional<va_t> ExceptionEntry;
+  const Symbol *Return = nullptr, *Kernel = nullptr, *User = nullptr;
+  bool AmbiguousReturn = false;
+  llvm::SmallVector<const Symbol *, 32> Entries;
   using ABI = X86LinuxCalls::Paravirt::Contract;
   ParavirtIndex PV;
   SelectedSymbols Selected;
@@ -1017,6 +1131,24 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
                                              : registers({}, RAX, Volatile));
       continue;
     }
+    const auto Remember = [&](const Symbol *&Slot) {
+      AmbiguousReturn |= Slot && Slot->Addr != S.Addr;
+      Slot = &S;
+    };
+    if (S.Name == "error_return")
+      Remember(Return);
+    else if (S.Name == "restore_regs_and_return_to_kernel")
+      Remember(Kernel);
+    else if (S.Name == "swapgs_restore_regs_and_return_to_usermode")
+      Remember(User);
+    // SYM_CODE_START_LOCAL emits a sized STT_NOTYPE, not STT_FUNC.
+    if (S.Name == "error_entry" && savesExceptionFrame(Image, S)) {
+      ExceptionEntry = ExceptionEntry ? InvalidVA : S.Addr;
+      continue;
+    }
+    if (S.Name.starts_with("asm_") || S.Name.starts_with("xen_asm_") ||
+        S.Name == "irq_entries_start" || S.Name == "spurious_entries_start")
+      Entries.push_back(&S);
     if (S.IsFunc && S.Name == "__SCT__xen_hypercall" &&
         xenTrampoline(Image, S)) {
       Calls.XenTrampoline = S.Addr;
@@ -1071,6 +1203,11 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         PV.Helpers.try_emplace(S.Addr, *Contract);
     }
   }
+  if (!AmbiguousReturn && Return && Kernel && User &&
+      restoresExceptionFrame(Image, *Return, Kernel->Addr, User->Addr))
+    Calls.ExceptionReturn = Return->Addr;
+  if (ExceptionEntry && *ExceptionEntry != InvalidVA)
+    indexExceptionFrames(Image, Calls, *ExceptionEntry, Entries);
   discardConflictingAliases(Image, Calls, Selected);
   PV.publish(Image, Calls);
 }
@@ -1565,8 +1702,26 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
           Op.Inputs[0].Offset >= static_cast<uint64_t>(Intrinsic::_Count))
         return false;
       const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-      if (!intrinsicWritesOnlyItsOutput(Id) && !onlyChecksForAFault(Id))
-        return false;
+      // A resumed WARN restores GPRs. A locked bit/logic update writes
+      // memory and flags, not a pointer register. We are following the
+      // register value only; a LOAD is always observed at its original site.
+      // The overlap check below also covers CF and explicit temporaries.
+      // REP completion can write the indices, count and accumulator.
+      // The other GPRs survive, even when a memset sits between loading
+      // a callback and calling it. Never carry a memory value across REP.
+      const bool AcrossRep =
+          V.isReg() && V.Offset != RAX && V.Offset != RCX && V.Offset != RSI &&
+          V.Offset != RDI && isX86RepStateIntrinsic(Id) &&
+          x86RepShapeIsValid(Id, x86RepLowShape(Op, Image.Arch));
+      if (!AcrossRep && Id != Intrinsic::X86LinuxWarn &&
+          !intrinsicWritesOnlyItsOutput(Id) && !onlyChecksForAFault(Id)) {
+        const auto Kind = x86SystemStateContract(Id).Kind;
+        if ((Kind != X86SystemStateKind::LockedLogic &&
+             Kind != X86SystemStateKind::LockedBit) ||
+            !x86SystemStateShapeIsValid(Id,
+                                        x86SystemStateLowShape(Op, Image.Arch)))
+          return false;
+      }
     }
     const auto &Out = Op.Output;
     if (!Out.Size || Out.Space != V.Space ||
@@ -1862,10 +2017,32 @@ void X86LinuxCalls::refineXenArguments(MedFunc &Func) const {
     }
 }
 
+const X86LinuxCalls::ExceptionFrame *
+X86LinuxCalls::exceptionTransfer(va_t Entry, const MedOp &Op) const {
+  if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+    return nullptr;
+  auto It = ExceptionFrames.find(Entry);
+  if (It == ExceptionFrames.end())
+    return nullptr;
+  // With both entries selected the shim ends in a tail call. Otherwise
+  // its jump can be internal to the CFG. In that case bind the original
+  // call in the verified vector, not the jump or an unrelated successor.
+  if (It->second.Tail && !Op.IsTailCall) {
+    It = ExceptionFrames.find(It->second.Target);
+    if (It == ExceptionFrames.end())
+      return nullptr;
+  }
+  const auto &Frame = It->second;
+  return Frame.Site == Op.Addr && Frame.Target == Op.Inputs[0].ConstVal &&
+                 Frame.Tail == Op.IsTailCall
+             ? &Frame
+             : nullptr;
+}
+
 std::optional<X86LinuxCall>
 X86LinuxCalls::siteCall(const MedFunc &Caller, const MedBlock &Block,
-                        const MedOp &Call,
-                        std::optional<uint64_t> XenSelector) const {
+                        const MedOp &Call, std::optional<uint64_t> XenSelector,
+                        bool Source) const {
   const auto Target = Call.Inputs[0].ConstVal;
   X86LinuxCall ABI;
   const auto Add = [&](std::initializer_list<uint64_t> Regs) {
@@ -1873,6 +2050,36 @@ X86LinuxCalls::siteCall(const MedFunc &Caller, const MedBlock &Block,
       ABI.Arguments.Parameters.push_back(
           {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
   };
+  if (Source && Call.IsTailCall && Target == ExceptionReturn) {
+    // The handler may have changed pt_regs. Read the current frame at
+    // the tail transfer, never the pre-handler register values. It has
+    // 15 GPRs, orig_ax and the five hardware return words, with no PC
+    // pushed by the jump.
+    constexpr unsigned Words = 15 + 1 + 5;
+    ABI.Arguments.Parameters.reserve(Words);
+    for (unsigned I = 0; I < Words; ++I)
+      ABI.Arguments.Parameters.push_back(
+          {SourceABICarrierKind::Stack, 0, int64_t(I) * 8, 8});
+    return ABI;
+  }
+  if (Source && !ExceptionFrames.empty()) {
+    if (const auto *Frame = exceptionTransfer(Caller.Entry, Call)) {
+      // error_entry observes orig_ax, IP, CS after its own return PC.
+      // A tail jump has no PC and forwards just the interrupted words.
+      Add({RDI, RSI, RDX, RCX, R8, R9});
+      const unsigned Count = Frame->Tail ? Frame->Words : 3;
+      for (unsigned I = 0; I < Count; ++I)
+        ABI.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::Stack, 0, int64_t(I + !Frame->Tail) * 8, 8});
+      if (!Frame->Tail) {
+        ABI.Result = RAX;
+        ABI.ResultBytes = 8;
+      }
+      return ABI;
+    }
+  }
+  if (Call.IsTailCall)
+    return std::nullopt;
   if (Target == XenTrampoline) {
     // asm/xen/hypercall.h: AX selects the operation, R10 (not CX)
     // carries argument four. A dynamic or unrecognized selection keeps

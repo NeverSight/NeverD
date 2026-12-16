@@ -3277,6 +3277,84 @@ void checkKernelProjection(
 }
 } // namespace
 
+// A bare return leaves the incoming EAX
+// unchanged. The other edge computes a word, which may be a scratch value
+// or a genuine return. Only the exact linked C definition distinguishes them.
+TEST(X86LinuxKernelSource, EmbeddedDwarfDisambiguatesRegparmReturns) {
+  enum class Signature { Void, Word, Lines, Broken };
+  auto Make = [](Signature Kind, bool Loop = false) {
+    // test edx,edx; jne compute; ret; compute: mov eax,7; ret
+    std::vector<uint8_t> Code = {0x85, 0xd2, 0x75, 1, 0xc3, 0xb8,
+                                 7,    0,    0,    0, 0xc3};
+    if (Loop)
+      // A skipped recursive void call leaves EAX live only in a dead
+      // return PHI. Its missing result must not become an input.
+      Code = {0x53, 0x89, 0xd3, 0x85, 0xdb, 0x74, 16,   0x8b, 3,
+              0x85, 0xc0, 0x74, 7,    0x89, 0xda, 0xe8, 0xec, 0xff,
+              0xff, 0xff, 0x4b, 0x75, 0xf0, 0x5b, 0xc3};
+    const auto Length = static_cast<uint8_t>(Code.size());
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    markLinkedKernel(I);
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
+      Section S;
+      S.Name = Name;
+      S.FileOff = I.Raw.size();
+      S.FileSz = S.Size = Bytes.size();
+      I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
+      I.Sections.push_back(std::move(S));
+    };
+    // DWARF 4. One C unit, one subprogram with inline name, low_pc and
+    // high_pc, and a base type for the non-void counterexample.
+    std::vector<uint8_t> Abbrev = {1,    0x11, 1, 0x13, 5,    0, 0,    2,
+                                   0x2e, 0,    3, 8,    0x11, 1, 0x12, 6};
+    if (Kind != Signature::Lines)
+      Abbrev.insert(Abbrev.end(), {0x27, 0x19}); // prototyped
+    if (Kind == Signature::Word || Kind == Signature::Broken)
+      Abbrev.insert(Abbrev.end(), {0x49, 0x13}); // type, ref4
+    Abbrev.insert(Abbrev.end(),
+                  {0, 0, 3, 0x24, 0, 0x0b, 0x0b, 0x3e, 0x0b, 0, 0, 0});
+    Add(".debug_abbrev", std::move(Abbrev));
+    std::vector<uint8_t> Info = {0,   0, 0, 0,    4, 0,   0,      0,   0,   0,
+                                 4,   1, 2, 0,    2, 's', 'a',    'm', 'p', 'l',
+                                 'e', 0, 0, 0x10, 0, 0,   Length, 0,   0,   0};
+    if (Kind == Signature::Word || Kind == Signature::Broken)
+      Info.insert(Info.end(),
+                  {uint8_t(Kind == Signature::Word ? 34 : 99), 0, 0, 0});
+    Info.insert(Info.end(), {3, 4, 5, 0});
+    Info[0] = uint8_t(Info.size() - 4);
+    Add(".debug_info", std::move(Info));
+    Add(".debug_aranges",
+        {28, 0,    0, 0, 2,      0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
+         0,  0x10, 0, 0, Length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    return I;
+  };
+  auto Check = [](BinaryImage I, bool IsVoid) {
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      EXPECT_EQ(F.ReturnsNoValue, IsVoid) << Text.str();
+      EXPECT_EQ(Text.contains("void sample("), IsVoid) << Text.str();
+      if (IsVoid)
+        EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+    });
+  };
+  Check(Make(Signature::Void), true);
+  auto Loop = Make(Signature::Void, true);
+  checkKernelProjection(Loop, [](const MedFunc &F, llvm::StringRef Text) {
+    EXPECT_TRUE(F.ReturnsNoValue) << Text.str();
+    EXPECT_GE(Text.count("sample("), 2u) << Text.str();
+    EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+  });
+  for (auto Kind : {Signature::Word, Signature::Lines, Signature::Broken})
+    Check(Make(Kind), false);
+  auto Alias = Make(Signature::Void);
+  Alias.addSymbol("other", Entry, 11, true).Origin = NameOrigin::Stated;
+  Check(std::move(Alias), false);
+  auto Short = Make(Signature::Void);
+  Short.Symbols.front().Size--;
+  Check(std::move(Short), false);
+}
+
 TEST(X86LinuxKernelSource, PkruReadFeedsTheWriteAndClearsEdx) {
   for (auto A : {Arch::X86, Arch::X64}) {
     // xor ecx,ecx; rdpkru; add eax,7; wrpkru; ret
@@ -4281,6 +4359,34 @@ TEST(X86LinuxKernelSource, SaveAroundNoArgumentCallIsNotForwarding) {
     }
     EXPECT_TRUE(Text.contains("worker()")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, RegparmWordsForwardToRequiredStackParameters) {
+  // Caller: save ECX, push the two regparm inputs behind a constant, call
+  // consume, discard three words, restore ECX. Only the first three stack
+  // words are read by consume; ECX is a save, not a third parameter.
+  auto I = image(
+      Arch::X86, BinaryFormat::ELF,
+      {0x51, 0x52, 0x50, 0x6a, 7, 0xe8, 5, 0, 0, 0, 0x83, 0xc4, 12, 0x59, 0xc3,
+       // mov eax,[esp+4]; add eax,[esp+8]; xor eax,[esp+12]; ret
+       0x8b, 0x44, 0x24, 4, 0x03, 0x44, 0x24, 8, 0x33, 0x44, 0x24, 12, 0xc3});
+  I.Symbols.front().Size = 15;
+  I.addSymbol("consume", Entry + 15, 13, true).Origin = NameOrigin::Stated;
+  checkKernelProjection(
+      I,
+      [](const MedFunc &F, llvm::StringRef Text) {
+        ASSERT_EQ(F.Params.size(), 2u) << Text.str();
+        EXPECT_EQ(F.Params[0].RegOff, x86reg::RAX);
+        EXPECT_EQ(F.Params[1].RegOff, x86reg::RDX);
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &Args = F.CallInfos.front().Args;
+        ASSERT_EQ(Args.size(), 3u);
+        EXPECT_TRUE(Args[0].isConst() && Args[0].ConstVal == 7);
+        EXPECT_EQ(Args[1].RegOff, x86reg::RAX);
+        EXPECT_EQ(Args[2].RegOff, x86reg::RDX);
+        EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+      },
+      Entry + 15);
 }
 
 TEST(X86LinuxKernelSource, ForwardedNarrowArgumentsKeepTheirExtensions) {
@@ -6215,6 +6321,219 @@ TEST(X86LinuxKernelSource, LegacySaveSkipsFwaitOnlyOnFault) {
         Conditional |= Op.Opcode == NdOp::COND_BR && Op.Addr == Entry + 5;
     EXPECT_TRUE(Conditional);
   });
+}
+
+TEST(X86LinuxKernelSource, BalancedLoopReadsAnIncomingStackWord) {
+  for (bool Balanced : {false, true}) {
+    SCOPED_TRACE(Balanced);
+    // mov rax,r9; add rax,[rsp+16]; loop: push rdx; add rax,[rsp+16];
+    // add rsp,8/16; dec edi; jnz loop; ret. The second load reads
+    // argument 6 every iteration only if the backedge restores SP.
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x4c, 0x89, 0xc8, 0x48, 3,    0x44,
+                    0x24, 16,   0x52, 0x48, 3,    0x44,
+                    0x24, 16,   0x48, 0x83, 0xc4, uint8_t(Balanced ? 8 : 16),
+                    0xff, 0xcf, 0x75, 0xf2, 0xc3});
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool UsesFirstWord = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          for (unsigned K = 0; K < Op.NumInputs; ++K)
+            UsesFirstWord |=
+                Op.Inputs[K].Kind == MedVar::Param && Op.Inputs[K].Id == 6;
+      EXPECT_EQ(UsesFirstWord, Balanced) << C.str();
+      if (Balanced) {
+        EXPECT_EQ(F.Params.size(), 8u) << C.str();
+        EXPECT_FALSE(C.contains("var_8")) << C.str();
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
+  // A conditional arm below RET pushes three words on the existing
+  // 72-byte frame, then rejoins the loop. The third push needs 96 bytes.
+  // Restoring four words instead leaves the backedge offset unknown.
+  for (bool Balanced : {false, true}) {
+    SCOPED_TRACE(Balanced);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x4c, 0x89, 0xc8, 0x48, 0x83, 0xec,
+                    72,   0x48, 0x89, 0x3c, 0x24, 0x85,
+                    0xf6, 0x75, 9,    0xff, 0xcf, 0x75,
+                    0xf8, 0x48, 0x83, 0xc4, 72,   0xc3,
+                    0x52, 0x56, 0x51, 0x48, 3,    0x44,
+                    0x24, 104,  0x48, 0x83, 0xc4, uint8_t(Balanced ? 24 : 32),
+                    0xeb, 0xe9});
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.FrameSize >= 96, Balanced) << C.str();
+      if (Balanced) {
+        EXPECT_EQ(F.Params.size(), 7u) << C.str();
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, RestoreTransferReadsCurrentFrameAfterHandler) {
+  // mov rsp,rdi; call handler; jmp error_return. A real handler can
+  // change the frame. Reload its words only after the call.
+  for (bool Matches : {false, true}) {
+    SCOPED_TRACE(Matches);
+    std::vector<uint8_t> Code = {
+        0x48, 0x89, 0xfc, 0xe8, 5, 0, 0, 0, 0xe9, 1, 0, 0, 0, 0xc3,
+        // testb $3,CS(%rsp); jz kernel; jmp user
+        0xf6, 0x84, 0x24, 0x88, 0, 0, 0, 3, 0x0f, 0x84, 5, 0, 0, 0, 0xe9, 29, 0,
+        0, 0, 0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5d, 0x5b, 0x41,
+        0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x58, 0x59, 0x5a, 0x5e, 0x5f,
+        0x48, 0x83, 0xc4, 8, 0x0f, 0x0b,
+        // Read SS, then stop at a real trap.
+        0x48, 0x8b, 0x84, 0x24, 0xa0, 0, 0, 0, 0x0f, 0x0b};
+    if (!Matches)
+      Code[17] = 0x80; // Tests IP, not CS.
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = 13;
+    I.addSymbol("handler", Entry + 13, 1, true).Origin = NameOrigin::Stated;
+    I.addSymbol("error_return", Entry + 14, 19, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("restore_regs_and_return_to_kernel", Entry + 33, 29, false)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("swapgs_restore_regs_and_return_to_usermode", Entry + 62, 10,
+                false)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          bool Found = false;
+          for (auto &B : F.Blocks)
+            for (auto &Op : B.Ops)
+              if (Op.Opcode == NdOp::CALL && Op.Addr == Entry + 8) {
+                Found = true;
+                EXPECT_EQ(bool(Op.IntegerCallSignature), Matches) << C.str();
+                if (Matches && Op.IntegerCallSignature) {
+                  const auto &P = Op.IntegerCallSignature->Parameters;
+                  ASSERT_EQ(P.size(), 21u);
+                  for (size_t N = 0; N < P.size(); ++N) {
+                    EXPECT_EQ(P[N].Kind, SourceABICarrierKind::Stack);
+                    EXPECT_EQ(P[N].StackOffset, int64_t(N * 8));
+                  }
+                }
+              }
+          EXPECT_TRUE(Found) << C.str();
+          EXPECT_TRUE(C.contains("handler(")) << C.str();
+          EXPECT_TRUE(C.contains("__builtin_trap")) << C.str();
+          if (Matches)
+            EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Entry + 14);
+  }
+}
+
+TEST(X86LinuxKernelSource, InterruptedWordsAreNotMissingOutgoingStores) {
+  for (bool HasCode : {false, true}) {
+    SCOPED_TRACE(HasCode);
+    // cld; [push -1]; call save; mov rsp,rax; mov rdi,rsp; ud2.
+    // With a hardware error code, the interrupted IP is one slot higher.
+    std::vector<uint8_t> Code = {0xfc};
+    if (!HasCode)
+      Code.insert(Code.end(), {0x6a, 0xff});
+    Code.insert(Code.end(), {0xe8, 8, 0, 0, 0, 0x48, 0x89, 0xc4, 0x48, 0x89,
+                             0xe7, 0x0f, 0x0b});
+    const size_t Start = Code.size();
+    // PUSH_AND_CLEAR_REGS save_ret=1; test CS; lea rax,[rsp+8]; ret.
+    Code.insert(
+        Code.end(),
+        {0x56, 0x48, 0x8b, 0x74, 0x24, 8,    0x48, 0x89, 0x7c, 0x24, 8,    0x52,
+         0x51, 0x50, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x55,
+         0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x56, 0x31, 0xf6, 0x31,
+         0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9, 0x45, 0x31, 0xd2,
+         0x45, 0x31, 0xdb, 0x31, 0xdb, 0x31, 0xed, 0x45, 0x31, 0xe4, 0x45, 0x31,
+         0xed, 0x45, 0x31, 0xf6, 0x45, 0x31, 0xff, 0xf6, 0x84, 0x24, 0x90, 0,
+         0,    0,    3,    0x48, 0x8d, 0x44, 0x24, 8,    0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = "asm_vector";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = Start;
+    // SYM_CODE_START_LOCAL defines a sized STT_NOTYPE symbol.
+    I.addSymbol("error_entry", Entry + Start, I.Segments.front().Size - Start,
+                false)
+        .Origin = NameOrigin::Stated;
+    auto Check = [](BinaryImage &I, bool Matched) {
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        // HighC can discard the unused call result along with its
+        // CallInfo; the arguments must still reach the emitted call.
+        if (!F.CallInfos.empty()) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          EXPECT_EQ(bool(Op.IntegerCallSignature), Matched) << Text.str();
+          if (Matched) {
+            ASSERT_EQ(CI.Args.size(), 9u) << Text.str();
+            for (const auto &V : CI.Args)
+              EXPECT_NE(V.Kind, MedVar::Unspecified) << Text.str();
+          }
+        }
+        if (Matched) {
+          EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+          EXPECT_FALSE(Text.contains("var_0")) << Text.str();
+          EXPECT_FALSE(Text.contains("return_address")) << Text.str();
+          EXPECT_TRUE(Text.contains("arg7")) << Text.str();
+        }
+        EXPECT_TRUE(Text.contains("__builtin_trap")) << Text.str();
+      });
+    };
+    Check(I, true);
+    // Xen: pop rcx; pop r11; jmp asm_vector. The restored RCX is
+    // incoming word zero and the hardware frame starts two words later.
+    auto Xen = I;
+    auto &Text = Xen.Segments.front();
+    Text.Data.insert(Text.Data.begin(), {0x59, 0x41, 0x5b, 0xe9, 0, 0, 0, 0});
+    Text.Size = Text.FileSz = Text.Data.size();
+    for (auto &S : Xen.Symbols)
+      S.Addr += 8;
+    Xen.addSymbol("xen_asm_vector", Entry, 8, true).Origin = NameOrigin::Stated;
+    auto CheckFrame = [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      EXPECT_FALSE(C.contains("return_address")) << C.str();
+      EXPECT_EQ(F.Params.size(), HasCode ? 11u : 10u) << C.str();
+      EXPECT_TRUE(C.contains("arg9")) << C.str();
+      EXPECT_EQ(C.contains("arg10"), HasCode) << C.str();
+    };
+    checkKernelProjection(Xen, CheckFrame, Entry + 8);
+    if (HasCode) {
+      auto IRQ = Xen;
+      auto &Bytes = IRQ.Segments.front().Data;
+      // push -12; jmp asm_vector; int3 (alignment, not executed).
+      constexpr uint8_t Stub[] = {0x6a, 0xf4, 0xe9, 1, 0, 0, 0, 0xcc};
+      std::copy(std::begin(Stub), std::end(Stub), Bytes.begin());
+      for (auto &S : IRQ.Symbols)
+        if (S.Addr == Entry)
+          S.Name = "irq_entries_start";
+      checkKernelProjection(
+          IRQ,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            EXPECT_FALSE(C.contains("no recovered")) << C.str();
+            EXPECT_FALSE(C.contains("return_address")) << C.str();
+            EXPECT_EQ(F.Params.size(), 8u) << C.str();
+            EXPECT_TRUE(C.contains("arg7")) << C.str();
+          },
+          Entry + 8);
+    }
+    // An unselected assembly label can stay in the same function. The
+    // verified helper must see the same interrupted words on this path.
+    auto Joined = Xen;
+    Joined.Symbols.front().IsFunc = false;
+    checkKernelProjection(Joined, [&](const MedFunc &F, llvm::StringRef C) {
+      CheckFrame(F, C);
+      EXPECT_TRUE(C.contains("error_entry(")) << C.str();
+      EXPECT_TRUE(C.contains("__builtin_trap")) << C.str();
+    });
+    auto Other = I;
+    Other.Segments.front().Data[Start + 5] = 16; // unrelated save area
+    Check(Other, false);
+    I.Segments.front().Data[Start - 6] = 0xc3; // mov rbx,rax, not rsp
+    Check(I, false);
+  }
 }
 
 TEST(X86LinuxKernelSource, StaticPreemptThunkMustRestoreCallerRegisters) {
@@ -8638,6 +8957,62 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
   Aliased.Symbols.push_back(Alias);
   Check(Aliased, false);
 
+  // A resumed WARN and a locked bit update keep a live GPR, not the
+  // contents of memory. Track the ops pointer in RDI across both. A
+  // partial write, even on just one edge, invalidates that proof.
+  for (bool Clobber : {false, true}) {
+    SCOPED_TRACE(Clobber);
+    auto Across =
+        linkedSiteImage(Arch::X64,
+                        {// test edx,edx; jz join; ud2; nop/nop or mov dil,0
+                         0x85, 0xd2, 0x74, 5, 0x0f, 0x0b, 0x90, 0x90, 0x90,
+                         // join: lock bts dword ptr [rdi],1; mov rax,[rdi+8]
+                         0xf0, 0x0f, 0xba, 0x2f, 1, 0x48, 0x8b, 0x47, 8,
+                         // mov edi,17; mov esi,7; call rax; ret
+                         0xbf, 17, 0, 0, 0, 0xbe, 7, 0, 0, 0, 0xff, 0xd0, 0xc3},
+                        "__bug_table", 8);
+    if (Clobber) {
+      auto &Bytes = Across.Segments.front().Data;
+      Bytes[6] = 0x40;
+      Bytes[7] = 0xb7;
+      Bytes[8] = 0;
+    }
+    bugRecord(Across, 0, Entry + 4, false, 1);
+    Across.Symbols.front().Name = "apply";
+    Across.Symbols.front().Origin = NameOrigin::Stated;
+    Across.Segments.push_back(I.Segments.back());
+    Across.Sections.push_back(BTF);
+    Across.Sections.back().VA = Across.Segments.back().VA = SiteTable + 0x1000;
+    readX86LinuxPatchSites(Across);
+    checkKernelProjection(Across, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), !Clobber) << Text.str();
+      if (!Clobber)
+        EXPECT_EQ(CI.Args.size(), 1u) << Text.str();
+      EXPECT_EQ(Text.count("661: ud2"), 1u) << Text.str();
+      EXPECT_TRUE(Text.contains("lock bts")) << Text.str();
+    });
+  }
+
+  // REP STOS changes DI and CX, not DX. Changing even the low byte of
+  // DX invalidates the caller-to-field proof.
+  for (bool Clobber : {false, true}) {
+    auto Rep = I;
+    auto &Text = Rep.Segments.front();
+    Text.Data = {0x48, 0x8b, 0x57, 8, // mov rdx,[rdi+8]
+                 0xf3, 0x48, 0xab,    // rep stosq
+                 0x90, 0x90,          // nop/nop or mov dl,0
+                 0xbf, 17,   0,    0, 0, 0xbe, 7, 0, 0, 0, 0xff, 0xd2, 0xc3};
+    Text.Size = Text.FileSz = Rep.Symbols.front().Size = Text.Data.size();
+    if (Clobber) {
+      Text.Data[7] = 0xb2;
+      Text.Data[8] = 0;
+    }
+    Check(Rep, !Clobber);
+  }
+
   // Keep the ops pointer in R8 across a mutable page-word conversion.
   // Ordinary calls do not preserve it. An unrelated patch record cannot
   // establish the callback type even if the initial slot value matches.
@@ -8687,6 +9062,40 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
     EXPECT_TRUE(Text.contains("void apply(")) << Text.str();
     EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
   });
+
+  // A field with a (void) prototype consumes no register even when
+  // the caller left scratch data in EDI. A variadic marker is different:
+  // it is a real, trailing parameter with type ID zero.
+  for (bool Variadic : {false, true}) {
+    SCOPED_TRACE(Variadic);
+    auto Empty = Notify;
+    auto &Data = Empty.Segments.back();
+    auto &Bytes = Data.Data;
+    if (Variadic)
+      Bytes[Header + 8 * 4] = 0;
+    else {
+      Bytes[Header + 5 * 4] = 0;
+      Bytes.erase(Bytes.begin() + Header + 7 * 4,
+                  Bytes.begin() + Header + 9 * 4);
+      llvm::support::endian::write32le(Bytes.data() + 12, sizeof(Types) - 8);
+      llvm::support::endian::write32le(Bytes.data() + 16, sizeof(Types) - 8);
+      auto &Section = Empty.Sections.front();
+      ASSERT_EQ(Section.Name, ".BTF");
+      Section.Size = Section.FileSz = Data.Size = Data.FileSz = Bytes.size();
+    }
+    checkKernelProjection(Empty, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), !Variadic) << Text.str();
+      if (!Variadic) {
+        EXPECT_TRUE(CI.Args.empty()) << Text.str();
+        ASSERT_TRUE(CI.SourceCalleeType) << Text.str();
+        EXPECT_EQ(CI.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+        EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+      }
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, LinkedBTFIdentifiesTheRegisterParameter) {

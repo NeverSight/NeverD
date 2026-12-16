@@ -56,6 +56,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/c/MsvcCallee.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceParameterPlacement.h"
@@ -1535,6 +1536,8 @@ public:
         States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
                                        ArgumentSources, OmittedBodyDemand);
     });
+    if (Projection == MedStackProjection::Source)
+      bindEmbeddedReturns();
     for (size_t I = 0; I < States.size(); ++I) {
       if (Projection == MedStackProjection::Source && States[I].Settles)
         States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
@@ -1697,6 +1700,37 @@ private:
   std::set<va_t> TerminationHandlers;
   std::set<va_t> ExceptionFilters;
   std::set<va_t> CxxUnwindFunclets;
+
+  // The first regparm argument can reach RET in EAX unchanged while another
+  // edge leaves scratch data. A join on AMD64 can likewise merge unrelated
+  // call clobbers. Only a matching C definition can settle such a return
+  // from embedded debug data. Never change the machine projection.
+  void bindEmbeddedReturns() {
+    if (Dbg || (Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+        !Img.hasSection(".debug_aranges") || !isLinuxKernelTypeImage(Img))
+      return;
+    std::vector<va_t> Entries;
+    for (auto [Entry, Index] : IndexOf) {
+      const State &S = States[Index];
+      if (!S.Settles)
+        continue;
+      if (llvm::any_of(S.Facts.Returns, [&](const auto &Site) {
+            return Site.Origin == ReturnRegister::Origin::Entry ||
+                   Site.Origin == ReturnRegister::Origin::Unresolved ||
+                   (Site.Value && !Site.Value->isConst() &&
+                    (Site.Value->Kind == MedVar::Reg ||
+                     S.Facts.Phis.count(keyOf(*Site.Value))));
+          }))
+        Entries.push_back(Entry);
+    }
+    for (va_t Entry :
+         DWARFDebugContext::embeddedVoidDefinitions(Img, Entries)) {
+      State &S = States[IndexOf.at(Entry)];
+      S.Declared = true;
+      S.Settles = false;
+      Declared.emplace(Entry, true);
+    }
+  }
 
   // A disabled idle tracepoint can leave the poll's own frame address in
   // x0 after rcu_idle_exit. That address dies at RET and is not the poll's

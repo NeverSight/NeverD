@@ -4085,6 +4085,18 @@ void recoverCallAbi(
       if (MaterializedJoin)
         StackDeltas.invalidate();
 
+      const bool MayForwardRegparm =
+          LocalRegparm && EntryBlock && !Func.ExactRegisterParameters &&
+          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
+          !Func.SkippedSSA;
+      const auto RegparmInput = [&](const MedVar &V) {
+        if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
+            !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
+          return false;
+        const auto Site = DefSites.find(V);
+        return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
+               med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff);
+      };
       // A call that takes every argument from the stack is passed nothing by
       // what a scratch register held at entry where this function takes no
       // parameter in it: the alignment `push eax` above a call's arguments
@@ -4109,11 +4121,21 @@ void recoverCallAbi(
                    V.RegOff < P.RegOff + std::max<uint16_t>(P.Size, 1);
           });
         };
+        // In a regparm kernel an incoming register may have no use except
+        // its push for an asmlinkage call. Keep a complete word only where
+        // the fixed callee consumes the slot. Forward below then binds the
+        // original entry register, not the outgoing cdecl position.
+        const auto ForwardedWord = [&](int K, const MedVar &V) {
+          return KernelStackPrefix && K < CalleeArgs && !HeaderVariadic &&
+                 !OpenVariadicArity && V.Size == TRI.PointerSize &&
+                 MayForwardRegparm && RegparmInput(V);
+        };
         bool OnTop = true;
         for (int K = MaxArgs - 1; K >= 0; --K) {
           if (!FoundMask[K] || !FromStackScan[K])
             continue;
-          if ((LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
+          if (ForwardedWord(K, Found[K]) ||
+              (LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
                Found[K].Size == 4) ||
               !unsetIncoming(Found[K])) {
             OnTop = false;
@@ -5637,9 +5659,7 @@ void recoverCallAbi(
       // outgoing position. An unused register or a push around a call is
       // not an argument: require a consumed slot or an explicit setup
       // for a call without a summary.
-      if (LocalRegparm && EntryBlock && !Func.ExactRegisterParameters &&
-          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
-          !Func.SkippedSSA && FoundFP.empty()) {
+      if (MayForwardRegparm && FoundFP.empty()) {
         auto Forward = [&](MedVar V) {
           if (V.Size != TRI.PointerSize)
             return;
@@ -5655,12 +5675,7 @@ void recoverCallAbi(
             if (V.Size != 1 && V.Size != 2)
               return;
           }
-          if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-              !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
-            return;
-          const auto Site = DefSites.find(V);
-          if (!Site.Op || Site.Ambiguous || Site.Block != EntryBlock ||
-              !med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff))
+          if (!RegparmInput(V))
             return;
           // A subsequent slot may already have required a positional
           // placeholder. Fill that hole instead of adding a second

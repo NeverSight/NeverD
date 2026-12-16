@@ -403,9 +403,13 @@ public:
     if (!T || T->Kind != BTF_KIND_PTR)
       return std::nullopt;
     P = unqualified(T->Value);
-    if (!P || P->Kind != BTF_KIND_FUNC_PROTO || !P->Count ||
-        P->Count > RegisterCount || !signature(*P, Out.Widths, Variadic) ||
-        Variadic)
+    // A typed member can explicitly point to int (*)(void) or
+    // void (*)(void). Unlike a named assembly placeholder, that prototype
+    // belongs to the field. A trailing type-zero parameter is still an
+    // ellipsis and must not authorize a nullary call.
+    if (!P || P->Kind != BTF_KIND_FUNC_PROTO ||
+        (!P->Count && Offsets.empty()) || P->Count > RegisterCount ||
+        !signature(*P, Out.Widths, Variadic) || Variadic)
       return std::nullopt;
     Out.ResultBytes = scalarBytes(P->Value, PointerBytes);
     return Out;

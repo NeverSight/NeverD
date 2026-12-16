@@ -2715,7 +2715,9 @@ MedFunc LowToMedConverter::convertFunction(
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
-          } else if (!TailCall && Image && TheArch == Arch::X64) {
+          } else if (Image && TheArch == Arch::X64 &&
+                     (!TailCall || Target == LinuxCalls->ExceptionReturn ||
+                      LinuxCalls->ExceptionFrames.contains(Func.Entry))) {
             // The selector can be copied or scheduled before unrelated
             // stores. Prove the complete AX value at the original occurrence
             // once per function, not from the bytes adjacent to each call.
@@ -2732,7 +2734,11 @@ MedFunc LowToMedConverter::convertFunction(
               if (auto It = XenSelectors->find(&LOp); It != XenSelectors->end())
                 Selector = It->second;
             }
-            if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector))
+            const bool SourceSite = SourceReturnProjectionEnabled &&
+                                    (!SourceEntryTypeHints ||
+                                     !SourceEntryTypeHints->contains(Target));
+            if (auto ABI =
+                    LinuxCalls->siteCall(Func, MB, MOp, Selector, SourceSite))
               BindKernel(*ABI);
           }
         } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {

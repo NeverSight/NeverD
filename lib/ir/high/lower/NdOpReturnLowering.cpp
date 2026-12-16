@@ -207,6 +207,19 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     return;
   }
 
+  // A void exit does not observe a merge of the scratch return register.
+  // Otherwise PHI copies can keep an assignment from a void call alive
+  // solely to feed the unprinted return. The predecessor statements (in
+  // particular calls) still execute, and every other PHI use is unchanged.
+  if (Med.ReturnsNoValue && !Med.SourceTypeHint && Func.DebugName.empty() &&
+      TargetArch == Arch::X86 && Med.MultiReturn.empty() &&
+      CurOp.NumInputs == 1 && CurOp.Inputs[0].Kind == MedVar::Reg &&
+      CurOp.Inputs[0].RegOff == getTargetRegInfo(TargetArch).IntReturnReg &&
+      PhiOutputVars.count(varKey(CurOp.Inputs[0]))) {
+    Func.Body.push_back(std::move(S));
+    return;
+  }
+
   // An established void declaration has no return carrier. Searching the
   // machine return register here would invent a value (and may move a prior
   // call into that value), despite the source ABI already proving it absent.

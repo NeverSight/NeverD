@@ -18213,6 +18213,35 @@ does not itself read result bits, but still evaluates observable operands.
 A null check on an indirect target does not identify the first argument
 of the call.
 
+For i386 regparm, a word pushed from a live-in register into a required
+stack slot of a fixed kernel call is not alignment padding. A bare return
+can also leave EAX unchanged on just one edge. In both x86 C projections
+an unambiguous embedded DWARF C definition can establish a void return
+when the symbol, entry and extent agree. A line match alone cannot.
+A void exit does not observe a dead EAX merge. Calls that feed the merge
+still execute.
+
+For amd64, a typed BTF member can be a callback taking no arguments.
+A resumed WARN or a locked bit or logic update preserves the register
+holding the table pointer, not the contents of the table. A conflicting
+register write on either incoming edge invalidates the proof. String
+operations must also preserve the specific register being traced. A stack
+argument read in a loop needs a consistent entry offset on every backedge.
+Use the same proof to reserve space down to the deepest push, even in a
+branch laid out after an epilogue. A relative call offset alone is not
+an entry offset.
+
+The amd64 exception entry sequence has no CALL return PC at the top of
+the interrupted stack. When the vector, register save and stack switch
+agree, the call to `error_entry` consumes the error code or pushed
+sentinel, IP and CS after the six register arguments. A matching Xen
+pop/pop/jump shim first restores RCX and R11. An IRQ shim instead pushes
+the vector. These facts hold whether the jump is expanded or the vector
+is a separate function. At a verified transfer to `error_return`, read
+the saved words from the current frame after the handler, not from the
+original interrupted stack. This models the transfer, not all effects of
+the eventual exception return.
+
 On linked x86 XSTATE paths, the exception table and the instruction
 must agree. A plain EX_TYPE_IMM_REG writes a signed error to the recorded
 GPR; EX_TYPE_FAULT_MCE_SAFE returns the trap number in AX. A masked
