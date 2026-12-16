@@ -154,7 +154,8 @@ ColumnLayout {
                 Label {
                     textFormat: Text.PlainText
                     text: view.objectApproval ? qsTr("Waiting for approval")
-                          : view.chat && view.chat.running ? qsTr("Analyzing…") : qsTr("Side chat")
+                          : view.chat && view.chat.running && view.chat.contextUsage.run?.revision > 0
+                            ? qsTr("Analyzing…") : qsTr("Side chat")
                     color: Theme.quiet; font.pointSize: Theme.smallPointSize
                     Layout.fillWidth: true
                     elide: Text.ElideRight

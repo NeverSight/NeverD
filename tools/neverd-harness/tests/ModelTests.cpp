@@ -4695,6 +4695,8 @@ private slots:
       QCOMPARE(side->inheritedMessages().size(), 1);
       QVERIFY(controller.running());
       QVERIFY(side->running());
+      QVERIFY(!advertises(server.Requests[0], "submit_result"));
+      QVERIFY(!advertises(server.Requests[1], "submit_result"));
       server.respond(1, response(answer("side answer")));
       QTRY_VERIFY(!side->running());
       QVERIFY(controller.running());
@@ -4746,6 +4748,8 @@ private slots:
     QCOMPARE(usage["input"].toLongLong(), 12);
     QCOMPARE(usage["output"].toLongLong(), 7);
     QVERIFY(usage.contains("elapsedMs"));
+    QVERIFY(usage.contains("hasExecution"));
+    QVERIFY(!usage["hasExecution"].toBool());
   }
   // One dropped connection or a busy provider used to end a question. The
   // request that got no answer is sent again unchanged, a bounded number of
@@ -8075,6 +8079,18 @@ private slots:
     controller.setDraft("Summarize my project");
     QVERIFY(controller.sendRequest(""));
     QVERIFY(server.waitForRequest(0));
+    // A plain opening can still ask for data. The evidence submission
+    // contract belongs to the follow-up, not to a direct text reply.
+    QVERIFY(!advertises(server.Requests[0], "submit_result"));
+    QVERIFY(advertises(server.Requests[0], "list_objects"));
+    QVERIFY(!server.Requests[0]["instructions"].toString().contains(
+        "submit_result"));
+    QVariantMap during;
+    connect(&controller, &HarnessController::executionRow, this,
+            [&](const QString &, qsizetype, const QJsonObject &record) {
+              if (record["state"] == "running")
+                during = controller.contextUsage()["run"].toMap();
+            });
     auto first = response({toolCall("list_objects", "one")});
     first["usage"] = QJsonObject{
         {"input_tokens", 1200},
@@ -8083,6 +8099,11 @@ private slots:
     server.respond(0, first);
     QVERIFY(server.waitForRequest(1));
     const auto run = controller.contextUsage()["run"].toMap();
+    QVERIFY(advertises(server.Requests[1], "submit_result"));
+    QCOMPARE(during["activeTools"].toInt(), 1);
+    QCOMPARE(during["tool"].toString(), "list_objects");
+    QCOMPARE(run["activeTools"].toInt(), 0);
+    QCOMPARE(run["tool"].toString(), "list_objects");
     QCOMPARE(run["finishedTools"].toInt(), 1);
     QCOMPARE(run["tokens"].toLongLong(), 1215);
     QCOMPARE(run["limit"].toLongLong(), 0);
@@ -8124,6 +8145,7 @@ private slots:
     QCOMPARE(text(), "Final answer.");
     const auto totals =
         controller.messages().last().toMap()["turnUsage"].toMap();
+    QVERIFY(totals["hasExecution"].toBool());
     QCOMPARE(totals["input"].toLongLong(), 1236);
     QCOMPARE(totals["cached"].toLongLong(), 1018);
     QVERIFY(!totals["cacheIncomplete"].toBool());

@@ -617,8 +617,20 @@ Analysis revision %3 · %4</translation>
         <translation>Waiting for the model…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</translation>
+        <source>Writing reply…</source>
+        <translation>Writing reply…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>Checking answer…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>Step %1 · Results: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>Read project file</translation>
     </message>
 </context>
 <context>

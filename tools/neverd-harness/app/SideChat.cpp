@@ -373,11 +373,14 @@ void SideChat::discardQueuedInput(const QString &id) {
 }
 void SideChat::updateAnswer(const QString &text, const QString &status,
                             bool append, const QJsonObject &turnUsage) {
+  bool firstChunk = false;
   auto messages = Conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
     if (message["id"] != MessageId)
       continue;
+    firstChunk =
+        append && message["text"].toString().isEmpty() && !text.isEmpty();
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
     if (!turnUsage.isEmpty())
@@ -387,7 +390,9 @@ void SideChat::updateAnswer(const QString &text, const QString &status,
   }
   Conversation["messages"] = messages;
   Dirty = true;
-  if (!StreamTimer.isActive())
+  if (firstChunk)
+    emit messagesChanged();
+  else if (!StreamTimer.isActive())
     StreamTimer.start();
   if (!SaveTimer.isActive())
     SaveTimer.start(model_limits::kRunAutosaveMs);

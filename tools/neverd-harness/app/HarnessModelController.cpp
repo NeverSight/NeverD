@@ -769,11 +769,14 @@ void HarnessController::updateAnswer(const SessionKey &session,
                                      bool append,
                                      const QJsonObject &turnUsage) {
   auto conversation = Conversations.value(session);
+  bool firstChunk = false;
   auto messages = conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
     if (message["id"] != messageId)
       continue;
+    firstChunk =
+        append && message["text"].toString().isEmpty() && !text.isEmpty();
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
     if (!turnUsage.isEmpty())
@@ -784,7 +787,9 @@ void HarnessController::updateAnswer(const SessionKey &session,
   conversation["messages"] = messages;
   Conversations[session] = conversation;
   if (session == activeSession()) {
-    if (!StreamTimer.isActive())
+    if (firstChunk)
+      emit messagesChanged();
+    else if (!StreamTimer.isActive())
       StreamTimer.start();
   }
   DirtyRuns.insert(session);

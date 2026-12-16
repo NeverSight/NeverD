@@ -617,8 +617,20 @@ Analysis revision %3 · %4</source>
         <translation>모델 응답을 기다리는 중…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>%1단계 · 도구 결과 %2건 중 %3건 실패. 증거 %4건을 저장했습니다.</translation>
+        <source>Writing reply…</source>
+        <translation>답변 작성 중…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>답변 확인 중…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>%1단계 · 결과 %2개</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>프로젝트 파일 읽기</translation>
     </message>
 </context>
 <context>

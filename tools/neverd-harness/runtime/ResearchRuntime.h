@@ -14,6 +14,7 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMap>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -173,6 +174,8 @@ private:
   QPointer<HarnessLoop> Root;
   QFile AuditFile;
   ExecutionTrace Trace;
+  QMap<qsizetype, QString> ActiveTools;
+  QString LastTool;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
   QJsonObject TurnUsage;

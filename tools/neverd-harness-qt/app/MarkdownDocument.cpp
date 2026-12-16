@@ -394,6 +394,72 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
   Document.setModified(false);
 }
 
+bool MarkdownDocument::extendStream(const QString &source, QColor codeText,
+                                    const QVariantMap &syntax) {
+  if (Source.isEmpty() || source.size() <= Source.size() ||
+      !source.startsWith(Source))
+    return false;
+  const auto suffix = source.mid(Source.size());
+  const auto last = Document.lastBlock();
+  QTextCursor cursor(last);
+  if (!last.blockFormat().boolProperty(kCodeSpacerProperty)) {
+    // Only a literal final paragraph can grow without changing Markdown
+    // structure. Let Qt handle delimiters, lists, links and line breaks.
+    static const QRegularExpression prose(
+        QStringLiteral(R"(^[\p{L}\p{M}\p{N} ，。！？、：；,!?;]+\z)"));
+    const auto line = last.text();
+    if (line.isEmpty() || !Source.endsWith(line) || cursor.currentTable() ||
+        last.textList() || last.blockFormat().headingLevel() ||
+        !prose.match(line + suffix).hasMatch())
+      return false;
+    cursor.movePosition(QTextCursor::EndOfBlock);
+    cursor.insertText(suffix);
+  } else {
+    // Qt has already identified the fence. Only extend an exact, open
+    // source tail. A delimiter (including one split across chunks), a
+    // nested fence or normalized whitespace goes back to the parser.
+    auto &code = CodeBlocks.last();
+    const qsizetype start = Source.size() - code.Text.size();
+    if (code.Text.isEmpty() || start <= 0 || Source[start - 1] != '\n' ||
+        !Source.endsWith(code.Text) || suffix.contains('\r') ||
+        suffix.contains(QChar::ParagraphSeparator) ||
+        suffix.contains(QChar::LineSeparator))
+      return false;
+    const auto prefix = QStringView(Source).first(start - 1);
+    const auto header = prefix.sliced(prefix.lastIndexOf('\n') + 1);
+    if ((!header.startsWith(QLatin1String("```")) &&
+         !header.startsWith(QLatin1String("~~~"))) ||
+        suffix.contains(header.front()))
+      return false;
+    cursor.setPosition(code.End - 1);
+    const auto line = cursor.block();
+    const auto language =
+        fenceLanguage(cursor.currentFrame()->frameFormat().stringProperty(
+            kCodeLanguageProperty));
+    // A token may be split across writes ("ret" + "urn", for example).
+    // Reset only the old last line and recolor it and any new lines.
+    cursor.beginEditBlock();
+    auto format = cursor.charFormat();
+    format.setForeground(codeText);
+    cursor.insertText(suffix, format);
+    code.End = cursor.position() + 1;
+    code.Text += suffix;
+    if (!syntax.isEmpty()) {
+      cursor.setPosition(line.position(), QTextCursor::KeepAnchor);
+      QTextCharFormat ink;
+      ink.setForeground(codeText);
+      cursor.mergeCharFormat(ink);
+      for (auto block = line; block.isValid() && block.position() < code.End;
+           block = block.next())
+        colorCode(block, language, syntax);
+    }
+    cursor.endEditBlock();
+  }
+  Source = source;
+  Document.setModified(false);
+  return true;
+}
+
 // Keep the original text and its selection offsets intact. Paint a separate
 // background behind each visual line of an inline span, including table cells.
 QVariantList MarkdownDocument::inlineCodeRects() const {

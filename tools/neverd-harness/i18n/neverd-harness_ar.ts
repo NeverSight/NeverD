@@ -617,8 +617,20 @@ Analysis revision %3 · %4</source>
         <translation>في انتظار رد النموذج…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>الخطوة %1 · عدد نتائج الأدوات %2، منها %3 فاشلة. تم حفظ %4 من الأدلة.</translation>
+        <source>Writing reply…</source>
+        <translation>جارٍ كتابة الرد…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>جارٍ التحقق من الإجابة…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>الخطوة %1 · النتائج: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>قراءة ملف المشروع</translation>
     </message>
 </context>
 <context>

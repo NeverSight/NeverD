@@ -2177,6 +2177,29 @@ dense tool window; a window that holds a conversation takes these instead
   on a private Xvfb. `--capture` exits with 1 and writes the reason to
   `harness.log` when the workspace cannot start.
 
+#### Streaming a Harness reply
+
+- Measure the first **visible answer** at the workspace, not the first SSE
+  packet. Record interim text changes, completion and exact output separately.
+  Model reasoning, heartbeat events and tool arguments are not answer text.
+  A plain opening can request data, but should not be offered `submit_result`
+  as a way to chat. Keep evidence, schema and goal checks on their own paths.
+- Show one quiet line for waiting, writing or tool work in both transcripts.
+  Match the run ID. Keep a fast tool's name visible between model steps,
+  count simultaneous calls by their trace rows and keep logs behind a
+  disclosure. Never fetch full records for a folded row. Use themed text
+  and a small signal, steady in both high contrast modes. Do not add empty
+  execution sections to new text-only replies.
+- Render the first chunk without a second debounce timer. Extend only
+  literal tails in place. Split a keyword across updates inside an open
+  fence and check its color, selection and current copy target. Reparse
+  structural edits and the final answer with Qt. Check CJK, RTL, theme and
+  font changes, and the transition from code to a table.
+- Follow small line wraps only at the live edge. A wheel notch, precision
+  gesture or scrollbar drag must interrupt motion immediately. Send more
+  text while paused and check that the same line stays put. Resume with
+  **Jump to latest** or a deliberate scroll to the end.
+
 ## Resizing is part of the design
 
 Content-heavy dialogs should support ordinary desktop resizing unless the task

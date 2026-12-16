@@ -102,6 +102,14 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
   if (const auto index = Trace.observe(event)) {
     const auto row = Trace.record(*index);
     ++TraceRevision;
+    // Use the paired trace index, not a completion counter: calls can
+    // finish out of order. Never put arguments or results in the summary.
+    if (event["kind"] == "tool_request")
+      ActiveTools.insert(*index, row["tool"].toString());
+    if (event["kind"] == "tool_result") {
+      ActiveTools.remove(*index);
+      LastTool = row["tool"].toString();
+    }
     if (event["kind"] == "tool_result" && row["state"] != "cancelled") {
       ++FinishedTools;
       if (row["state"] == "failed")
@@ -216,6 +224,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   SharedMemory = std::move(sharedMemory);
   RunId = uid();
   Trace = {};
+  ActiveTools.clear();
+  LastTool.clear();
   TraceRevision = FinishedTools = FailedTools = EvidenceCount = 0;
   Clock.start();
   Budget = options.Budget ? std::move(options.Budget)
@@ -260,7 +270,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   connect(Root, &HarnessLoop::finished, this,
           [this](const QString &text, const QString &error, bool cancelled) {
             const auto &totals = Budget->Turn;
-            TurnUsage = {{"elapsedMs", Clock.elapsed()},
+            TurnUsage = {{"hasExecution", TraceRevision > 0},
+                         {"elapsedMs", Clock.elapsed()},
                          {"modelMs", totals.ModelMs},
                          {"input", totals.Input},
                          {"output", totals.Output},
@@ -490,7 +501,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       return QJsonObject{};
     return evidence;
   };
-  add("submit_result",
+  // Keep the first plain reply in the public text stream. A tool turn
+  // consumes this eligibility before the next registry resolution, so
+  // research can still submit its checked result on the next request.
+  add(
+      "submit_result",
       "Deliver the final answer. Call alone or last after updating notes.",
       {QJsonObject{{"id", "result"},
                    {"title", "Answer, evidence bindings and unresolved facts"},
@@ -504,7 +519,9 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           reply(call, {{"error_code", "invalid_result"}, {"error", issue}});
         else
           reply(call, response);
-      });
+      },
+      plugin::ActionEffect::Read, false,
+      [loop] { return !loop->AllowTextContinuation; });
   configureBuiltins(loop, bound, error);
   if (ImportObject)
     add(
@@ -1107,17 +1124,21 @@ QVariantMap ResearchRuntime::contextUsage() const {
       liveTps += loop->liveTps();
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
-  usage.insert("run", QVariantMap{{"id", RunId},
-                                  {"liveTps", liveTps},
-                                  {"steps", Budget->Steps},
-                                  {"tokens", Budget->Tokens},
-                                  {"limit", Budget->TokenLimit},
-                                  {"goal", Budget->TokenLimit > 0},
-                                  {"estimated", Budget->Estimated},
-                                  {"revision", TraceRevision},
-                                  {"finishedTools", FinishedTools},
-                                  {"failedTools", FailedTools},
-                                  {"evidenceCount", EvidenceCount}});
+  usage.insert("run",
+               QVariantMap{{"id", RunId},
+                           {"liveTps", liveTps},
+                           {"steps", Budget->Steps},
+                           {"tokens", Budget->Tokens},
+                           {"limit", Budget->TokenLimit},
+                           {"goal", Budget->TokenLimit > 0},
+                           {"estimated", Budget->Estimated},
+                           {"revision", TraceRevision},
+                           {"activeTools", ActiveTools.size()},
+                           {"tool", ActiveTools.isEmpty() ? LastTool
+                                                          : ActiveTools.last()},
+                           {"finishedTools", FinishedTools},
+                           {"failedTools", FailedTools},
+                           {"evidenceCount", EvidenceCount}});
   return usage;
 }
 

@@ -617,8 +617,20 @@ Analysis revision %3 · %4</source>
         <translation>モデルの応答を待っています…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>ステップ %1 · ツールの結果 %2 件、うち失敗 %3 件。証拠を %4 件保存しました。</translation>
+        <source>Writing reply…</source>
+        <translation>回答を作成中…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>回答を確認中…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>ステップ %1 · 結果 %2 件</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>プロジェクトファイルの読み取り</translation>
     </message>
 </context>
 <context>

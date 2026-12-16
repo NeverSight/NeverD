@@ -136,6 +136,46 @@ private slots:
     QCOMPARE(text.toPlainText(), code);
   }
 
+  void streamingExtendsOnlyLiteralTails() {
+    MarkdownDocument document;
+    const QVariantMap syntax{{"keyword", QColor(Qt::blue)},
+                             {"number", QColor(Qt::red)}};
+    const auto render = [&](const QString &s) {
+      document.render(s, true, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                      QGuiApplication::font(), 13, syntax);
+    };
+    const auto grow = [&](const QString &s) {
+      return document.extendStream(s, Qt::black, syntax);
+    };
+    const auto &text = document.textDocument();
+    render("## Title\n\nHello");
+    QVERIFY(grow("## Title\n\nHello 世界！"));
+    QCOMPARE(text.lastBlock().text(), QString("Hello 世界！"));
+    QVERIFY(!grow("## Title\n\nHello 世界！ **bold**"));
+    QVERIFY(!grow("Replaced"));
+    const QString start = "Example\n\n```py\nret";
+    render(start);
+    const QString lines = start + "urn 42\nif";
+    QVERIFY(grow(lines));
+    QCOMPARE(text.find("return").charFormat().foreground().color(),
+             QColor(Qt::blue));
+    QCOMPARE(text.find("42").charFormat().foreground().color(),
+             QColor(Qt::red));
+    QCOMPARE(text.find("if").charFormat().foreground().color(),
+             QColor(Qt::blue));
+    QVERIFY(grow(lines + "fy"));
+    QCOMPARE(text.find("iffy").charFormat().foreground().color(),
+             QColor(Qt::black));
+    document.copyCodeAt(text.find("iffy").selectionStart());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "return 42\niffy");
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), lines + "fy");
+    QVERIFY(!grow(lines + "fy\n`"));
+    render(lines + "fy\n```\n\n**Done**");
+    QCOMPARE(document.codePanels().size(), 1);
+    QVERIFY(text.find("Done").charFormat().fontWeight() >= QFont::Bold);
+  }
+
   void richStructureAndCopy() {
     MarkdownDocument document;
     const QString source =

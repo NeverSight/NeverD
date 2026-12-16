@@ -8,6 +8,7 @@ ColumnLayout {
     required property var backend
     required property string runId
     property bool active: false
+    property bool hasReply: false
     property bool expanded: false
     property var records: []
     property var usage: ({})
@@ -60,15 +61,71 @@ ColumnLayout {
             }
         }
     }
-    ActionButton {
+    // The folded row uses the lightweight live snapshot, never a synchronous
+    // trace read. A fast call may finish between snapshots: keep its name.
+    RowLayout {
         Layout.fillWidth: true
-        glyph: trace.expanded ? "chevron_down" : "chevron_right"
-        text: trace.records.length ? (trace.active ? qsTr("Running · Show tool and object progress · %1") : qsTr("Execution · %1")).arg(trace.records.length)
-              : trace.active ? qsTr("Running · Show tool and object progress") : qsTr("Execution")
-        palette.buttonText: Theme.secondary; hoverEnabled: true
-        font.pointSize: Theme.smallPointSize
-        background: Rectangle { color: parent.hovered ? Theme.toolHover : "transparent"; radius: Theme.toolRadius }
-        onClicked: trace.expanded = !trace.expanded
+        spacing: Theme.spaceSmall
+        Rectangle {
+            id: liveDot
+            visible: trace.active
+            implicitWidth: 6
+            implicitHeight: 6
+            radius: 3
+            color: Theme.highContrast ? Theme.text : Theme.proseLink
+            SequentialAnimation on opacity {
+                running: trace.visible && trace.active && !Theme.highContrast
+                loops: Animation.Infinite
+                NumberAnimation { from: 1; to: 0.5; duration: 680; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 0.5; to: 1; duration: 680; easing.type: Easing.InOutSine }
+                onRunningChanged: if (!running) liveDot.opacity = 1
+            }
+        }
+        Label {
+            objectName: "publicRunProgress"
+            visible: trace.active
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.pointSize: Theme.smallPointSize
+            color: Theme.secondary
+            text: {
+                const r = trace.run
+                if (!trace.active) return ""
+                if (trace.usage.compacting) return qsTr("Compacting context…")
+                const name = r?.tool || ""
+                const tool = name === "read_project_file" ? qsTr("Read project file")
+                    : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
+                    : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
+                    : name === "submit_result" ? "" : name
+                if (r?.activeTools) {
+                    if (name === "submit_result") return qsTr("Checking answer…")
+                    return qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
+                           + " · " + tool
+                }
+                if (!r?.finishedTools)
+                    return trace.hasReply ? qsTr("Writing reply…") : qsTr("Waiting for the model…")
+                let status = qsTr("Step %1 · Results: %2").arg(r.steps).arg(r.finishedTools)
+                if (tool) status += " · " + tool
+                if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
+                if (r.evidenceCount) status += " · " + qsTr("Evidence") + ": " + r.evidenceCount
+                return status
+            }
+        }
+        ActionButton {
+            objectName: "executionToggle"
+            visible: !trace.active || trace.revision > 0
+            Layout.fillWidth: !trace.active
+            Layout.minimumWidth: trace.active ? implicitHeight : 0
+            glyph: trace.expanded ? "chevron_down" : "chevron_right"
+            text: trace.active ? "" : trace.records.length
+                ? qsTr("Execution · %1").arg(trace.records.length) : qsTr("Execution")
+            hint: !trace.active ? text : trace.records.length
+                ? qsTr("Running · Show tool and object progress · %1").arg(trace.records.length)
+                : qsTr("Running · Show tool and object progress")
+            font.pointSize: Theme.smallPointSize
+            onClicked: trace.expanded = !trace.expanded
+        }
     }
     ColumnLayout {
         visible: trace.expanded
@@ -115,27 +172,8 @@ ColumnLayout {
         }
         Label { textFormat: Text.PlainText; visible: trace.records.length === 0; text: qsTr("No tool calls in this round yet."); color: Theme.quiet; font.pointSize: Theme.smallPointSize }
     }
-    // Local progress is separate from the answer and remains at the bottom
-    // even when the full execution log is expanded.
-    ColumnLayout {
+    RunBudgetLabel {
+        run: trace.expanded || trace.run?.goal ? trace.run : null
         Layout.fillWidth: true
-        visible: !!trace.run
-        spacing: Theme.spaceTiny
-        Label {
-            objectName: "publicRunProgress"
-            Layout.fillWidth: true
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: Theme.text
-            text: {
-                const r = trace.run
-                if (!r) return ""
-                if (trace.usage.compacting) return qsTr("Compacting context…")
-                if (!r.finishedTools) return qsTr("Waiting for the model…")
-                return qsTr("Step %1 · %2 tool results, %3 failed. %4 evidence records saved.")
-                    .arg(r.steps).arg(r.finishedTools).arg(r.failedTools).arg(r.evidenceCount)
-            }
-        }
-        RunBudgetLabel { run: trace.run; Layout.fillWidth: true }
     }
 }

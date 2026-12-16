@@ -362,7 +362,8 @@ Surface {
                 textFormat: Text.PlainText
                 id: composerStatus
                 text: conversation.approvalVisible ? qsTr("Waiting for approval")
-                      : conversation.backend.running ? qsTr("Analyzing · Object progress is in the sidebar.")
+                      : conversation.backend.running && conversation.backend.contextUsage.run?.revision > 0
+                        ? qsTr("Analyzing · Object progress is in the sidebar.")
                       : qsTr("Conversations and evidence are saved in the current project.")
                 color: Theme.quiet
                 font.pointSize: Theme.smallPointSize

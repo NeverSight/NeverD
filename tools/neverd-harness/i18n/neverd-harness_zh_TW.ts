@@ -617,8 +617,20 @@ Analysis revision %3 · %4</source>
         <translation>正在等待模型回覆…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>第 %1 步 · 已收到 %2 次工具呼叫結果，其中 %3 次失敗。已儲存 %4 筆證據。</translation>
+        <source>Writing reply…</source>
+        <translation>正在回覆…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>正在核對回答…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>第 %1 步 · %2 項結果</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>讀取專案檔案</translation>
     </message>
 </context>
 <context>

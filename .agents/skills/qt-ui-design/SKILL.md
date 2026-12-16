@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.43"
+  version: "1.44"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Search gateway IDs by model family without renaming routes. Keep protocol, provider ceilings and automatic budgets distinct."
+  changelog: "Measure first visible text, distinguish tool progress from replies, and test incremental Markdown and interruptible scrolling across themes."
 ---
 # Qt UI Design
 
@@ -26,6 +26,9 @@ user's current instructions.
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
+Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
+as well: a plain reply, a tool round, and a growing code block with the
+reader scrolled away from the end.
 For other products, use the general guidance without importing NeverD's palette
 or screen dimensions.
 

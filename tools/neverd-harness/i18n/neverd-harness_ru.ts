@@ -617,8 +617,20 @@ Analysis revision %3 · %4</source>
         <translation>Ожидание ответа модели…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>Шаг %1 · Результатов инструментов — %2, ошибок — %3. Сохранено свидетельств — %4.</translation>
+        <source>Writing reply…</source>
+        <translation>Подготовка ответа…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>Проверка ответа…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>Шаг %1 · Результаты: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>Чтение файла проекта</translation>
     </message>
 </context>
 <context>

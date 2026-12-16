@@ -523,7 +523,13 @@ up to eight of them, so a conversation needs no listing round to begin. It
 states that analysis is static: no tool runs a sample. A rename, comment or
 type change is proposed only when the request asks for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
-pagination. The
+pagination.
+
+For a plain chat with no analysis objects, attached context, goal or output
+schema, the first request can still ask for data but does not advertise
+`submit_result`. The model can reply in the message body without building a
+tool payload. If it uses a tool, the next round offers checked submission
+again. Structured and evidence-based tasks retain their validation. The
 model uses `submit_result` internally after doing the checks and
 creating any requested artifacts. The chat renders the answer summary and the
 individual findings with their citations. Each finding links to successful,
@@ -1453,12 +1459,18 @@ the conversation has a reading. Reopening a chat restores its latest usable
 reply rate, skipping cancelled or incomplete turns. Main and side chats keep
 separate readings.
 
-In a conversation, Harness displays public model updates as they arrive,
-including text sent alongside tool calls. The local status line reports the
-current step, tool results, failed calls and saved evidence records even if
-the model only requests tools. It stays separate from the answer and does
-not expose private reasoning. Expanding the execution log reads the records
-again only when they change or the task finishes.
+In the main and side chats, Harness publishes the first public text immediately
+and batches later updates. The reply stays selectable as it grows. Scroll up
+to pause automatic following; scroll to the bottom or choose **Jump to latest**
+to resume. Tool arguments and private reasoning are not displayed as answer
+text. A checked submission appears only after validation.
+
+A status line distinguishes waiting for the model, writing and tool activity.
+It shows the current or latest tool, concurrent calls, step, results, failures
+and saved evidence when available. Expand the arrow for the execution log and
+token usage. The folded status uses live counters without loading log details.
+New replies without execution records omit the empty log; older conversations
+keep their existing log access.
 
 Each finished reply in the desktop app saves its own input and output token
 counts and elapsed time. This includes calls for subtasks and compaction.

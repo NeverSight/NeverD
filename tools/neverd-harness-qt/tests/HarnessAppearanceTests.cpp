@@ -26,6 +26,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QTemporaryDir>
+#include <QTextCursor>
 #include <QUrl>
 #include <QWheelEvent>
 #include <QtTest>
@@ -147,6 +148,27 @@ private slots:
       QCoreApplication::sendEvent(&window, &event);
     };
     const auto y = [&] { return list->property("contentY").toReal(); };
+    // A stream following the live edge yields as soon as the user
+    // scrolls back, even with another line in flight.
+    auto reply = messages.last().toMap();
+    reply["status"] = "running";
+    const auto appendLine = [&] {
+      reply["text"] = reply["text"].toString() + "More text.\n\n";
+      messages.last() = reply;
+      root->setProperty("messages", messages);
+    };
+    appendLine();
+    QTRY_VERIFY(settledAtEnd());
+    appendLine();
+    QTest::qWait(35);
+    scroll(120, 3);
+    const qreal paused = y();
+    appendLine();
+    QTest::qWait(180);
+    QVERIFY(!list->property("followTail").toBool());
+    QVERIFY(qAbs(y() - paused) < 1);
+    scroll(-1200, 0);
+    QTRY_VERIFY(settledAtEnd());
     const qreal end = y();
     scroll(120, 3);
     // The step is immediate, even on desktops configured for one line.
@@ -886,8 +908,24 @@ private slots:
     };
     QTRY_VERIFY(copy());
     QPointer<QQuickItem> button(copy());
+    QSignalSpy changes(&renderer->textDocument(),
+                       &QTextDocument::contentsChange);
     QVERIFY(QMetaObject::invokeMethod(edit, "select", Q_ARG(int, 0),
                                       Q_ARG(int, 7)));
+    // Extending an open fence must not clear and reinsert the prose above
+    // it. The copy target includes the latest tokens, not a stale snapshot.
+    edit->setProperty("source", start + "\nret");
+    QTRY_VERIFY(renderer->textDocument().toPlainText().contains("ret"));
+    edit->setProperty("source", start + "\nreturn 9");
+    QTRY_VERIFY(renderer->textDocument().toPlainText().contains("return 9"));
+    QVERIFY(button && copy() == button);
+    QCOMPARE(edit->property("selectedText").toString(), "Summary");
+    renderer->copyCodeAt(
+        renderer->textDocument().find("return").selectionStart());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "print(42)\nreturn 9");
+    QVERIFY(!changes.isEmpty());
+    for (const auto &change : changes)
+      QVERIFY(change[0].toInt() >= 7);
     edit->setWidth(280);
     edit->setProperty("source", start +
                                     "\n```\n\n| Name | Value |\n| --- | ---: |"
@@ -902,6 +940,79 @@ private slots:
     edit->setProperty("streaming", false);
     edit->setProperty("source", "No longer code");
     QTRY_VERIFY(!copy());
+  }
+
+  void liveProgressUsesTheMatchingRun() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA(
+                                         "../ui/ChatTranscript.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(330, 360);
+    list->setParentItem(window.contentItem());
+    list->setSize(window.size());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVariantMap entry{{"id", "a"},
+                      {"runId", "live"},
+                      {"role", "assistant"},
+                      {"status", "running"},
+                      {"text", ""}};
+    QVariantMap run{{"id", "live"},
+                    {"revision", 0},
+                    {"steps", 1},
+                    {"finishedTools", 0},
+                    {"activeTools", 0}};
+    const auto publish = [&] {
+      const QVariantMap side{{"contextUsage", QVariantMap{{"run", run}}}};
+      auto backend = side;
+      backend["progress"] = QVariantList{};
+      backend["sideChat"] = side;
+      list->setProperty("backend", backend);
+      list->setProperty("messages", QVariantList{entry});
+    };
+    const auto progress = [&]() -> QString {
+      auto *label = visibleItem(list, "publicRunProgress");
+      return label ? label->property("text").toString() : QString{};
+    };
+    publish();
+    QTRY_COMPARE(progress(), "Waiting for the model…");
+    QVERIFY(!visibleItem(list, "executionToggle"));
+    entry["text"] = "Hello";
+    publish();
+    QTRY_COMPARE(progress(), "Writing reply…");
+    run["revision"] = 1;
+    run["activeTools"] = 2;
+    run["tool"] = "read_project_file";
+    auto prefs = appearance.preferences();
+    for (auto *name : {"dark", "hc-dark", "light", "hc-light"}) {
+      prefs["theme"] = name;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      list->setProperty("sideContext", appearance.light());
+      publish();
+      QTRY_VERIFY(progress().contains("× 2"));
+      QVERIFY(visibleItem(list, "executionToggle"));
+    }
+    run["activeTools"] = 0;
+    run["finishedTools"] = 2;
+    run["failedTools"] = 1;
+    run["revision"] = 4;
+    publish();
+    QTRY_VERIFY(progress().contains("Failed: 1"));
+    run["id"] = "other";
+    publish();
+    QTRY_COMPARE(progress(), "Writing reply…");
+    entry["status"] = "succeeded";
+    entry["turnUsage"] = QVariantMap{{"hasExecution", false}};
+    publish();
+    QTRY_VERIFY(progress().isEmpty());
+    QVERIFY(!visibleItem(list, "executionToggle"));
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {
@@ -1004,6 +1115,8 @@ Row {
   }
 
   void promptHistoryAddsTextOnlyAndKeepsTheDraft() {
+    // History replaces transient delegates while the window is laying out.
+    QTest::failOnWarning(QRegularExpression("invalid context|Qt.callLater:"));
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     appearance.refresh();

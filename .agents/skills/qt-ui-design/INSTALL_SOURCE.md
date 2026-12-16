@@ -125,3 +125,8 @@ budgets, manual overrides and narrower gateways. The catalog provenance and
 license are in THIRD_PARTY_NOTICES.md. The follow-up model picker review
 used the names returned by Morph and its published route specifications.
 Only local text labels and existing palette roles were used.
+
+The Harness streaming guidance comes from NeverD's workspace and Qt tests:
+compare public text with a checked tool result, append code while selected,
+and interrupt automatic scrolling in both chat views. No external UI code
+or artwork was added.

@@ -617,8 +617,20 @@ Révision de l’analyse %3 · %4</translation>
         <translation>En attente du modèle…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>Étape %1 · %2 résultats d’outils, dont %3 échecs. %4 éléments de preuve enregistrés.</translation>
+        <source>Writing reply…</source>
+        <translation>Rédaction de la réponse…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>Vérification de la réponse…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>Étape %1 · Résultats : %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>Lire un fichier du projet</translation>
     </message>
 </context>
 <context>

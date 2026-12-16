@@ -35,31 +35,32 @@ TextEdit {
         inlineBackgrounds.model = renderer.inlineCodeRects()
         rules.model = renderer.tableRules()
     }
-    function refresh() {
+    function refresh(growing = false) {
+        if (!ready) return
         const first = selectionStart
         const last = selectionEnd
-        renderer.render(source, markdown, color, Theme.text, Theme.proseLink, Theme.emphasis,
-                        view.font, codePointSize, Theme.replySyntax)
+        const backwards = cursorPosition === first
+        if (!growing || !markdown || !renderer.extendStream(source, Theme.text, Theme.replySyntax))
+            renderer.render(source, markdown, color, Theme.text, Theme.proseLink, Theme.emphasis,
+                            view.font, codePointSize, Theme.replySyntax)
         Qt.callLater(view.layoutPanels)
-        if (last > first) select(Math.min(first, length), Math.min(last, length))
-    }
-    function schedule() {
-        if (!ready) return
-        if (streaming) {
-            if (!renderTimer.running) renderTimer.start()
-        } else {
-            renderTimer.stop()
-            refresh()
+        if (last > first && (selectionStart !== first || selectionEnd !== last)) {
+            const start = Math.min(first, length)
+            const end = Math.min(last, length)
+            select(backwards ? end : start, backwards ? start : end)
         }
     }
     function copyMessage() { renderer.copySource() }
-    onSourceChanged: schedule()
-    onFontChanged: schedule()
-    onCodePointSizeChanged: schedule()
+    // The workspace batches deltas already. Show the first chunk now
+    // instead of putting another timer between it and the document.
+    onSourceChanged: refresh(streaming)
+    onFontChanged: refresh()
+    onCodePointSizeChanged: refresh()
     onWidthChanged: if (ready) Qt.callLater(view.layoutPanels)
     onContentHeightChanged: if (ready) Qt.callLater(view.layoutPanels)
-    onMarkdownChanged: schedule()
-    onStreamingChanged: schedule()
+    onMarkdownChanged: refresh()
+    // Qt's full Markdown grammar always owns the finished answer.
+    onStreamingChanged: if (!streaming) refresh()
     Component.onCompleted: { ready = true; refresh() }
     onLinkActivated: link => linkRequested(link)
     MarkdownDocument { id: renderer; document: view.textDocument }
@@ -178,7 +179,6 @@ TextEdit {
             Timer { id: copied; interval: 1400 }
         }
     }
-    Timer { id: renderTimer; interval: 100; onTriggered: view.refresh() }
     Connections { target: Theme; function onModeChanged() { Qt.callLater(view.refresh) } }
     MouseArea {
         anchors.fill: parent

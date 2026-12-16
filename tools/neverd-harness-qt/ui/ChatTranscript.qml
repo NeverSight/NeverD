@@ -38,9 +38,11 @@ ListView {
         let reset = messageModel.count > items.length
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
-        const follow = reset || messageModel.count === 0 || messageList.followTail
-        if (reset) messageList.followTail = true
-        if (reset) messageModel.clear()
+        if (reset) {
+            tailMotion.stop()
+            messageList.followTail = true
+            messageModel.clear()
+        }
         // Insert new messages in one batch so the view lays out once, not once per row.
         const known = messageModel.count
         if (items.length > known) messageModel.append(items.slice(known).map(entry => ({entry: entry})))
@@ -50,25 +52,55 @@ ListView {
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
                 messageModel.setProperty(i, "entry", items[i])
         }
-        if (follow) followTimer.restart()
+        scheduleFollow()
     }
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
-    onHeightChanged: if (followTail) followTimer.restart()
+    onHeightChanged: scheduleFollow()
     // A conversation of several turns is laid out from its first message, so
     // the end is found by going there again as the content is measured.
     // The messages near the end have to outlive those moves: one created
     // anew starts short, the estimated content height collapses with it, and
     // the view chases an end that keeps moving.
     cacheBuffer: 20000
-    onContentHeightChanged: if (followTail) followTimer.restart()
+    onContentHeightChanged: scheduleFollow()
 
     property bool followTail: true
+    function scheduleFollow() {
+        if (followTail && !followTimer.running) followTimer.start()
+    }
+    onFollowTailChanged: {
+        if (!followTail) {
+            followTimer.stop()
+            tailMotion.stop()
+        }
+    }
+    // Ease a few newly wrapped lines into view. Never animate a history
+    // jump or fight wheel, trackpad, scrollbar or touch input.
+    NumberAnimation {
+        id: tailMotion
+        target: messageList
+        property: "contentY"
+        duration: 90
+        easing.type: Easing.OutCubic
+        onFinished: messageList.scheduleFollow()
+    }
     Timer {
         id: followTimer
         interval: 0
         onTriggered: {
-            if (messageList.followTail && !messageList.atYEnd) messageList.positionViewAtEnd()
+            if (!messageList.followTail || messageList.atYEnd) return
+            const end = messageList.originY + messageList.contentHeight - messageList.height
+            const distance = end - messageList.contentY
+            const last = messageList.messages[messageList.messages.length - 1]
+            if (last?.status === "running" && distance > 1 && distance < messageList.height / 3) {
+                if (tailMotion.running && tailMotion.to === end) return
+                tailMotion.to = end
+                tailMotion.restart()
+            } else {
+                tailMotion.stop()
+                messageList.positionViewAtEnd()
+            }
         }
     }
     // Mouse wheels can send a tiny pixel hint alongside an angle. A
@@ -104,7 +136,7 @@ ListView {
     onMovementEnded: followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
-    onWidthChanged: if (followTail) followTimer.restart()
+    onWidthChanged: scheduleFollow()
     model: messageModel
     ScrollBar.vertical: ThemedScrollBar {
         active: readingWheel.active || pressed || hovered || messageList.moving
@@ -126,7 +158,7 @@ ListView {
             messageList.cancelFlick()
             messageList.followTail = true
             messageList.positionViewAtEnd()
-            followTimer.restart()
+            messageList.scheduleFollow()
         }
         background: Rectangle {
             radius: height / 2
@@ -146,11 +178,11 @@ ListView {
             fromUser ? (entry.goalId ? qsTr("Goal") : qsTr("You"))
                      : entry.goalRound > 0 ? qsTr("NeverD · Goal round %1").arg(entry.goalRound) : "NeverD")
         readonly property bool named: !!entry.inherited || !!entry.goalId || entry.goalRound > 0
-        readonly property string statusText: ({running: qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: qsTr("Interrupted. This turn will not resume automatically."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: qsTr("Interrupted. This turn will not resume automatically."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         height: messageColumn.implicitHeight
         onHeightChanged: {
-            if (messageList.followTail && index === messageList.count - 1) followTimer.restart()
+            if (index === messageList.count - 1) messageList.scheduleFollow()
         }
         Accessible.role: Accessible.Paragraph
         Accessible.name: speaker
@@ -207,11 +239,16 @@ ListView {
                         streaming: messageRow.entry.status === "running"
                         onLinkRequested: link => messageList.linkRequested(link)
                         onContentHeightChanged: {
-                            if (messageList.followTail && messageRow.index === messageList.count - 1) followTimer.restart()
+                            if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                         }
                     }
                     ExecutionView {
-                        visible: !!messageRow.entry.runId && !messageRow.fromUser && messageList.backend !== null
+                        id: execution
+                        // Old conversations predate hasExecution. Keep their
+                        // logs accessible without opening each one to count it.
+                        visible: !!runId && !messageRow.fromUser && backend !== null
+                                 && (active || messageRow.entry.turnUsage?.hasExecution !== false)
+                        hasReply: messageText.source.length > 0
                         Layout.fillWidth: true
                         backend: messageList.backend
                         runId: messageRow.entry.runId || ""
@@ -221,7 +258,9 @@ ListView {
                             const owner = messageList.sideContext ? backend.sideChat : backend
                             return owner ? owner.contextUsage : {}
                         }
-                        onOpened: messageList.positionViewAtIndex(messageRow.index, ListView.End)
+                        onOpened: {
+                            if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
+                        }
                     }
                 }
             }

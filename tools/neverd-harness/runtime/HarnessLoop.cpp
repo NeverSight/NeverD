@@ -707,11 +707,24 @@ QString HarnessLoop::resolveEvidence(const QString &reference,
 
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
-  if (ReadResultEvidence && !System.isEmpty())
-    instructions +=
-        "\nAnswer chat directly. Verify research, then call submit_result. "
-        "For queries, omit object_id for the current or sole object. "
-        "Keep filters and expected_revision across pages.";
+  if (ReadResultEvidence && !System.isEmpty()) {
+    if (AllowTextContinuation || RecoveringOverflow ||
+        !ContinuationPrefix.isEmpty())
+      instructions +=
+          "\nAnswer ordinary chat directly in the message body, in the "
+          "requested format. Only use tools when the request needs them.";
+    else if (PlainChat && ObservedEvidence.isEmpty())
+      instructions +=
+          "\nAfter checking tool results, use submit_result. Put values "
+          "without a research_source only in result.answer, exactly in the "
+          "requested format. Use empty arrays for findings and unresolved "
+          "when none apply. Omit optional commentary for literal output.";
+    else
+      instructions +=
+          "\nAnswer chat directly. Verify research, then call submit_result. "
+          "For queries, omit object_id for the current or sole object. "
+          "Keep filters and expected_revision across pages.";
+  }
   if (OutputSchema) {
     instructions +=
         "\nPreserve the caller's terms and literals in result.value. "

@@ -28,6 +28,10 @@ public:
                           QColor codeText, QColor link, QColor emphasis,
                           const QFont &font = QFont(), qreal codePointSize = 0,
                           const QVariantMap &syntax = {});
+  // Same theme and font, growing Markdown only. False asks the caller
+  // for a normal Qt parse (including on every structural change).
+  Q_INVOKABLE bool extendStream(const QString &source, QColor codeText,
+                                const QVariantMap &syntax);
   Q_INVOKABLE void copySource() const;
   Q_INVOKABLE QVariantList codePanels() const;
   Q_INVOKABLE QVariantList quoteBars() const;
