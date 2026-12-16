@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Backend.h"
+#include "Tools.h"
 #include "neverd-worker/Engine.h"
 #include "neverd-worker/EngineSymbols.h"
 #include "neverd-worker/InputBytes.h"
@@ -70,23 +71,30 @@ std::string named(std::string Text, const std::string &Location,
 
 /// The engine's own session of the input, or the file when the engine
 /// refuses what it holds.  \p Open runs the engine's open and throws its
-/// error.
-template <typename OpenT, typename LoadedT>
-std::unique_ptr<Backend> openWith(const fs::path &Input, OpenT Open,
-                                  LoadedT Loaded) {
+/// error; \p Refused makes the file's backend from that reason.
+template <typename OpenT, typename LoadedT, typename RefusedT>
+std::unique_ptr<Backend> openWith(OpenT Open, LoadedT Loaded,
+                                  RefusedT Refused) {
   try {
     Open();
   } catch (const transport::Error &Failure) {
     if (Failure.code != "load_failed")
       throw;
-    return std::make_unique<FileBackend>(Input, Failure.what());
+    return Refused(Failure.what());
   }
   return Loaded();
 }
 } // namespace
 
-FileBackend::FileBackend(const fs::path &Input, const std::string &Refusal)
-    : Path(Input) {
+FileBackend::FileBackend(worker::Engine &Session, const fs::path &Input,
+                         const std::string &Refusal)
+    : FileBackend(nullptr, Input, Refusal) {
+  Engine = &Session;
+}
+
+FileBackend::FileBackend(std::unique_ptr<worker::Engine> Owned,
+                         const fs::path &Input, const std::string &Refusal)
+    : OwnedEngine(std::move(Owned)), Engine(OwnedEngine.get()), Path(Input) {
   std::error_code Error;
   const bool Regular = fs::is_regular_file(Path, Error);
   if (!Error && Regular)
@@ -104,6 +112,8 @@ FileBackend::FileBackend(const fs::path &Input, const std::string &Refusal)
   if (const auto Canonical = fs::canonical(Path, Error); !Error)
     Failure = named(std::move(Failure), utf8(Canonical), Name);
 }
+
+FileBackend::~FileBackend() = default;
 
 Json FileBackend::query(const std::string &Operation, const Json &Payload,
                         const std::optional<std::string> &ExpectedRevision) {
@@ -124,6 +134,11 @@ Json FileBackend::query(const std::string &Operation, const Json &Payload,
                              {"load_error", Failure}};
     else if (Operation == "file_bytes")
       Response["payload"] = worker::readInputBytes(Path, Size, Time, Payload);
+    else if (const auto *Query = findAnalysisQuery(Operation);
+             Query && !Query->ReadsImage && Engine)
+      // A constraint, an expression or an IR module the request carries:
+      // the engine answers it without an image.
+      Response["payload"] = Engine->execute(Operation, Payload);
     else
       throw transport::Error(
           "not_loaded", "The engine could not load this file (" + Failure +
@@ -145,12 +160,14 @@ Json FileBackend::query(const std::string &Operation, const Json &Payload,
 std::unique_ptr<Backend> openInput(worker::Engine &Session,
                                    const std::string &Input) {
   return openWith(
-      pathOf(Input),
       [&] {
         (void)Session.execute(
             "open", {{"path", Input}, {"read_only", true}, {"warm", true}});
       },
-      [&] { return std::make_unique<EngineBackend>(Session); });
+      [&] { return std::make_unique<EngineBackend>(Session); },
+      [&](const std::string &Refusal) {
+        return std::make_unique<FileBackend>(Session, pathOf(Input), Refusal);
+      });
 }
 
 std::unique_ptr<Backend> openInput(const fs::path &Input) {
@@ -167,13 +184,15 @@ std::unique_ptr<Backend> openInput(const fs::path &Input) {
     // requests because this engine answers the decompiles itself; the
     // workbench skips that, as its analysis replicas cannot reuse it.
     return openWith(
-        Path,
         [&] {
           (void)Owned->executeResponse(
               "open",
               {{"path", utf8(Path)}, {"read_only", true}, {"warm", true}});
         },
-        [&] { return std::make_unique<EngineBackend>(std::move(Owned)); });
+        [&] { return std::make_unique<EngineBackend>(std::move(Owned)); },
+        [&](const std::string &Refusal) {
+          return std::make_unique<FileBackend>(std::move(Owned), Path, Refusal);
+        });
   } catch (const std::exception &Failure) {
     throw std::runtime_error(std::string("Could not open input: ") +
                              Failure.what());

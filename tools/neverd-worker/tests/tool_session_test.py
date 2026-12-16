@@ -118,6 +118,10 @@ def unloadable(executable, root, clients):
                  {"name": "read_disassembly", "arguments": {"address": "0x0"}})
     text = refused["content"][0]["text"]
     assert refused.get("isError") and "read_file_bytes" in text and str(root) not in text, refused
+    # A query that reads no image goes to the engine, whatever it answers.
+    solved = ok(client, "analysis_tool_call",
+                {"name": "solve_constraints", "arguments": {"expression": "x == 1"}})
+    assert "not_loaded" not in json.dumps(solved), solved
 
 
 if __name__ == "__main__":

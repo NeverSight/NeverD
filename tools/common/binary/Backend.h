@@ -66,10 +66,13 @@ public:
 };
 
 /// An input the engine could not load, read as the file it is.  Its identity,
-/// size and bytes by file offset answer ("metadata", "file_bytes"); every
-/// other query is refused as not_loaded with the engine's reason.  The file
-/// is checked against the size and time it had when this was made.
+/// size and bytes by file offset answer ("metadata", "file_bytes"), and so do
+/// the engine's analysis queries that read no image; every other query is
+/// refused as not_loaded with the engine's reason.  The file is checked
+/// against the size and time it had when this was made.
 class FileBackend final : public Backend {
+  std::unique_ptr<worker::Engine> OwnedEngine;
+  worker::Engine *Engine;
   std::filesystem::path Path;
   std::uintmax_t Size = 0;
   std::filesystem::file_time_type Time;
@@ -78,8 +81,13 @@ class FileBackend final : public Backend {
 
 public:
   /// \p Refusal is the engine's reason; a missing or unreadable file throws
-  /// it back as load_failed.
-  FileBackend(const std::filesystem::path &Input, const std::string &Refusal);
+  /// it back as load_failed.  \p Session answers the queries that read no
+  /// image.
+  FileBackend(worker::Engine &Session, const std::filesystem::path &Input,
+              const std::string &Refusal);
+  FileBackend(std::unique_ptr<worker::Engine> Owned,
+              const std::filesystem::path &Input, const std::string &Refusal);
+  ~FileBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return false; }

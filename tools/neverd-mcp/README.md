@@ -123,8 +123,8 @@ modes. `project_metadata` lists the modes asserted that way as
 
 An input the engine cannot load still starts a session: `project_metadata`
 gives its name, size, SHA-256 and the engine's reason as `load_error`,
-`read_file_bytes` reads it, and every other tool answers `not_loaded` with that
-reason.
+`read_file_bytes` reads it, the queries that read no image answer as usual, and
+every other tool answers `not_loaded` with that reason.
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

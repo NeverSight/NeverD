@@ -55,6 +55,9 @@ struct AnalysisQuery {
   const char *Symbol;
   const char *Description;
   Json Schema;
+  /// Whether the query reads the opened image; one that does not answers for
+  /// a file the engine could not load as well.
+  bool ReadsImage = true;
 };
 const std::vector<AnalysisQuery> &analysisQueries();
 const AnalysisQuery *findAnalysisQuery(std::string_view Operation);

@@ -328,6 +328,13 @@ void unloadableFile(const std::string &Binary) {
               text(Refused).find(Folder.string()) == std::string::npos,
           "an image query names the reason and what still reads: " +
               text(Refused));
+  // A query that reads no image is the engine's to answer.
+  const auto Solved = call(Server, 6, "solve_constraints",
+                           {{"expression", "x + 1 == 0"}, {"width", 8}});
+  require(Solved["isError"] == false &&
+              text(Solved).find("\"sat\"") != std::string::npos &&
+              text(Solved).find("0xff") != std::string::npos,
+          "a constraint without an image: " + text(Solved));
   const auto Ended = Server.finish();
   std::filesystem::remove_all(Folder);
   require(Ended.Status == 0,

@@ -5248,6 +5248,11 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               mnemonic.c_str(), language.empty() ? nullptr : language.c_str()),
         true));
   }
+  // An analysis query whose request carries all it reads (a constraint, an
+  // expression, an IR module) needs no image, as instruction_help does not.
+  if (const auto *query = binary_tools::findAnalysisQuery(operation);
+      query && !query->ReadsImage)
+    return analysisQuery(*query, p);
   if (operation == "ir_help") {
     // What a LowIR or MedIR operation does, from the engine's built-in
     // reference. It needs no loaded binary and no model at all. A name asks

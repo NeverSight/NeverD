@@ -105,13 +105,15 @@ std::vector<AnalysisQuery> catalog() {
        "Simplify an infix bitvector expression, e.g. (x ^ y) + 2*(x & y). "
        "Width defaults to 32 bits; deep defaults to true. Returns cost and "
        "evidence.",
-       object(std::move(Simplification), {"expression"})},
+       object(std::move(Simplification), {"expression"}),
+       /*ReadsImage=*/false},
       {"solve_constraints", "neverd_solve_constraints_json_v1",
        "Check an independent infix bitvector constraint (nonzero is true, && "
        "joins predicates, unsigned by default, e.g. x + 1 == 0 && x > 0). "
        "Width defaults to 32 bits. Returns sat with a model, unsat, or "
        "unknown.",
-       object(Expression, {"expression"})},
+       object(Expression, {"expression"}),
+       /*ReadsImage=*/false},
       {"emulate_process", "neverd_emulate_process_json",
        "Emulate only the opened file on disk as a bounded guest, never a host "
        "process. Choose an explicit profile. arguments is guest argv; Android "
@@ -145,7 +147,8 @@ std::vector<AnalysisQuery> catalog() {
        "and format=json. For pass selection use llvmc and source_options.",
        object({{"ir", text(kQueryMaxModule)},
                {"max_rounds", positive(sdk::kDefaultOptimizationRounds)}},
-              {"ir"})},
+              {"ir"}),
+       /*ReadsImage=*/false},
   };
 }
 
