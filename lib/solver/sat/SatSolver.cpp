@@ -172,6 +172,16 @@ bool SatEngine::outOfBudget() const {
          outOfPropagationBudget() || outOfWatchVisitBudget();
 }
 
+bool SatEngine::interrupted() {
+  if (Interrupted)
+    return true;
+  if (!Opts.Interrupt || InterruptCountdown-- != 0)
+    return false;
+  InterruptCountdown = ::neverd::limits::solver::kSatInterruptProbeDecisions;
+  Interrupted = Opts.Interrupt(Opts.InterruptContext);
+  return Interrupted;
+}
+
 void SatEngine::captureModel() { Model.assign(Value.begin(), Value.end()); }
 
 SatResult SatEngine::search(uint64_t ConflictBudget,
@@ -222,7 +232,7 @@ SatResult SatEngine::search(uint64_t ConflictBudget,
       continue;
     }
 
-    if (outOfBudget())
+    if (outOfBudget() || interrupted())
       return SatResult::Unknown;
 
     if (ConflictBudget != 0 && ConflictsHere >= ConflictBudget) {
@@ -288,6 +298,9 @@ SatResult SatEngine::solve(llvm::ArrayRef<SatLit> Assumptions) {
 
   cancelUntil(0);
 
+  // The interrupt is asked before the first decision and then periodically.
+  Interrupted = false;
+  InterruptCountdown = 0;
   ConflictBudgetAt = budgetEndpoint(Stats.Conflicts, Opts.MaxConflicts);
   PropagationBudgetAt =
       budgetEndpoint(Stats.Propagations, Opts.MaxPropagations);
@@ -302,7 +315,7 @@ SatResult SatEngine::solve(llvm::ArrayRef<SatLit> Assumptions) {
 
   SatResult R = SatResult::Unknown;
   for (uint64_t Restart = 0; R == SatResult::Unknown; ++Restart) {
-    if (outOfBudget() || OutOfSpace)
+    if (outOfBudget() || OutOfSpace || Interrupted)
       break;
 
     uint64_t Budget = Opts.RestartInterval == 0

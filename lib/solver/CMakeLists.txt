@@ -5,6 +5,7 @@ add_neverd_component_library(NeverDSolver
   bv/BitBlastShift.cpp
   bv/BitBlaster.cpp
   bv/BitVectorSolver.cpp
+  bv/ConstraintSolver.cpp
   bv/SymSynthVerifier.cpp
   bv/Z3Solver.cpp
   cnf/CnfEncoder.cpp

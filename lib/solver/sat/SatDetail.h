@@ -240,6 +240,9 @@ public:
     return WatchVisitBudgetAt != 0 && Stats.WatchVisits >= WatchVisitBudgetAt;
   }
   bool outOfBudget() const;
+  /// Asks SatOptions::Interrupt once per kSatInterruptProbeDecisions calls,
+  /// and keeps the answer for the rest of the solve.
+  bool interrupted();
   void captureModel();
 
   //===--------------------------------------------------------------------===//
@@ -361,6 +364,11 @@ public:
   uint64_t ConflictBudgetAt = 0;
   uint64_t PropagationBudgetAt = 0;
   uint64_t WatchVisitBudgetAt = 0;
+
+  /// The caller's interrupt answered true during the current solve.
+  bool Interrupted = false;
+  /// Decisions left before the interrupt is asked again.
+  uint32_t InterruptCountdown = 0;
 
   /// The satisfying assignment, captured before the trail is unwound.
   std::vector<int8_t> Model;

@@ -53,6 +53,10 @@ inline constexpr int kBitBlasterEncodeReachableOrderSizeLimit = 1024;
 
 // lib/solver/sat/SatSolver.cpp
 inline constexpr double kSatSolverSatEngineSolveMaxLearntMaxArgument2 = 64.0;
+/// Decisions between two calls of SatOptions::Interrupt.  A decision costs
+/// well under a microsecond, so a caller's stop takes effect in about a
+/// millisecond while the probe stays out of the search's profile.
+inline constexpr uint32_t kSatInterruptProbeDecisions = 1024;
 
 } // namespace neverd::limits::solver
 
