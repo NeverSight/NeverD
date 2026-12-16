@@ -54,10 +54,14 @@ def run(executable):
             if definition["inputSchema"].get("required"):
                 continue
             reply = client.call("analysis_tool_call", {"name": name, "arguments": {}})
-            assert str(root) not in json.dumps(reply, ensure_ascii=False), (name, reply)
+            # The unique directory name survives symlink resolution and JSON escaping.
+            assert root.name not in json.dumps(reply, ensure_ascii=False), (name, reply)
 
         # The worker's own answer is for the program that opened the input.
-        assert ok(client, "metadata")["path"] == str(image)
+        # Opening resolves symlinks, including /var on macOS.
+        location = Path(ok(client, "metadata")["path"])
+        assert location.is_absolute(), location
+        assert location.resolve(strict=True) == image.resolve(strict=True), location
 
         # A call that failed leaves the engine's error set until the next
         # call that reports through it. The layout views do not, so they
