@@ -176,6 +176,7 @@ add_neverd_component_library(NeverDLift
   X86/X86LiftSHA512.cpp
   X86/X86Lifter.cpp
   Wasm/WasmLowering.cpp
+  CIL/CILLowering.cpp
 
   LINK_COMPONENTS
   IR
