@@ -3834,10 +3834,16 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "json": ["neverd_synthesize_expr_json_v1"],
             },
             "symbolic.solver.bitvector-constraints": {
-                "c": ["neverd_solve_constraints_json_v1"],
+                "c": [
+                    "neverd_solve_constraints_json_v1",
+                    "neverd_solve_constraints_json_v2",
+                ],
                 "python": [],
                 "cli": [],
-                "json": ["neverd_solve_constraints_json_v1"],
+                "json": [
+                    "neverd_solve_constraints_json_v1",
+                    "neverd_solve_constraints_json_v2",
+                ],
             },
             "symbolic.execution.path-exploration": {
                 "c": ["neverd_symbolic_explore_json"],
