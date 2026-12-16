@@ -13,6 +13,7 @@
 #include "models/ProviderCodec.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
+#include "runtime/AnalysisSession.h"
 #include "runtime/AnswerSchema.h"
 #include "runtime/BuiltinTools.h"
 #include "runtime/EvidenceReview.h"
@@ -868,6 +869,34 @@ private slots:
              qPrintable(finished[0][1].toString()));
   }
 
+  // What a provider that does not name files answers names the input by its
+  // name where its location stands whole, and keeps longer paths that start
+  // with it: those are the image's own records.
+  void answersOfAnotherProviderNameTheInput() {
+    const QString input = "/srv/case 7/chal";
+    const QJsonObject answer{
+        {"content", QJsonArray{QJsonObject{
+                        {"type", "text"},
+                        {"text", "{\"path\":\"/srv/case 7/chal\",\"source\":"
+                                 "\"/srv/case 7/chal.c\",\"copy\":\"/srv/case "
+                                 "7/chal2\"}"}}}},
+        {"structuredContent",
+         QJsonObject{{"note", "Opened /srv/case 7/chal. Its sections follow."},
+                     {"windows", "{\"path\":\"C:\\\\cases\\\\chal\"}"},
+                     {"nested", QJsonArray{"/srv/case 7/chal"}}}}};
+    const auto named = namedInput(answer, {input, "C:\\cases\\chal"}, "chal");
+    const auto text =
+        named["content"].toArray()[0].toObject()["text"].toString();
+    QCOMPARE(text, QString("{\"path\":\"chal\",\"source\":"
+                           "\"/srv/case 7/chal.c\",\"copy\":\"/srv/case "
+                           "7/chal2\"}"));
+    const auto structured = named["structuredContent"].toObject();
+    QCOMPARE(structured["note"].toString(),
+             QString("Opened chal. Its sections follow."));
+    QCOMPARE(structured["windows"].toString(), QString("{\"path\":\"chal\"}"));
+    QCOMPARE(structured["nested"].toArray()[0].toString(), QString("chal"));
+  }
+
   // A failure to open an object quotes the location the Harness passed.
   // The model knows the object by name and is not told the host's folders.
   void startFailuresNameTheObjectNotItsLocation() {
@@ -930,7 +959,8 @@ private slots:
     QCOMPARE(output("gone")["error"].toString(),
              "Cannot read the analysis object: gone.bin");
     QVERIFY(output("readable").contains("evidence_id"));
-    // Nothing the model was sent says where the host keeps the objects.
+    // Nothing the model was sent says where the host keeps the objects, not
+    // even what a provider that does not name files answers.
     const auto sent = QJsonDocument(server.Requests[1]).toJson();
     QVERIFY2(!sent.contains("host folder") &&
                  !sent.contains(host.absolutePath().toUtf8()),

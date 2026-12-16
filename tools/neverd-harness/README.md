@@ -1528,7 +1528,10 @@ workbench session. An explicit external MCP path selects that provider.
 Tool answers name an object's file and the debug files read with it, without
 the folder the host keeps them in, and a failure to open an object names the
 object. An external provider is asked for the same through the `neverd.nameFiles`
-client capability; a provider that does not know it answers in its own words.
+client capability. In the answers of a provider that does not say it names
+files, the Harness gives the input's location as its file name where that
+location stands whole; a longer path that starts with it, such as a source file
+beside the input, is the image's own record and stays.
 Project file reads are scoped to ordinary UTF-8 project files, outside private
 state; reports create new files. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.

@@ -12,11 +12,21 @@
 #include "project/ProjectStore.h"
 
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QProcess>
+#include <QStringList>
 #include <QTimer>
 #include <functional>
 namespace neverd::harness {
+/// \p result, an answer about the input known by \p locations, with each
+/// location given as \p name. A location counts where it stands whole, as
+/// a JSON string's text escapes it as well; where a longer path continues
+/// it, such as a source file "name.c" beside the input, it is the image's
+/// own record and stays.
+QJsonObject namedInput(const QJsonObject &result, const QStringList &locations,
+                       const QString &name);
+
 class AnalysisSession final : public QObject {
 public:
   enum class Transport { Worker, Mcp };
@@ -39,6 +49,7 @@ public:
 
 private:
   qint64 request(const QString &method, const QJsonObject &params, Done done);
+  Done namingFiles(Done done) const;
   void send(const QJsonObject &message);
   void receive();
   void dispatch(const QJsonObject &response);
@@ -54,6 +65,11 @@ private:
   Transport Mode = Transport::Worker;
   bool Ready = false;
   QString Identity;
+  /// Whether the provider said its answers name files rather than locate
+  /// them (neverd.nameFiles); the worker's always do.
+  bool NamesFiles = false;
+  QStringList Locations;
+  QString FileName;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_RUNTIME_ANALYSISSESSION_H

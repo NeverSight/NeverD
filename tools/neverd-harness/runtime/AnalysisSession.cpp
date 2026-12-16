@@ -13,8 +13,10 @@
 #include "common/transport/Json.h"
 #include "models/ModelProfile.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -24,6 +26,79 @@
 #endif
 
 namespace neverd::harness {
+namespace {
+bool pathCharacter(QChar c) {
+  return c.isLetterOrNumber() || c == '_' || c == '-' || c == '/' ||
+         c == '\\' || c == '~';
+}
+
+/// \p text with \p location given as \p name where it stands whole.
+QString replacedWhole(QString text, const QString &location,
+                      const QString &name) {
+  for (auto at = text.indexOf(location); at >= 0;
+       at = text.indexOf(location, at)) {
+    const auto end = at + location.size();
+    const QStringView rest = QStringView(text).mid(end);
+    // A longer path that starts or ends with the location names another
+    // file; a full stop ends a sentence unless a name goes on after it.
+    const bool longer =
+        (at > 0 && (pathCharacter(text[at - 1]) || text[at - 1] == '.')) ||
+        (!rest.isEmpty() &&
+         (pathCharacter(rest[0]) ||
+          (rest[0] == '.' && rest.size() > 1 && pathCharacter(rest[1]))));
+    if (longer) {
+      at = end;
+      continue;
+    }
+    text.replace(at, location.size(), name);
+    at += name.size();
+  }
+  return text;
+}
+
+QJsonValue named(const QJsonValue &value,
+                 const QList<QPair<QString, QString>> &forms) {
+  if (value.isString()) {
+    auto text = value.toString();
+    for (const auto &[location, name] : forms)
+      text = replacedWhole(std::move(text), location, name);
+    return text;
+  }
+  if (value.isArray()) {
+    QJsonArray items;
+    for (const auto &item : value.toArray())
+      items.append(named(item, forms));
+    return items;
+  }
+  if (value.isObject()) {
+    auto object = value.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it)
+      it.value() = named(it.value(), forms);
+    return object;
+  }
+  return value;
+}
+} // namespace
+
+QJsonObject namedInput(const QJsonObject &result, const QStringList &locations,
+                       const QString &name) {
+  QList<QPair<QString, QString>> forms;
+  for (const auto &location : locations) {
+    if (location.isEmpty())
+      continue;
+    forms.append({location, name});
+    // As a JSON text inside the answer spells it.
+    auto escaped = location;
+    escaped.replace('\\', QStringLiteral("\\\\"));
+    if (escaped != location)
+      forms.append({escaped, name});
+    if (location.contains('/'))
+      forms.append(
+          {QString(escaped).replace('/', QStringLiteral("\\/")), name});
+  }
+  return named(result, forms).toObject();
+}
+
 AnalysisSession::AnalysisSession(QObject *parent) : QObject(parent) {
 #ifdef Q_OS_WIN
   Process.setCreateProcessArgumentsModifier(
@@ -191,6 +266,13 @@ void AnalysisSession::start(const QString &executable,
   Mode = transport;
   TimeoutMs = timeoutSeconds * 1000;
   Identity = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  NamesFiles = false;
+  FileName = QFileInfo(object.Path).fileName();
+  Locations = {object.Path, QDir::toNativeSeparators(object.Path)};
+  if (const auto canonical = QFileInfo(object.Path).canonicalFilePath();
+      !canonical.isEmpty())
+    Locations << canonical << QDir::toNativeSeparators(canonical);
+  Locations.removeDuplicates();
   auto *watcher = new QFutureWatcher<FingerprintResult>(this);
   connect(
       watcher, &QFutureWatcher<FingerprintResult>::finished, this,
@@ -273,6 +355,11 @@ void AnalysisSession::start(const QString &executable,
                           installCatalog(std::move(result));
                           return;
                         }
+                        NamesFiles = result["capabilities"]
+                                         .toObject()["experimental"]
+                                         .toObject()["neverd"]
+                                         .toObject()["nameFiles"]
+                                         .toBool();
                         send({{"jsonrpc", "2.0"},
                               {"method", "notifications/initialized"}});
                         request("tools/list", {}, installCatalog);
@@ -312,9 +399,17 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
           {"tool", tool}});
     return 0;
   }
-  return request(Mode == Transport::Worker ? "analysis_tool_call"
-                                           : "tools/call",
-                 {{"name", tool}, {"arguments", arguments}}, std::move(done));
+  return request(
+      Mode == Transport::Worker ? "analysis_tool_call" : "tools/call",
+      {{"name", tool}, {"arguments", arguments}}, namingFiles(std::move(done)));
+}
+AnalysisSession::Done AnalysisSession::namingFiles(Done done) const {
+  // A provider that did not say it names files may locate the input it was
+  // given; its reader is not given the host's file system.
+  if (Mode != Transport::Mcp || NamesFiles)
+    return done;
+  return [done = std::move(done), locations = Locations, name = FileName](
+             QJsonObject result) { done(namedInput(result, locations, name)); };
 }
 void AnalysisSession::cancel(qint64 id) {
   auto done = Pending.take(id);
@@ -344,6 +439,6 @@ qint64 AnalysisSession::readResource(const QString &uri, Done done) {
   }
   return request(Mode == Transport::Worker ? "analysis_tool_resource"
                                            : "resources/read",
-                 {{"uri", uri}}, std::move(done));
+                 {{"uri", uri}}, namingFiles(std::move(done)));
 }
 } // namespace neverd::harness

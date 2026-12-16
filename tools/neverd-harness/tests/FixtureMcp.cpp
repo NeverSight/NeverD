@@ -233,9 +233,11 @@ int main(int argc, char **argv) {
       if (!ok || !object.open(QIODevice::ReadOnly) || !object.seek(offset))
         return 2;
       const auto data = object.read(args["size"].toInt());
+      // A provider that does not say it names files locates the input.
       const auto text =
           QJsonDocument(QJsonObject{{"data", QString::fromLatin1(data.toHex())},
-                                    {"revision", "1"}})
+                                    {"revision", "1"},
+                                    {"path", object.fileName()}})
               .toJson(QJsonDocument::Compact);
       result = {{"content",
                  QJsonArray{QJsonObject{{"type", "text"},
