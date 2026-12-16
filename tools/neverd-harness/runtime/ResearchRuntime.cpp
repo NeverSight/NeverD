@@ -13,6 +13,7 @@
 #include "ChangeReview.h"
 #include "Config.h"
 #include "EvidenceCapture.h"
+#include "common/binary/ARMModes.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
@@ -337,6 +338,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   Running = true;
   ModeRefusals.clear();
+  AssumedModes.clear();
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->TranscriptRunId = RunId;
@@ -346,14 +348,21 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->Prepared = std::move(ready);
   Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
-  // are ARM and which Thumb. The user can assert that only if the answer
-  // says it, so an answer that does not is asked for it, once.
+  // are ARM and which Thumb, and one that assumed modes decoded with its own
+  // reading. The user can assert either only if the answer says it, so an
+  // answer that does not is asked for it, once.
   Root->DeliveryRequest = [this](const QJsonObject &receipt) -> QString {
-    if (ModeRefusals.isEmpty() || ModesRequested)
+    if (ModesRequested || (ModeRefusals.isEmpty() && AssumedModes.isEmpty()))
       return {};
     ModesRequested = true;
-    if (arm_function_modes::namesMode(
-            QString::fromUtf8(QJsonDocument(receipt).toJson())))
+    const auto answer = QString::fromUtf8(QJsonDocument(receipt).toJson());
+    if (!AssumedModes.isEmpty()) {
+      for (const auto &modes : std::as_const(AssumedModes))
+        if (!arm_function_modes::namesEvery(answer, modes))
+          return arm_function_modes::assumptionRequest(AssumedModes);
+      return {};
+    }
+    if (arm_function_modes::namesMode(answer))
       return {};
     return arm_function_modes::deliveryRequest(ModeRefusals);
   };
@@ -1142,6 +1151,14 @@ void ResearchRuntime::queryEngine(AnalysisSession *engine,
         if (arm_function_modes::refusedForMode(result) &&
             !ModeRefusals.contains(target.Name))
           ModeRefusals.append(target.Name);
+        // The session's assumptions after this call, all of them.
+        if (tool == binary_tools::arm_modes::AssumeOperation)
+          if (const auto assumed = arm_function_modes::assumedModes(result)) {
+            if (assumed->isEmpty())
+              AssumedModes.remove(target.Name);
+            else
+              AssumedModes.insert(target.Name, *assumed);
+          }
         QPointer<EvidenceCapture> capture = EvidenceCapture::captureAndSave(
             engine, ProjectValue, target, RunId, tool, arguments, result,
             [call, done = std::move(done)](QJsonObject captured) {

@@ -158,6 +158,26 @@ std::vector<Tool> catalog() {
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
       tool(
+          arm_modes::AssumeOperation, arm_modes::AssumeOperation,
+          "Decode functions of this 32-bit ARM image as ARM or Thumb code "
+          "for this session only, where the image does not record the "
+          "mode. Read each entry's bytes first. Adds to or changes earlier "
+          "assumptions; an empty list drops them. Nothing is saved: name "
+          "each assumed mode in your answer.",
+          {{"modes",
+            {{"type", "array"},
+             {"maxItems", ::neverd::limits::binary_tools::
+                              kToolsCatalogAssumeArmModesMaxItems},
+             {"items",
+              {{"type", "object"},
+               {"properties",
+                {{"address",
+                  {{"type", "string"}, {"maxLength", 18}, {"format", "hex64"}}},
+                 {"mode", {{"type", "string"}, {"enum", {"arm", "thumb"}}}}}},
+               {"additionalProperties", false},
+               {"required", {"address", "mode"}}}}}}},
+          {"modes"}),
+      tool(
           "read_decompilation", "decompile",
           "Read one function's pseudocode (\"source\": its own language; or "
           "C, Rust, Go) or IR. Starts at the definition; prelude=true adds "

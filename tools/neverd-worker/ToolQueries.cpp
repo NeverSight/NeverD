@@ -13,6 +13,7 @@
 
 #include "Engine.h"
 #include "Protocol.h"
+#include "common/binary/ARMModes.h"
 
 #include <filesystem>
 
@@ -76,9 +77,17 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
   if (!Backend->attached() && ProjectId != Session.projectId())
     throw Error("stale_project", "The binary tool session's project changed");
   try {
-    if (Operation == "analysis_tool_call")
-      return Queries->invoke(binary_tools::member(Arguments, "name"),
-                             Arguments.value("arguments", Json::object()));
+    if (Operation == "analysis_tool_call") {
+      const auto &Name = binary_tools::member(Arguments, "name");
+      auto Result =
+          Queries->invoke(Name, Arguments.value("arguments", Json::object()));
+      // Assumed modes decode the image again, as a project of this
+      // session's own making.
+      if (Name == binary_tools::arm_modes::AssumeOperation &&
+          !Backend->attached())
+        ProjectId = Session.projectId();
+      return Result;
+    }
     return Queries->readResource(binary_tools::member(Arguments, "uri"));
   } catch (const binary_tools::QueryError &Failure) {
     throw Error(Failure.Code == -32602 ? "invalid_request"

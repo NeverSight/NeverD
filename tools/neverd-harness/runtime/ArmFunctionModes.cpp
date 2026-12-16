@@ -214,14 +214,58 @@ bool namesMode(const QString &text) {
 QString deliveryRequest(const QStringList &objects) {
   return QStringLiteral(
              "Reads of %1 were refused because the image does not record "
-             "whether the code is ARM or Thumb. Only the user can assert "
-             "that, in the object's menu under ARM/Thumb function modes, and "
+             "whether the code is ARM or Thumb. The user can assert that for "
+             "good, in the object's menu under ARM/Thumb function modes, "
              "only if told what to enter. Resubmit with a caveat that lists "
              "each function entry you identified with its mode, written "
              "0xADDRESS:arm or 0xADDRESS:thumb and separated by commas, so "
              "that the user can paste the list. If you cannot tell an "
              "entry's mode, say so in the caveat instead.")
       .arg(objects.join(", "));
+}
+
+std::optional<QJsonObject> assumedModes(const QJsonObject &result) {
+  if (result.contains("error"))
+    return std::nullopt;
+  const auto answer =
+      QJsonDocument::fromJson(EvidenceStore::resultText(result).toUtf8())
+          .object();
+  const auto assumed = answer.value("assumed");
+  if (!assumed.isObject())
+    return std::nullopt;
+  return assumed.toObject();
+}
+
+bool namesEvery(const QString &text, const QJsonObject &modes) {
+  for (auto entry = modes.begin(); entry != modes.end(); ++entry) {
+    const auto at = address(entry.key());
+    if (!at)
+      return false;
+    // The address as written in any case and with leading zeros, then its
+    // mode: what an answer or a pasted list has.
+    const QRegularExpression named(
+        QStringLiteral("0[xX]0*%1\\s*[:\uFF1A]\\s*%2\\b")
+            .arg(QString::number(*at, 16), entry.value().toString()),
+        QRegularExpression::CaseInsensitiveOption);
+    if (!named.match(text).hasMatch())
+      return false;
+  }
+  return true;
+}
+
+QString assumptionRequest(const QMap<QString, QJsonObject> &assumed) {
+  QStringList objects;
+  for (auto entry = assumed.begin(); entry != assumed.end(); ++entry)
+    objects.append(
+        QStringLiteral("%1 (%2)").arg(entry.key(), text(entry.value())));
+  return QStringLiteral(
+             "You decoded %1 with ARM/Thumb modes you assumed. They are your "
+             "reading of the bytes, not the image's record. Resubmit with a "
+             "caveat that lists each assumed mode as written here, "
+             "0xADDRESS:arm or 0xADDRESS:thumb separated by commas, so that "
+             "the user can check them and assert them under ARM/Thumb "
+             "function modes.")
+      .arg(objects.join("; "));
 }
 
 std::optional<QJsonObject> parse(const QString &text) {

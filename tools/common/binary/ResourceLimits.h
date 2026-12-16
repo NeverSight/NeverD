@@ -93,6 +93,8 @@ inline constexpr int kToolsCatalogReadBytesSizeIntegerMaximum = 4096;
 inline constexpr int kToolsCatalogListStringsTextLimitIntegerMaximum = 1024;
 inline constexpr int kToolsCatalogFindCallPathsMaxPathsIntegerMaximum = 200;
 inline constexpr int kToolsCatalogSearchLimitIntegerMaximum = 512;
+/// Function entries one assume_arm_modes call names.
+inline constexpr int kToolsCatalogAssumeArmModesMaxItems = 256;
 inline constexpr int DefaultOverviewRows = 12;
 inline constexpr std::int64_t MaxFunctionSize = 0x7fff'ffff'ffff'ffff;
 

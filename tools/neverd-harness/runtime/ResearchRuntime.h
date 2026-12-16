@@ -166,6 +166,8 @@ private:
   /// The objects whose reads NeverD refused in this run for want of an ARM
   /// or Thumb mode, and whether the answer was asked to name the modes.
   QStringList ModeRefusals;
+  /// The ARM/Thumb modes the model assumes, by object name.
+  QMap<QString, QJsonObject> AssumedModes;
   bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;

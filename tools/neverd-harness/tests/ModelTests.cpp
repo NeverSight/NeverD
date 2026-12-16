@@ -15,6 +15,7 @@
 #include "project/EvidenceStore.h"
 #include "runtime/AnalysisSession.h"
 #include "runtime/AnswerSchema.h"
+#include "runtime/ArmFunctionModes.h"
 #include "runtime/BuiltinTools.h"
 #include "runtime/EvidenceReview.h"
 #include "runtime/HarnessLoop.h"
@@ -961,6 +962,108 @@ private slots:
 
   // A system of 20 byte equations, the size a key check copied from C has,
   // goes through the tool path whole and comes back solved and unique.
+  // NeverD's own worker on a 32-bit ARM image that does not record the mode
+  // of the function NEVERD_HARNESS_TEST_ARM_FUNCTION names as ADDRESS:mode.
+  // The model assumes it, reads the function decoded, and names what it
+  // assumed in its answer.
+  void nativeWorkerDecodesWithAssumedModes() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    const auto image = qEnvironmentVariable("NEVERD_HARNESS_TEST_ARM_BINARY");
+    const auto function =
+        qEnvironmentVariable("NEVERD_HARNESS_TEST_ARM_FUNCTION");
+    if (worker.isEmpty() || image.isEmpty() || function.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER, NEVERD_HARNESS_TEST_ARM_BINARY "
+            "and NEVERD_HARNESS_TEST_ARM_FUNCTION to assume modes with "
+            "NeverD.");
+    const auto modes = arm_function_modes::parse(function);
+    QVERIFY(modes && modes->size() == 1);
+    const auto entry = modes->begin().key();
+    const auto mode = modes->begin().value().toString();
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Modes", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY(QFile::copy(image, directory.filePath("image.bin")));
+    QVERIFY2(ProjectStore::addObject(
+                 *project,
+                 ProjectStore::fingerprint(directory.filePath("image.bin")),
+                 error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy finished(&runtime, &ResearchRuntime::finished);
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "What does it check?",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    // Nothing is offered before a session says the image is 32-bit ARM.
+    QVERIFY(!advertises(server.Requests[0], "assume_arm_modes"));
+    const auto output = [&](int request, const QString &callId) {
+      for (const auto &row : server.Requests[request]["input"].toArray())
+        if (row.toObject()["type"] == "function_call_output" &&
+            row.toObject()["call_id"] == callId)
+          return row.toObject()["output"].toString();
+      return QString();
+    };
+    server.respond(0, response({toolCall("read_decompilation", "refused",
+                                         {{"address", entry}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 120000);
+    auto said = output(1, "refused");
+    QVERIFY2(said.contains("instruction_mode_unknown") &&
+                 said.contains("assume_arm_modes"),
+             qPrintable(said));
+    QVERIFY(advertises(server.Requests[1], "assume_arm_modes"));
+    server.respond(1,
+                   response({toolCall(
+                       "assume_arm_modes", "assume",
+                       {{"modes", QJsonArray{QJsonObject{{"address", entry},
+                                                         {"mode", mode}}}}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 120000);
+    said = output(2, "assume");
+    QVERIFY2(said.contains("assumed") && said.contains(entry),
+             qPrintable(said));
+    server.respond(2, response({toolCall("read_decompilation", "decoded",
+                                         {{"address", entry}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 120000);
+    said = output(3, "decoded");
+    const auto read = QJsonDocument::fromJson(said.toUtf8()).object();
+    QVERIFY2(!said.contains("instruction_mode_unknown") &&
+                 !read.contains("error") && read.contains("evidence_id"),
+             qPrintable(said.left(600)));
+    const QJsonArray findings{
+        QJsonObject{{"claim", "The check reads its argument"},
+                    {"evidence_ids", QJsonArray{read["evidence_id"]}}}};
+    const auto submit = [&](const QString &callId, const QJsonArray &caveats) {
+      return toolCall("submit_result", callId,
+                      {{"result", QJsonObject{{"answer", "It checks a key."},
+                                              {"findings", findings},
+                                              {"unresolved", QJsonArray{}},
+                                              {"caveats", caveats}}}});
+    };
+    // An answer that does not name the assumption is asked for it.
+    server.respond(3, response({submit("silent", {})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 5, 120000);
+    said = output(4, "silent");
+    QVERIFY2(said.contains("modes you assumed") &&
+                 said.contains(entry + ":" + mode),
+             qPrintable(said));
+    QCOMPARE(finished.size(), 0);
+    server.respond(
+        4, response({submit("named", {QStringLiteral("Decoded with %1:%2 "
+                                                     "assumed.")
+                                          .arg(entry, mode)})}));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 120000);
+    QVERIFY2(finished[0][1].toString().isEmpty(),
+             qPrintable(finished[0][1].toString()));
+    QVERIFY(finished[0][0].toString().contains(entry + ":" + mode));
+  }
+
   void nativeWorkerSolvesAConstraintSystem() {
     const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
     if (worker.isEmpty())

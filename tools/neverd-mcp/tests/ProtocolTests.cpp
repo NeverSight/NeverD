@@ -22,6 +22,8 @@
 #include <mutex>
 #include <thread>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 using namespace neverd::binmcp;
 using namespace neverd::binary_tools;
@@ -148,7 +150,9 @@ MCP_TEST(HandshakeAndLifecycle) {
           "tools wait for initialization");
   ready(Service);
   const auto Tools = Service.handle(request("tools/list"))["tools"];
-  require(Tools.size() == projectTools().size(), "all shared project tools");
+  // Only a 32-bit ARM image's own session decodes with assumed modes.
+  require(Tools.size() == projectTools().size() - 1,
+          "all shared project tools");
   for (const auto &Listed : Tools) {
     require(!Listed.contains("operation"), "the operation is not listed");
     require(Listed["annotations"]["readOnlyHint"] == true, "tools only read");
@@ -277,6 +281,9 @@ MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
+  // A client lists the tools first, which settles once whether this session
+  // decodes with assumed modes: this image is no 32-bit ARM one.
+  Service.handle(request("tools/list"));
   // The modes a person asserted are their word, not the image's: they show,
   // and the rest of the load choice stays the workbench's bookkeeping.
   Session.Response = {
@@ -346,6 +353,149 @@ MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
       Read("read_disassembly", {Failure("engine_error", "no such address")});
   require(Error["message"] == "no such address" && Session.Calls.size() == 1,
           "and any other failure is left alone");
+}
+
+MCP_TEST(AnAgentAssumesARMModesForItsOwnSession) {
+  const Json ARM32{
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"architecture", "arm"},
+        {"bitness", 32},
+        {"load_options",
+         {{"loader", "auto"}, {"arm_function_modes", {{"0x100", "thumb"}}}}}}}};
+  const auto Offered = [](Server &Service) {
+    // Kept: a loop over a member of the temporary would outlive it.
+    const auto Listed = Service.handle(request("tools/list"));
+    for (const auto &Tool : Listed.at("tools"))
+      if (Tool.at("name") == "assume_arm_modes")
+        return true;
+    return false;
+  };
+  // Only a 32-bit ARM image NeverD loads by its own format, in a session of
+  // its own, decodes again with assumed modes.
+  {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Server Service(Session);
+    ready(Service);
+    require(Offered(Service), "a 32-bit ARM image offers assumptions");
+  }
+  for (const auto &[Field, Value] : std::vector<std::pair<std::string, Json>>{
+           {"architecture", "x86_64"}, {"bitness", 64}}) {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Session.Response["payload"][Field] = Value;
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "another image does not: " + Field);
+  }
+  {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Session.Response["payload"]["load_options"] = {{"loader", "binary"},
+                                                   {"processor", "thumb"}};
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "nor a binary file read as one processor");
+  }
+  {
+    FakeBackend Session(/*Attached=*/true);
+    Session.Response = ARM32;
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "nor a workbench's session");
+  }
+
+  FakeBackend Session;
+  Session.Response = ARM32;
+  Server Service(Session);
+  ready(Service);
+  require(Offered(Service), "listed for this session");
+  const auto Assume = [&](Json Modes, std::deque<Json> Replies) {
+    Session.Calls.clear();
+    Session.Replies = std::move(Replies);
+    auto Result = call(Service, "assume_arm_modes", {{"modes", Modes}});
+    Session.Replies.clear();
+    return Result;
+  };
+  const auto Decoded = [](const char *Revision) {
+    return Json{
+        {"status", "ok"}, {"revision", Revision}, {"payload", Json::object()}};
+  };
+  const auto Entry = [](const char *Address, const char *Mode) {
+    return Json{{"address", Address}, {"mode", Mode}};
+  };
+  // The person's modes and the assumed ones decode the image again, and the
+  // answer keeps them apart.
+  auto Result =
+      Assume(Json::array({Entry("0x00001874", "arm")}), {ARM32, Decoded("8")});
+  auto Answer = transport::parseJson(text(Result));
+  require(Result["isError"] == false && Session.Calls.size() == 2 &&
+              Session.Calls[1].Operation == "assume_arm_modes" &&
+              Session.Calls[1].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"}, {"0x1874", "arm"}},
+          "both decode: " + Session.Calls.back().Payload.dump());
+  require(Answer["revision"] == "8" &&
+              Answer["assumed"] == Json{{"0x1874", "arm"}} &&
+              Answer["asserted"] == Json{{"0x100", "thumb"}},
+          "assumed apart from asserted: " + text(Result));
+  // Another adds to them; the person's own mode needs no assumption.
+  Result =
+      Assume(Json::array({Entry("0x2000", "thumb"), Entry("0x100", "thumb")}),
+             {Decoded("9")});
+  Answer = transport::parseJson(text(Result));
+  require(Session.Calls.size() == 1 &&
+              Session.Calls[0].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"},
+                       {"0x1874", "arm"},
+                       {"0x2000", "thumb"}} &&
+              Answer["assumed"] == Json{{"0x1874", "arm"}, {"0x2000", "thumb"}},
+          "added: " + text(Result));
+  // An assumption cannot replace the person's word, nor name no address.
+  for (const auto &Refused :
+       {Entry("0x100", "arm"), Entry("0x100000000", "arm")}) {
+    Result = Assume(Json::array({Refused}), {});
+    require(Result["isError"] == true && Session.Calls.empty(),
+            "refused before the engine is asked: " + text(Result));
+  }
+  require(text(Result).find("32-bit address") != std::string::npos &&
+              text(Assume(Json::array({Entry("0x100", "arm")}), {}))
+                      .find("asserted 0x100:thumb") != std::string::npos,
+          "and says why");
+  // A decode the engine refuses leaves the assumptions as they were.
+  Result = Assume(Json::array({Entry("0x3000", "arm")}),
+                  {{{"status", "error"},
+                    {"revision", "9"},
+                    {"error",
+                     {{"code", "invalid_request"},
+                      {"message", "no instruction decodes at 0x3000"}}}}});
+  require(Result["isError"] == true, "a refused decode fails");
+  Result = Assume(Json::array(), {Decoded("10")});
+  Answer = transport::parseJson(text(Result));
+  require(Session.Calls[0].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"}} &&
+              Answer["assumed"] == Json::object(),
+          "an empty list drops every assumption, and 0x3000 was never one: " +
+              text(Result));
+  // Where the session can assume modes, the remedy for a missing one says
+  // how.
+  Session.Calls.clear();
+  Session.Replies = {
+      {{"status", "error"},
+       {"revision", "10"},
+       {"error",
+        {{"code", "analysis_failed"},
+         {"message", "ARM/Thumb mode cannot be established for function at "
+                     "0x1874; supply --arm-function-mode=0xADDRESS:arm|"
+                     "thumb"}}}}};
+  Result = call(Service, "read_decompilation", {{"address", "0x1874"}});
+  const auto Message =
+      transport::parseJson(text(Result))["error"]["message"].get<std::string>();
+  require(Message.find("assume_arm_modes decodes the function") !=
+                  std::string::npos &&
+              Session.Calls.size() == 1,
+          "the remedy names the tool: " + Message);
 }
 
 MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
@@ -536,8 +686,8 @@ MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
            request("resources/read",
                    {{"uri", "neverd://project/navigate?address=0x1"}}));
   const auto Tools = Attached.handle(request("tools/list"))["tools"];
-  require(Tools.size() == projectTools().size() + workbenchTools().size(),
-          "a workbench adds its own tools");
+  require(Tools.size() == projectTools().size() - 1 + workbenchTools().size(),
+          "a workbench adds its own tools, and decodes no assumed modes");
   require(Tools.back()["annotations"]["readOnlyHint"] == false,
           "navigation is no read");
 }

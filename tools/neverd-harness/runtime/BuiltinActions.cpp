@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "LiteralCheck.h"
 #include "ResearchRuntime.h"
+#include "common/binary/ARMModes.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
 #include "project/EvidenceStore.h"
@@ -683,7 +684,9 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
         name == "read_decompilation" || name == "read_disassembly" ||
-        name == "read_bytes" || name == "search" || name == "solve_constraints";
+        name == "read_bytes" || name == "search" ||
+        name == "solve_constraints" ||
+        name == binary_tools::arm_modes::AssumeOperation;
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
@@ -1166,9 +1169,14 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
       continue;
     const auto *engine = Engines.value(object.Id);
     // Discovery shares the normal object connection. An unopened object can
-    // still advertise these tools once its analysis connection is established.
-    if (!engine || !engine->ready())
+    // still advertise these tools once its analysis connection is established,
+    // except assumed ARM/Thumb modes: only an open 32-bit ARM session offers
+    // them, and no other image should show them meanwhile.
+    if (!engine || !engine->ready()) {
+      if (tools.contains(binary_tools::arm_modes::AssumeOperation))
+        continue;
       return true;
+    }
     if (std::all_of(tools.cbegin(), tools.cend(), [engine](const auto &tool) {
           return engine->supportsReadOnly(tool);
         }))

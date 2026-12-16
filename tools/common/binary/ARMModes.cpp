@@ -16,6 +16,7 @@
 
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 
+#include <cctype>
 #include <string>
 #include <string_view>
 
@@ -27,13 +28,21 @@ constexpr std::string_view UndecodedAddress =
     "unknown or conflicting instruction mode";
 
 /// Who supplies a missing mode, and what an agent does meanwhile.
-std::string remedy() {
+std::string remedy(bool CanAssume) {
   const std::string Entry = "0xADDRESS:";
-  return "The person who loaded the image can assert a function's mode, "
-         "under ARM/Thumb function modes, as " +
-         Entry + arm_mode_cli::ARM + " or " + Entry + arm_mode_cli::Thumb +
-         ". Until then read the bytes, and say in your answer which "
-         "function and mode you infer.";
+  const std::string Person =
+      "The person who loaded the image can assert a function's mode, under "
+      "ARM/Thumb function modes, as " +
+      Entry + arm_mode_cli::ARM + " or " + Entry + arm_mode_cli::Thumb + ".";
+  if (CanAssume)
+    return "Read the bytes at the function's entry. Where they are plainly "
+           "ARM or Thumb code, " +
+           std::string(AssumeOperation) +
+           " decodes the function that way for this session; name each mode "
+           "you assume in your answer. " +
+           Person;
+  return Person + " Until then read the bytes, and say in your answer which "
+                  "function and mode you infer.";
 }
 } // namespace
 
@@ -43,7 +52,8 @@ Json asserted(const Json &Metadata) {
   return Modes.is_object() && !Modes.empty() ? Modes : Json(nullptr);
 }
 
-void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage) {
+void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage,
+                       const std::function<bool()> &CanAssume) {
   if (!Response.is_object())
     return;
   const auto Error = Response.find("error");
@@ -65,7 +75,25 @@ void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage) {
   while (!Said.empty() && (Said.back() == ' ' || Said.back() == '\n'))
     Said.pop_back();
   (*Error)["code"] = UnknownModeCode;
-  (*Error)["message"] = Said + ". " + remedy();
+  (*Error)["message"] = Said + ". " + remedy(CanAssume && CanAssume());
+}
+
+std::string entryKey(const std::string &Text) {
+  if (Text.size() < 3 || Text.size() > 18 || Text[0] != '0' ||
+      (Text[1] != 'x' && Text[1] != 'X'))
+    return {};
+  std::string Digits;
+  for (std::size_t At = 2; At < Text.size(); ++At) {
+    const char C =
+        static_cast<char>(std::tolower(static_cast<unsigned char>(Text[At])));
+    if (!std::isxdigit(static_cast<unsigned char>(C)))
+      return {};
+    if (!Digits.empty() || C != '0')
+      Digits.push_back(C);
+  }
+  if (Digits.empty())
+    Digits = "0";
+  return Digits.size() > 8 ? std::string() : "0x" + Digits;
 }
 
 } // namespace neverd::binary_tools::arm_modes

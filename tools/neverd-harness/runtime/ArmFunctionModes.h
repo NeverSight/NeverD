@@ -24,6 +24,7 @@
 #include "project/ProjectStore.h"
 
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <functional>
@@ -54,6 +55,15 @@ bool namesMode(const QString &text);
 /// What a model is asked to add to its answer once reads of \p objects were
 /// refused for want of a mode: the person can assert one only if told which.
 QString deliveryRequest(const QStringList &objects);
+/// The modes a successful assume_arm_modes \p result says the session now
+/// assumes, as {"0xADDRESS": "arm" | "thumb"}; nothing for another result.
+std::optional<QJsonObject> assumedModes(const QJsonObject &result);
+/// Whether \p text names every mode of \p modes as ADDRESS:mode.
+bool namesEvery(const QString &text, const QJsonObject &modes);
+/// What a model is asked to add to its answer when it decoded objects with
+/// modes it assumed, \p assumed by object name: they are its reading, and
+/// the person checks and asserts them only if the answer lists them.
+QString assumptionRequest(const QMap<QString, QJsonObject> &assumed);
 
 /// Reads how NeverD loads \p object: {"supported", "modes", "text"}, or
 /// {"error"}. Only a 32-bit ARM image loaded by its own format takes
