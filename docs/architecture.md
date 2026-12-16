@@ -12921,6 +12921,16 @@ while runtime signature discovery from native images retains its format gates.
 This source-only path does not authenticate native instruction boundaries or
 authorize rewriting. See [external bytecode profiles](bytecode-profiles.md).
 
+WebAssembly modules go through the same pipeline. `loader/Wasm` reads a
+module (`WasmModule`) and validates each function body with the
+specification's algorithm (`WasmCode`). `lift/Wasm/WasmLowering` lowers a
+validated function to LowIR on the AArch64 carrier, with an explicit source
+signature for its parameters and result. `lib/pipeline/WasmRecovery.cpp`
+builds the module's image (data segments, globals and names), refuses each
+function on its own, and writes the C. Traps stay explicit. A function the
+lowering cannot read is left out and named, not guessed. See
+[WebAssembly decompilation](wasm.md).
+
 LLVMC can repeat a constant field-address expression rooted directly in a
 pointer parameter instead of materializing a shared address temporary. The
 existing expression budget still applies. This changes presentation only:

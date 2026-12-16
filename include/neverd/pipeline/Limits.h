@@ -430,6 +430,15 @@ inline constexpr int kSingleRegisterPairRoundLimit = 8;
 // calls the last proved (recoverStructReturnFromBody).
 inline constexpr int kStructReturnFromBodyRoundLimit = 8;
 
+// lib/pipeline/WasmRecovery.cpp
+/// The most bytes of a WebAssembly module's linear memory data that the C
+/// writer's image maps, run by run in address order; later runs are left
+/// unmapped.
+inline constexpr uint64_t kMaxWasmMappedDataBytes = uint64_t(64) << 20;
+/// The most slots of a WebAssembly table the C writer's image maps; a larger
+/// table has no value in the C.
+inline constexpr uint64_t kMaxWasmMappedTableElements = uint64_t(1) << 20;
+
 } // namespace neverd::limits::pipeline
 
 #endif // NEVERD_PIPELINE_LIMITS_H

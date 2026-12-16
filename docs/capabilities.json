@@ -14732,6 +14732,218 @@
       }
     },
     {
+      "id": "analysis.wasm-source-recovery",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "pipeline",
+      "targets": [
+        "WebAssembly 1.0 binary modules, with the sign-extension, non-trapping conversion, multi-value, bulk-memory data, mutable-global, reference-table, 64-bit memory and extended-constant features docs/wasm.md lists"
+      ],
+      "docs": [
+        "docs/wasm.md"
+      ],
+      "limitations": [
+        "Functions with several results, memory.init, data.drop, memories other than memory 0, 64-bit memory accesses and v128 or reference values are not lowered. Each such function is left out of the C and named with its reason; the rest of the module is still decompiled.",
+        "The readers refuse SIMD, threads, exception handling, tail calls, typed function references, garbage-collected types, and reference and table instructions, with where and why.",
+        "Linear memory is plain memory at address 0, without WebAssembly's bounds check: an access the module traps on is undefined in the C. An imported memory's bytes outside its data segments, imported globals and globals an import sets have no value in the C. memory.grow never refuses pages that fit below the maximum. Tables keep their minimum size of slots; a host that grows a table past them is not modeled."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmModuleTests.cpp",
+          "filter": "WasmModule.ReadsEverySectionOfAModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmModuleTests.cpp",
+          "filter": "WasmModule.MalformedModulesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.ReadsHeightsBlocksAndBranchTargets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.IllTypedAndUnreadCodeFailClearly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.TheCComputesWhatTheModuleComputes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.TheCTrapsWhereTheModuleTraps",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.DataAndGlobalsHoldOnlyWhatTheModuleStates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AFunctionItCannotLowerIsNamedNotGuessed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnIndirectCallChecksItsSlotAndCallsWithItsType",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportedTableIsAnotherModulesStorage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportIsTheHostsFunctionOfItsType",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportedMemoryHoldsOnlyTheSegmentsBytes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.MemoryGrowsWithinItsMaximum",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.BulkMemoryIsTheCLibrarysMoveAndSet",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.BlockValuesTravelWithTheirBranches",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.ATypeIndexBlockTakesAndLeavesItsValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.LargeFunctionsKeepEveryLocalAndStackValue",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.interpreter-source-recovery",
       "kind": "analysis",
       "status": "experimental",

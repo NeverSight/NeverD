@@ -772,6 +772,8 @@ NeverD 依赖，不穷举 CMake helper 统一提供的 LLVM 和 Capstone 库。
 
 `NeverDDigest` 在 `lib/support` 中负责现有的一次性 SHA-256 实现，保留运行时特性检查与可移植回退，不依赖 Loader 或 IR。`loader/InputDigest.h` 保留为转发头文件。`NeverDIRLowValidation` 负责 `lowUndefinedOperationDigest`，Lift 显式链接该组件。v1 身份保持原有域、小端字、全部六个已存储输入槽、来源信息和源码坐标。最多 199 个操作使用不超过 64 KiB 的序列化缓冲，更长跨度使用原增量路径；两条路径枚举相同字段并保留证据检查。
 
+WebAssembly 模块走同一条流水线。`loader/Wasm` 读取模块（`WasmModule`），并按规范的算法校验每个函数体（`WasmCode`）。`lift/Wasm/WasmLowering` 把校验过的函数降级为 AArch64 载体上的 LowIR，参数和返回值使用显式的源码签名。`lib/pipeline/WasmRecovery.cpp` 构建模块的映像（数据段、全局变量和名字），逐个函数决定是否拒绝，并输出 C。陷阱保持显式。降级无法读取的函数会被略去并注明原因，不做猜测。详见 [WebAssembly 反编译](wasm.md)。
+
 ### 分析与化简的架构归属
 
 | 目录 | 职责 |
