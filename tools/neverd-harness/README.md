@@ -1329,12 +1329,12 @@ retry halves the source segment and uses available summary headroom within
 the profile's output limit and one eighth of its input allowance. Subsequent
 segments of this compaction keep that larger allowance because each includes
 the preceding checkpoint. A new compaction starts with the normal allowance.
-Truncated data is discarded. For a capacity checkpoint, transient service
-errors use the model's backoff policy and at most two retries shared across
-all segments. Work resumes at the last accepted offset, using the transcript
-if a native-prefix request failed. Optional history-cost checkpoints still
-fall back to the original history. Neither path replays tools or resets
-the caller's run deadline or token budget.
+Truncated data is discarded. For required or manually requested checkpoints,
+transient service errors use the model's backoff policy and at most two retries
+shared across all segments. Work resumes at the last accepted offset,
+using the transcript if a native-prefix request failed. Optional history-cost
+checkpoints still fall back to the original history. Neither path replays
+tools or resets the caller's run deadline or token budget.
 Intermediate summaries are private to the
 compaction, not streamed as an answer. Only a complete, useful checkpoint is
 atomically persisted and installed. Failure/cancellation retains the prior
@@ -1407,6 +1407,8 @@ up to two more times. The pause starts at two seconds, doubles, follows a
 `Retry-After` the provider names and never exceeds thirty seconds. A rejected
 request, a refused key or a timeout after a partial body does not trigger
 this retry. Completed tool calls stay in history and do not run again.
+If the first attempt produced no output, a successful plain-chat retry
+remains eligible for later text-only checkpoints and continuations.
 Ordinary questions have no cumulative token ceiling. Long runs may incur
 additional API costs. You can stop them from the conversation.
 The model's context window, output limit per response, request timeout

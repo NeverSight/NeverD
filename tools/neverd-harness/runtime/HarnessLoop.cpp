@@ -319,6 +319,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         const int delay =
             retryDelayMs(TransientRetryDelayMs, TransientRetries, turn);
         ++TransientRetries;
+        // A retry before any output is still the first plain-chat request.
+        // Keep its eventual reply eligible for public history and compaction.
+        AllowTextContinuation = firstChatReply && StreamedText.isEmpty() &&
+                                turn.Output.isEmpty() && turn.Calls.isEmpty();
         // Text that streamed before the connection broke stays in the live
         // answer until the final one replaces it. Keep the next try apart.
         if (!StreamedText.isEmpty() && !OutputSchema)

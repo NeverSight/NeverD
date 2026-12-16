@@ -4509,6 +4509,33 @@ private slots:
       QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
   }
 
+  void retryPreservesPlainChatForCompaction() {
+    Server server;
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    loop.TransientRetryDelayMs = 5;
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", path);
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QCOMPARE(server.Requests[1], server.Requests[0]);
+    server.respond(1, response(answer("Recovered")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+    QJsonObject saved;
+    QString error;
+    QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+    const auto groups = saved["groups"].toArray();
+    QCOMPARE(groups.size(), 1);
+    QVERIFY(groups.first().toObject()["plainChat"].toBool());
+  }
   void idleRetryDoesNotReplayTools_data() {
     QTest::addColumn<bool>("partial");
     QTest::newRow("silent") << false;
