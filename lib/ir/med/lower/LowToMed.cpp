@@ -2677,12 +2677,23 @@ MedFunc LowToMedConverter::convertFunction(
             if (!ABI.Result)
               MOp.Output.Id = -1;
           };
+          // The range-checked user store can fall through to its
+          // separately selected inner label. Only this pair transfers
+          // the CX result convention through a sibling call.
+          const auto StoreContinuation = [&](const X86LinuxCall &Callee) {
+            if (Callee.UserStore != X86LinuxCall::Store::Unchecked)
+              return false;
+            const auto Parent = LinuxCalls->Direct.find(Func.Entry);
+            return Parent != LinuxCalls->Direct.end() &&
+                   Parent->second.UserStore == X86LinuxCall::Store::Checked &&
+                   Parent->second.Arguments == Callee.Arguments;
+          };
           // Sibling jumps to linked nullary C helpers have the same
           // declaration. Do not apply ordinary call rules to assembly
           // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
               It != LinuxCalls->Direct.end() &&
-              (!TailCall ||
+              (!TailCall || StoreContinuation(It->second) ||
                (Image && It->second.Arguments.Parameters.empty() &&
                 isX86LinuxNullaryHelper(*Image, Target,
                                         It->second.Result.has_value())))) {
@@ -2716,8 +2727,7 @@ MedFunc LowToMedConverter::convertFunction(
             if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector))
               BindKernel(*ABI);
           }
-        } else if (!TailCall && TheArch == Arch::X64 &&
-                   MOp.Opcode == NdOp::INDIR_CALL) {
+        } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {
           if (auto It = LinuxCalls->ParavirtSites.find(MOp.Addr);
               It != LinuxCalls->ParavirtSites.end() &&
               It->second.Slot == Target) {
@@ -2728,15 +2738,19 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Inputs[0].Provenance = ConstantAddressProvenance::DataAddress;
             MOp.Inputs[0].AddressOwnerVA = Target;
             FixedIntegerCallArguments Args;
-            for (uint64_t Reg : It->second.argumentRegisters())
-              Args.Parameters.push_back(
-                  {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+            for (uint64_t Reg : It->second.argumentRegisters(TheArch))
+              Args.Parameters.push_back({SourceABICarrierKind::IntegerRegister,
+                                         Reg, 0, ConventionRegs.PointerSize});
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, Args, false);
             // PVOP_*CALLEE preserves GPRs, not the flags or vector file.
-            if (It->second.calleeSave())
-              MOp.CallPreservedGPRs =
-                  ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            if (It->second.calleeSave()) {
+              if (TheArch == Arch::X86)
+                MOp.CallPreservedGPRs = 1u << (x86reg::RCX / 8);
+              else
+                MOp.CallPreservedGPRs =
+                    ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            }
             if (It->second.returnsVoid()) {
               MOp.Output = MedVar{};
               MOp.Output.Id = -1;
@@ -2852,6 +2866,8 @@ MedFunc LowToMedConverter::convertFunction(
             // definitions carry proved scalar machine state into SSA before
             // either C route can replace a volatile register with unknown.
             if (TheArch != Arch::X64 || ConventionRegs.isReturnReg(Register) ||
+                (MOp.Output.Kind == MedVar::Reg &&
+                 MOp.Output.RegOff == Register) ||
                 Register == x86reg::RSP || !gprFamilyOf(TheArch, Register) ||
                 Register % sizeof(uint64_t))
               continue;
@@ -3295,19 +3311,26 @@ MedFunc LowToMedConverter::convertFunction(
          !UserPrototypeCallees->contains(Func.Entry))) {
       auto It = LinuxCalls->Direct.find(Func.Entry);
       if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty())) {
+          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+           It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
-        if (!ABI.Result || ABI.ResultBytes == 1)
+        if (!ABI.Result || ABI.ResultBytes == 1 ||
+            ABI.UserStore != X86LinuxCall::Store::None)
           for (auto &Block : Func.Blocks)
             for (auto &Op : Block.Ops) {
               if (Op.Opcode != NdOp::RETURN)
                 continue;
               if (!ABI.Result)
                 Op.NumInputs = 0;
-              else if (Op.NumInputs == 1 && Op.Inputs[0].Kind == MedVar::Reg &&
-                       Op.Inputs[0].RegOff == *ABI.Result &&
-                       Op.Inputs[0].Size == 4)
+              else if (ABI.UserStore != X86LinuxCall::Store::None) {
+                Op.NumInputs = 0;
+                Op.addInput(
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
+              } else if (Op.NumInputs == 1 &&
+                         Op.Inputs[0].Kind == MedVar::Reg &&
+                         Op.Inputs[0].RegOff == *ABI.Result &&
+                         Op.Inputs[0].Size == 4)
                 Op.Inputs[0] =
                     ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
             }

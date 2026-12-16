@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
@@ -541,6 +542,18 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     if (!Inserted)
       return Cached->second;
     auto &Result = Cached->second;
+    // The range check in putuser.S uses a normally nonvolatile register.
+    // Match the bound machine signature, not merely a call to that address.
+    bool ScratchBX = false;
+    if (LinuxCalls && Op.Opcode == NdOp::CALL &&
+        Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == x86reg::RCX &&
+        Op.IntegerCallSignature && !Op.SourceCallHint && Op.NumInputs &&
+        Op.Inputs[0].isConst()) {
+      const auto It = LinuxCalls->Direct.find(Op.Inputs[0].ConstVal);
+      ScratchBX = It != LinuxCalls->Direct.end() &&
+                  It->second.UserStore == X86LinuxCall::Store::Checked &&
+                  It->second.Arguments == *Op.IntegerCallSignature;
+    }
     bool SharesTOC = false;
     if (PPC64 && Op.Opcode == NdOp::CALL && Op.NumInputs &&
         Op.Inputs[0].isConst()) {
@@ -561,8 +574,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       for (int Id : Ids)
         if (const auto It = RegVarOfId.find(Id);
             It != RegVarOfId.end() && !(SharesTOC && RegOff == TOCRegister) &&
-            callClobbersRegister(Op, RegOff, It->second.Size, TRI,
-                                 TargetFormat))
+            ((ScratchBX && RegOff / 8 == x86reg::RBX / 8) ||
+             callClobbersRegister(Op, RegOff, It->second.Size, TRI,
+                                  TargetFormat)))
           Result.push_back(Id);
     llvm::sort(Result);
     Result.erase(std::unique(Result.begin(), Result.end()), Result.end());

@@ -18404,16 +18404,40 @@ recover the indirect register operand so that its definition is not dead.
 Do not substitute the caller's stack pointer for the value inside the
 thunk or infer an argument list from the thunk name.
 
-`X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
-the status of a user store is in ECX, not EAX; a user load can produce
-EDX:EAX. A register pair is not two independent C calls. Scalar
+`X86LinuxCall` indexes linked kernel helper contracts before SSA. On both
+x86 ABIs, `putuser.S` takes the pointer in CX and the data in the matching
+view of AX (also EDX for an eight-byte store on i386). The result is the
+32-bit status in ECX, not the value left in the accumulator. Only the
+checked entry uses BX as scratch. The same contract applies when the caller
+is selected alone or with the checked and inner `nocheck` entries. This
+models the call boundary; it does not emulate a faulting memory access.
+
+On i386 a user load can produce EDX:EAX. A register pair is not two
+independent C calls. `__sock_gen_cookie` returns a 64-bit value;
+`sock_diag_save_cookie` stores the two words and returns nothing.
+`resource_alignment` returns `resource_size_t`: require evidence that
+`phys_addr_t` is eight bytes before assigning a register pair. For an
+i386 BPF callback without a direct caller, a matching `bpf_func_proto`
+whose first field points to the selected function can establish demand
+for the high word. All return paths must still supply it. Scalar
 `ktime_t` and `time64_t` results from linked timekeeping and RTC helpers
 keep both halves even if the caller only reads EDX. In a regparm(3)
 call to `ktime_add_safe`, the first duration occupies EDX:EAX. The second
 cannot fit in ECX, so both of its words are on the stack. Indirect calls
 through a proved kernel slot keep their runtime target. A wide function
 whose address is taken elsewhere in the selection is not evidence about
-the result of an unrelated callback. Rebuilding a caller for a register
+the result of an unrelated callback. After copy propagation, check the
+original i386 instruction before interpreting an EDX use as the upper
+half of an indirect result. A saved parameter may still have its incoming
+SSA name even when the machine instruction reads ESI.
+
+For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
+patch record, absolute memory operand, slot, initializer, save/restore
+sequence and native target together. A callee-save call with the i386
+return-register clobber mask takes EAX and preserves ECX, not EDX. The
+slot remains indirect; only the predicate has a result.
+
+Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,

@@ -250,11 +250,12 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           break;
         }
 
-  // After propagation a saved argument can be named R1 again. Only a
+  // After propagation a saved argument can be named R1 or EDX again. Only a
   // physical read at the consuming instruction proves a new high half.
   std::optional<std::set<va_t>> HighReads;
   const auto readsHigh = [&](va_t At) {
-    if (TheArch != Arch::ARM || !ForceI64Callees || !SourceLow)
+    if (!ForceI64Callees || !SourceLow ||
+        (TheArch != Arch::ARM && TheArch != Arch::X86))
       return true;
     if (!HighReads)
       HighReads.emplace(integerHighWordReads(*SourceLow, TRI));

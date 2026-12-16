@@ -86,7 +86,7 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
       Name == "__bpf_spin_unlock_irqrestore" ||
       Name == "__native_queued_spin_unlock")
     return 1;
-  if (Name == "pt_buffer_reset_offsets")
+  if (Name == "pt_buffer_reset_offsets" || Name == "sock_diag_save_cookie")
     return 2;
   if (TheArch == Arch::X86) {
     if (Name == "ce4100_reset" || Name == "cs5530a_warm_reset")
@@ -212,6 +212,44 @@ X86LinuxCall registers(std::initializer_list<uint64_t> Inputs,
         {SourceABICarrierKind::IntegerRegister, Reg, 0, 4});
   Call.Result = Output;
   Call.Preserved = Volatile & ~Writes;
+  return Call;
+}
+
+uint16_t userStoreBytes(llvm::StringRef Name) {
+  if (!Name.consume_front("__put_user_"))
+    return 0;
+  Name.consume_front("nocheck_");
+  return Name == "1" || Name == "2" || Name == "4" || Name == "8"
+             ? Name.front() - '0'
+             : 0;
+}
+
+// arch/x86/lib/putuser.S: the address in CX becomes the status (also on
+// the exception-table fixup). The accumulator and any high word survive.
+// The exported nocheck entry is an inner label, often STT_NOTYPE.
+std::optional<X86LinuxCall> userStore(const BinaryImage &Image,
+                                      const Symbol &S) {
+  const auto Bytes = userStoreBytes(S.Name);
+  if (!Bytes)
+    return {};
+  const bool Inner = llvm::StringRef(S.Name).starts_with("__put_user_nocheck_");
+  if ((!Inner && (!S.IsFunc || !S.Size)) ||
+      !Image.isCodeRange(S.Addr, S.Size ? S.Size : 1) ||
+      Image.functionHasBytePatch(S.Addr))
+    return {};
+  X86LinuxCall Call;
+  Call.UserStore =
+      Inner ? X86LinuxCall::Store::Unchecked : X86LinuxCall::Store::Checked;
+  const uint16_t Word = Image.getPointerSize();
+  auto &Args = Call.Arguments.Parameters;
+  Args.reserve(Bytes > Word ? 3 : 2);
+  Args.push_back(
+      {SourceABICarrierKind::IntegerRegister, RAX, 0, std::min(Bytes, Word)});
+  if (Bytes > Word)
+    Args.push_back({SourceABICarrierKind::IntegerRegister, RDX, 0, Word});
+  Args.push_back({SourceABICarrierKind::IntegerRegister, RCX, 0, Word});
+  Call.Preserved = 0xffffu & ~(family(RCX) | (Inner ? 0 : family(RBX)));
+  Call.Result = RCX;
   return Call;
 }
 
@@ -544,19 +582,18 @@ std::optional<X86LinuxCall> atomic64Call(llvm::StringRef Name, bool &Pair) {
 }
 
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
-                                                  const Symbol &S, bool &Pair) {
+                                                  const Symbol &S,
+                                                  bool WidePhysical,
+                                                  bool &Pair) {
   const auto Target = S.Addr;
   const llvm::StringRef Name(S.Name);
   if (auto ABI = hweightCall(Image, S))
     return ABI;
-  // arch/x86/lib/{get,put}user.S: get returns data:status in EDX:EAX.
-  // put takes the pointer in ECX, which becomes its status, not EAX.
+  // arch/x86/lib/getuser.S: data:status in EDX:EAX.
   if (userWord(Name, "__get_user_"))
     return registers({RAX}, RAX, family(RAX) | family(RDX));
-  if (userWord(Name, "__put_user_"))
-    return registers({RAX, RCX}, RCX, family(RCX));
-  if (Name == "__put_user_8" || Name == "__put_user_nocheck_8")
-    return registers({RAX, RDX, RCX}, RCX, family(RCX));
+  if (auto Store = userStore(Image, S))
+    return Store;
   auto Atomic = Name;
   if (Atomic.consume_front("atomic64_"))
     return atomic64Call(Atomic, Pair);
@@ -592,8 +629,11 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Pair = true;
       return registers({}, RAX, Volatile);
     }
+    // __sock_gen_cookie returns u64. resource_alignment returns
+    // resource_size_t, a pair only when phys_addr_t is eight bytes.
     if (Name == "rtc_tm_to_time64" || Name == "ktime_get_with_offset" ||
-        Name == "ktime_get_coarse_with_offset") {
+        Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
+        (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
     }
@@ -662,17 +702,23 @@ bool isCalleeSaveThunk(const BinaryImage &Image, const Symbol &S,
                               0x41, 0x51, 0x41, 0x52, 0x41, 0x53};
   constexpr uint8_t Restore[] = {0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59,
                                  0x41, 0x58, 0x5f, 0x5e, 0x5a, 0x59};
-  const auto Size = sizeof(Save) + 5 + sizeof(Restore);
+  constexpr uint8_t Save32[] = {0x55, 0x89, 0xe5, 0x51};
+  constexpr uint8_t Restore32[] = {0x59, 0x5d};
+  const bool I386 = Image.Arch == Arch::X86;
+  const llvm::ArrayRef<uint8_t> Prefix =
+      I386 ? llvm::ArrayRef(Save32) : llvm::ArrayRef(Save);
+  const llvm::ArrayRef<uint8_t> Suffix =
+      I386 ? llvm::ArrayRef(Restore32) : llvm::ArrayRef(Restore);
+  const auto Size = Prefix.size() + 5 + Suffix.size();
   const auto *Code = Image.readVA(S.Addr, Size);
   if (S.Size <= Size || !Code || !Image.isCodeRange(S.Addr, Size) ||
-      !std::equal(std::begin(Save), std::end(Save), Code) ||
-      !std::equal(std::begin(Restore), std::end(Restore),
-                  Code + sizeof(Save) + 5) ||
+      !std::equal(Prefix.begin(), Prefix.end(), Code) ||
+      !std::equal(Suffix.begin(), Suffix.end(), Code + Prefix.size() + 5) ||
       !isX86LinuxPlainReturn(Image, S.Addr + Size))
     return false;
   const auto Call =
-      decodeDirectBranch(Image.Arch, Image.Mode, Code + sizeof(Save), 5,
-                         S.Addr + sizeof(Save), {.Calls = true});
+      decodeDirectBranch(Image.Arch, Image.Mode, Code + Prefix.size(), 5,
+                         S.Addr + Prefix.size(), {.Calls = true});
   return Call && Call->target() && helperName(Image, *Call->target()) == Native;
 }
 
@@ -843,15 +889,94 @@ nativeParavirtCall(const BinaryImage &Image, const Symbol &S) {
 // A paravirt slot is mutable. Its initial contents alone do not prove a
 // calling convention. Link the patch record, actual indirect instruction,
 // exact slot of pv_ops and its initial native helper together.
-void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
+struct ParavirtIndex {
+  using ABI = X86LinuxCalls::Paravirt::Contract;
   bool Ambiguous = false;
   const Symbol *Table = nullptr;
-  using ABI = X86LinuxCalls::Paravirt::Contract;
   llvm::DenseMap<va_t, ABI> Helpers;
+
+  void collect(const BinaryImage &Image, const Symbol &S) {
+    if (!S.IsFunc) {
+      if (S.Name == "pv_ops") {
+        Ambiguous |= Table != nullptr;
+        Table = &S;
+      }
+      return;
+    }
+    llvm::StringRef Native(S.Name);
+    if (!Native.consume_front("__raw_callee_save_"))
+      return;
+    const bool Unlock = Native == "__native_queued_spin_unlock";
+    if ((Unlock || Native == "__native_vcpu_is_preempted") &&
+        !Image.functionHasBytePatch(S.Addr) &&
+        isCalleeSaveThunk(Image, S, Native))
+      Helpers.try_emplace(S.Addr,
+                          Unlock ? ABI::SpinUnlock : ABI::VcpuPreempted);
+  }
+
+  void publish(const BinaryImage &Image, X86LinuxCalls &Calls) const {
+    const auto *Section = Image.getSectionByName(".parainstructions");
+    const bool I386 = Image.Arch == Arch::X86;
+    const unsigned Word = I386 ? 4 : 8;
+    const unsigned Record = 2 * Word;
+    if (Ambiguous || !Section || !Section->Size || Section->Size % Record ||
+        Section->Size != Section->FileSz ||
+        Image.hasBytePatchIn(Section->VA, Section->Size))
+      return;
+    const auto *Bytes = Image.readVA(Section->VA, Section->Size);
+    if (!Bytes)
+      return;
+    if (!Table || Table->Size < Word || Helpers.empty())
+      return;
+    using namespace llvm::support;
+    const auto ReadWord = [I386](const uint8_t *P) -> va_t {
+      return I386 ? endian::read32le(P) : endian::read64le(P);
+    };
+    for (uint64_t I = 0; I < Section->Size; I += Record) {
+      const auto *Site = Bytes + I;
+      const va_t PC = ReadWord(Site);
+      const uint64_t Offset = Site[Word] * Word;
+      if (Site[Word + 1] != 6 || PC > UINT64_MAX - 6 ||
+          Offset > Table->Size - Word || Table->Addr > UINT64_MAX - Offset)
+        continue;
+      const va_t Slot = Table->Addr + Offset;
+      const auto *Value = Image.readVA(Slot, Word);
+      if (!Value || Image.hasBytePatchIn(Slot, Word))
+        continue;
+      const auto It = Helpers.find(ReadWord(Value));
+      if (It == Helpers.end())
+        continue;
+      // asm/paravirt_types.h: the 32-bit callee-save call may
+      // clobber EAX and EDX. The wrapper must save ECX.
+      constexpr uint16_t Ret32 = (1u << 0) | (1u << 2);
+      if (I386 && endian::read16le(Site + 6) != Ret32)
+        continue;
+      const auto *Code = Image.readVA(PC, 6);
+      if (!Code || Code[0] != 0xff || Code[1] != 0x15 ||
+          (I386 ? endian::read32le(Code + 2)
+                : PC + 6 + static_cast<int32_t>(endian::read32le(Code + 2))) !=
+              Slot ||
+          !Image.isCodeRange(PC, 6) || Image.hasBytePatchIn(PC, 6))
+        continue;
+      Calls.ParavirtSites.try_emplace(
+          PC, X86LinuxCalls::Paravirt{Slot, It->first, It->second});
+    }
+  }
+};
+
+void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
+  using ABI = X86LinuxCalls::Paravirt::Contract;
+  ParavirtIndex PV;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
+    PV.collect(Image, S);
+    if (auto Store = userStore(Image, S)) {
+      if (Selected.try_emplace(S.Addr, &S).second)
+        Calls.Direct.try_emplace(S.Addr, std::move(*Store));
+      continue;
+    }
     // getuser.S consumes the pointer in RAX and returns status in
     // RAX plus a zero-extended word in RDX. The caller can read DL, DX,
     // EDX or RDX without changing the callee's return convention.
@@ -923,18 +1048,6 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         continue;
       if (Selected.try_emplace(S.Addr, &S).second)
         Calls.Direct.try_emplace(S.Addr, std::move(Call));
-    } else if (!S.IsFunc && S.Name == "pv_ops") {
-      if (Table)
-        Ambiguous = true;
-      Table = &S;
-    } else if (llvm::StringRef Native = S.Name;
-               S.IsFunc && Native.consume_front("__raw_callee_save_")) {
-      const bool Unlock = Native == "__native_queued_spin_unlock";
-      if ((Unlock || Native == "__native_vcpu_is_preempted") &&
-          !Image.functionHasBytePatch(S.Addr) &&
-          isCalleeSaveThunk(Image, S, Native))
-        Helpers.try_emplace(S.Addr,
-                            Unlock ? ABI::SpinUnlock : ABI::VcpuPreempted);
     } else if (S.IsFunc &&
                (S.Name == "native_save_fl" ||
                 S.Name == "pv_native_irq_enable" ||
@@ -946,49 +1059,16 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
           ((S.Name == "native_save_fl" && Body[0] == 0x9c && Body[1] == 0x58) ||
            (S.Name == "pv_native_irq_enable" && Body[0] == 0xfb) ||
            (S.Name == "pv_native_irq_disable" && Body[0] == 0xfa)))
-        Helpers.try_emplace(S.Addr, S.Name == "native_save_fl"
-                                        ? ABI::Flags
-                                        : ABI::CalleeSaveVoid);
+        PV.Helpers.try_emplace(S.Addr, S.Name == "native_save_fl"
+                                           ? ABI::Flags
+                                           : ABI::CalleeSaveVoid);
     } else if (S.IsFunc) {
       if (auto Contract = nativeParavirtCall(Image, S))
-        Helpers.try_emplace(S.Addr, *Contract);
+        PV.Helpers.try_emplace(S.Addr, *Contract);
     }
   }
   discardConflictingAliases(Image, Calls, Selected);
-  const auto *Section = Image.getSectionByName(".parainstructions");
-  constexpr unsigned Record = 16;
-  if (Ambiguous || !Section || !Section->Size || Section->Size % Record ||
-      Section->Size != Section->FileSz ||
-      Image.hasBytePatchIn(Section->VA, Section->Size))
-    return;
-  const auto *Bytes = Image.readVA(Section->VA, Section->Size);
-  if (!Bytes)
-    return;
-  if (!Table || Table->Size < 8 || Helpers.empty())
-    return;
-  using namespace llvm::support;
-  for (uint64_t I = 0; I < Section->Size; I += Record) {
-    const auto *Site = Bytes + I;
-    const va_t PC = endian::read64le(Site);
-    const uint64_t Offset = Site[8] * 8u;
-    if (Site[9] != 6 || PC > UINT64_MAX - 6 || Offset > Table->Size - 8 ||
-        Table->Addr > UINT64_MAX - Offset)
-      continue;
-    const va_t Slot = Table->Addr + Offset;
-    const auto *Value = Image.readVA(Slot, 8);
-    if (!Value || Image.hasBytePatchIn(Slot, 8))
-      continue;
-    const auto It = Helpers.find(endian::read64le(Value));
-    if (It == Helpers.end())
-      continue;
-    const auto *Code = Image.readVA(PC, 6);
-    if (!Code || Code[0] != 0xff || Code[1] != 0x15 ||
-        PC + 6 + static_cast<int32_t>(endian::read32le(Code + 2)) != Slot ||
-        !Image.isCodeRange(PC, 6) || Image.hasBytePatchIn(PC, 6))
-      continue;
-    Calls.ParavirtSites.try_emplace(
-        PC, X86LinuxCalls::Paravirt{Slot, It->first, It->second});
-  }
+  PV.publish(Image, Calls);
 }
 // asm/apic.h: apic->icr_read() returns u64, not a single regparm word.
 // Derive the field from the linked initializer, not a configuration-specific
@@ -1194,6 +1274,23 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
   return Seen.lookup(Func.Entry);
 }
 
+bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch) {
+  using namespace x86reg;
+  if (!Func.ExactRegisterParameters || Func.SourceTypeHint ||
+      (TheArch != Arch::X86 && TheArch != Arch::X64))
+    return false;
+  // Only a selected machine contract can install this exact argument
+  // order. A symbol spelling alone must not change the ABI of a function.
+  const auto Bytes = userStoreBytes(Func.Name);
+  if (!Bytes)
+    return false;
+  const auto &Regs = Func.IntegerArgumentRegisters;
+  if (TheArch == Arch::X86 && Bytes == 8)
+    return Regs.size() == 3 && Regs[0] == RAX && Regs[1] == RDX &&
+           Regs[2] == RCX;
+  return Regs.size() == 2 && Regs[0] == RAX && Regs[1] == RCX;
+}
+
 bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   // CI.TargetName may be a selection-local placeholder. Use the original
   // linked definition that provided the operand contract before SSA.
@@ -1224,7 +1321,11 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
           Params[1].Bytes == (Name == "__common_interrupt" ? 4 : Word));
 }
 
-llvm::ArrayRef<uint64_t> X86LinuxCalls::Paravirt::argumentRegisters() const {
+llvm::ArrayRef<uint64_t>
+X86LinuxCalls::Paravirt::argumentRegisters(Arch A) const {
+  static constexpr uint64_t I386[] = {x86reg::RAX};
+  if (A == Arch::X86)
+    return I386;
   static constexpr uint64_t Words[] = {x86reg::RDI, x86reg::RSI};
   if (ABI == Contract::PageStore)
     return Words;
@@ -1323,9 +1424,10 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
       }
       if (CI.Args.size() >= Signatures.size())
         continue;
-      if (CI.IsIndirect && Image.Arch == Arch::X86) {
+      if (CI.IsIndirect && Image.Arch == Arch::X86 && !Op.Inputs[0].isConst()) {
         // Only the in-place sibling of a proved stack transfer has
-        // the descriptor bound to EAX and no machine result.
+        // the descriptor bound to EAX and no machine result. Constant
+        // storage operands are checked against paravirt sites below.
         const auto &Params = Op.IntegerCallSignature->Parameters;
         if (Params.size() != 1 || CI.Args.size() != 1 ||
             Params.front().Kind != SourceABICarrierKind::IntegerRegister ||
@@ -1349,7 +1451,7 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
         if (It == Slots->ParavirtSites.end() ||
             It->second.Slot != Op.Inputs[0].ConstVal ||
             !It->second.returnsVoid() ||
-            CI.Args.size() != It->second.argumentRegisters().size())
+            CI.Args.size() != It->second.argumentRegisters(Image.Arch).size())
           continue;
       } else if (Op.NumInputs != CI.Args.size() + 1 ||
                  !isX86LinuxBoundVoidHelper(Image, Op))
@@ -1582,12 +1684,14 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
            S.Name == "phys_initrd_start" && S.Size == 8;
   });
   I386TracePoints Trace;
+  ParavirtIndex PV;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
     Trace.collect(S);
+    PV.collect(Image, S);
     if (!S.IsFunc &&
         !llvm::StringRef(S.Name).starts_with("__put_user_nocheck_")) {
       if (S.Name == "apic")
@@ -1616,7 +1720,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     if (S.Name == "native_apic_icr_read")
       Read = &S;
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
-    auto ABI = i386LinuxAssemblyCall(Image, S, Pair);
+    auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||
         Image.functionHasBytePatch(S.Addr) ||
         !Selected.try_emplace(S.Addr, &S).second)
@@ -1641,6 +1745,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       }
   }
   discardConflictingAliases(Image, *Calls, Selected);
+  PV.publish(Image, *Calls);
   if (Apic && Default && Read)
     indexIcrRead(Image, *Apic, *Default, *Read, *Calls);
   return Calls;

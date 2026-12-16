@@ -1881,6 +1881,21 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
       IntegerRegs = Func.IntegerArgumentRegisters;
     }
   }
+  // Only a declaration selected for this definition can replace the
+  // platform register order. In particular a store through CX takes
+  // AX and CX, not the first four SysV parameters up to CX.
+  bool BoundLinuxEntry = false;
+  if (BoundEntry && LinuxCalls) {
+    const auto It = LinuxCalls->Direct.find(Func.Entry);
+    BoundLinuxEntry =
+        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
+      Func.IntegerArgumentRegisters.clear();
+      for (const auto &P : BoundEntry->Parameters)
+        Func.IntegerArgumentRegisters.push_back(P.Register);
+      IntegerRegs = Func.IntegerArgumentRegisters;
+    }
+  }
   if (Convention && Convention->PositionalArgumentSlots) {
     // The FP argument registers take the same positions as the integer ones.
     ParamRegs.assign(IntegerRegs.begin(), IntegerRegs.end());
@@ -1904,15 +1919,6 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // components fit the integer registers (goRegisterArgumentBound).
   bool GoRegisterArgumentsOnly = false;
   std::optional<size_t> BoundRegisters;
-  // Only the contract selected for this definition overrides the incoming
-  // read summary. In particular, do not turn a caller's inferred signature
-  // into a fixed prototype just because this is a kernel image.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
-  }
   if (BoundEntry && (BoundLinuxEntry ||
                      (SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
                      (KernelRegparm && BoundEntry->Parameters.empty()))) {

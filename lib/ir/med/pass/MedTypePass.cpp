@@ -30,6 +30,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/ir/med/X86/X86AddressIndex.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86NativeMemory.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -1419,6 +1420,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                 const std::map<va_t, uint16_t> *CalleeFloatReturns) {
   ReturnViaX87 = false;
   DefinedReturnBytes = 0;
+  // Every explicit RETURN already carries the ECX value. Inferring a
+  // width from the unmodified data in AX could replace that value with
+  // the first parameter, even after constant propagation proved an error.
+  if (Func.ExactRegisterParameters && isX86LinuxBoundUserStore(Func, TheArch))
+    return NdType::makeInt(4, true);
   uint16_t DefaultSize = TRI.PointerSize > 0 ? TRI.PointerSize : 4;
 
   // The epilogue register-restore filter below applies to x86/x86-64: a `pop`

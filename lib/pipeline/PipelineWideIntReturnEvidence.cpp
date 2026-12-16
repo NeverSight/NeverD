@@ -13,6 +13,7 @@
 #include "PipelineWideIntReturnDetail.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 
@@ -359,7 +360,15 @@ public:
         if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
           if (PairIntact && ForwardsPair && ForwardsPair(Op))
             return true;
-          if (!Op.PreservesCallerSaved)
+          // A proved register-only, void thunk (e.g. preempt_schedule)
+          // can sit between a returned pair and a cold exit. Require both
+          // full words, not just an unrelated callee-save marker.
+          if (!Op.PreservesCallerSaved &&
+              !(TRI.TheArch == Arch::X86 && !Op.Output.Size &&
+                callPreservesRegisterBytes(TRI.TheArch, Op.CallPreservedGPRs,
+                                           TRI.IntReturnReg, TRI.PointerSize) &&
+                callPreservesRegisterBytes(TRI.TheArch, Op.CallPreservedGPRs,
+                                           TRI.IntReturnReg2, TRI.PointerSize)))
             return false;
           PairIntact = false;
         }

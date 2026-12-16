@@ -53,6 +53,9 @@ struct X86LinuxCall {
   enum class Stack : uint8_t { None, Callback, Interrupt, SoftIRQ };
   Stack Transfer = Stack::None;
   uint16_t ResultBytes = 4;
+  // putuser.S has two entry points. Only the checked entry uses BX.
+  enum class Store : uint8_t { None, Checked, Unchecked };
+  Store UserStore = Store::None;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of
@@ -94,7 +97,7 @@ struct X86LinuxCalls {
              ABI == Contract::PageStore;
     }
 
-    llvm::ArrayRef<uint64_t> argumentRegisters() const;
+    llvm::ArrayRef<uint64_t> argumentRegisters(Arch A) const;
 
     // PVOP_VCALL uses the ordinary caller-saved set. A native initializer
     // that happens to preserve more registers is not a slot-wide guarantee.
@@ -131,6 +134,10 @@ struct X86LinuxCalls {
 };
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
+
+/// The bound putuser.S definition, including its inner entry. The result
+/// is a status word, independent of the width of the incoming accumulator.
+bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
 /// A checked linked declaration. This excludes thunks with a separate ABI.
 bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
