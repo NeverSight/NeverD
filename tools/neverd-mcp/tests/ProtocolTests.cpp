@@ -668,6 +668,16 @@ MCP_TEST(DisassemblyJSONRetainsTheTextPage) {
   Page.erase("text");
   require(Page == Header && !Session.Calls.back().Payload.contains("format"),
           "identical pagination and engine request");
+  // A window that reached bytes of no known instruction mode says where.
+  Session.Response["payload"]["complete"] = false;
+  Session.Response["payload"]["next_address"] = "0x14";
+  Session.Response["payload"]["stopped"] = "no instruction mode at 0x14";
+  const auto [Stopped, Rows] =
+      code(call(Service, "read_disassembly", {{"address", "0x10"}}));
+  require(Stopped.at("stopped") == "no instruction mode at 0x14" &&
+              Stopped.at("next_address") == "0x14" &&
+              Rows.find("ret") != std::string::npos,
+          "the rows before the stop, and why it stopped: " + Stopped.dump());
 }
 
 MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {

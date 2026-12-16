@@ -33,6 +33,11 @@ using transport::Json;
 /// The code of a failure for want of an instruction mode.
 inline constexpr char UnknownModeCode[] = "instruction_mode_unknown";
 
+/// The engine's words where no instruction decodes at an address for want
+/// of a mode, or because two modes claim it.
+inline constexpr char UndecodedModeText[] =
+    "unknown or conflicting instruction mode";
+
 /// The tool, and the backend operation, that decode a session's image again
 /// with modes an agent assumes.
 inline constexpr char AssumeOperation[] = "assume_arm_modes";

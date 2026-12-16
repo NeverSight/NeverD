@@ -730,7 +730,7 @@ std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
         Line += "  ; " + display(Comment);
       Lines.push_back(std::move(Line));
     }
-  copy(Payload, Out, {"address", "next_address", "complete"});
+  copy(Payload, Out, {"address", "next_address", "complete", "stopped"});
   return code(std::move(Out), join(Lines), AsJSON);
 }
 

@@ -141,6 +141,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unsized_listing_test.py"
               "$<TARGET_FILE:neverd-worker-test-server>")
     set_tests_properties(NeverDWorkerUnsizedListing PROPERTIES TIMEOUT 60)
+    add_test(NAME NeverDWorkerModeGap
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/mode_gap_test.py"
+              "$<TARGET_FILE:neverd-worker-test-server>")
+    set_tests_properties(NeverDWorkerModeGap PROPERTIES TIMEOUT 60)
     add_test(NAME NeverDWorkerPatch
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/byte_patch_test.py"
               "$<TARGET_FILE:neverd-worker-test-server>")

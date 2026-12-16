@@ -22,11 +22,6 @@
 
 namespace neverd::binary_tools::arm_modes {
 namespace {
-/// The engine's words where no instruction decodes at an address for want
-/// of a mode, or because two modes claim it.
-constexpr std::string_view UndecodedAddress =
-    "unknown or conflicting instruction mode";
-
 /// Who supplies a missing mode, and what an agent does meanwhile.
 std::string remedy(bool CanAssume) {
   const std::string Entry = "0xADDRESS:";
@@ -69,7 +64,7 @@ void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage,
   if (Option != std::string::npos) {
     const auto Clause = Said.rfind(';', Option);
     Said.erase(Clause == std::string::npos ? Option : Clause);
-  } else if (Said.find(UndecodedAddress) == std::string::npos || !ARMImage()) {
+  } else if (Said.find(UndecodedModeText) == std::string::npos || !ARMImage()) {
     return;
   }
   while (!Said.empty() && (Said.back() == ' ' || Said.back() == '\n'))

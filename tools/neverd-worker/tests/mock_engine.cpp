@@ -1102,10 +1102,23 @@ Json fixtureInstructions(neverd_va_t address, int count, bool flow, bool stack,
 }
 const char *neverd_disasm_json(neverd_session_t s, neverd_va_t address,
                                int count) {
-  session(s)->error.clear();
-  return copy(fixtureInstructions(address, count, false, false,
-                                  session(s)->path.ends_with("local-types.bin"))
-                  .dump());
+  auto &state = *session(s);
+  state.error.clear();
+  auto rows = fixtureInstructions(address, count, false, false,
+                                  state.path.ends_with("local-types.bin"));
+  // The engine stops where no ARM or Thumb mode is known, keeps the rows
+  // before it and says why: here at the code's third instruction.
+  if (state.path.ends_with("mode-gap.bin")) {
+    Json kept = Json::array();
+    for (auto &row : rows)
+      if (std::stoull(row.at("addr").get<std::string>(), nullptr, 16) <
+          CodeBase + 5)
+        kept.push_back(std::move(row));
+    if (static_cast<int>(kept.size()) < count)
+      state.error = "unknown or conflicting instruction mode at address";
+    rows = std::move(kept);
+  }
+  return copy(rows.dump());
 }
 const char *neverd_disasm_json_ex(neverd_session_t s, neverd_va_t address,
                                   int count, unsigned options) {

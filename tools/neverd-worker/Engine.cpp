@@ -18,6 +18,7 @@
 #include "TablePage.h"
 #include "TextFold.h"
 #include "UnwindQuery.h"
+#include "common/binary/ARMModes.h"
 #include "common/binary/Tools.h"
 
 #include "neverd/sdk/Limits.h"
@@ -7996,8 +7997,17 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         ::neverd::limits::worker::kEngineExecuteImplDisasmLimitSizeFieldMax);
     if (!limit)
       throw Error("invalid_request", "limit must be at least 1");
-    auto items = backendJson(
-        neverd_disasm_json(session_, address, static_cast<int>(limit)), true);
+    const char *owned =
+        neverd_disasm_json(session_, address, static_cast<int>(limit));
+    // The engine decodes up to the first address whose ARM or Thumb mode it
+    // does not know and keeps the rows before it. A window that runs past a
+    // function into such bytes still reads that function.
+    const bool modeStop =
+        error().find(binary_tools::arm_modes::UndecodedModeText) !=
+        std::string::npos;
+    auto items = backendJson(owned, !modeStop);
+    if (modeStop && items.empty())
+      throw Error("engine_error", error());
     for (auto &item : items) {
       item["address"] = item.at("addr");
       item["operands"] = item.value("op_str", "");
@@ -8012,13 +8022,16 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
           parseAddress(items.back().at("address").get<std::string>());
       const auto size = items.back().at("size").get<std::uint64_t>();
       if (size && size <= std::numeric_limits<std::uint64_t>::max() - last &&
-          items.size() == limit)
+          (items.size() == limit || modeStop))
         next = hexAddress(last + size);
     }
-    return {{"items", items},
-            {"address", hexAddress(address)},
-            {"next_address", next},
-            {"complete", next.is_null()}};
+    Json page{{"items", items},
+              {"address", hexAddress(address)},
+              {"next_address", next},
+              {"complete", next.is_null()}};
+    if (modeStop && !next.is_null())
+      page["stopped"] = "no instruction mode at " + next.get<std::string>();
+    return page;
   }
   if (operation == "bytes") {
     auto size = sizeField(

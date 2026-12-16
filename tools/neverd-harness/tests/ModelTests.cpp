@@ -1028,9 +1028,18 @@ private slots:
     said = output(2, "assume");
     QVERIFY2(said.contains("assumed") && said.contains(entry),
              qPrintable(said));
-    server.respond(2, response({toolCall("read_decompilation", "decoded",
-                                         {{"address", entry}})}));
+    // A listing longer than the function stops where no mode is known
+    // instead of failing as a whole.
+    server.respond(
+        2, response(
+               {toolCall("read_decompilation", "decoded", {{"address", entry}}),
+                toolCall("read_disassembly", "listed",
+                         {{"address", entry}, {"limit", 512}})}));
     QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 4, 120000);
+    said = output(3, "listed");
+    QVERIFY2(!said.contains("instruction_mode_unknown") &&
+                 said.contains(entry + "  push"),
+             qPrintable(said.left(600)));
     said = output(3, "decoded");
     const auto read = QJsonDocument::fromJson(said.toUtf8()).object();
     QVERIFY2(!said.contains("instruction_mode_unknown") &&
