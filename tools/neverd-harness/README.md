@@ -1414,8 +1414,8 @@ the summarizer. It is omitted if it would prevent compaction. Installed
 observations survive reopening as historical data; a new user direction
 starts a new list. This does not cache tool calls or change any receipt.
 
-The runtime permits one correction per segment. A syntax error gives the
-model a byte offset and a request for a complete new object, not the
+The runtime normally permits one correction per segment. A syntax error
+gives the model a byte offset and a request for a complete new object, not the
 malformed draft. An idle timeout halves the source segment.
 
 If the provider explicitly reports output exhaustion, the retry normally
@@ -1427,6 +1427,12 @@ intact if it fits. This avoids separating values from their source labels.
 The runtime sizes the transcript against the new input threshold and
 keeps this allowance for later checkpoints until a new user direction.
 The configured output cap and remaining goal budget always apply.
+
+If the retry after output exhaustion completes with no visible text or tool
+calls, Harness asks once for the complete JSON in the assistant message.
+This uses the same segment offset and output allowance. It does not accept
+private reasoning as a summary. A second empty response or a second
+truncation leaves the last accepted checkpoint intact.
 
 Truncated data is discarded. For required or manually requested checkpoints,
 transient service errors use the model's backoff policy and at most two retries

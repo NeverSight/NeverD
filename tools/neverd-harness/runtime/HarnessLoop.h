@@ -177,6 +177,7 @@ private:
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;
   qsizetype CompactRetryLimit = 0;
+  bool CompactRetryAfterLimit = false;
   bool CompactOutputLimited = false;
   qint64 CompactBeforeEstimate = 0;
   qint64 RequestReservation = 0, RequestEstimate = 0;

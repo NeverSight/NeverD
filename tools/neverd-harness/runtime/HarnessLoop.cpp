@@ -1855,6 +1855,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       Profile, requestInstructions(), History, VisibleTools));
   CompactSummary.clear();
   CompactRetryReason.clear();
+  CompactRetryAfterLimit = false;
   // Only remember a too-small share across checkpoints of the same task.
   // A large reasoning allowance remains local to the truncated compaction.
   if (Profile.compactionOutputTokens(true) >= checkpointHeadroom(Profile))
@@ -2244,7 +2245,14 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   if (received) {
     if (!turn.Calls.isEmpty())
       error = "A checkpoint cannot contain tool calls.";
-    else
+    else if (turn.TextOnly && turn.Text.trimmed().isEmpty()) {
+      error = "The response had no visible checkpoint. Return the complete "
+              "JSON object in the assistant message content.";
+      // A sizing retry can finish with only reasoning. Allow this segment
+      // one format correction, never a second increase in output allowance.
+      if (CompactRetryAfterLimit)
+        CompactRetryReason.clear();
+    } else
       candidate = parseCheckpoint(turn.Text, error);
   }
   if (!error.isEmpty()) {
@@ -2281,6 +2289,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
         CompactOutputLimited = true;
       const auto remaining = CompactEnd - CompactOffset;
       const bool split = turn.TimedOut || (turn.OutputLimited && !expandOnly);
+      CompactRetryAfterLimit = turn.OutputLimited;
       CompactRetryLimit =
           split ? qMax(qsizetype(1), (remaining + 1) / 2) : remaining;
       if (audit({{"kind", "context_checkpoint_retry"},
@@ -2307,6 +2316,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
     return;
   }
   CompactRetryReason.clear();
+  CompactRetryAfterLimit = false;
   CompactSummary = candidate;
   CompactOffset = CompactEnd;
   QTimer::singleShot(0, this, &HarnessLoop::compactNext);

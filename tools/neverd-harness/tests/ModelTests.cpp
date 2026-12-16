@@ -7512,16 +7512,22 @@ private slots:
   }
   void summaryOutputLimitRecovery_data() {
     QTest::addColumn<QString>("reason");
+    QTest::addColumn<bool>("emptyAfterLimit");
     QTest::addColumn<bool>("succeeds");
     QTest::newRow("retry with headroom")
-        << QString("max_output_tokens") << true;
+        << QString("max_output_tokens") << false << true;
     QTest::newRow("two truncations retain original")
-        << QString("max_output_tokens") << false;
+        << QString("max_output_tokens") << false << false;
+    QTest::newRow("empty after truncation")
+        << QString("max_output_tokens") << true << true;
+    QTest::newRow("two empty after truncation retain original")
+        << QString("max_output_tokens") << true << false;
     QTest::newRow("other incomplete reason")
-        << QString("content_filter") << false;
+        << QString("content_filter") << false << false;
   }
   void summaryOutputLimitRecovery() {
     QFETCH(QString, reason);
+    QFETCH(bool, emptyAfterLimit);
     QFETCH(bool, succeeds);
     Server server;
     QTemporaryDir directory;
@@ -7572,18 +7578,30 @@ private slots:
       QVERIFY(retry["tools"].toArray().isEmpty());
       QVERIFY(!QJsonDocument(retry).toJson().contains("discarded fragment"));
       QVERIFY(budget->Tokens >= 60000 + initial);
+      int step = 1;
+      if (emptyAfterLimit) {
+        server.respond(step++, response(answer("")));
+        QTRY_VERIFY(server.Requests.size() > step || !done.isEmpty());
+        QCOMPARE(server.Requests.size(), step + 1);
+        const auto correction = server.Requests[step];
+        QCOMPARE(correction["max_output_tokens"], retry["max_output_tokens"]);
+        QVERIFY(correction["tools"].toArray().isEmpty());
+        const auto body = QJsonDocument(correction).toJson();
+        QVERIFY(body.contains("no visible checkpoint"));
+        QVERIFY(!body.contains("discarded fragment"));
+      }
       if (succeeds) {
         const auto prior = checkpoint("first fact " + QString(7000, 'x'));
-        server.respond(1, response(answer(prior)));
-        QTRY_COMPARE(server.Requests.size(), 3);
-        QCOMPARE(server.Requests[2]["instructions"].toString(),
+        server.respond(step++, response(answer(prior)));
+        QVERIFY(server.waitForRequest(step));
+        QCOMPARE(server.Requests[step]["instructions"].toString(),
                  compactionInstructions());
-        QCOMPARE(server.Requests[2]["max_output_tokens"].toInt(),
+        QCOMPARE(server.Requests[step]["max_output_tokens"].toInt(),
                  retry["max_output_tokens"].toInt());
-        QVERIFY(!QJsonDocument(server.Requests[2])
+        QVERIFY(!QJsonDocument(server.Requests[step])
                      .toJson()
                      .contains("Previous checkpoint attempt"));
-        const auto update = server.Requests[2]["input"]
+        const auto update = server.Requests[step]["input"]
                                 .toArray()
                                 .first()
                                 .toObject()["content"]
@@ -7591,20 +7609,20 @@ private slots:
         QVERIFY(update.contains(prior));
         QVERIFY(update.contains("2048 tokens"));
         QVERIFY(update.contains("Condense facts"));
-        server.respond(2, response(answer(checkpoint("retained fact"))));
-        QTRY_COMPARE(server.Requests.size(), 4);
-        QCOMPARE(server.Requests[3]["max_output_tokens"].toInt(),
+        server.respond(step++, response(answer(checkpoint("retained fact"))));
+        QVERIFY(server.waitForRequest(step));
+        QCOMPARE(server.Requests[step]["max_output_tokens"].toInt(),
                  profile.OutputTokens);
         QCOMPARE(
-            server.Requests[3]["reasoning"].toObject()["effort"].toString(),
+            server.Requests[step]["reasoning"].toObject()["effort"].toString(),
             "high");
-        const auto body = QJsonDocument(server.Requests[3]).toJson();
+        const auto body = QJsonDocument(server.Requests[step]).toJson();
         QVERIFY(body.contains("retained fact"));
         QVERIFY(body.contains("continue"));
         QVERIFY(!body.contains("discarded fragment"));
-        server.respond(3, response(answer("done")));
+        server.respond(step, response(answer("done")));
       } else {
-        server.respond(1, failure);
+        server.respond(step, emptyAfterLimit ? response(answer("")) : failure);
       }
     }
     QTRY_COMPARE(done.size(), 1);
@@ -7614,7 +7632,8 @@ private slots:
       QJsonObject saved;
       QVERIFY(ProjectStore::readJson(path, saved, error));
       QCOMPARE(saved["groups"].toArray().first(), groups.first());
-      QCOMPARE(server.Requests.size(), reason == "max_output_tokens" ? 2 : 1);
+      QCOMPARE(server.Requests.size(),
+               reason == "max_output_tokens" ? 2 + int(emptyAfterLimit) : 1);
     }
   }
   // A reasoning model's allowance covers its reasoning, so one long thought
