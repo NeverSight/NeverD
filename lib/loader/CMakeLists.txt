@@ -53,6 +53,7 @@ add_neverd_component_library(NeverDLoader
   Cxx/CxxClasses.cpp
   Cxx/ItaniumRTTI.cpp
   Cxx/MicrosoftRTTI.cpp
+  IDA/IDADatabase.cpp
   COFF/COFFLoader.cpp
   COFF/ControlFlowEntries.cpp
   COFF/COFFLoaderUtils.cpp

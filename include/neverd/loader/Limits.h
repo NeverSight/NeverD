@@ -227,6 +227,16 @@ inline constexpr uint64_t kMaxCxxBaseClasses = 4096;
 /// How far into its complete object a subobject with a virtual table lies.
 inline constexpr int64_t kMaxCxxObjectOffset = int64_t(1) << 24;
 
+// lib/loader/IDA/IDADatabase.cpp
+/// The largest IDA database read, mapped rather than copied.
+inline constexpr uint64_t kMaxIDADatabaseBytes = uint64_t(16) << 30;
+/// The largest B-tree page size read.
+inline constexpr uint32_t kMaxIDAPageBytes = 0x10000;
+/// The deepest B-tree read, in pages from its root.
+inline constexpr size_t kMaxIDATreeDepth = 64;
+/// The reasons one inventory keeps for the records it could not read.
+inline constexpr size_t kMaxIDAUnreadReasons = 64;
+
 // lib/loader/ObjC/ObjCBlockCallHints.cpp
 inline constexpr size_t kObjCBlockCallHintsDiscardedResultAcrossCFGBudget =
     4096;
