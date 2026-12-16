@@ -83,12 +83,15 @@ bool transientStatus(int status) {
          status == 503 || status == 504 || status == 529;
 }
 
-// A connection that broke or never opened. A wrong host name or a failed
-// TLS handshake is a setting to correct, not a moment to wait out.
+} // namespace
+
 bool transientFailure(QNetworkReply::NetworkError error) {
   switch (error) {
   case QNetworkReply::ConnectionRefusedError:
   case QNetworkReply::RemoteHostClosedError:
+  // A stream the server reset or refused: HTTP/2 PROTOCOL_ERROR,
+  // REFUSED_STREAM or ENHANCE_YOUR_CALM, which Qt reports as one failure.
+  case QNetworkReply::ProtocolFailure:
   case QNetworkReply::TimeoutError:
   case QNetworkReply::TemporaryNetworkFailureError:
   case QNetworkReply::NetworkSessionFailedError:
@@ -103,7 +106,6 @@ bool transientFailure(QNetworkReply::NetworkError error) {
     return false;
   }
 }
-} // namespace
 
 int chatCooldownMs(const ModelProfile &profile) {
   if (profile.CredentialId.isEmpty() || !profile.officialDeepSeekChat())

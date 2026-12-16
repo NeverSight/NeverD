@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "app/HarnessController.h"
 #include "models/Credentials.h"
+#include "models/ModelClient.h"
 #include "models/ProviderCodec.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
@@ -4954,6 +4955,29 @@ private slots:
     QTest::newRow("malformed") << QByteArray("later") << 2000;
     QTest::newRow("out-of-range") << QByteArray("999999999999999999999") << -1;
   }
+  // A request that got no answer goes out again when the connection broke;
+  // a setting to correct fails at once.
+  void networkFailuresAreSentAgainOnlyWhenTransient_data() {
+    QTest::addColumn<int>("error");
+    QTest::addColumn<bool>("transient");
+    QTest::newRow("closed")
+        << int(QNetworkReply::RemoteHostClosedError) << true;
+    QTest::newRow("HTTP/2 stream reset")
+        << int(QNetworkReply::ProtocolFailure) << true;
+    QTest::newRow("timeout") << int(QNetworkReply::TimeoutError) << true;
+    QTest::newRow("unknown host")
+        << int(QNetworkReply::HostNotFoundError) << false;
+    QTest::newRow("TLS handshake")
+        << int(QNetworkReply::SslHandshakeFailedError) << false;
+    QTest::newRow("cancelled")
+        << int(QNetworkReply::OperationCanceledError) << false;
+  }
+  void networkFailuresAreSentAgainOnlyWhenTransient() {
+    QFETCH(int, error);
+    QFETCH(bool, transient);
+    QCOMPARE(transientFailure(QNetworkReply::NetworkError(error)), transient);
+  }
+
   void deepSeekRetryAfter() {
     QFETCH(QByteArray, advice);
     QFETCH(int, expected);

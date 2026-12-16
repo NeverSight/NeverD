@@ -28,6 +28,11 @@ std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
 /// Explicit server minimum shared by chats on this Qt event loop. Never
 /// infer a common account across credentials, models or proxy routes.
 int chatCooldownMs(const ModelProfile &profile);
+/// Whether a request that failed with \p error got no answer because the
+/// connection broke or never opened, so the same request may go out again.
+/// A wrong host name or a failed TLS handshake is a setting to correct, not
+/// a moment to wait out. A stream that had started is never replayed.
+bool transientFailure(QNetworkReply::NetworkError error);
 void recordChatCooldown(const ModelProfile &profile, int httpStatus,
                         int retryAfterSeconds);
 
