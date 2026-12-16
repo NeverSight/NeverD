@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-16T00:58:23Z
+
+- Static sample: [`79ff0727…08f801b6`](https://github.com/NeverSight/NeverD/compare/79ff07274db57b6dfbea020b22c4951efc4f0d30...08f801b6be7610ea739259d469f07595eb92d58d) SDK and command-line IDA database handling, name provenance and synthetic ELF fixtures; separately reviewed [`ac53fcf2`](https://github.com/NeverSight/NeverD/commit/ac53fcf239410072c91a23facba955fc29b223a3) scalar comparison rendering and [#3074](https://github.com/NeverSight/NeverD/pull/3074) kernel ABI evidence. Identified import-option type validation and macOS ELF linker selection as targeted follow-ups. This is a selected source review, not a full diff or repository audit.
+- GitHub search indexed 59 open issues and no open dev-targeting PRs or requested reviewers on such PRs. Since 2026-12-14T01:00:32Z its totals list no new issues, one closed issue ([#2995](https://github.com/NeverSight/NeverD/issues/2995)), 26 opened, 28 merged and one closed unmerged dev-targeting PR. The totals are search-index based, not a full enumerated history; older opened PRs can merge in-window, and direct integrations are not PRs. [#3050](https://github.com/NeverSight/NeverD/pull/3050) was superseded on dev, not merged. The reviewed items and cited changes exclude documentation-only activity.
+- No exact-head push, pull-request or dispatch run was listed for [`08f801b6`](https://github.com/NeverSight/NeverD/commit/08f801b6be7610ea739259d469f07595eb92d58d). The earlier [Linux selected profile](https://github.com/NeverSight/NeverD/actions/runs/49607961183/job/152772008887) reported 81,754 passed, 28,582 skipped and 62 failures; 22,960 registrations were outside the profile. All 14 fewer failures versus the earlier comparison run were skips. [Same-revision Windows](https://github.com/NeverSight/NeverD/actions/runs/49607961183/job/152772009002) stopped in the default build before tests. #3074's scoped 2,907 passed and 296 skipped are contributor-reported. No local build, test or performance measurement for this snapshot.
+- Suggested priorities: (1) reject invalid IDA import option types and verify the dry run preserves in-memory and persisted state; (2) check explicit ELF linker selection and real execution of affected fixtures on macOS and Linux; (3) validate FAST unwind changes on the same baseline and inputs with output parity before timing across PE, ELF and Mach-O. These require runnable native environments and are not completed here.
+
 ## Current snapshot — 2026-12-14T01:00:32Z
 
 - Static sample: [99c0820d…dc396ad7](https://github.com/NeverSight/NeverD/compare/99c0820d584a239c3b1e0d60ffc15c86bd25a41f...dc396ad74fb9f63724a3ba71daa02072a8705148), 859 commits ahead; GitHub exposed its capped 300 changed paths, not complete file coverage. Reviewed the CMake link repair for the Capstone fuzz target, the x86 operand-free LLVMC SERIALIZE rendering gate, the far-return semantic fixture, and the implemented float predicates against the reference-example exclusion list. The stale exclusions are already addressed by [#3046](https://github.com/NeverSight/NeverD/pull/3046) and remain unverified on the PR head. No duplicate fix or new product source change was made. Other analysis and runtime paths were not audited.
@@ -3071,3 +3078,7 @@ See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No pr
 ## 2026-12-07 — static review
 
 - 2026-12-07T01:05:04Z: Added the bounded source and existing-CI snapshot above. No product code change or local execution.
+
+## 2026-12-16 — static review
+
+- 2026-12-16T00:58:23Z: Added the bounded source and existing-CI snapshot above. No project build, test, benchmark or manual CI was run for this review.
