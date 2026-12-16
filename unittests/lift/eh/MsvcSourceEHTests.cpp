@@ -275,14 +275,15 @@ struct LaneSteps {
 
 /// The functions a failed link of a translated program names as undefined,
 /// as link.exe (`unresolved external symbol sym referenced in`, a decorated
-/// name in parentheses after its undecorated one) and lld-link (`undefined
-/// symbol: sym`) report them. link.exe spells a symbol the PDB names alone
+/// name in parentheses after its undecorated one, with no referencing
+/// function for LNK2001) and lld-link (`undefined symbol: sym`) report them.
+/// link.exe spells a symbol the PDB names alone
 /// as that name, spaces and all: Rust's local drop glue
 /// `core::ptr::drop_in_place<alloc::boxed::Box<dyn$<...>,...> >`, which no
 /// object of the rest of the program defines and only its own C supplies.
 std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
   static const std::regex Undefined(
-      R"re(unresolved external symbol (?:"[^"]*" \(([^\s()"]+)\)|(\S(?:[^\r\n]*?\S)?)) referenced|undefined symbol: ([^\s]+))re");
+      R"re(unresolved external symbol (?:"[^"\r\n]*" \(([^\s()"]+)\)|(\S(?:[^\r\n]*?\S)?))(?: referenced|(?=[\r\n]|$))|undefined symbol: ([^\s]+))re");
   std::vector<std::string> Symbols;
   for (std::sregex_iterator It(LinkOutput.begin(), LinkOutput.end(), Undefined),
        End;
@@ -291,6 +292,20 @@ std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
                       : (*It)[2].matched ? (*It)[2].str()
                                          : (*It)[3].str());
   return Symbols;
+}
+
+TEST(MsvcLinkDiagnostics, ReadsMissingSymbolsWithAndWithoutAReference) {
+  const std::string Errors =
+      "f.obj : error LNK2001: unresolved external symbol "
+      "\"public: __cdecl Bad::~Bad(void)\" (??1Bad@@QEAA@XZ)\r\n"
+      "f.obj : error LNK2019: unresolved external symbol cleanup "
+      "referenced in function f\r\n"
+      "f.obj : error LNK2001: unresolved external symbol core::drop<item *>\r\n"
+      "f.exe : fatal error LNK1120: 3 unresolved externals\r\n"
+      "lld-link: error: undefined symbol: helper\n";
+  EXPECT_EQ(undefinedSymbols(Errors),
+            (std::vector<std::string>{"??1Bad@@QEAA@XZ", "cleanup",
+                                      "core::drop<item *>", "helper"}));
 }
 
 /// The links a translated program tries, each after translating the
