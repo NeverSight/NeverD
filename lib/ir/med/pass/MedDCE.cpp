@@ -17,6 +17,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -34,6 +35,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -51,6 +53,88 @@ struct DCEValueKeyInfo : llvm::DenseMapInfo<std::pair<int, int>> {
   static constexpr std::pair<int, int> getEmptyKey() { return {-1, -1}; }
   static constexpr std::pair<int, int> getTombstoneKey() { return {-2, -2}; }
 };
+
+// A full-width nonzero count guarantees at least one comparison, regardless
+// of the incoming ZF. A test of the enclosing register is not sufficient for
+// an address-size override: the low part alone may still be zero.
+bool nonemptyRep(const MedFunc &Func, const MedBlock &B, const MedVar &Count,
+                 const auto &BlockById) {
+  if (Count.isConst())
+    return (Count.ConstVal &
+            llvm::maskTrailingOnes<uint64_t>(Count.Size * 8)) != 0;
+  if (Count.Id < 0 || B.isFunctionEntry(Func.Entry) || B.Preds.size() != 1 ||
+      !B.ExceptionalPreds.empty() || B.Role != MedBlockRole::Machine)
+    return false;
+  const auto *Pred = BlockById(B.Preds.front());
+  if (!Pred || Pred->Succs.size() != 2 || Pred->Ops.size() < 2 ||
+      !Pred->ExceptionalSuccs.empty())
+    return false;
+  const auto &Branch = Pred->Ops.back();
+  const auto &Test = Pred->Ops[Pred->Ops.size() - 2];
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+      !Branch.Inputs[0].isConst() ||
+      (Test.Opcode != NdOp::INT_EQUAL && Test.Opcode != NdOp::INT_NOTEQUAL) ||
+      Test.NumInputs != 2 || Test.Output != Branch.Inputs[1] ||
+      Test.Inputs[0] != Count || Test.Inputs[0].Size != Count.Size ||
+      !Test.Inputs[1].isConst() || Test.Inputs[1].ConstVal != 0)
+    return false;
+  const auto Target = Branch.Inputs[0].ConstVal;
+  const auto &Succs = Pred->Succs;
+  if (!llvm::is_contained(Succs, B.Id))
+    return false;
+  const auto *Other =
+      BlockById(Succs.front() == B.Id ? Succs.back() : Succs.front());
+  return Other && Other->Role == MedBlockRole::Machine &&
+         B.StartAddr != Other->StartAddr &&
+         Target == (Test.Opcode == NdOp::INT_NOTEQUAL ? B.StartAddr
+                                                      : Other->StartAddr);
+}
+
+// Normal completion of a nonempty SCAS/CMPS replaces all arithmetic flags.
+// Peel only the arithmetic contributions of X86LiftRepState's status pack;
+// DF selects the memory traversal and must survive, even when nonconstant.
+void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
+                   const auto &Defs, const auto &BlockById) {
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  if (Id != Intrinsic::X86RepScasState && Id != Intrinsic::X86RepCmpsState)
+    return;
+  const auto Shape = x86RepMedShape(Op, A);
+  const auto &Count = Op.Inputs[Id == Intrinsic::X86RepScasState ? 2 : 3];
+  if (!B.ExceptionalSuccs.empty() || !x86RepShapeIsValid(Id, Shape) ||
+      x86RepControl(Id, A, *Shape.Descriptor)->AddressBytes != Count.Size ||
+      !nonemptyRep(Func, B, Count, BlockById))
+    return;
+  auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
+    if (V.Kind != MedVar::Temp || V.Id < 0)
+      return nullptr;
+    const auto It = Defs.find({V.Id, V.SSAVer});
+    if (It == Defs.end() || It->second.size() != 1)
+      return nullptr;
+    const auto *D = It->second.front();
+    return D->Addr == Op.Addr && D->Opcode == Opcode && D->Output == V &&
+                   D->Output.Size == V.Size
+               ? D
+               : nullptr;
+  };
+  auto ArithmeticOnly = [&](const MedVar &V) {
+    if (V.isConst())
+      return !(V.ConstVal & ~uint64_t(X86RepFlagsMask));
+    const auto *Shift = Def(V, NdOp::INT_LEFT);
+    if (!Shift || !Shift->Inputs[1].isConst() ||
+        !llvm::is_contained(X86RepFlagBits, Shift->Inputs[1].ConstVal))
+      return false;
+    const auto *Wide = Def(Shift->Inputs[0], NdOp::INT_ZEXT);
+    return Wide && Def(Wide->Inputs[0], NdOp::INT_NOTEQUAL);
+  };
+  auto &Status = Op.Inputs[4];
+  for (unsigned I = 0; I != X86RepFlagBits.size(); ++I) {
+    const auto *Or = Def(Status, NdOp::INT_OR);
+    if (!Or || Or->Inputs[0].Size != Status.Size ||
+        !ArithmeticOnly(Or->Inputs[1]))
+      break;
+    Status = Or->Inputs[0];
+  }
+}
 } // namespace
 
 void LowToMedConverter::runDce(MedFunc &Func) {
@@ -890,8 +974,14 @@ void LowToMedConverter::runDce(MedFunc &Func) {
   };
   for (auto &Blk : Func.Blocks)
     for (auto &Op : Blk.Ops)
-      if (isEssential(Op))
+      if (isEssential(Op)) {
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 6 &&
+            Op.Inputs[0].isConst() && SourceReturnProjectionEnabled &&
+            !Func.SkippedSSA && UniqueBlockIds &&
+            (TargetArch == Arch::X86 || TargetArch == Arch::X64))
+          trimRepStatus(Func, Blk, Op, TargetArch, OpDefs, blockById);
         markInputs(Op);
+      }
   while (!Worklist.empty()) {
     const auto Key = Worklist.back();
     Worklist.pop_back();

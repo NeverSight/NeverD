@@ -28,6 +28,15 @@ inline I386Setup i386SetupEffect(const MedOp &Op) {
     return I386Setup::String;
   if (x86LockedMemoryPreservesRegisters(Op, Arch::X86))
     return I386Setup::Preserved;
+  // Scalar OUT reads the accumulator and an immediate port or DX. It
+  // neither writes a GPR nor consumes a pending register argument.
+  if (Id == Intrinsic::Out && Op.NumInputs == 3 && !Op.Output.Size &&
+      Op.IntrinsicOutputs.empty() &&
+      ((Op.Inputs[1].Size == 1 && Op.Inputs[1].isConst()) ||
+       Op.Inputs[1].Size == 2) &&
+      (Op.Inputs[2].Size == 1 || Op.Inputs[2].Size == 2 ||
+       Op.Inputs[2].Size == 4))
+    return I386Setup::Preserved;
   if (Id == Intrinsic::ReadSegment && Op.NumInputs == 2 &&
       Op.Output.Kind == MedVar::Temp && Op.Output.Size == 2 &&
       Op.IntrinsicOutputs.empty() && Op.Inputs[1].isConst() &&

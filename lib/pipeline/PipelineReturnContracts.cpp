@@ -297,8 +297,9 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
-  if (Op.IsTailCall && !Op.DoesNotReturn &&
-      isX86LinuxBoundVoidHelper(Image, Op))
+  // HighC can consume the call-info list before return recovery. A
+  // validated signature on the operation survives in either projection.
+  if (!Op.DoesNotReturn && isX86LinuxBoundVoidHelper(Image, Op))
     return true;
   return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
          !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&
@@ -2641,6 +2642,13 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      // SCAS and CMPS both read memory and define a cursor. When copied to
+      // the ABI result register, that cursor can reach a shared exit alongside
+      // the original pointer (zero count) or an adjusted pointer (match).
+      if (Id == Intrinsic::X86RepScasState || Id == Intrinsic::X86RepCmpsState)
+        return Record(x86RepShapeIsValid(Id, x86RepMedShape(Op, Img.Arch))
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       // A real system-instruction completion remains a value even when the
       // instruction also owns memory or processor effects. Use the same
       // shape contracts as lowering; an invented output on a void effect

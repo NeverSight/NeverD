@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 
 namespace neverd {
 
@@ -144,15 +145,21 @@ llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
   // not in the machine block reached by the backedge.
   // Index the exact entry definitions, not all reads of a register number.
   // A PHI input after a call can name a clobber of the very same register.
-  std::array<const MedVar *, 2 * (x86reg::R15 / 8 + 1)> Seeds{};
-  auto Slot = [](const MedVar &V) { return V.RegOff / 4 + (V.Size == 8); };
+  std::array<const MedVar *, 4 * (x86reg::R15 / 8 + 1)> Seeds{};
+  const auto Eligible = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+           isX86EntryGPR(Image.Arch, V.RegOff,
+                         x86LinuxEntryCaptureBytes(V.Size));
+  };
+  const auto Slot = [](const MedVar &V) {
+    return V.RegOff / 8 * 4 + std::countr_zero(V.Size);
+  };
   unsigned Pending = 0;
   for (const MedOp &Op : Entry.Ops) {
     if (Op.Opcode != NdOp::COPY)
       break;
     const auto &V = Op.Output;
-    if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-        !isX86EntryGPR(Image.Arch, V.RegOff, V.Size) ||
+    if (!Eligible(V) ||
         !med_calling_conv_detail::isEntryLiveInCopy(Op, V.RegOff) ||
         Op.Inputs[0].RegOff != V.RegOff || Op.Inputs[0].Size != V.Size ||
         llvm::any_of(Func.Params, [&](const MedVar &P) {
@@ -170,8 +177,7 @@ llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
     return Result;
 
   auto Observe = [&](const MedVar &Input) {
-    if (Input.Kind != MedVar::Reg || Input.SSAVer != 0 ||
-        !isX86EntryGPR(Image.Arch, Input.RegOff, Input.Size))
+    if (!Eligible(Input))
       return;
     auto &Seed = Seeds[Slot(Input)];
     if (Seed && *Seed == Input) {

@@ -30,6 +30,7 @@ namespace neverd {
 
 void analyzeStoreForwarding(LLVMCAnalysisState &State, llvm::Function &Fn) {
   State.ForwardedLoads.clear();
+  State.ForwardedValues.clear();
 
   using namespace llvmc;
   if (!Fn.getParent())
@@ -182,6 +183,7 @@ void analyzeStoreForwarding(LLVMCAnalysisState &State, llvm::Function &Fn) {
         State.DeadFrameStores.insert(SI);
       for (const auto &[LI, Value] : Forwarded) {
         State.ForwardedLoads[LI] = Value;
+        State.ForwardedValues.insert(Value);
         State.DeadFrameStores.insert(LI);
       }
     }
@@ -190,17 +192,13 @@ void analyzeStoreForwarding(LLVMCAnalysisState &State, llvm::Function &Fn) {
   if (State.ForwardedLoads.empty())
     return;
 
-  std::set<const llvm::Value *> FwdTargets;
-  for (auto &[LI, Val] : State.ForwardedLoads)
-    FwdTargets.insert(Val);
-
   std::set<const llvm::Value *> DeadCheckVisited;
   std::function<bool(const llvm::Value *)> AllUsersDead =
       [&](const llvm::Value *V) -> bool {
     // The eliminated LOAD contributes a virtual live use of its replacement.
     // Preserve that use while walking through an inlined expression too;
     // protecting only the root in the outer loop can drop materialized inputs.
-    if (FwdTargets.count(V))
+    if (State.ForwardedValues.contains(V))
       return false;
     if (!DeadCheckVisited.insert(V).second)
       return true;
@@ -233,7 +231,7 @@ void analyzeStoreForwarding(LLVMCAnalysisState &State, llvm::Function &Fn) {
           continue;
         if (Inst2.use_empty())
           continue;
-        if (FwdTargets.count(&Inst2))
+        if (State.ForwardedValues.contains(&Inst2))
           continue;
         DeadCheckVisited.clear();
         if (AllUsersDead(&Inst2)) {

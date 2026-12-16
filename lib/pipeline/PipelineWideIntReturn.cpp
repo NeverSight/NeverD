@@ -35,6 +35,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <cstring>
@@ -832,6 +833,35 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
+      // Linux bpf_func_proto.func is a u64-returning callback. An isolated
+      // definition can have no ordinary caller to observe EDX. Require the
+      // matching linked descriptor and its actual first field, then leave
+      // the all-exit proof below in charge of accepting the pair.
+      if (LinuxCalls && StackProjection == MedStackProjection::Source &&
+          llvm::any_of(Result.MedFuncs, [](const MedFunc &F) {
+            return llvm::StringRef(F.Name).starts_with("bpf_");
+          })) {
+        for (const auto &S : Img.Symbols) {
+          if (S.IsFunc || S.IsSection || S.IsBoundaryGuess ||
+              S.Origin != NameOrigin::Stated || S.Size <= TRI.PointerSize)
+            continue;
+          llvm::StringRef Name(S.Name);
+          if (!Name.starts_with("bpf_") || !Name.consume_back("_proto") ||
+              !Img.isDataAddress(S.Addr) ||
+              Img.hasBytePatchIn(S.Addr, TRI.PointerSize))
+            continue;
+          const auto *Slot = Img.readVA(S.Addr, TRI.PointerSize);
+          if (!Slot)
+            continue;
+          const auto It = ByEntry.find(llvm::support::endian::read32le(Slot));
+          if (It == ByEntry.end())
+            continue;
+          const auto &F = *It->second;
+          if (F.Name == Name && F.CompleteLiftCoverage && canInferPair(F) &&
+              !Img.functionHasBytePatch(F.Entry))
+            WideRetCallees.insert(F.Entry);
+        }
+      }
       std::set<va_t> StoredPairTargets, ObservedPairTargets;
       if (Img.Arch == Arch::ARM)
         for (const LowFunc &LF : Result.LowFuncs)

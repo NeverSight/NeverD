@@ -112,6 +112,7 @@ bool highCExpressionHasEffect(const HighExpr &E) {
     if (!Current || !Seen.insert(Current).second)
       continue;
     if (Current->Kind == ExprKind::Call || Current->Kind == ExprKind::Store ||
+        Current->SourceObservedLoad ||
         Current->MemoryOrdering != NdMemoryOrdering::None)
       return true;
     Current->forEachChildExpr([&](const ExprPtr &Child) {

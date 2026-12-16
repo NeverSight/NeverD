@@ -18156,6 +18156,9 @@ a continuation binding.
 The C routes capture an otherwise unbound register only from an observed
 entry SSA seed. A published parameter wins. A version after a clobber is
 not a seed, and no additional argument is appended to a known prototype.
+An observed low byte or word without a parameter uses its 32-bit physical
+carrier at entry. Only the requested bits define that SSA view, including
+in a separately selected cold continuation.
 A partial write drops a dependency on old high bytes only when byte demand
 through joins, calls and returns proves those bytes unobserved. In
 particular, a conditional move reads its condition and carries the selected
@@ -18197,7 +18200,10 @@ and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
 Register copies and unrelated scheduled stores need not be adjacent to
 the call. A clobber or an unknown byte invalidates the selector proof.
-Dynamic and ambiguous operations such as `sched_op` keep all five. Unused
+SSA can also establish the selector across a call through a preserved
+register. On x86, `mca` takes one payload word. For `sched_op`, a known
+two-word command such as yield or block suffices, but shutdown may pass
+a third word for suspend. Unknown or ambiguous cases keep all five. Unused
 payload registers can still be clobbered. `__stack_chk_fail` and
 `kernel_fpu_end` consume no arguments. Two constant formats selected
 within a block must agree on argument carriers, just like formats from
@@ -18346,7 +18352,10 @@ exit. Require the same targets on the ordinary path, a saved RSP at the
 alternate stack top and a matching pop. Each indirect call keeps its own
 prototype; unrelated slots do not declare a shared external function.
 
-A linked `void(void)` helper also takes no arguments on a sibling jump.
+A linked nullary C helper takes no arguments on a sibling jump. For
+example, Xen grant-table version negotiation returns void, while setup
+and resume return a 32-bit status. An empty BTF record alone is not such
+a contract for an assembly routine.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
 An independently selected amd64 cold partition can read a byte or word
@@ -18367,6 +18376,11 @@ inherits its parent's register bank when the selected definition still
 uses a physical save area. For `logfc`, an indexed access to the message
 array needs a pointer-sized stride and an index proved below eight on
 every path. A stack clear cannot overwrite an initialized list field.
+A forward REP store may interleave the fields only when its complete
+write range misses the live list and register spills. Keep the store and
+its register outputs. Reinitializing the same list requires a complete
+initializer for every use and a separate `va_end` after each consumer
+in its block. A later call must not inherit a consumed cursor.
 When emitting a recovered logger alongside its caller, keep the format
 parameter pointer-typed even if the wrapper merely forwards it. Otherwise
 optimizing the call can turn a relocatable string into an integer literal
@@ -18445,12 +18459,78 @@ recover the indirect register operand so that its definition is not dead.
 Do not substitute the caller's stack pointer for the value inside the
 thunk or infer an argument list from the thunk name.
 
-`X86LinuxCall` indexes linked kernel helper contracts before SSA. On i386
-the status of a user store is in ECX, not EAX; a user load can produce
-EDX:EAX. A register pair is not two independent C calls. Indirect calls
+`X86LinuxCall` indexes linked kernel helper contracts before SSA. On both
+x86 ABIs, `putuser.S` takes the pointer in CX and the data in the matching
+view of AX (also EDX for an eight-byte store on i386). The result is the
+32-bit status in ECX, not the value left in the accumulator. Only the
+checked entry uses BX as scratch. The same contract applies when the caller
+is selected alone or with the checked and inner `nocheck` entries. This
+models the call boundary; it does not emulate a faulting memory access.
+
+On i386 a user load can produce EDX:EAX. A register pair is not two
+independent C calls. `__sock_gen_cookie` returns a 64-bit value;
+`sock_diag_save_cookie` stores the two words and returns nothing.
+`resource_alignment` returns `resource_size_t`: require evidence that
+`phys_addr_t` is eight bytes before assigning a register pair. For an
+i386 BPF callback without a direct caller, a matching `bpf_func_proto`
+whose first field points to the selected function can establish demand
+for the high word. All return paths must still supply it. Scalar
+`ktime_t` and `time64_t` results from linked timekeeping and RTC helpers
+keep both halves even if the caller only reads EDX. In a regparm(3)
+call to `ktime_add_safe`, the first duration occupies EDX:EAX. The second
+cannot fit in ECX, so both of its words are on the stack. Indirect calls
 through a proved kernel slot keep their runtime target. A wide function
 whose address is taken elsewhere in the selection is not evidence about
-the result of an unrelated callback. Rebuilding a caller for a register
+the result of an unrelated callback. After copy propagation, check the
+original i386 instruction before interpreting an EDX use as the upper
+half of an indirect result. A saved parameter may still have its incoming
+SSA name even when the machine instruction reads ESI.
+
+An i386 return in a separate epilogue must still combine EDX and EAX.
+Follow only a unique predecessor; cross a scheduling thunk only when its
+register summary preserves both words. Zero-extending EAX would silently
+lose half of a socket cookie. For the parameter attribute callbacks, trace
+the selected get/set member back to the same parameter field carried in
+EDX before binding the buffer in EAX and the parameter in EDX. Do not
+assume an offset for the enclosing attribute or replace the indirect call.
+
+Scalar x86 OUT reads a port and a value without modifying the integer
+registers. On i386, keep register arguments across it, but do not move
+the I/O or extend the outgoing stack scan. The linked Linux
+`_raw_spin_unlock_irqrestore` takes a lock pointer and a word of saved
+flags and returns void, whether or not its body was selected.
+Merge partial register writes into the call's inputs before discarding
+clobbered writes. A byte written before a void call must not become part
+of a return value after it. In LLVMC, forwarding a frame load to a saved
+call result keeps the result live even if its only IR use was the store.
+
+An x86 Linux driver may flush a posted write by reading a different
+register before unlocking. Preserve the existing same-width read if
+its scratch register is clobbered by the bound void call and its value
+is otherwise unused. Decide this after local SSA, not during optional
+module-wide call recovery: direct-only amd64 HighC can skip that pass.
+HighC and LLVMC retain the access without synthesizing a read or an
+atomic ordering. This does not identify a device from an address.
+
+For source views, a nonempty REP SCAS or CMPS defines all arithmetic flags
+on normal completion. MedIR drops their contribution to the input status
+pack only for a full-width nonzero constant or the nonzero successor of
+an exact test of the same SSA count. The direction bit still selects the
+memory traversal. A possible zero count, reduced address size or exceptional
+exit keeps the original status, including the flags a zero count forwards.
+Normalizing a flag with `flag != 0` is not a signed comparison. Only the
+target's sign/overflow flag pair represents that comparison, also inside
+compound conditions. A validated SCAS or CMPS cursor transferred to the
+return register is a value, even when it joins the original pointer on
+a zero-count path.
+
+For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
+patch record, absolute memory operand, slot, initializer, save/restore
+sequence and native target together. A callee-save call with the i386
+return-register clobber mask takes EAX and preserves ECX, not EDX. The
+slot remains indirect; only the predicate has a result.
+
+Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
 x64 paravirtual IRQ call requires agreement between the patch record,

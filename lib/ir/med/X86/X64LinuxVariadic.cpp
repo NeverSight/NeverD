@@ -13,6 +13,8 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -41,6 +43,8 @@ struct KernelVaList {
   MedOp *Save = nullptr;
   int64_t Base = 0;
   int64_t Registers = 0;
+  MedOp *Consumer = nullptr;
+  bool Observed = false;
 };
 
 bool clearsOffsetWord(const MedOp &Op) {
@@ -50,13 +54,42 @@ bool clearsOffsetWord(const MedOp &Op) {
          Op.MemoryOrdering == NdMemoryOrdering::None;
 }
 
+// GCC can interleave a local buffer fill with the va_list stores. The
+// instruction and its register results stay live. Check the entire write
+// against the list and the spills once their locations are known.
+bool isRepStore(const MedOp &Op) {
+  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+         Op.Inputs[0].isConst() &&
+         Op.Inputs[0].ConstVal == uint64_t(Intrinsic::X86RepStosState);
+}
+
+bool disjointRepStore(const MedOp &Op, EntryStackOffsetProof &Offsets,
+                      int64_t Base, int64_t Begin, int64_t End, bool Before) {
+  constexpr auto Id = Intrinsic::X86RepStosState;
+  const auto Shape = x86RepMedShape(Op, Arch::X64);
+  if (!x86RepShapeIsValid(Id, Shape) || !Op.Inputs[2].isConst() ||
+      !Op.Inputs[4].isConst() ||
+      ((Op.Inputs[4].ConstVal >> X86RepDirectionShift) & 1))
+    return false;
+  const auto Control = *x86RepControl(Id, Arch::X64, *Shape.Descriptor);
+  const auto At = Offsets.offset(Op.Inputs[1]);
+  if (Control.AddressBytes != 8 || !At || *At >= 0)
+    return false;
+  const auto Count = Op.Inputs[2].ConstVal;
+  if (Count > (uint64_t{0} - uint64_t(*At)) / Control.ElementBytes)
+    return false;
+  const auto Limit = int64_t(uint64_t(*At) + Count * Control.ElementBytes);
+  return (Before || Limit <= Base || *At >= Base + 24) &&
+         (Limit <= Begin || *At >= End);
+}
+
 // The three stores can be scheduled in any order. Match one uninterrupted
 // group within one block; in particular, never assemble fields from
 // different arms of a logging guard.
-std::optional<KernelVaList>
-findKernelVaList(MedFunc &F, unsigned Fixed, EntryStackOffsetProof &Offsets,
-                 llvm::function_ref<bool(const MedOp &)> ContextAccess) {
-  std::optional<KernelVaList> Result;
+llvm::SmallVector<KernelVaList, 1>
+findKernelVaLists(MedFunc &F, unsigned Fixed, EntryStackOffsetProof &Offsets,
+                  llvm::function_ref<bool(const MedOp &)> ContextAccess) {
+  llvm::SmallVector<KernelVaList, 1> Result;
   for (auto &B : F.Blocks) {
     MedOp *First = nullptr, *Second = nullptr;
     for (auto &Op : B.Ops) {
@@ -65,6 +98,8 @@ findKernelVaList(MedFunc &F, unsigned Fixed, EntryStackOffsetProof &Offsets,
       // The compiler can schedule a read of the caller's context
       // between stores to the private va_list. Never cross a call.
       if (Second && Op.Opcode == NdOp::LOAD && ContextAccess(Op))
+        continue;
+      if (Second && isRepStore(Op))
         continue;
       if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INTRINSIC) {
@@ -127,9 +162,11 @@ findKernelVaList(MedFunc &F, unsigned Fixed, EntryStackOffsetProof &Offsets,
           Offsets.offset(V.Overflow->Inputs[0]) != V.Base + 8 ||
           Offsets.offset(V.Save->Inputs[0]) != V.Base + 16)
         continue;
-      if (Result)
-        return std::nullopt;
-      Result = V;
+      if (!Result.empty() && (Result.front().Base != V.Base ||
+                              Result.front().Registers != V.Registers))
+        return {};
+      Result.push_back(V);
+      First = Second = nullptr;
     }
   }
   return Result;
@@ -180,9 +217,10 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
            Op.MemoryOrdering == NdMemoryOrdering::None &&
            NamedBase(Op.Inputs[0]) == 0;
   };
-  const auto V = findKernelVaList(F, Fixed, Offsets, ContextAccess);
-  if (!V)
+  auto Lists = findKernelVaLists(F, Fixed, Offsets, ContextAccess);
+  if (Lists.empty())
     return;
+  const auto *V = &Lists.front();
   // The fs_context logger also indexes its array of message pointers.
   // Require the incoming object itself, a scaled word index and a bound
   // on every path; a pointer loaded out of that object is not the base.
@@ -241,9 +279,19 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   };
   auto &Entry = F.Blocks.front();
   const bool Guarded = V->Init != &Entry;
-  // A conditional va_start must end on its own path. Require one
-  // returning consumer in the same block, after the complete initializer.
-  MedOp *Consumer = nullptr;
+  // A conditional or repeated va_start must end on its own path. Every
+  // restart of the same list needs its own complete initializer and
+  // returning consumer before another start or a control-flow edge.
+  const bool Repeated = Lists.size() > 1;
+  const bool Scoped = Guarded || Repeated;
+  // A repeated list has no saved address outside its own lifetime. This
+  // permits reloads from other local objects, but not of a va_list field.
+  const auto ListField = [&](int64_t At) {
+    return At >= V->Base && At < V->Base + 24;
+  };
+  llvm::SmallVector<int64_t, 2> ClearedLocals;
+  llvm::SmallDenseMap<std::pair<int, int>, KernelVaList *, 4> Consumers;
+  size_t Next = 0;
   // Nested guards may merge unnamed inputs or a register holding the
   // save base with call clobbers. Compute their forward phi closure
   // once; remove it only if no value escapes to a non-phi user.
@@ -297,8 +345,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   // A guard may traverse the logger's input objects, e.g. a chain
   // of parent descriptors or a table indexed by an object field. Walk
   // the address dependencies once, including every phi arm. A stack
-  // reload, an implicit input or an opaque result cannot certify that
-  // the load is independent of the private register-save area.
+  // reload of an unproved slot, an implicit input or an opaque result
+  // cannot certify independence from the private register-save area.
   llvm::SmallDenseSet<Key, 16> Checked;
   auto ExternalValue = [&](const MedVar &Root) {
     llvm::SmallVector<MedVar, 8> Pending{Root};
@@ -330,11 +378,25 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       case NdOp::CALL:
         if (!Op.Inputs[0].isConst() || Op.NumInputs == 1)
           return false;
+        // security/tomoyo/audit.c: the consumer returns its separately
+        // allocated message, never a pointer into the list it formatted.
+        if (Repeated && Op.NumInputs == 5 &&
+            Offsets.offset(Op.Inputs[4]) == V->Base) {
+          const auto Target = Op.Inputs[0].ConstVal;
+          if (const auto *S = Image.findSymbolAt(Target);
+              S && S->IsFunc && S->Name == "tomoyo_init_log" &&
+              !Image.functionHasBytePatch(Target))
+            continue;
+        }
         break;
       case NdOp::LOAD:
         if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
             Op.MemoryOrdering != NdMemoryOrdering::None)
           return false;
+        if (Repeated && Op.Output.Size == 8)
+          if (const auto At = Offsets.offset(Op.Inputs[0]);
+              At && *At % 8 == 0 && *At < V->Base)
+            continue;
         break;
       case NdOp::COPY:
         if (Op.Inputs[0] == Value)
@@ -363,28 +425,45 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       return;
     bool Before = &B == &Entry;
     unsigned Fields = 0;
+    KernelVaList *Active = nullptr;
     for (auto &Op : B.Ops) {
       if (Op.Dead)
         continue;
+      auto *Group = Next < Lists.size() ? &Lists[Next] : nullptr;
       const bool Initializer =
-          &Op == V->GP || &Op == V->Overflow || &Op == V->Save;
+          Group &&
+          (&Op == Group->GP || &Op == Group->Overflow || &Op == Group->Save);
       if (Initializer) {
-        ++Fields;
+        if (Fields == 3)
+          return;
+        Active = Group;
+        if (++Fields == 3)
+          ++Next;
         Before = false;
       }
       // Calls before initialization or after the consumer need not
       // consume the list (e.g. releasing the scanned input). Check all
       // argument uses against the one consumer below.
-      if (Guarded && &B == V->Init &&
+      if (Scoped &&
           (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
-        if (Op.DoesNotReturn || !Op.NumInputs)
+        const bool InGuard = Guarded && &B == V->Init;
+        if ((Active || InGuard) && (Op.DoesNotReturn || !Op.NumInputs))
           return;
-        if (Fields == 3 && !Consumer)
-          Consumer = &Op;
-        else if ((Fields && !Consumer) ||
-                 !llvm::all_of(
-                     llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
-                     ExternalValue))
+        const auto Inputs = llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs);
+        const bool UsesList = llvm::any_of(Inputs, [&](const MedVar &Arg) {
+          return Offsets.offset(Arg) == V->Base;
+        });
+        if (Active) {
+          if (Fields != 3)
+            return;
+          Active->Consumer = &Op;
+          Active->Observed = UsesList;
+          Consumers.try_emplace(std::pair{B.Id, int(&Op - B.Ops.data())},
+                                Active);
+          Fields = 0;
+          Active = nullptr;
+        } else if (UsesList ||
+                   (InGuard && !llvm::all_of(Inputs, ExternalValue)))
           return;
       }
       if (Op.IsTailCall)
@@ -396,6 +475,16 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       }
       // No part of the old save area can be read separately or have a
       // second purpose. The compiler will now provide it in its own frame.
+      if (isRepStore(Op)) {
+        if (!disjointRepStore(Op, Offsets, V->Base, Begin, End, Before))
+          return;
+        if (Repeated && &B == &Entry && Op.Inputs[2].ConstVal &&
+            Op.Inputs[3].isConst() && !Op.Inputs[3].ConstVal) {
+          const auto At = *Offsets.offset(Op.Inputs[1]);
+          if (At < V->Base)
+            ClearedLocals.push_back(At);
+        }
+      }
       if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
         const auto At = Offsets.offset(Op.Inputs[0]);
@@ -404,12 +493,18 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         // Retain context accesses. An escaping va_list or register
         // save pointer is not an ordinary field update.
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
-            !(Guarded && Op.Opcode == NdOp::LOAD &&
+            !((Repeated || (Guarded && Op.Opcode == NdOp::LOAD)) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
               ExternalValue(Op.Inputs[0])))
           return;
-        if (!At && Op.Opcode == NdOp::STORE && Offsets.offset(Op.Inputs[1]))
-          return;
+        if (Op.Opcode == NdOp::STORE) {
+          // A different local object may be linked into an external
+          // list. Never publish the cursor or its private save area.
+          const auto Stored = Offsets.offset(Op.Inputs[1]);
+          if (Stored && ((!At && !llvm::is_contained(ClearedLocals, *Stored)) ||
+                         (Repeated && ListField(*Stored))))
+            return;
+        }
         if (At && !Before && *At < V->Base + 24 && *At > V->Base - Bytes &&
             !Initializer &&
             !(*At == V->Base && &B == V->Init && &Op < V->GP &&
@@ -423,7 +518,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         // The spill block may only feed address arithmetic and the
         // matched store of reg_save_area. Do not lose an escaped pointer.
         if (InArea(Op.Inputs[K]) && !(&B == &Entry && SaveView(Op)) &&
-            !(Op.Opcode == NdOp::STORE && (K == 0 || &Op == V->Save)) &&
+            !(Op.Opcode == NdOp::STORE &&
+              (K == 0 || (Initializer && &Op == Group->Save))) &&
             Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ADD &&
             Op.Opcode != NdOp::INT_SUB)
           return;
@@ -445,80 +541,91 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         Spills[*N] = &Op;
       }
     }
+    if (Scoped && Active)
+      return;
   }
-  if (!HasReturn || (Guarded && !Consumer))
+  if (!HasReturn || Next != Lists.size())
     return;
   // include/linux/fs_context.h: one bit per buffer slot in need_free.
   if (!MessageIndices.empty())
     for (auto Upper : unsignedScalarUpperBounds(F, Image, MessageIndices))
       if (!Upper || *Upper >= 8)
         return;
-  bool Observed =
-      Guarded && llvm::any_of(llvm::ArrayRef(Consumer->Inputs)
-                                  .take_front(Consumer->NumInputs)
-                                  .drop_front(),
-                              [&](const MedVar &Arg) {
-                                return Offsets.offset(Arg) == V->Base;
-                              });
-  for (const auto &Call : F.CallInfos)
+  for (const auto &Call : F.CallInfos) {
+    auto *Consumer = Consumers.lookup({Call.BlockId, Call.OpIdx});
     for (const auto &Arg : Call.Args) {
       if (Anonymous(Arg) || InArea(Arg) || Joined(Arg))
         return;
-      if (Guarded && Call.BlockId == V->Init->Id &&
-          Call.OpIdx != Consumer - V->Init->Ops.data() && !ExternalValue(Arg))
+      if (Guarded && Call.BlockId == V->Init->Id && !Consumer &&
+          !ExternalValue(Arg))
         return;
-      if (Guarded && Offsets.offset(Arg) == V->Base) {
-        if (Call.BlockId != V->Init->Id ||
-            Call.OpIdx != Consumer - V->Init->Ops.data())
-          return;
-        Observed = true;
+      if (Scoped) {
+        if (const auto At = Offsets.offset(Arg); At && ListField(*At)) {
+          if (!Consumer || *At != V->Base)
+            return;
+          Consumer->Observed = true;
+        }
       }
     }
-  if (Guarded && !Observed)
+  }
+  if (Scoped &&
+      llvm::any_of(Lists, [](const KernelVaList &L) { return !L.Observed; }))
     return;
   for (size_t I = Fixed; I < Regs.size(); ++I)
     if (!Spills[I])
       return;
 
   const auto List = V->GP->Inputs[0];
-  auto Lifetime = [&](Intrinsic Id, const MedOp &At) {
+  auto Lifetime = [](Intrinsic Id, const MedOp &At, const MedVar &Address) {
     MedOp Op;
     Op.Addr = At.Addr;
     Op.OriginSeq = At.OriginSeq;
     Op.Opcode = NdOp::INTRINSIC;
     Op.addInput(MedVar::makeConst(static_cast<unsigned>(Id), 2));
-    Op.addInput(List);
+    Op.addInput(Address);
     return Op;
   };
   // DCE must keep stores. Replace the entire proved prologue now,
   // before the two C paths diverge, and retain every call's position.
   llvm::SmallPtrSet<const MedOp *, 16> Replaced(Seeds.begin(), Seeds.end());
-  Replaced.insert(V->Overflow);
-  Replaced.insert(V->Save);
   Replaced.insert(Spills.begin() + Fixed, Spills.end());
-  *V->GP = Lifetime(Intrinsic::X86LinuxVaStart, *V->GP);
-  if (Guarded) {
-    // Replace the two pointer stores with the list lifetime's endpoint
-    // after the consumer. Its address still denotes the original list.
-    const auto Index = Consumer - V->Init->Ops.data();
-    auto EndOp = Lifetime(Intrinsic::X86LinuxVaEnd, *Consumer);
-    Replaced.erase(V->Overflow);
-    Replaced.erase(V->Save);
-    for (auto &CI : F.CallInfos)
-      if (CI.BlockId == V->Init->Id && CI.OpIdx >= Index)
-        CI.OpIdx -= CI.OpIdx == Index ? 2 : 1;
-    llvm::erase_if(V->Init->Ops, [&](const MedOp &Op) {
-      return &Op == V->Overflow || &Op == V->Save;
-    });
-    V->Init->Ops.insert(V->Init->Ops.begin() + Index - 1, std::move(EndOp));
+  llvm::SmallPtrSet<MedBlock *, 4> Touched{&Entry};
+  llvm::SmallDenseMap<const MedOp *, MedVar, 4> EndAfter;
+  for (const auto &L : Lists) {
+    Touched.insert(L.Init);
+    Replaced.insert(L.Overflow);
+    Replaced.insert(L.Save);
+    const auto Address = L.GP->Inputs[0];
+    *L.GP = Lifetime(Intrinsic::X86LinuxVaStart, *L.GP, Address);
+    if (L.Consumer)
+      EndAfter.try_emplace(L.Consumer, Address);
   }
+  // Each endpoint follows two removed pointer stores in its own block.
+  // Compact in place once, preserving the original indices until the
+  // matching call has been visited (including two starts in one block).
+  llvm::SmallDenseMap<Key, MedCallInfo *, 8> Calls;
   for (auto &CI : F.CallInfos)
-    if (CI.BlockId == Entry.Id)
-      CI.OpIdx -= llvm::count_if(Replaced, [&](const MedOp *Op) {
-        return Op - Entry.Ops.data() < CI.OpIdx;
-      });
-  llvm::erase_if(Entry.Ops,
-                 [&](const MedOp &Op) { return Replaced.contains(&Op); });
+    Calls.try_emplace(Key{CI.BlockId, CI.OpIdx}, &CI);
+  for (auto *B : Touched) {
+    size_t Out = 0;
+    auto &Ops = B->Ops;
+    for (size_t I = 0; I < Ops.size(); ++I) {
+      auto &Op = Ops[I];
+      if (Replaced.contains(&Op))
+        continue;
+      if (auto *CI = Calls.lookup({B->Id, int(I)}))
+        CI->OpIdx = int(Out);
+      if (I != Out)
+        Ops[Out] = std::move(Op);
+      ++Out;
+      if (auto End = EndAfter.find(&Op); End != EndAfter.end()) {
+        Ops[Out] =
+            Lifetime(Intrinsic::X86LinuxVaEnd, Ops[Out - 1], End->second);
+        ++Out;
+      }
+    }
+    Ops.resize(Out);
+  }
   if (!Joins.empty())
     for (auto &B : F.Blocks)
       llvm::erase_if(B.Phis,
@@ -541,12 +648,12 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
   F.IsVariadic = true;
   F.NativeIntegerVaList = true;
-  if (Guarded)
+  if (Scoped)
     return;
   for (auto &B : F.Blocks)
     if (!B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN)
       B.Ops.insert(B.Ops.end() - 1,
-                   Lifetime(Intrinsic::X86LinuxVaEnd, B.Ops.back()));
+                   Lifetime(Intrinsic::X86LinuxVaEnd, B.Ops.back(), List));
 }
 
 } // namespace neverd

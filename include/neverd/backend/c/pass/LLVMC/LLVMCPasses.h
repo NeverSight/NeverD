@@ -64,6 +64,8 @@ struct LLVMCAnalysisState {
   std::vector<FrameAddressEscape> FrameEscapes;
   std::set<const llvm::Value *> Inlinable;
   std::map<const llvm::Value *, const llvm::Value *> ForwardedLoads;
+  /// Eliminating a frame store/load pair leaves a virtual use of its value.
+  std::set<const llvm::Value *> ForwardedValues;
 
   std::set<const llvm::Value *> IntrinsicStructVals;
   std::map<const llvm::Value *, std::string> IntrinsicStructNames;

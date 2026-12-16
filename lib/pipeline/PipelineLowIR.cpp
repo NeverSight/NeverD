@@ -4041,7 +4041,7 @@ void appendParavirtCallReads(
           It->second.Slot != Op.Inputs[0].Offset)
         continue;
       GPRReadWidths Widths{};
-      for (uint64_t Reg : It->second.argumentRegisters())
+      for (uint64_t Reg : It->second.argumentRegisters(Arch::X64))
         Widths[Reg / 8] = 8;
       Reads.emplace_back(Op.Addr, Widths);
     }

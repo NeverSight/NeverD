@@ -134,8 +134,8 @@ CondCode resolveCompoundFlagPatternX86(const std::vector<MedOp> &Ops,
   if (Def.NumInputs < 2)
     return CondCode::Invalid;
 
-  auto SP0 = classifySubPat(Ops, Def.Inputs[0], DefIdx - 1);
-  auto SP1 = classifySubPat(Ops, Def.Inputs[1], DefIdx - 1);
+  auto SP0 = classifySubPat(Ops, Def.Inputs[0], DefIdx - 1, TRI);
+  auto SP1 = classifySubPat(Ops, Def.Inputs[1], DefIdx - 1, TRI);
 
   if (Def.Opcode == NdOp::BOOL_AND) {
     // !CF && !ZF → UGT (above)
