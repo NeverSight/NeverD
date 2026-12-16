@@ -114,12 +114,15 @@ void checkIndex(const Code &C, const Layout &L, uint32_t Arg, size_t At) {
   case Operand::PackedName:
     Check(Arg >> 2, C.Names->Items.size());
     break;
+  // From 3.11 a local operand indexes the whole localsplus table: 3.13 and
+  // later load a cell's slot with LOAD_FAST, as a class body does with
+  // __classdict__.
   case Operand::LocalPair:
-    Check(Arg >> 4, C.Locals);
-    Check(Arg & 15, C.Locals);
+    Check(Arg >> 4, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
+    Check(Arg & 15, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
     break;
   case Operand::Local:
-    Check(Arg, C.Locals);
+    Check(Arg, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
     break;
   case Operand::Free:
     if (C.LocalKinds) {

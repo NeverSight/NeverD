@@ -221,6 +221,37 @@ TEST(PythonRecovery, OperandsSayWhatTheyStandFor) {
   EXPECT_GT(Checked, 10u);
 }
 
+// CPython 3.13 and later load a cell's slot with LOAD_FAST: a 3.14 class
+// body reads its __classdict__ cell so, and decodes. Produced by CPython
+// 3.14.4 from "class C:\n    def f(self):\n        return 1\n".
+TEST(PythonRecovery, AClassBodyLoadsItsClassDictCell) {
+  std::vector<char> Data;
+  ASSERT_FALSE(bool(decodeBase64(
+      "Kw4NCgAAAADYEiNrKwAAAOMAAAAAAAAAAAAAAAAEAAAAAAAAAPMaAAAAgAAVACEAUgAXAF"
+      "IBNAIAAAAAAAB0AFICIwApA2MAAAAAAAAAAAAAAAABAAAAAAAAAPMmAAAAYQCAAF0AdAFS"
+      "AHQCXgF0AxYAbwBSARcAdARSAnQFVgB0BlIDIwApBNoBQ2MBAAAAAAAAAAAAAAABAAAAAw"
+      "AACPMGAAAAgABeASMAKQHpAQAAAKkAKQHaBHNlbGZzAQAAACbaDGNsYXNzY2VsbC5wedoB"
+      "ZtoDQy5mAgAAAHMFAAAAgADZDxDzAAAAAHIGAAAATikH2ghfX25hbWVfX9oKX19tb2R1bG"
+      "VfX9oMX19xdWFsbmFtZV9f2g9fX2ZpcnN0bGluZW5vX19yCQAAANoVX19zdGF0aWNfYXR0"
+      "cmlidXRlc19f2hFfX2NsYXNzZGljdGNlbGxfXykB2g1fX2NsYXNzZGljdF9fcwEAAABAcg"
+      "gAAAByAwAAAHIDAAAAAQAAAHMPAAAA+IcAgAD3AgEFEfAAAQURcgsAAAByAwAAAE4pAXID"
+      "AAAAcgYAAAByCwAAAHIIAAAA2gg8bW9kdWxlPnITAAAAAQAAAHMPAAAA8AMBAQH3AgIBEf"
+      "MAAgERcgsAAAA=",
+      Data)));
+  auto R = analyze(StringRef(Data.data(), Data.size()), "classcell.pyc");
+  EXPECT_NE(R.getString("status"), "malformed");
+  const auto *Class = named(*R.getArray("functions"), "C");
+  ASSERT_NE(Class, nullptr);
+  EXPECT_NE(Class->getString("status"), "malformed");
+  bool LoadsCell = false;
+  for (const auto &Value : *Class->getArray("instructions")) {
+    const auto &I = *Value.getAsObject();
+    LoadsCell |= I.getString("opcode") == "LOAD_FAST_BORROW" &&
+                 I.getString("argument") == "__classdict__";
+  }
+  EXPECT_TRUE(LoadsCell);
+}
+
 // A constant reads as Python spells it, and one too long to stand beside an
 // operand is named by its place in the table.
 TEST(PythonRecovery, ConstantsReadAsPythonSpellsThem) {
