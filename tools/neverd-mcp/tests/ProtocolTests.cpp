@@ -223,6 +223,41 @@ MCP_TEST(AClientMayAskForFilesByName) {
           "the headers name the input and keep the image's own record");
 }
 
+MCP_TEST(MetadataDescribesTheInputNotTheWorkersWork) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"path", "sample.exe"},
+        {"architecture", "x86_64"},
+        {"format", "PE"},
+        {"function_count", 12},
+        {"analyzed", false},
+        {"sha256", "ab"},
+        {"analysis_sections_supported", true},
+        {"browse_cache", {{"enabled", true}, {"hits", 0}, {"misses", 3}}},
+        {"listing_facts", {{"bytes", 0}, {"hits", 0}}},
+        {"listing_page_deltas", 0},
+        {"named_view_renders", 4},
+        {"prepared_views_made", 0},
+        {"names_prepared", 2},
+        {"store_keeps_settled", 0}}}};
+  const auto Shown =
+      transport::parseJson(text(call(Service, "project_metadata")));
+  for (const char *Kept : {"path", "architecture", "format", "function_count",
+                           "sha256", "revision"})
+    require(Shown.contains(Kept), std::string("keeps ") + Kept);
+  for (const char *Counter :
+       {"analysis_sections_supported", "browse_cache", "listing_facts",
+        "listing_page_deltas", "named_view_renders", "prepared_views_made",
+        "names_prepared", "store_keeps_settled"})
+    require(!Shown.contains(Counter),
+            std::string("leaves out ") + Counter + ": " + Shown.dump());
+}
+
 MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
   FakeBackend Session;
   Server Service(Session);

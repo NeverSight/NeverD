@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace neverd::binary_tools {
 namespace {
@@ -576,8 +577,22 @@ Ordered callArguments(const Json &Payload, Ordered Out) {
 
 // Project bookkeeping of the workbench in a metadata payload.
 bool bookkeeping(const std::string &Key) {
+  // What the worker counts of its own work for the workbench's tests and
+  // timings, and whether a writer may add analysis sections: nothing about
+  // the input, and nothing a reader of these answers acts on.
+  static const std::set<std::string_view> Counters{
+      "analysis_sections_supported",
+      "browse_cache",
+      "following_reads",
+      "local_type_names_prepared",
+      "names_prepared",
+      "prepared_views_given",
+      "prepared_views_made",
+      "store_keeps_settled",
+      "view_store_name_reads"};
   return Key == "analysis_state" || Key == "dirty" || Key == "read_only" ||
-         Key == "load_options" || Key == "project";
+         Key == "load_options" || Key == "project" || Counters.contains(Key) ||
+         Key.starts_with("listing_") || Key.starts_with("named_view_");
 }
 
 Ordered metadata(const Json &Payload, Ordered Out) {
