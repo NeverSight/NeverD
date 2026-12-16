@@ -470,7 +470,11 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
   std::ofstream(Source) << "int helper(int x) { return x * 3 + 7; }\n";
   const fs::path Library = tmpFile("interior.so");
   const RunResult Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-O1", "-fPIC", "-shared",
                      "-nostdlib", Source.string(), "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
@@ -499,7 +503,11 @@ TEST_F(ELFFunctionListingTest, AnEntryInDataSaysItHoldsNoCode) {
                            "int helper(int x) { return table[x & 7]; }\n";
   const fs::path Library = tmpFile("dataentry.so");
   const RunResult Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-O1", "-fPIC", "-shared",
                      "-nostdlib", Source.string(), "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
@@ -739,7 +747,11 @@ shared_and:
 )";
   const fs::path Library = tmpFile("carries.so");
   const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-fPIC", "-shared",
                      "-nostdlib", "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   for (const bool LLVM : {false, true}) {
@@ -850,7 +862,11 @@ three:
 )";
   const fs::path Library = tmpFile("plain-sse.so");
   const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-fPIC", "-shared",
                      "-nostdlib", "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   const auto Read = [&](const fs::path &Path) {
@@ -980,7 +996,11 @@ kept:
 )";
   const fs::path Library = tmpFile("compare-masks.so");
   const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-fPIC", "-shared",
                      "-nostdlib", "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   const auto Read = [&](const fs::path &Path) {
@@ -1070,6 +1090,9 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
                                      Source.string()};
     if (Strip)
       Args.insert(Args.begin() + 4, "-Wl,--strip-all");
+#if defined(__APPLE__)
+    Args.push_back("-fuse-ld=lld");
+#endif
     return exec("clang", Args);
   };
   const fs::path Named = tmpFile("ida-names-symbols.so");
@@ -1179,7 +1202,11 @@ int pick_checked(const char *xs, unsigned long n, unsigned long i) {
 )";
   const fs::path Library = tmpFile("indexed.so");
   const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-O2", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-O2", "-fPIC", "-shared",
                      "-nostdlib", "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   for (const bool LLVM : {false, true}) {
@@ -1470,7 +1497,11 @@ TEST_F(ELFFunctionListingTest, CrossReferencesTakeAFunctionOrImportName) {
   }
   const fs::path Library = tmpFile("xrefs_names.so");
   const RunResult Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-O1", "-fPIC", "-shared",
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-O1", "-fPIC", "-shared",
                      "-nostdlib", Source.string(), "-o", Library.string()});
   if (!Built.ok())
     GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
