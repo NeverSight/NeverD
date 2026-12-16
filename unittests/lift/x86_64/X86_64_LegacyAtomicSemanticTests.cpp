@@ -1165,13 +1165,15 @@ TEST(X86LegacyAtomic,
                   static_cast<int>(Bytes.size()));
         std::vector<LowOp> Ops(1);
         Ops[0].Opcode = NdOp::COPY;
-        if (Target == Arch::X64 && Bytes == Changed) {
+        if (Bytes == Changed) {
           ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
           const auto Id = Group == 1   ? Intrinsic::X86LockedOr
                           : Group == 4 ? Intrinsic::X86LockedAnd
                                        : Intrinsic::X86LockedXor;
           const auto *Transaction = findIntrinsic(Ops, Id);
           ASSERT_NE(Transaction, nullptr);
+          ASSERT_EQ(Transaction->NumInputs, 3u);
+          EXPECT_EQ(Transaction->Inputs[1].Size, 8u);
           EXPECT_EQ(Transaction->MemoryOrdering,
                     NdMemoryOrdering::SequentiallyConsistent);
           EXPECT_EQ(findAtomic(Ops, NdOp::ATOMIC_ADD), nullptr);
@@ -1205,18 +1207,18 @@ TEST(X86LegacyAtomic, LockedArithmeticRequiresAnOwnedTransaction) {
                   static_cast<int>(Bytes.size()));
         std::vector<LowOp> Ops(1);
         Ops[0].Opcode = NdOp::COPY;
-        if (Target == Arch::X64 &&
-            (Bytes[1] == 0x21 || Bytes[1] == 0x09 || Bytes[1] == 0x31)) {
+        if (Bytes[1] == 0x21 || Bytes[1] == 0x09 || Bytes[1] == 0x31) {
           ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
           const auto Id = Bytes[1] == 0x21   ? Intrinsic::X86LockedAnd
                           : Bytes[1] == 0x09 ? Intrinsic::X86LockedOr
                                              : Intrinsic::X86LockedXor;
           const auto *Transaction = findIntrinsic(Ops, Id);
           ASSERT_NE(Transaction, nullptr);
+          ASSERT_EQ(Transaction->NumInputs, 3u);
+          EXPECT_EQ(Transaction->Inputs[1].Size, 8u);
           EXPECT_EQ(Transaction->MemoryOrdering,
                     NdMemoryOrdering::SequentiallyConsistent);
           EXPECT_EQ(Transaction->Output.Size, 4u);
-          EXPECT_EQ(Transaction->NumInputs, 3u);
           EXPECT_EQ(Transaction->Inputs[2].Size, 4u);
           EXPECT_EQ(std::count_if(Ops.begin(), Ops.end(),
                                   [](const LowOp &Op) {
