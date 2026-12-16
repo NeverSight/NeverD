@@ -34,6 +34,12 @@ QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
 
+// A one-eighth share below the normal summary allowance can starve even
+// a short handoff. Keep any additional reservation within the user's cap.
+int checkpointHeadroom(const ModelProfile &profile) {
+  return std::min(profile.OutputTokens, model_limits::kCompactOutputTokens);
+}
+
 QString historicalRequest(const QString &prompt) {
   return "Earlier user request, preserved verbatim as historical context; "
          "continue the latest task:\n" +
@@ -1712,7 +1718,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       Profile, requestInstructions(), History, VisibleTools));
   CompactSummary.clear();
   CompactRetryReason.clear();
-  CompactOutputLimited = false;
+  // Only remember a too-small share across checkpoints of the same task.
+  // A large reasoning allowance remains local to the truncated compaction.
+  if (Profile.compactionOutputTokens(true) >= checkpointHeadroom(Profile))
+    CompactOutputLimited = false;
   CompactOffset = CompactEnd = 0;
   RetainedGroups = {};
   RetainedExchangeStarts.clear();
@@ -1846,7 +1855,9 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     // Changing tool choice or reasoning effort can invalidate the entire
     // cached prefix. acceptCompaction rejects calls before any dispatch.
     auto profile = Profile;
-    profile.OutputTokens = Profile.compactionOutputTokens();
+    profile.OutputTokens = CompactOutputLimited
+                               ? checkpointHeadroom(Profile)
+                               : Profile.compactionOutputTokens();
     const auto system = requestInstructions();
     const auto request =
         ProviderCodec::request(profile, system, older, VisibleTools);
@@ -1974,16 +1985,28 @@ void HarnessLoop::compactNext() {
     return QJsonArray{ProviderCodec::message(
         "user", prefix + CompactSource.mid(CompactOffset, length))};
   };
-  const qint64 limit = summaryProfile.compactionThreshold();
+  const auto fits = [&](const ModelProfile &profile, qsizetype length) {
+    return ContextUsage::estimate(
+               ProviderCodec::request(profile, system, input(length), {})) <=
+           profile.compactionThreshold();
+  };
   // Split only the summarizer's evidence text. Provider-native tool pairs in
   // the retained history are never split or rewritten.
   qsizetype low = 0, high = CompactSource.size() - CompactOffset;
   if (!CompactRetryReason.isEmpty())
     high = qMin(high, CompactRetryLimit);
+  if (CompactOutputLimited &&
+      checkpointHeadroom(Profile) > summaryProfile.OutputTokens) {
+    auto expanded = summaryProfile;
+    expanded.OutputTokens = checkpointHeadroom(Profile);
+    // Reserve the larger allowance before sizing the segment, provided
+    // the prefix still leaves space for a complete Unicode character.
+    if (fits(expanded, qMin(high, qsizetype(2))))
+      summaryProfile = expanded;
+  }
   while (low < high) {
     const auto middle = low + (high - low + 1) / 2;
-    if (ContextUsage::estimate(ProviderCodec::request(
-            summaryProfile, system, input(middle), {})) <= limit)
+    if (fits(summaryProfile, middle))
       low = middle;
     else
       high = middle - 1;
@@ -2006,21 +2029,7 @@ void HarnessLoop::compactNext() {
     return;
   }
   CompactEnd = CompactOffset + low;
-  const auto segment = input(low);
-  // In a small window the one-eighth allowance can make a length retry
-  // use exactly the same output cap. A shorter segment still has to carry
-  // the entire preceding checkpoint. Use the ordinary summary allowance
-  // when the actual request fits with that much space reserved.
-  const int headroom =
-      std::min(Profile.OutputTokens, model_limits::kCompactOutputTokens);
-  if (CompactOutputLimited && headroom > summaryProfile.OutputTokens) {
-    auto expanded = summaryProfile;
-    expanded.OutputTokens = headroom;
-    if (ContextUsage::estimate(ProviderCodec::request(
-            expanded, system, segment, {})) <= expanded.compactionThreshold())
-      summaryProfile = expanded;
-  }
-  sendCheckpoint(summaryProfile, system, segment, {});
+  sendCheckpoint(summaryProfile, system, input(low), {});
 }
 void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
                                  const QJsonArray &input,
@@ -2086,14 +2095,16 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
     if (CompactRetryReason.isEmpty() &&
         (turn.Error.isEmpty() || turn.TimedOut || turn.OutputLimited)) {
       CompactRetryReason = error;
-      // Each segment includes the preceding checkpoint. Keep the larger
-      // allowance for this compaction once the initial one proved too small.
+      // If the one-eighth share was the bottleneck, first try to keep
+      // values and their source labels together. compactNext still sizes
+      // the actual request against the smaller remaining input allowance.
+      const bool expandOnly =
+          turn.OutputLimited && !CompactOutputLimited &&
+          Profile.compactionOutputTokens(true) < checkpointHeadroom(Profile);
       if (turn.OutputLimited)
         CompactOutputLimited = true;
       const auto remaining = CompactEnd - CompactOffset;
-      // More output space alone may still truncate a dense segment. Retry a
-      // smaller prefix and summarize its remainder only after a valid handoff.
-      const bool split = turn.TimedOut || turn.OutputLimited;
+      const bool split = turn.TimedOut || (turn.OutputLimited && !expandOnly);
       CompactRetryLimit =
           split ? qMax(qsizetype(1), (remaining + 1) / 2) : remaining;
       if (audit({{"kind", "context_checkpoint_retry"},
@@ -2444,6 +2455,7 @@ bool HarnessLoop::applySteering() {
     ReplayInput = UncachedReplayInput = 0;
     CheckpointDeclined = false;
     TransientRetries = 0;
+    CompactOutputLimited = false;
     RequestedArgumentCorrection = false;
     RequestedShorterReply = false;
     AllowTextContinuation = false;

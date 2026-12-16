@@ -1357,9 +1357,11 @@ Profiles without explicit reasoning control keep the existing 4,096-token
 target. Both paths respect the same model output and input limits.
 A checkpoint replaces the earlier state with an objective and short lists
 of facts, evidence references, open questions and immediate next steps.
-The handoff asks for individual requested values with their source labels,
-completed ranges and the next cursor. Its example ends with the objective
-string, but JSON field order does not affect validation.
+The handoff asks for one short evidence entry per requested record, including
+its location, values and source label. A running total does not replace
+these records. The handoff also distinguishes completed ranges from the
+next cursor. Its example ends with the objective string, but JSON field
+order does not affect validation.
 The visible JSON has a soft target of 2,048 tokens or the initial completion
 allowance, whichever is smaller. A larger retry allowance does not increase
 this target. If the previous checkpoint exceeds the target by the local
@@ -1369,15 +1371,18 @@ to meet this target or requests an extra turn just to shorten a valid reply.
 
 The runtime permits one correction per segment. A syntax error gives the
 model a byte offset and a request for a complete new object, not the
-malformed draft. An idle timeout reduces the
-source segment. If the provider explicitly reports output exhaustion, the
-retry halves the source segment and uses available summary headroom.
-If the normal one-eighth share is below 4,096 tokens, the retry can reserve
-up to 4,096 when the shorter input still fits the compaction threshold.
-The configured output cap and remaining goal budget always apply. Later
-segments of the same compaction can use this headroom too, because each
-includes the preceding checkpoint. A new compaction starts with the normal
-allowance.
+malformed draft. An idle timeout halves the source segment.
+
+If the provider explicitly reports output exhaustion, the retry normally
+halves the segment and uses available summary headroom for the rest of
+that compaction. There is one exception for small windows: when the
+one-eighth share fell below both 4,096 tokens and the configured output
+limit, the first such retry reserves up to 4,096 and keeps the segment
+intact if it fits. This avoids separating values from their source labels.
+The runtime sizes the transcript against the new input threshold and
+keeps this allowance for later checkpoints until a new user direction.
+The configured output cap and remaining goal budget always apply.
+
 Truncated data is discarded. For required or manually requested checkpoints,
 transient service errors use the model's backoff policy and at most two retries
 shared across all segments. Work resumes at the last accepted offset,

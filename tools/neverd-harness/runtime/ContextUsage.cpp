@@ -206,10 +206,13 @@ QString compactionInstructions() {
       R"({"facts":["verified state"],"evidence":["exact reference"],"open_questions":["blocker"],"next_steps":["next action"],"objective":"current goal"})"
       "\nUse nonempty strings only, [] for empty lists. One sentence per "
       "entry. Keep active constraints, corrections, side effects, decisive "
-      "values and uncertainties. Keep requested values paired with their "
-      "research_source labels. Preserve completed ranges and the next cursor. "
-      "Cite exact evidence IDs once, in evidence only. Keep addresses, paths "
-      "and saved results. Merge related findings. Omit logs, code "
+      "values and uncertainties. Preserve completed ranges and the next "
+      "cursor. In evidence, keep one short entry per requested record: "
+      "exact research_source label, location and exact values. Use that "
+      "label instead of repeating a UUID unless the ID itself is needed. "
+      "Carry earlier requested records forward; never replace them with "
+      "totals. Keep exact IDs for unlabeled evidence, addresses, paths "
+      "and saved results. Omit logs, code "
       "dumps, stale plans, resolved questions and recoverable detail. Keep "
       "only failures that change the next action.");
 }
