@@ -11954,6 +11954,18 @@ TEST_F(SessionCAPITest, PartialSourceKeepsBothSidesOfAnUnliftedInstruction) {
       for (const auto &R : *Page.getArray("rows")) {
         const auto *Sites = R.getAsObject()->getArray("addresses");
         ASSERT_NE(Sites, nullptr);
+        if (!Sites->empty() &&
+            Sites->front().getAsString() == neverd::sdk::vaHex(Entry + 2)) {
+          const auto *Asm = R.getAsObject()->getObject("x86_asm");
+          ASSERT_NE(Asm, nullptr);
+          EXPECT_EQ(Asm->getString("source"), Asm->getString("intel"));
+          EXPECT_TRUE(Asm->getString("intel").value_or("").contains(
+              "xadd dword ptr [rdi], eax"));
+          EXPECT_TRUE(Asm->getString("att").value_or("").contains(
+              "xaddl %eax, (%rdi)"));
+          EXPECT_TRUE(
+              Asm->getString("att").value_or("").contains("xacquire lock"));
+        }
         for (const auto &Site : *Sites)
           Addresses.push_back(
               std::stoull(Site.getAsString()->str(), nullptr, 16));
@@ -11978,6 +11990,38 @@ TEST_F(SessionCAPITest, PartialSourceKeepsBothSidesOfAnUnliftedInstruction) {
     EXPECT_EQ(neverd_ir_view_json(Session, Entry, Stage, 0, 10), nullptr);
     EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
   }
+}
+
+TEST_F(SessionCAPITest, X86AsmDisplayDoesNotChangeSourceOrDisassembly) {
+  // xor eax,eax; mov ax,ds; ret. The source contains a GNU asm operand
+  // template; its reading aid must come from the original instruction.
+  constexpr char Code[] = "\x31\xc0\x66\x8c\xd8\xc3";
+  const auto Path =
+      write("selector.elf",
+            makeNativeELF(false, 0x400000, {}, {Code, sizeof(Code) - 1}));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Before = takeString(neverd_disasm_json(Session, Entry, 3));
+  for (const char *Stage : {"c", "llvmc", "source"}) {
+    SCOPED_TRACE(Stage);
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+    ASSERT_TRUE(Page.getString("text"));
+    EXPECT_TRUE(Page.getString("text")->contains("mov %%ds, %0"));
+    ASSERT_NE(Page.getArray("rows"), nullptr);
+    unsigned Count = 0;
+    for (const auto &Row : *Page.getArray("rows"))
+      if (const auto *Asm = Row.getAsObject()->getObject("x86_asm")) {
+        ++Count;
+        EXPECT_TRUE(
+            Asm->getString("intel").value_or("").contains("mov ax, ds"));
+        EXPECT_TRUE(Asm->getString("att").value_or("").contains("%ds, %ax"));
+        ASSERT_TRUE(Asm->getString("source"));
+        EXPECT_TRUE(
+            Page.getString("text")->contains(*Asm->getString("source")));
+      }
+    EXPECT_EQ(Count, 1u);
+  }
+  EXPECT_EQ(Before, takeString(neverd_disasm_json(Session, Entry, 3)));
 }
 
 TEST_F(SessionCAPITest, PartialSourceMarksEachRefusalStartingAtTheEntry) {

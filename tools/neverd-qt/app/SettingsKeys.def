@@ -33,6 +33,8 @@ NEVERD_SETTINGS_KEY(SymbolicSimplification, "code/symbolicSimplification")
 // pseudocode windows, off unless Options > General sets it; their Fast
 // toggle changes the mode for the session alone.
 NEVERD_SETTINGS_KEY(FastPseudocode, "code/fastPseudocode")
+// Reading inline assembly in pseudocode is independent of assembling patches.
+NEVERD_SETTINGS_KEY(InlineAssemblySyntax, "code/inlineAssemblySyntax")
 // Whether a workbench keeps other programs from finding it and opening links
 // in it (InstanceServer), as IDA's DisableIpcServer does.
 NEVERD_SETTINGS_KEY(InstancesDisabled, "instances/disabled")

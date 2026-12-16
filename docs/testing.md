@@ -9098,6 +9098,12 @@ pages, including return instruction addresses distinct from the function entry.
 `SessionCAPITest.PartialSource*` checks a refused instruction between two
 valid instructions, an undecodable site with and without a branch past it,
 and the distinction between paged navigation and strict IR/C admission.
+`SessionCAPITest.X86AsmDisplayDoesNotChangeSourceOrDisassembly` checks
+the two x86 spellings alongside unchanged GNU C templates and disassembly.
+Run `NeverDGuiLibraryView` for source positions and folding, and the
+`neverd-qt-tests` cases `inlineAssemblyFollowsTheImageUnlessOverridden`
+and `inlineAssemblySwitchesInTheOpenPseudocodeWindow` for General options
+and a live F5 view (the latter needs the real worker).
 `SessionCAPITest.ARecordedPrototypeSurvivesAnUnavailableBody` checks that a
 partial listing neither overrides a known prototype nor supplies a missing one.
 The controller's `tabFromCodeUsesSelectedInstruction` verifies that clicks and

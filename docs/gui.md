@@ -578,6 +578,21 @@ a line the decompiler writes differently afterwards drops it.
 Changing a number's base, undoing it or redoing it updates that function's
 source view without restarting analysis or refreshing the function list.
 
+**Options > General > x86/x64 inline assembly** controls the spelling of
+original instructions in F5 pseudocode, including C through LLVM. **Auto**
+reads the input, not the host: Intel for PE/COFF, raw or unknown images,
+AT&T for ELF and Mach-O. **Intel** and **AT&T** override it for all files.
+Accepting the dialog updates open views and saves the choice for later starts.
+An Intel block such as `__asm { mov ax, ds }` is a reading aid, not a promise
+that the host C compiler accepts it. Hover over the replacement to see the
+emitter's original source, including any compiler operand constraints.
+
+Only a mapped single instruction with matching spellings is projected.
+Multi-instruction helpers and ambiguous source stay as emitted. A partial
+listing keeps its warning, addresses and original failure bytes. This does
+not change the disassembly window, Fast, LLVM IR, patch assembler, source
+edits or exported C.
+
 Native HighC keeps ordinary cleanup but skips optional symbolic expression
 simplification by default. Choose **Optimization → Symbolic simplification**
 on the source toolbar or in the context menu. This includes bounded semantic

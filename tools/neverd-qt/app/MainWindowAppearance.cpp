@@ -355,6 +355,19 @@ void MainWindow::showOptions() {
   auto *pseudocode =
       optionSection(dialog, QStringLiteral("pseudocode"), tr("Pseudocode"));
   layout->addLayout(pseudocode);
+  auto *assemblyForm = new QFormLayout;
+  pseudocode->addLayout(assemblyForm);
+  auto *assembly = new QComboBox(&dialog);
+  assembly->setObjectName(QStringLiteral("optionsInlineAssembly"));
+  assembly->addItem(tr("Auto"), QStringLiteral("auto"));
+  assembly->addItem(QStringLiteral("Intel"), QStringLiteral("intel"));
+  assembly->addItem(QStringLiteral("AT&T"), QStringLiteral("att"));
+  assembly->setCurrentIndex(
+      assembly->findData(SourceDefaults::assemblySyntax()));
+  assembly->setToolTip(tr("F5 pseudocode only. Auto uses Intel for PE/COFF and "
+                          "raw images, AT&T for ELF and Mach-O. Disassembly "
+                          "and patch assembly are unchanged."));
+  assemblyForm->addRow(tr("x86/x64 inline assembly:"), assembly);
   auto *symbolic =
       new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
   symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
@@ -397,6 +410,8 @@ void MainWindow::showOptions() {
   disassembly_->listing()->setOpcodeBytes(bytes->value());
   disassembly_->listing()->setShowPrefixes(prefixes->isChecked());
   Theme::instance().setChoice(selectedTheme(*theme));
+  SourceDefaults::instance().setAssemblySyntax(
+      assembly->currentData().toString());
   SourceDefaults::instance().setSymbolic(symbolic->isChecked());
   SourceDefaults::instance().setStartsFast(fast->isChecked());
   QSettings().setValue(settings::AutoSignatures, signatures->isChecked());

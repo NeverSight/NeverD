@@ -57,6 +57,13 @@ public:
   bool libraryFolded() const;
   /// Some region of any kind can fold.
   bool canFold() const;
+  /// Project an instruction's spelling without editing the source, its
+  /// byte positions or the state of any user folds.
+  void setAssemblyATT(bool att);
+  /// The underlying emitter fragment under a substituted instruction.
+  QStringView assemblySource(int position) const;
+  bool hasAssembly() const { return !assembly_.isEmpty(); }
+  bool hasProjection() const { return hasAssembly() || canFold(); }
   bool isFolded(const QString &id) const { return folded_.contains(id); }
   /// A region \p id can fold.
   bool hasRegion(const QString &id) const;
@@ -115,8 +122,14 @@ private:
   struct Segment {
     int begin, end, sourceBegin, sourceEnd;
     QString region;
-    bool block;
+    bool block, replacement;
   };
+  struct Assembly {
+    Span span;
+    QString intel, att;
+  };
+  QVector<Assembly> assembly_;
+  bool assemblyATT_ = false;
   int sourcePosition(int position, bool end) const;
   int displayPosition(int position) const;
   void rebuild();

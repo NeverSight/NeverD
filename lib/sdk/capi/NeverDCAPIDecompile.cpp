@@ -21,6 +21,7 @@
 #include "SessionImpl.h"
 #include "SourceDefinitionNotes.h"
 #include "SourceEdits.h"
+#include "X86/InlineAssemblyView.h"
 
 #include "neverd/Limits.h"
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -59,6 +60,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -92,6 +94,7 @@ struct SourceFunctionView {
     std::vector<va_t> Addresses;
   };
   std::vector<Row> Rows;
+  std::map<size_t, x86::AssemblySpelling> Assembly;
   /// Complete JSON objects containing only attributes shared by every page.
   /// Full is empty when function metadata alone exceeds the adapter budget.
   std::string FullMetadata;
@@ -1757,6 +1760,7 @@ sourceFunctionView(Session &S, va_t Entry,
     Regions.push_back(std::move(Item));
   }
   size_t Start = 0;
+  neverd::sdk::x86::InlineAssemblyView Assembly;
   while (Start < Full.size()) {
     const size_t Newline = Full.find('\n', Start);
     const size_t End =
@@ -1808,6 +1812,15 @@ sourceFunctionView(Session &S, va_t Entry,
       Origins.erase(*Primary);
     }
     Addresses.insert(Addresses.end(), Origins.begin(), Origins.end());
+    // A single original instruction, not a region or one of several
+    // origins surviving a fold. The raw source and its byte offsets stay
+    // unchanged; only a pseudocode reader chooses a spelling.
+    if (InstructionAnchor && Addresses.size() == 1 &&
+        (S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64))
+      if (auto Spelling =
+              Assembly.spell(S, *Primary, Full.slice(Start, End),
+                             Source.Route == Session::SourceRoute::Partial))
+        View->Assembly.emplace(View->Rows.size(), std::move(*Spelling));
     View->Rows.push_back({Start,
                           InstructionAnchor ? "instruction_anchor"
                           : Origins.empty() ? "unmapped"
@@ -2061,6 +2074,15 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
             J.attribute("line", static_cast<int64_t>(I));
             J.attribute("mapping_status", Row.MappingStatus);
             J.attribute("object_id", Prefix + std::to_string(I));
+            if (!Slim && !View.Assembly.empty()) {
+              const auto Asm = View.Assembly.find(I);
+              if (Asm != View.Assembly.end())
+                J.attributeObject("x86_asm", [&] {
+                  J.attribute("source", Asm->second.Source);
+                  J.attribute("intel", Asm->second.Intel);
+                  J.attribute("att", Asm->second.ATT);
+                });
+            }
           });
         }
       });

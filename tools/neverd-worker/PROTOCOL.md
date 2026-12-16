@@ -969,6 +969,15 @@ boundaries. A module association is an unverified `container_assertion`,
 not runtime/producer authentication. The worker forwards the backend's profile,
 fidelity, storage and redaction fields without reinterpreting them.
 
+### Inline assembly in source rows
+
+An x86 or x64 C source row may carry an optional `x86_asm` object with
+`source`, `intel` and `att` strings. The latter two are reading alternatives
+for the exact single-line fragment `source`, not extra instructions or
+recompilable output. Apply only one unambiguous match on that row after
+decoration. The canonical `text`, source byte offsets, edits, mappings and
+addresses do not change. Absent alternatives leave the source untouched.
+
 ## Variable associations
 
 `source_variables` takes `{address,representation,source_options?}` for `c`,
