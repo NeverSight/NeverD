@@ -51,7 +51,7 @@ inline constexpr const char X86VmgexitCompilerDispatch[] = R"C(
 #ifndef __has_builtin
 #define __has_builtin(x) 0
 #endif
-#if !__has_builtin(__builtin_ia32_vmgexit_sev)
+#if !defined(__builtin_ia32_vmgexit_sev) && !__has_builtin(__builtin_ia32_vmgexit_sev)
 #define __builtin_ia32_vmgexit_sev(value) \
   __asm__ volatile("rep; vmmcall" :: "a"((uint64_t)(value)) : "memory")
 #endif
