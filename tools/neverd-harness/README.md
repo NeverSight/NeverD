@@ -1357,6 +1357,9 @@ Profiles without explicit reasoning control keep the existing 4,096-token
 target. Both paths respect the same model output and input limits.
 A checkpoint replaces the earlier state with an objective and short lists
 of facts, evidence references, open questions and immediate next steps.
+The handoff asks for individual requested values with their source labels,
+completed ranges and the next cursor. Its example ends with the objective
+string, but JSON field order does not affect validation.
 The visible JSON has a soft target of 2,048 tokens or the initial completion
 allowance, whichever is smaller. A larger retry allowance does not increase
 this target. If the previous checkpoint exceeds the target by the local
@@ -1364,8 +1367,9 @@ byte estimate, the next request includes its estimated size and names any
 list larger than half the target. The loop never slices accepted evidence
 to meet this target or requests an extra turn just to shorten a valid reply.
 
-The runtime permits one correction per segment.
-A malformed checkpoint can be generated again. An idle timeout reduces the
+The runtime permits one correction per segment. A syntax error gives the
+model a byte offset and a request for a complete new object, not the
+malformed draft. An idle timeout reduces the
 source segment. If the provider explicitly reports output exhaustion, the
 retry halves the source segment and uses available summary headroom.
 If the normal one-eighth share is below 4,096 tokens, the retry can reserve

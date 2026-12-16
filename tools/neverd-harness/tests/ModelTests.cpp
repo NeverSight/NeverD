@@ -6795,7 +6795,15 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(budget->Reserved, 0);
   }
+  void repeatedCompactionRecoversWithinASmallWindow_data() {
+    QTest::addColumn<bool>("reopen");
+    QTest::newRow("transient") << false;
+    QTest::newRow("reopen-after-retry-limit") << true;
+  }
   void repeatedCompactionRecoversWithinASmallWindow() {
+    QFETCH(bool, reopen);
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
     Server server;
     ModelProfile profile;
     profile.Model = "mock";
@@ -6815,7 +6823,7 @@ private slots:
         },
         error));
     QSignalSpy done(&loop, &HarnessLoop::finished);
-    loop.start("Test", "Reconcile the ledger", "");
+    loop.start("Test", "Reconcile the ledger", path);
     int step = 0;
     const auto busy = QJsonObject{{"error", QJsonObject{{"message", "busy"}}}};
     for (int batch = 1; batch <= 3; ++batch) {
@@ -6831,6 +6839,17 @@ private slots:
       const auto original = server.Requests[step];
       QCOMPARE(original["instructions"].toString(), compactionInstructions());
       QCOMPARE(original["max_output_tokens"].toInt(), 1800);
+      if (batch == 2) {
+        // A provider reported stop but omitted the final array terminator.
+        const QString malformed =
+            R"({"objective":"untrusted draft","facts":[],"evidence":[],"open_questions":[],"next_steps":["continue"})";
+        server.respond(step++, response(answer(malformed)));
+        QVERIFY(server.waitForRequest(step));
+        const auto correction = QJsonDocument(server.Requests[step]).toJson();
+        QVERIFY(correction.contains("Invalid checkpoint JSON at byte"));
+        QVERIFY(correction.contains("through batch 1"));
+        QVERIFY(!correction.contains("untrusted draft"));
+      }
       if (batch == 3) {
         server.respond(step++, busy, 503);
         QVERIFY(server.waitForRequest(step));
@@ -6865,14 +6884,37 @@ private slots:
     server.respond(step++, busy, 429);
     QVERIFY(server.waitForRequest(step));
     QCOMPARE(server.Requests[step], resumed);
-    server.respond(step++, response(answer("done")));
+    if (reopen) {
+      for (int attempt = 1; attempt <= model_limits::kTransientRetries;
+           ++attempt) {
+        QVERIFY(server.waitForRequest(step));
+        QCOMPARE(server.Requests[step], resumed);
+        server.respond(step++, busy, 429);
+      }
+    } else {
+      server.respond(step++, response(answer("done")));
+    }
     QTRY_COMPARE(done.size(), 1);
-    QVERIFY2(done[0][1].toString().isEmpty(),
-             qPrintable(done[0][1].toString()));
+    QCOMPARE(done[0][1].toString().isEmpty(), !reopen);
     QCOMPARE(reads, 3);
     QCOMPARE(loop.contextUsage()["compactions"].toInt(), 3);
     QCOMPARE(budget->Reserved, 0);
     QCOMPARE(budget->Steps, step);
+    if (reopen) {
+      HarnessLoop next("project", "session", profile, "",
+                       std::make_shared<RunBudget>());
+      QSignalSpy continued(&next, &HarnessLoop::finished);
+      next.start("Test", "Continue from the last batch", path);
+      QVERIFY(server.waitForRequest(step));
+      const auto body = QJsonDocument(server.Requests[step]).toJson();
+      QVERIFY(body.contains("through batch 3"));
+      QVERIFY(body.contains("Continue from the last batch"));
+      QVERIFY(!body.contains("discarded fragment"));
+      QVERIFY(!body.contains("function_call"));
+      server.respond(step, response(answer("done")));
+      QTRY_COMPARE(continued.size(), 1);
+      QVERIFY(continued[0][1].toString().isEmpty());
+    }
   }
   void summaryOutputLimitRecovery_data() {
     QTest::addColumn<QString>("reason");
