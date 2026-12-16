@@ -1286,7 +1286,10 @@ prefix and prior checkpoint are sent to the summarizer. Retained native tool
 evidence is not summarized again. The checkpoint
 preserves objectives, constraints, object IDs/hashes, evidenced facts/addresses,
 report paths, failed attempts and unfinished work. Native exchanges keep their
-signed blocks. The plain-text transcript omits opaque reasoning.
+signed blocks. The plain-text transcript omits opaque reasoning. It embeds
+JSON tool receipts directly instead of escaping their fields a second time,
+but only if re-encoding gives exactly the original bytes. This changes
+neither the stored evidence nor the provider-native history.
 Actual edit receipts, pending proposals and uncertain writes stay distinct in
 the checkpoint. Compaction statistics record the retained turns, tool batches,
 user requests and summary-request count only after successful installation.

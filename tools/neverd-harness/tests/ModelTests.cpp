@@ -5477,6 +5477,41 @@ private slots:
     profile.OutputTokens = 512;
     QVERIFY(checkpointGuidance(profile, {}).contains("512 tokens"));
   }
+  void checkpointTranscriptUnwrapsOnlyCanonicalReceipts() {
+    const QJsonObject receipt{
+        {"research_source", "R2"},
+        {"revision", "007"},
+        {"content",
+         QJsonArray{QJsonObject{{"type", "text"},
+                                {"text", "a \"quoted\" line\n北京"}}}},
+        {"complete", false}};
+    for (const auto protocol :
+         {ModelProtocol::Responses, ModelProtocol::Messages,
+          ModelProtocol::ChatCompletions}) {
+      QJsonArray history;
+      ProviderCodec::toolResults(protocol, history, {{"c1", "read", {}}},
+                                 {receipt});
+      const auto original = history;
+      const auto transcript = compactionTranscript(protocol, history).toUtf8();
+      QCOMPARE(history, original);
+      QVERIFY(transcript.size() <
+              QJsonDocument(history).toJson(QJsonDocument::Compact).size());
+      auto item = QJsonDocument::fromJson(transcript).object();
+      if (protocol == ModelProtocol::Messages)
+        item = item["content"].toArray().first().toObject();
+      const auto key =
+          protocol == ModelProtocol::Responses ? "output" : "content";
+      QCOMPARE(item[key].toObject(), receipt);
+      QVERIFY(transcript.contains("c1"));
+    }
+    const QString literal = R"({"n":1,"n":2})";
+    const QJsonObject noncanonical{{"type", "function_call_output"},
+                                   {"call_id", "c2"},
+                                   {"output", literal}};
+    const auto text =
+        compactionTranscript(ModelProtocol::Responses, {noncanonical});
+    QCOMPARE(QJsonDocument::fromJson(text.toUtf8()).object(), noncanonical);
+  }
   void semanticCompactionAndResume() {
     Server server;
     QTemporaryDir directory;

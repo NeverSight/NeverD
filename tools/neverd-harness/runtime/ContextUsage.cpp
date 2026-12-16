@@ -149,18 +149,41 @@ bool ContextUsage::restore(const QJsonObject &value) {
 
 QString compactionTranscript(ModelProtocol protocol,
                              const QJsonArray &history) {
+  // ProviderCodec::toolResults encodes a receipt as a JSON string for the
+  // wire. In the plain JSONL transcript that would escape the same object a
+  // second time. Unwrap only a byte-exact round trip, never arbitrary text,
+  // duplicate keys or numbers the JSON reader would round.
+  const auto unpack = [](QJsonObject &item, const char *key) {
+    const auto bytes = item.value(key).toString().toUtf8();
+    if (!bytes.startsWith('{'))
+      return;
+    const auto receipt = QJsonDocument::fromJson(bytes);
+    if (receipt.isObject() && receipt.toJson(QJsonDocument::Compact) == bytes)
+      item[key] = receipt.object();
+  };
   QString text;
   for (const auto &value : history) {
     auto item = value.toObject();
-    if (protocol == ModelProtocol::Responses && item["type"] == "reasoning")
-      continue;
-    if (protocol == ModelProtocol::ChatCompletions)
+    if (protocol == ModelProtocol::Responses) {
+      if (item.value("type") == "reasoning")
+        continue;
+      if (item.value("type") == "function_call_output")
+        unpack(item, "output");
+    }
+    if (protocol == ModelProtocol::ChatCompletions) {
       item.remove("reasoning_content");
+      if (item.value("role") == "tool")
+        unpack(item, "content");
+    }
     if (protocol == ModelProtocol::Messages && item["content"].isArray()) {
       QJsonArray content;
       for (const auto &block : item["content"].toArray()) {
         const auto type = block.toObject()["type"].toString();
-        if (type != "thinking" && type != "redacted_thinking")
+        if (type == "tool_result") {
+          auto result = block.toObject();
+          unpack(result, "content");
+          content.append(result);
+        } else if (type != "thinking" && type != "redacted_thinking")
           content.append(block);
       }
       if (content.isEmpty())
