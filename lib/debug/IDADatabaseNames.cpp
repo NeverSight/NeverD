@@ -73,7 +73,8 @@ IDADatabaseNames::load(const std::filesystem::path &Path,
   for (const auto &Range : Functions->Items) {
     const auto Name = NameAt.find(Range.Start);
     if (Name == NameAt.end() || Name->second->empty() ||
-        !Img.getSegmentFor(Range.Start))
+        !Img.isCodeAddress(normalizeCodeAddress(Range.Start, Img.Arch,
+                                                Img.Mode)))
       continue;
     FunctionSym Function;
     Function.Name = *Name->second;

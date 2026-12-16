@@ -1057,7 +1057,8 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
   std::ofstream(Source)
       << "__attribute__((visibility(\"hidden\"), noinline)) int inc(int x) {"
          " return x + 1; }\n"
-         "int twice(int x) { return inc(x) * 2; }\n";
+         "int twice(int x) { return inc(x) * 2; }\n"
+         "__attribute__((used)) static int mapped_data = 7;\n";
   const auto Build = [&](const fs::path &Output, bool Strip) {
     std::vector<std::string> Args = {"--target=x86_64-linux-gnu",
                                      "-O1",
@@ -1089,11 +1090,13 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
     return 0;
   };
   const uint64_t Inc = Symbol("inc"), Twice = Symbol("twice");
-  ASSERT_TRUE(Inc && Twice);
+  const uint64_t Data = Symbol("mapped_data");
+  ASSERT_TRUE(Inc && Twice && Data);
   std::ifstream Input(Library, std::ios::binary);
   const std::string Bytes((std::istreambuf_iterator<char>(Input)), {});
   const auto Digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(Bytes));
-  const auto Write = [&](const fs::path &Path, const std::string &Hash) {
+  const auto Write = [&](const fs::path &Path, const std::string &Hash,
+                         bool OnlyData = false) {
     ida_test::Records Contents{
         {ida_test::key(Inc, 'N'), "plus_one"},
         {ida_test::key(Twice, 'N'), "double_it"},
@@ -1102,6 +1105,14 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
         {"N$ funcs", ida_test::le64(ida_test::FunctionsNode)},
         {"NRoot Node", ida_test::le64(ida_test::RootNode)},
         {ida_test::key(ida_test::RootNode, 'S', 0x545), Hash}};
+    if (OnlyData) {
+      Contents.erase(ida_test::key(Inc, 'N'));
+      Contents.erase(ida_test::key(Twice, 'N'));
+      Contents.erase(ida_test::functionRange(Inc, 4).first);
+      Contents.erase(ida_test::functionRange(Twice, 4).first);
+    }
+    Contents.emplace(ida_test::key(Data, 'N'), "not_a_function");
+    Contents.insert(ida_test::functionRange(Data, 4));
     std::ofstream(Path, std::ios::binary)
         << ida_test::database(Contents, /*Split=*/true)->getBuffer().str();
   };
@@ -1131,6 +1142,17 @@ TEST_F(ELFFunctionListingTest, AnIDADatabaseNamesWhatNothingElseNames) {
       exec(ndBin(), {"decompile", "-o", Plain.string(), Library.string()});
   ASSERT_EQ(Again.exitCode, 0) << Again.err;
   EXPECT_EQ(Read(Plain).find("plus_one"), std::string::npos) << Read(Plain);
+
+  EXPECT_EQ(Text.find("not_a_function"), std::string::npos) << Text;
+  const fs::path DataOnly = tmpFile("ida-data-only.i64");
+  Write(DataOnly, std::string(Digest.begin(), Digest.end()), /*OnlyData=*/true);
+  const auto NoCode =
+      exec(ndBin(), {"decompile", "--ida-database", DataOnly.string(), "-o",
+                     tmpFile("ida-data-only.c.out").string(), Library.string()});
+  EXPECT_NE(NoCode.exitCode, 0);
+  EXPECT_NE(NoCode.err.find("no function names where the image maps code"),
+            std::string::npos)
+      << NoCode.err;
 
   const fs::path Other = tmpFile("ida-other.i64");
   Write(Other, std::string(32, '\x5A'));
