@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.40"
+  version: "1.41"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Match compact caption and tool highlights in Widgets and Quick. Use borderless tooltips except in high contrast."
+  changelog: "Measure Harness type at matched display scales. Keep navigation labels stable on selection and size prose and code independently."
 ---
 # Qt UI Design
 

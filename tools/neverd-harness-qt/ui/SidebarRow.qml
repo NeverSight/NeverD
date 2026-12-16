@@ -28,7 +28,7 @@ Item {
     signal clicked()
     signal foldRequested()
     signal menuRequested(var origin)
-    implicitHeight: row.foldable ? Theme.controlHeight : Theme.rowHeight
+    implicitHeight: Theme.navigationHeight
     // The pointer on the row, or the keyboard: a click leaves the row as it
     // was, so its glyph comes back when the pointer goes.
     readonly property bool engaged: pointer.hovered || nameButton.visualFocus

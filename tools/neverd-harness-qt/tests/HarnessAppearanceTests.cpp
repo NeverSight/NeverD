@@ -1282,6 +1282,13 @@ ApplicationWindow {
       QCoreApplication::processEvents();
     };
     QTRY_VERIFY(find("settingsSearch"));
+    auto *general = find("settingsGeneral");
+    QVERIFY(general);
+    const auto navFont = [&] {
+      return general->property("font").value<QFont>();
+    };
+    const auto selected = navFont();
+    QVERIFY(general->property("checked").toBool());
     auto *save = find("saveWorkspaceSettings");
     QVERIFY(save);
     QTRY_VERIFY(save->width() > 0 &&
@@ -1289,6 +1296,9 @@ ApplicationWindow {
                     view->width() - 10);
     click("settingsAppearance");
     QTRY_VERIFY(find("harnessLanguage"));
+    QVERIFY(!general->property("checked").toBool());
+    QCOMPARE(navFont().weight(), selected.weight());
+    QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
     find("settingsSearch")->setProperty("text", "archiv");
@@ -1524,6 +1534,30 @@ ApplicationWindow {
     QCOMPARE(appearance.language(), "zh-CN");
     QVERIFY(save.evaluate().toString().isEmpty());
     QCOMPARE(appearance.preferences(), defaults);
+  }
+
+  void automaticReadingSizesStayIndependentOfOverrides() {
+    QTemporaryDir directory;
+    const auto unit =
+        72.0 / QGuiApplication::primaryScreen()->logicalDotsPerInchY();
+    QFont desktop = QGuiApplication::font();
+    desktop.setPointSizeF(14 * unit);
+    HarnessAppearance appearance(directory.path(), desktop);
+    appearance.refresh();
+    const auto defaults = appearance.defaults();
+    QCOMPARE(defaults.value("interfacePx").toInt(), 14);
+    QCOMPARE(defaults.value("conversationPx").toInt(), 14);
+    QCOMPARE(defaults.value("codePx").toInt(), 13);
+    QCOMPARE(appearance.conversationPoints(), 14 * unit);
+    QCOMPARE(appearance.codePoints(), 13 * unit);
+
+    auto values = appearance.preferences();
+    values["interfacePx"] = 18;
+    QVERIFY(appearance.save(values).isEmpty());
+    QCOMPARE(appearance.interfaceFont().pointSizeF(), 18 * unit);
+    QCOMPARE(appearance.conversationPoints(), 14 * unit);
+    QCOMPARE(appearance.codePoints(), 13 * unit);
+    QCOMPARE(appearance.defaults(), defaults);
   }
 
   void defaultAndOverride() {

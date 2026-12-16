@@ -384,12 +384,15 @@ right to resize the list. The standalone window saves its width on release.
 Opening a side chat or narrowing the window can temporarily limit it.
 Double-click the divider to restore automatic sizing.
 
-Controls use the bundled Noto families at a minimum of 14 logical pixels.
-Chat text is a step larger. Mixed Chinese and Latin text uses the bundled CJK
-fallback even in Markdown. Inline code uses bold JetBrains Mono NL on a
-rounded background that follows line wrapping. Fenced code keeps its own
-panel. Headings and bold text stand out from the body, links use the theme's
-link color, and horizontal rules separate table rows.
+By default, controls and chat use the desktop reading size with a minimum
+of 14 logical pixels. Code starts one logical pixel smaller. For example, a
+14 px desktop default gives 14 px controls, 14 px chat and 13 px code.
+Changing one size in **Appearance** leaves the other two alone. Mixed Chinese
+and Latin text uses the bundled Noto families even in Markdown. Inline code
+uses bold JetBrains Mono NL on a rounded background that follows line
+wrapping. Fenced code keeps its own panel. Headings and bold text stand out
+from the body, links use the theme's link color, and horizontal rules
+separate table rows.
 The Windows build uses FreeType grayscale rendering when available unless
 you explicitly select a Qt platform backend.
 

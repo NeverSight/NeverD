@@ -8,7 +8,7 @@ Surface {
     // A card beside the conversation, in its ground; over a narrow window it
     // floats and takes a floating surface's outline.
     property bool floating: false
-    color: Theme.surface
+    color: Theme.navigationSurface
     border.width: floating || Theme.highContrast ? 1 : 0
     border.color: Theme.borderStrong
     radius: Theme.radius

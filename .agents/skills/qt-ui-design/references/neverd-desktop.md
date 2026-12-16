@@ -2053,11 +2053,9 @@ dense tool window; a window that holds a conversation takes these instead
   of 800. Codex scales its corners by 1.25 where the browser draws them as
   superellipses; Qt draws arcs of a circle, where 8 at 30 high reads as its
   10 does.
-- Keep NeverD's order of surfaces. Codex's content is a card lighter than its
-  side list (5% of white over the window). NeverD's views (`Base`, #1E1E1E)
-  are darker than its chrome (`Window`, #252526), as an editor is beside its
-  side bar. The Agent keeps that: the side list and the right panel take
-  `Window`, the conversation `Base`. No literal or alpha mix copies the lift.
+- Keep the side list and panel a step lighter than the conversation in
+  graphite. Use `Theme.navigationSurface` and `Theme.content`, not hard-coded
+  colors from a screenshot. Keep the light and high-contrast theme roles.
 - Part surfaces by their fills, and by lines only where the fills are one.
   The hairlines between the side list, the conversation and the panel are
   gone in the dark and light themes and drawn in the high contrast ones
@@ -2078,14 +2076,26 @@ dense tool window; a window that holds a conversation takes these instead
   button shows then too. The same quiet fill marks a toggle that is on and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
-- Use a type scale in steps of the desktop's interface size, never fixed
-  pixels: 0.93 for notes, 1.15 for a sheet's title, and 2 for the one line of
-  a start page. One size with secondary text quieted by
-  color, the workbench's rule, left the window without a first thing to read.
-- Center what an empty window says: the mark, one line at twice the text
-  size in the regular weight, a sentence at a measure of 480, and its two
-  buttons, in the middle of the pane and a twelfth of its height above it. At
-  the left edge of an 800-wide column the same block read as stranded.
+- Compare the same words at the same device scale, including selected and
+  resting rows. Measure glyphs, weight and row pitch separately. A heavy
+  selected label can look larger even if the point size never changes.
+  Use regular text on the settings rail and mark selection with its fill;
+  retain keyboard focus and high-contrast cues. At the default reading size
+  aim for 30 logical pixels per navigation row, 1 between rows and a 32-high
+  search field. Grow with font metrics. Do not shrink toolbar hit areas.
+- Use the desktop reading size (at least 14 logical pixels by default) for
+  controls, conversation and both composers. Start code one logical pixel
+  smaller. Keep all three overrides independent and check that the settings
+  preview agrees with the rendered text. Preserve fractional desktop sizes.
+  Keep ordinary Markdown at regular weight so bold, links, code and headings
+  remain distinct. Try a short prompt near a line break in English and CJK.
+- Scale notes, sheet headings and the welcome title relative to the interface
+  (roughly 13, 16 and 22 at a 14 px base). Keep settings actions aligned with
+  the form on both wide and narrow windows, including RTL.
+- Center the welcome title, supporting sentence and actions in the pane,
+  a twelfth of its height above the middle. If the translation fits on one
+  line in that column, let it. Limit longer, wrapping copy to 480 logical
+  pixels. Check Chinese for a few characters stranded on a line by themselves.
 - Show who spoke by where a message stands. The person's words are in a
   bubble at the trailing edge, as wide as they are within four fifths of the
   column, in `Window` without an outline; an answer is plain across the

@@ -337,8 +337,6 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
           character.setFontWeight(QFont::Bold);
         else if (character.isAnchor())
           character.setFontWeight(QFont::DemiBold);
-        else if (character.fontWeight() == QFont::Normal)
-          character.setFontWeight(QFont::Medium);
         // Preserve the parsed heading level for selection and accessibility.
         if (heading && font.pointSizeF() > 0) {
           character.clearProperty(QTextFormat::FontSizeAdjustment);

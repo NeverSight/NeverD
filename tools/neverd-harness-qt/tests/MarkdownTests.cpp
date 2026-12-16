@@ -27,6 +27,7 @@ private slots:
     const auto plain = text.find("Plain").charFormat();
     const auto strong = text.find("strong").charFormat();
     const auto code = text.find("sample.id").charFormat();
+    QCOMPARE(plain.fontWeight(), int(QFont::Normal));
     QVERIFY(strong.fontWeight() > plain.fontWeight());
     QVERIFY(strong.foreground() != plain.foreground());
     QCOMPARE(text.find("link").charFormat().foreground().color(),

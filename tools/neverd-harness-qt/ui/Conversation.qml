@@ -102,7 +102,7 @@ Surface {
                     text: conversation.backend.activeId ? qsTr("Bring your leads together here") : qsTr("Your next research project starts here")
                     color: Theme.text
                     font.pointSize: Theme.heroPointSize
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Medium
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
@@ -117,7 +117,9 @@ Surface {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 480
+                    // Let a short translation fit on one line. Keep the
+                    // narrower measure for text that needs to wrap.
+                    Layout.maximumWidth: implicitWidth <= parent.width ? parent.width : 480
                     Layout.alignment: Qt.AlignHCenter
                 }
                 RowLayout {

@@ -19,6 +19,9 @@ QtObject {
     readonly property FontMetrics baseMetrics: FontMetrics { font: theme.baseFont }
     readonly property int rowHeight: Math.max(34, Math.ceil(baseMetrics.height) + 12)
     readonly property int controlHeight: rowHeight + 2
+    // A navigation list has its own rhythm. Keep form controls, caption
+    // targets and the composer independent of the list's spacing.
+    readonly property int navigationHeight: Math.max(30, Math.ceil(baseMetrics.height) + 8)
     // Controls, cards and the conversation use progressively softer corners.
     readonly property int controlRadius: 10
     readonly property int toolRadius: 9
@@ -50,6 +53,7 @@ QtObject {
     function tint(c, opacity) { return Qt.rgba(c.r, c.g, c.b, opacity) }
     readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
     readonly property color surface: graphite ? Qt.darker(chrome("Base"), 1.45) : chrome("Window")
+    readonly property color navigationSurface: graphite ? chrome("Base") : surface
     readonly property color content: graphite ? Qt.darker(chrome("Base"), 1.16) : chrome("Base")
     readonly property color raised: chrome("Input")
     readonly property color userBubble: graphite ? Qt.lighter(chrome("Window"), 1.2) : chrome("Window")
@@ -82,7 +86,7 @@ QtObject {
     // stays on its main button. High contrast fills nothing there and uses
     // the checked tool button's colors.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
-    readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : chrome("Text")
+    readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
     readonly property color selected: chrome("ListSelection")
     readonly property color selectedText: chrome("ListSelectionText")
@@ -138,14 +142,13 @@ QtObject {
     readonly property color windowEdge: chrome("WindowEdge")
     readonly property color windowShadow: chrome("WindowShadow")
     readonly property color error: appearance.themeColor("ListingError", mode)
-    // The type scale, in steps of the desktop's interface size: notes a
-    // little under it, a sheet's title a step above it, and one line twice
-    // its size where a window has nothing else to say.
+    // Keep notes, sheet headings and the empty state relative to the
+    // interface. Reading and code sizes can be changed independently.
     readonly property real smallPointSize: basePointSize * 0.91
     readonly property real bodyPointSize: appearance.conversationPoints
     readonly property real codePointSize: appearance.codePoints
     readonly property real titlePointSize: basePointSize * 1.14
-    readonly property real heroPointSize: basePointSize * 1.9
+    readonly property real heroPointSize: basePointSize * 1.57
     // Behind a modal dialog, as Qt's Basic style dims, a little lighter in
     // the light themes.
     readonly property color dim: Qt.rgba(0, 0, 0, light ? 0.3 : 0.5)

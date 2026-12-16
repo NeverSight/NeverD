@@ -113,3 +113,8 @@ using the local implementation and the existing Microsoft glyphs.
 The subsequent Widgets review carried that geometry across the main frame,
 dialogs and docks. Check both toolkit implementations of tooltips against
 the same workbench colors, including the outline in both contrast themes.
+
+The Harness typography review compared the same navigation labels in
+the supplied Codex screenshot and a native Retina capture. The desktop
+profile records the resulting type and spacing checks. No external fonts,
+stylesheets or images were added.

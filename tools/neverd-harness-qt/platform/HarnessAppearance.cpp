@@ -1,4 +1,4 @@
-//===- HarnessAppearance.cpp - Standalone appearance settings --------------===//
+//===- HarnessAppearance.cpp - Standalone appearance settings -------------===//
 //
 // NeverD Decompiler
 //
@@ -151,11 +151,17 @@ QString HarnessAppearance::systemLanguage(const QStringList &preferred) {
   return "en";
 }
 
+// Give the wider monospace face one logical pixel less than prose. Derive
+// both from the desktop, never from another role's saved override.
+qreal HarnessAppearance::defaultCodePoints() const {
+  return DesktopFont.pointSizeF() - PointsPerPixel;
+}
+
 QVariantMap HarnessAppearance::defaults() const {
-  const auto px = DesktopFont.pointSizeF() / PointsPerPixel;
-  return {{"interfacePx", qRound(px)},
-          {"conversationPx", qRound(px * 1.1)},
-          {"codePx", qRound(px * 1.1 * 0.94)}};
+  const auto px = qRound(DesktopFont.pointSizeF() / PointsPerPixel);
+  return {{"interfacePx", px},
+          {"conversationPx", px},
+          {"codePx", qRound(defaultCodePoints() / PointsPerPixel)}};
 }
 
 qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
@@ -164,11 +170,11 @@ qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
 }
 
 qreal HarnessAppearance::conversationPoints() const {
-  return points("conversationPx", DesktopFont.pointSizeF() * 1.1);
+  return points("conversationPx", DesktopFont.pointSizeF());
 }
 
 qreal HarnessAppearance::codePoints() const {
-  return points("codePx", DesktopFont.pointSizeF() * 1.1 * 0.94);
+  return points("codePx", defaultCodePoints());
 }
 
 void HarnessAppearance::updateFonts() {

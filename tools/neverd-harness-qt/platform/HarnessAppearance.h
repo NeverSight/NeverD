@@ -1,4 +1,4 @@
-//===- HarnessAppearance.h - Standalone appearance settings ------*- C++ -*-===//
+//===- HarnessAppearance.h - Standalone appearance settings -----*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -77,6 +77,7 @@ signals:
 private:
   void showTheme();
   void updateFonts();
+  qreal defaultCodePoints() const;
   qreal points(const QString &key, qreal automatic) const;
   const QString Path;
   const QFont DesktopFont;

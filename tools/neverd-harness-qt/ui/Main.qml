@@ -311,8 +311,8 @@ ApplicationWindow {
                         text: (backend.activeProject.name || "")
                               + (backend.activeProject.sessionTitle ? "  /  " + backend.activeProject.sessionTitle : "")
                         color: window.active ? Theme.text : Theme.secondary
-                        font.weight: Font.DemiBold
-                        font.pointSize: Theme.titlePointSize
+                        font.weight: Font.Medium
+                        font.pointSize: Theme.basePointSize
                         elide: Text.ElideRight
                     }
                     RowLayout {
