@@ -31,6 +31,7 @@
 #include "llvm/Support/StringSaver.h"
 
 #include <cassert>
+#include <iterator>
 #include <utility>
 
 namespace neverd::types {
@@ -1714,7 +1715,8 @@ private:
                                           : "expected a type");
       return false;
     }
-    Spec.Type = qualified(Spec.Type, Spec.Const, Spec.Volatile);
+    if (Spec.Const || Spec.Volatile)
+      Spec.Type = qualified(std::move(Spec.Type), Spec.Const, Spec.Volatile);
     return true;
   }
 
@@ -2527,11 +2529,14 @@ private:
       take();
       return Function;
     }
+    // Keep the growing list local. A library retains each prototype, so
+    // allocate only the finished list in its parameter vector.
+    llvm::SmallVector<Parameter, 4> Parameters;
     while (!Failed) {
       if (accept("...")) {
         Function->Variadic = true;
         expect(")", "after '...'");
-        return Function;
+        break;
       }
       // The parameter's type and declarator are a parameter's.
       const bool Enclosing = InParameter;
@@ -2539,12 +2544,13 @@ private:
       auto Leave = llvm::make_scope_exit([&] { InParameter = Enclosing; });
       Specifiers Spec;
       if (!specifiers(Spec))
-        return Function;
+        break;
       Parameter Param;
       Token NameToken = peek();
-      Param.Type = declarator(Spec.Type, Param.Name, NameToken, true);
+      Param.Type =
+          declarator(std::move(Spec.Type), Param.Name, NameToken, true);
       if (Failed)
-        return Function;
+        break;
       // An array or a function passes as a pointer to it.
       if (Param.Type->Kind == TypeExprKind::Array)
         Param.Type = makePointer(Param.Type->Element, pointerSize());
@@ -2553,12 +2559,14 @@ private:
       // A default argument says nothing of the type.
       if (accept("="))
         constant();
-      Function->Params.push_back(std::move(Param));
+      Parameters.push_back(std::move(Param));
       if (accept(","))
         continue;
       expect(")", "after the parameters");
       break;
     }
+    Function->Params.assign(std::make_move_iterator(Parameters.begin()),
+                            std::make_move_iterator(Parameters.end()));
     return Function;
   }
 
