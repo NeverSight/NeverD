@@ -3246,6 +3246,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
+                "analysis.cil-source-recovery": "experimental",
+                "analysis.wasm-source-recovery": "experimental",
                 "analysis.instruction-reference": "experimental",
                 "analysis.ir-reference": "experimental",
                 "analysis.x86-legacy-source": "experimental",
@@ -3284,6 +3286,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
         no_surfaces = {"c": [], "python": [], "cli": [], "json": []}
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
+            "analysis.cil-source-recovery": no_surfaces,
+            "analysis.wasm-source-recovery": no_surfaces,
             "analysis.object-inspector": {
                 "c": [
                     "neverd_object_inspector_json_v1",
