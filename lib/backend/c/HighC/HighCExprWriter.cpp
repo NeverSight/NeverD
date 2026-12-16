@@ -3557,7 +3557,6 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                     c_library::portableScalarParameterType(*Callee, I);
                 !Portable.empty())
               Spelled = Portable.str();
-          std::string Text = exprStrAsTypedArg(*Op, Expected, Spelled);
           // A selected source declaration can spell an integer pointee as
           // long while the machine carrier and local fields use int32_t.
           // Equal widths do not make those C pointer types compatible. The
@@ -3569,8 +3568,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               llvm::StringRef(Expected->Pointee->SourceName)
                   .starts_with("__typeof__(__builtin_choose_expr(") &&
               !c_library::portableScalarDeclaration(*Callee, Name).empty();
-          if (((Header && Typedef) || PointerUnion || PortablePointer) &&
-              Text != "0" && !llvm::StringRef(Text).starts_with("(void*)"))
+          // Those declarations convert as they say; any other the unit
+          // declares takes an object pointer of another type by a cast to
+          // its parameter's.
+          const bool OwnConversion =
+              (Header && Typedef) || PointerUnion || PortablePointer;
+          std::string Text = exprStrAsTypedArg(*Op, Expected, Spelled,
+                                               /*Declared=*/!OwnConversion);
+          if (OwnConversion && Text != "0" &&
+              !llvm::StringRef(Text).starts_with("(void*)"))
             Text =
                 "(void*)" +
                 std::string(printsAsInteger(*Op, Text) ? "(uintptr_t)" : "") +
@@ -5936,10 +5942,28 @@ HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
 
 std::string
 HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
-                               const std::optional<std::string> &Spelled) {
+                               const std::optional<std::string> &Spelled,
+                               bool Declared) {
   std::string Text = typedArgumentText(E, Expected, Spelled);
   // The type a conversion names, as the declaration spells the parameter.
   auto Parameter = [&] { return Spelled ? *Spelled : typeToC(Expected); };
+  // A local the function declares floating, passed to an integer or pointer
+  // parameter its callee's declaration gives, passes its bits, as the
+  // integer register that carries it holds them: Go passes a value's words
+  // so, whatever a caller's typed local makes of them.
+  if (Declared && Expected &&
+      (Expected->Kind == NdTypeKind::Ptr ||
+       (Expected->Kind == NdTypeKind::Int && !Expected->IsEnum)))
+    if (const TypeRef Held = declaredTypeNamed(Text);
+        Held && Held->Kind == NdTypeKind::Float &&
+        (Held->Size == 4 || Held->Size == 8) &&
+        (Expected->Kind == NdTypeKind::Ptr
+             ? Held->Size == pointerBytes(Opts.TheArch)
+             : Expected->Size == Held->Size))
+      return "(" + Parameter() + ")" +
+             (Expected->Kind == NdTypeKind::Ptr ? "(uintptr_t)" : "") +
+             "__builtin_bit_cast(" +
+             (Held->Size == 8 ? "uint64_t" : "uint32_t") + ", " + Text + ")";
   // A pointer converts to an integer parameter, which C does not do itself:
   // an address, or a value printed as a pointer, as Go's removefinalizer
   // takes an eface's data word.
@@ -5993,6 +6017,109 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
         Held->Pointee->SourceName != Expected->Pointee->SourceName &&
         declaredAs(Held, "") != Parameter())
       return "(" + Parameter() + ")" + castOperand(Text);
+  // And one to a parameter its callee's declaration points to a value of
+  // another type, as Go passes a note's first member, `&n.key`, the note's
+  // own address: C converts between object pointers implicitly only through
+  // void *.
+  auto ObjectPointer = [](const TypeRef &Type) {
+    return Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+           Type->Pointee->Kind != NdTypeKind::Void &&
+           Type->Pointee->Kind != NdTypeKind::Func;
+  };
+  if (Declared && ObjectPointer(Expected)) {
+    // The pointer type the argument's text has: a name's, a member's it
+    // loads (`f->file`), as the value or the definition it is forwarded
+    // from, or a member's it is the address of (`&o->m`).
+    TypeRef Held = declaredTypeNamed(Text);
+    if (!Held)
+      Held = printedPointerType(E);
+    if (!Held)
+      if (const HighExpr *Source = printedPointerSource(E))
+        Held = printedPointerType(*Source);
+    if (!Held && llvm::StringRef(Text).starts_with("&")) {
+      const HighExpr *Inner = peelIntegerViewOps(&E);
+      if (!Inner)
+        Inner = &E;
+      for (unsigned Follow = 0;
+           Follow < limits::kMaxIntegerViewUnwrapDepth &&
+           (Inner->Kind == ExprKind::Var || Inner->Kind == ExprKind::Phi);
+           ++Follow) {
+        const auto Forward =
+            ValueForward.find(copyForwardName(varName(Inner->Var)));
+        if (Forward == ValueForward.end() || !Forward->second)
+          break;
+        Inner = peelIntegerViewOps(Forward->second);
+        if (!Inner)
+          Inner = Forward->second;
+      }
+      // The address of a member, the outermost at its offset or one nested
+      // at that member's start, which typedArgumentText chose.
+      if (Inner->Kind != ExprKind::Var && Inner->Kind != ExprKind::Phi &&
+          Inner->Kind != ExprKind::Load && typedMemberAccess(*Inner))
+        if (const auto Peeled = typedPointerOffset(*Inner))
+          if (const TypeRef Record = declaredRecordPointee(*Peeled->first)) {
+            const std::string Wanted = typeToC(Expected->Pointee);
+            TypeRef Outermost;
+            bool Matches = false;
+            TypeRef Level = Record;
+            uint64_t Offset = Peeled->second;
+            for (unsigned Depth = 0;
+                 Level && Depth < limits::kMaxIntegerViewUnwrapDepth &&
+                 !Matches;
+                 ++Depth) {
+              if (Dbg)
+                Dbg->completeType(Level);
+              TypeRef Next;
+              uint64_t NextOffset = 0;
+              for (size_t K = 0; K < Level->FieldDisplayOffsets.size() &&
+                                 K < Level->FieldDisplayTypes.size();
+                   ++K) {
+                const TypeRef &Member = Level->FieldDisplayTypes[K];
+                const uint64_t Start = Level->FieldDisplayOffsets[K];
+                if (!Member || Start > Offset || Offset >= Start + Member->Size)
+                  continue;
+                if (Start == Offset) {
+                  if (!Outermost)
+                    Outermost = Member;
+                  if (typeToC(Member) == Wanted)
+                    Matches = true;
+                }
+                if (Member->Kind == NdTypeKind::Struct && !Next) {
+                  Next = Member;
+                  NextOffset = Offset - Start;
+                }
+              }
+              Level = Next;
+              Offset = NextOffset;
+            }
+            // The text names the outermost member as typedMemberAccess
+            // spells it without entering a nested one; a nested one of the
+            // parameter's type where it names another.
+            const auto Outer =
+                typedMemberAccess(*Inner, 0, /*EnterNestedAtZero=*/false);
+            const bool NamesOutermost =
+                Outer && llvm::StringRef(Text).drop_front() == *Outer;
+            if (NamesOutermost ? Outermost && typeToC(Outermost) == Wanted
+                               : Matches)
+              return Text;
+            if (Outermost)
+              Held = NdType::makePtr(Outermost);
+          }
+    }
+    // A pointer to the same record, whatever its qualifiers, converts as C
+    // converts it; one to another type by a cast to the parameter as the
+    // callee's declaration spells it (debugExternPrototype): `struct T`
+    // names no type where a header's T is a typedef of an untagged record.
+    const std::string Wanted =
+        Spelled ? *Spelled : declarationToC(Expected, "");
+    const bool SameRecord =
+        ObjectPointer(Held) && Held->Pointee->Kind == NdTypeKind::Struct &&
+        Expected->Pointee->Kind == NdTypeKind::Struct &&
+        !Held->Pointee->SourceName.empty() &&
+        Held->Pointee->SourceName == Expected->Pointee->SourceName;
+    if (ObjectPointer(Held) && !SameRecord && declaredAs(Held, "") != Wanted)
+      return "(" + Wanted + ")" + castOperand(Text);
+  }
   return Text;
 }
 
@@ -6938,8 +7065,27 @@ HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
       !PtrTy->Pointee || PtrTy->Pointee->Size == 0 ||
       PtrTy->Pointee->Size != Stride)
     return std::nullopt;
+  // A variable whose own type is not that pointer, as one that holds the
+  // pointer a member it loads has (`v = list->List.array`) can be, indexes
+  // as the pointer its value is: its declaration is its own type's.
+  if (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi) {
+    TypeRef Own = statedVariableType(Base->Var);
+    if (!Own)
+      Own = Base->Type;
+    if (BasePath == copyForwardName(varName(Base->Var)) &&
+        (!Own || Own->Kind != NdTypeKind::Ptr ||
+         typeToC(Own) != typeToC(PtrTy)))
+      BasePath = "((" + typeToC(PtrTy) + ")(uintptr_t)" + BasePath + ")";
+  }
   completeDisplayRecord(Dbg, PtrTy);
   completeDisplayRecord(Dbg, PtrTy->Pointee);
+  // A record element is read by its definition, which the unit holds or
+  // asks for (wantRecord), as a member of one is (typedMemberAccess).
+  if (PtrTy->Pointee->Kind == NdTypeKind::Struct && !PtrTy->Pointee->IsEnum &&
+      !definesRecord(PtrTy->Pointee)) {
+    wantRecord(PtrTy->Pointee);
+    return std::nullopt;
+  }
   TypedIndexAccess Out;
   Out.ElemType = PtrTy->Pointee;
   // An access narrower than the element reads the member at its start of
@@ -7371,6 +7517,21 @@ HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
   if (!Path)
     return std::nullopt;
   auto Access = recordMemberAccess(*Base, *Path);
+  // A local the unit declares a pointer to another record, as Go's itab
+  // and its type share an interface's first word, reads this record's
+  // member through a pointer to it: its declaration does not have it.
+  if (Access && (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi)) {
+    const std::string Name = copyForwardName(varName(Base->Var));
+    const auto Declared = DeclaredCTypes.find(Name);
+    if (Declared != DeclaredCTypes.end() && Declared->second &&
+        Declared->second->Kind == NdTypeKind::Ptr &&
+        Declared->second->Pointee &&
+        Declared->second->Pointee->Kind == NdTypeKind::Struct &&
+        Declared->second->Pointee->SourceName != Record->SourceName &&
+        llvm::StringRef(*Access).starts_with(Name + "->"))
+      Access = "((" + typeToC(NdType::makePtr(Record)) + ")(uintptr_t)" + Name +
+               ")" + Access->substr(Name.size());
+  }
   // An array read or written whole as one scalar, as Go copies a `sigset`
   // ([2]uint32) in one word: C assigns no array, and an array read as a
   // value is its address.  The access goes through a scalar of its width

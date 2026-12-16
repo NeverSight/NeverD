@@ -2861,6 +2861,31 @@ void HighCWriter::collectFieldLoadTypes(const HighFunc &Func) {
   }
 }
 
+void HighCWriter::respellFieldForwards() {
+  // A forwarded field was spelled before the names of call results, the
+  // declarations and the record pointers they hold were settled: the
+  // variable it is read through could take another name, or a declaration
+  // of another record's pointer.  Each is spelled again from its load as the
+  // body will print, where that load still reads a typed member or element.
+  for (auto &[Dest, Text] : FieldForward) {
+    const auto Source = FieldForwardSources.find(Dest);
+    if (Source == FieldForwardSources.end() || !Source->second)
+      continue;
+    const HighExpr *Val = peelIntegerViewOps(Source->second);
+    if (!Val || Val->Kind != ExprKind::Load || Val->Operands.empty() ||
+        !Val->Operands[0] || Val->MemoryOrdering != NdMemoryOrdering::None)
+      continue;
+    const uint16_t AccessSize = Val->Type ? Val->Type->Size : 0;
+    if (auto Member =
+            typedMemberAccess(*Val->Operands[0], AccessSize,
+                              /*EnterNestedAtZero=*/true, accessClassOf(Val)))
+      Text = *Member;
+    else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
+                                           accessClassOf(Val)))
+      Text = Index->text();
+  }
+}
+
 void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
   FieldForward.clear();
   FieldForwardSources.clear();
@@ -8089,6 +8114,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // the labels with them: one that only a jump the first pass kept asked for
   // would stand in the text with nothing to name it.
   collectLabelTargets(Func);
+  respellFieldForwards();
   // Render the body first: a name the declaration pass expected to be
   // forwarded or dead may still be printed, and it must be declared.
   std::string Body;

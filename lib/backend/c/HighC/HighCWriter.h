@@ -1311,9 +1311,13 @@ public:
   /// string or an address to an integer one.  \p Spelled is the type the
   /// declaration spells the parameter by where that is a typedef (a function
   /// this unit defines, declaredAs), which a conversion names too.
+  /// \p Declared says \p Expected is the type the callee's own declaration in
+  /// the unit gives the parameter, which an object pointer of another type
+  /// converts to.
   std::string
   exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
-                    const std::optional<std::string> &Spelled = std::nullopt);
+                    const std::optional<std::string> &Spelled = std::nullopt,
+                    bool Declared = false);
   /// The text \p E passes to a parameter of type \p Expected, spelled
   /// \p Spelled, before a pointer converts to an integer parameter.
   std::string
@@ -1575,6 +1579,8 @@ public:
   void hideInteriorRecordFieldSlots();
   void overlayPackedValueHomes(const HighFunc &Func);
   void collectFieldLoadTypes(const HighFunc &Func);
+  /// Spells each forwarded field again once the declarations are settled.
+  void respellFieldForwards();
   void collectFieldLoadForward(const HighFunc &Func);
   void collectEnumConstForward(const HighFunc &Func);
   void collectTypedPointerArgDests(const HighFunc &Func);
