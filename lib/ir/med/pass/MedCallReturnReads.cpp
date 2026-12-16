@@ -1163,8 +1163,21 @@ static bool checkSourceCallReturnReads(
       // Callee facts already served the complete range query above. The
       // remaining values need a local one-sided proof; retrying the same
       // failed range with callee facts cannot establish native-width bounds.
-      const auto Bounds = entryStackOffsetUpperBounds(
-          Func, PendingStacks, Image.Arch, Image.abiFormat(), Func.EntryKind);
+      // A probed allocation lowers the stack pointer, in a loop too.
+      std::vector<ProvenStackAllocation> Lowering;
+      if (FreshSource) {
+        Lowering = x64_stack_probe::probedStackAllocationDefinitions(
+            Func, *FreshSource, Image, Remaining);
+        if (!Remaining)
+          return Exhausted();
+      }
+      const auto Bounds =
+          Lowering.empty()
+              ? entryStackOffsetUpperBounds(Func, PendingStacks, Image.Arch,
+                                            Image.abiFormat(), Func.EntryKind)
+              : entryStackOffsetUpperBoundsWithAllocations(
+                    Func, PendingStacks, Lowering, Image.Arch,
+                    Image.abiFormat(), Func.EntryKind);
       for (size_t I = 0; I < Pending.size(); ++I)
         if (Bounds[I])
           CallBelow.emplace(Pending[I], *Bounds[I]);
@@ -1545,6 +1558,17 @@ bool validateObservedCallReturnReads(
       return false;
     }
   return true;
+}
+
+size_t sourceCallReturnReadWork(const MedFunc &Func) {
+  constexpr size_t Shared = limits::ir::kSourceCallReturnReadWork;
+  constexpr size_t Each = limits::ir::kSourceCallReturnReadWorkPerOperation;
+  size_t Visited = 0;
+  for (const MedBlock &Block : Func.Blocks)
+    Visited += Block.Ops.size() + Block.Phis.size() + 1;
+  if (Visited > (std::numeric_limits<size_t>::max() - Shared) / Each)
+    return std::numeric_limits<size_t>::max();
+  return Shared + Visited * Each;
 }
 
 bool validateSourceCallReturnReads(const MedFunc &Func,

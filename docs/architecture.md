@@ -1438,12 +1438,25 @@ page probe. `COFFStackProbe` authenticates the complete immutable helper and
 the direct CALL bytes, including unsigned loop tests, both page touches and
 register restoration. Under the ordinary uninterrupted 48/57-bit linear-address
 contract, a descending probe cannot return normally after traversing the
-noncanonical address gap. The shared CALL-slot owner binds that fact to the
-subsequent `sub rsp, rax` in the same original block, invalidates it on RAX
-writes, other calls and exceptional entries, and composes only query-local
-stack ranges. A helper name alone, a changed body, or a path bypassing the
-probe supplies no bound. This does not model exception resumption or alternate
-address-translation contracts. See the [Intel address rules](https://edc.intel.com/content/www/us/en/design/platforms/core-processor-series-3-datasheet-volume-1-of-2/001/linear-address-masking-lam/).
+noncanonical address gap. The MSVC runtime's `__chkstk` instead walks down from
+the thread's committed stack limit in the TEB; a new top that borrows becomes
+zero, and its walk touches page zero, which Windows never maps. Either form,
+once authenticated, is a stack probe however the image names it, or when it is
+unnamed (`libc::stackProbeEffect`). The shared CALL-slot owner binds that fact
+to a subsequent `sub rsp` in the same original block of RAX or a whole-register
+copy of it, made before or after the call, which the probe preserves. It
+invalidates the fact on writes to those registers, other calls and exceptional
+entries, and composes only query-local stack ranges; ranges after one probed
+allocation seed the next. A helper name alone, a changed body, or a path
+bypassing the probe supplies no bound. This does not model exception resumption
+or alternate address-translation contracts. See the [Intel address rules](https://edc.intel.com/content/www/us/en/design/platforms/core-processor-series-3-datasheet-volume-1-of-2/001/linear-address-masking-lam/).
+Where a CALL's stack position has no range, an upper bound still keeps its
+return slot below every byte above it; a probed allocation only lowers that
+bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`).
+The proof's work budget
+(`sourceCallReturnReadWork`) adds a share for each MedIR operation and PHI to
+the shared part, as its linear passes visit each one: a function of a hundred
+thousand vector operations otherwise spends the shared part before any proof.
 
 Dynamic stack storage includes the ABI's outgoing register home area: Win64
 places its usable dynamic object above that area at the new SP. Both C routes

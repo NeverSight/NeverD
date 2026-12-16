@@ -433,7 +433,10 @@ enum class StackProbeEffect : uint8_t {
 /// The effect of the stack-probe helper whose entry is \p Target in \p Img,
 /// or nullopt when \p Target is not one for the image's format and
 /// architecture.  The helper is known by a name the binary or its debug
-/// information states, never by one an analysis guessed.
+/// information states, never by one an analysis guessed, or in an x64 PE by
+/// the authenticated bytes of a page probe
+/// (coff_loader::getCheckedX64StackProbeHelper), which a runtime may name not
+/// at all.
 std::optional<StackProbeEffect> stackProbeEffect(const BinaryImage &Img,
                                                  va_t Target);
 

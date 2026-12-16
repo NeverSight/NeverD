@@ -113,7 +113,7 @@ void preserveCallStackHomes(
   std::vector<MedCallReturnRead> Written;
   std::string Diagnostic;
   const bool Complete = validateSourceCallReturnReads(
-      Func, *Image, Diagnostic, limits::ir::kSourceCallReturnReadWork, nullptr,
+      Func, *Image, Diagnostic, sourceCallReturnReadWork(Func), nullptr,
       nullptr, &Written);
   if (Complete && Written.empty())
     return;
