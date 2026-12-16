@@ -25,12 +25,14 @@ struct ModelProfile {
   QString Model;
   QString CredentialId;
   QString AnthropicVersion = "2026-10-21";
-  QString CompletionTokenField = "max_completion_tokens";
+  QString CompletionTokenField = "auto";
   QString ReasoningEffort;
   // Model-scoped, advisory values. The user's output allowance is preserved
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
   static QJsonObject capabilities(const QJsonObject &entry);
+  bool deepSeekChat() const;
+  QString chatTokenField() const;
   int chatOutputLimit() const;
   bool supportsLowEffort() const;
   // Store the last resolved limit as well as the choice to follow the server.

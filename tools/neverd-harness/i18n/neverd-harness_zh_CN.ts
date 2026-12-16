@@ -1177,6 +1177,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>自动选择</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>模型与分析设置</translation>
     </message>
@@ -2230,6 +2234,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>服务端资源不足，回复已中断。你可以在本会话中继续。</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>服务中断了本条回复。你可以在本会话中继续。</translation>
+    </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>本条回复已达到模型输出上限。你可以在本会话中继续发消息。</translation>

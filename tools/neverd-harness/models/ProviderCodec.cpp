@@ -96,10 +96,18 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
     QJsonArray messages;
     if (!system.isEmpty())
       messages.append(message("system", system));
-    for (const auto &item : history)
-      messages.append(item);
+    const bool publicChat = definitions.isEmpty() && profile.deepSeekChat();
+    for (const auto &item : history) {
+      if (publicChat && item.toObject().contains("reasoning_content")) {
+        auto message = item.toObject();
+        message.remove("reasoning_content");
+        messages.append(message);
+      } else {
+        messages.append(item);
+      }
+    }
     result["messages"] = messages;
-    result[profile.CompletionTokenField] = profile.OutputTokens;
+    result[profile.chatTokenField()] = profile.OutputTokens;
     result["stream_options"] = QJsonObject{{"include_usage", true}};
   }
   return result;
@@ -355,6 +363,10 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Completed) {
     ModelTurn r;
     r.Error = "Model stream ended without a completion event.";
+    // Chat Completions can put all counters on the final choice, before
+    // [DONE]. Keep the measurement without accepting an unfinished reply.
+    r.Usage = Usage;
+    r.UsageIncomplete = true;
     r.UnfinishedTextStream = !NonTextOutput;
     if (Protocol == ModelProtocol::ChatCompletions)
       r.UnfinishedTextStream &=
@@ -439,6 +451,10 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     const auto choice = choices[0].toObject();
     stop = choice["finish_reason"].toString();
     result.OutputLimited = stop == "length";
+    if (stop == "aborted")
+      result.Interrupted = ModelTurn::Interruption::Aborted;
+    else if (stop == "insufficient_system_resource")
+      result.Interrupted = ModelTurn::Interruption::Resources;
     if (stop != "stop" && stop != "tool_calls")
       result.Error = "Model stopped before completion: " + stop;
     const auto message = choice["message"].toObject();

@@ -7,6 +7,7 @@ Dialog {
     id: dialog
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
+    readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
     property var capabilities: ({})
     readonly property var efforts: [""].concat(capabilities.effort?.supported_levels || ["low", "medium", "high", "max"])
     readonly property var effortLabels: ({"": qsTr("Server default"), low: qsTr("Low"), medium: qsTr("Medium"),
@@ -41,7 +42,7 @@ Dialog {
             outputTokens: Number(outputSize.text),
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
             maxDepth: Number(depth.text), anthropicVersion: version.text,
-            completionTokenField: tokenField.currentIndex === 0 ? "max_completion_tokens" : "max_tokens",
+            completionTokenField: tokenFields[tokenField.currentIndex] || "auto",
             capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
     }
     function serverSettings() {
@@ -112,7 +113,7 @@ Dialog {
         timeout.text = text(baseline.timeoutSeconds)
         agents.text = text(baseline.maxAgents); depth.text = text(baseline.maxDepth)
         version.text = text(baseline.anthropicVersion)
-        tokenField.currentIndex = baseline.completionTokenField === "max_tokens" ? 1 : 0
+        tokenField.currentIndex = Math.max(0, tokenFields.indexOf(baseline.completionTokenField))
         capabilities = baseline.capabilities || {}
         effort.currentIndex = Math.max(0, efforts.indexOf(baseline.reasoningEffort || ""))
         mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
@@ -355,7 +356,11 @@ Dialog {
                     onTextEdited: dialog.serverChanged()
                     onEditingFinished: dialog.checkLimit()
                 }
-                ChoiceField { id: tokenField; model: ["max_completion_tokens", "max_tokens"]; Layout.fillWidth: true }
+                ChoiceField {
+                    id: tokenField
+                    model: [qsTr("Automatic")].concat(dialog.tokenFields.slice(1))
+                    Layout.fillWidth: true
+                }
             }
             Label {
                 textFormat: Text.PlainText

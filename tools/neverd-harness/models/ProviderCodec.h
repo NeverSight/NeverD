@@ -23,6 +23,8 @@ struct ModelToolCall {
   QJsonObject Arguments;
 };
 struct ModelTurn {
+  enum class Interruption { None, Aborted, Resources };
+  Interruption Interrupted = Interruption::None;
   QString Text, Error;
   QJsonArray Output;
   QList<ModelToolCall> Calls;
@@ -38,6 +40,7 @@ struct ModelTurn {
   // EOF without a terminal event. Only the already displayed text deltas
   // can be kept as an unfinished reply, never the provider's partial items.
   bool UnfinishedTextStream = false;
+  bool UsageIncomplete = false;
   bool InvalidToolArguments = false;
   // The request got no answer, or a status that asks to come back later.
   // The same request may be sent again; RetryAfterSeconds is the provider's
@@ -60,6 +63,7 @@ public:
   bool feed(const QByteArray &bytes, const std::function<void(QString)> &delta);
   ModelTurn finish(bool streaming, const QByteArray &body);
   QString error() const { return Error; }
+  QJsonObject streamUsage() const { return Usage; }
   quint64 progressEvents() const { return ProgressEvents; }
   qint64 streamedBytes() const { return StreamedBytes; }
 

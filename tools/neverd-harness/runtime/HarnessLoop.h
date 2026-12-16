@@ -105,6 +105,7 @@ private:
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
+  bool needsTextOnlyHistory() const;
   bool acceptContinuation(ModelTurn &turn);
   void sendTurn(const QString &instructions, const QJsonArray &input,
                 const QJsonArray &tools, const QJsonObject &estimate);
@@ -144,6 +145,7 @@ private:
   QString ContinuationPrefix;
   bool MatchingPrefix = false;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool RebuiltThinkingReply = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
@@ -171,7 +173,7 @@ private:
   int TransientRetries = 0;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
-  bool ReplayCheckpoint = false, ReplayDeclined = false;
+  bool ReplayCheckpoint = false, CheckpointDeclined = false;
   struct ScriptProgress {
     int Calls = 0, Failures = 0, Timeouts = 0;
     qint64 Milliseconds = 0;

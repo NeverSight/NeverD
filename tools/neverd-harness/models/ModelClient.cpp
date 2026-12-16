@@ -163,6 +163,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.Transient = transientFailure(Reply->error());
     } else
       turn = Codec->finish(Streaming, Body);
+    // Transport errors and cancellation can skip finish() after a usage
+    // event. Do not add it twice or promote the interrupted reply to success.
+    if (Streaming && !turn.Error.isEmpty() && turn.Usage.isEmpty() &&
+        !Codec->streamUsage().isEmpty()) {
+      turn.Usage = Codec->streamUsage();
+      turn.UsageIncomplete = true;
+    }
     turn.TimedOut = TimedOut;
     // An idle connection with no body can use the same bounded retry as a
     // dropped connection. Do not replay a partial reply on timeout.

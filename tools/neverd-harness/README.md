@@ -885,6 +885,11 @@ and the terminal `run` command do not make title requests.
    enter `1000000` manually. The output limit is independent. Presets do not
    query the provider. **Test connection** sends a short model request without
    project data. Save to use the settings for new tasks.
+   For DeepSeek use **OpenAI Chat Completions** and leave **Chat output field**
+   on **Automatic**. This sends `max_tokens` to `api.deepseek.com` and for
+   `deepseek-…` or `deepseek/deepseek-…` model IDs, and `max_completion_tokens`
+   otherwise. The old OpenAI default migrates to automatic on DeepSeek's
+   official endpoint. An explicit field on a custom gateway is preserved.
 4. Enter a project-wide or object-specific request and press **Enter**.
    Use **Shift+Enter** for a new line in either a main conversation or side chat.
    The model can use registered tools, delegate analysis, and write reports.
@@ -1181,8 +1186,9 @@ Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
 **OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
 endpoint paths are accepted; other roots get `/v1/<protocol path>` appended.
 For providers with a different root convention, enter the complete endpoint.
-Chat's output field is selectable (`max_completion_tokens` or `max_tokens`), and
-the Anthropic version header is configurable. No automatic model substitution,
+Chat's output field defaults to **Automatic**. You can select
+`max_completion_tokens` or `max_tokens` for compatible gateways. The
+Anthropic version header is configurable. No automatic model substitution,
 HTTP redirect with credentials, or tool-effect retry is performed.
 A saved API key belongs to the server it was saved for: when the URL names a
 different server (scheme, host or port), saving or testing asks for that
@@ -1342,10 +1348,18 @@ tools or resets the caller's run deadline or token budget.
 Intermediate summaries are private to the
 compaction, not streamed as an answer. Only a complete, useful checkpoint is
 atomically persisted and installed. Failure/cancellation retains the prior
-checkpoint and evidence. A request/system/tool schema that alone cannot fit,
-or a non-reducing summary, fails clearly instead of repeatedly compacting or
-silently dropping history. Summary calls contribute to request statistics and
+checkpoint and evidence. Summary calls contribute to request statistics and
 provider usage. Defaults live in `models/ModelProfile.h`.
+
+The automatic threshold is not the context limit. If a proactive summary for
+plain chat times out, exhausts its transient retries or fails to produce a
+useful checkpoint, Harness can answer with the original history. It requires
+a measured baseline, space for the full output and safety margin, and a
+local estimate that fits. It does not attempt the same compaction again on
+that question. If there is not enough room or the provider then rejects the
+input, the normal draft recovery rules apply. Explicit overflow recovery and
+manual compression never use this fallback. Cancelling, a refused credential
+or a storage failure never starts another answer.
 
 Context format v2 saves checkpoints and usage next to native groups; v1 histories
 remain readable. Original conversation and run JSONL records are not compacted.
@@ -1393,6 +1407,11 @@ counts and elapsed time. This includes calls for subtasks and compaction.
 Parallel work counts once toward the elapsed time. Side chats and individual
 goal rounds have separate totals. An estimate carries ≈. If a request ends
 without reporting usage, ≥ marks the known subtotal and — means unavailable.
+If the service sends usage before the final stream marker and the connection
+ends early, those counts still contribute once to the incomplete subtotal.
+For example, [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+can report usage on the last choice before `[DONE]`. The counters do not
+make an incomplete stream a successful reply.
 Older replies without these records have no usage line.
 
 The cache count is the number of input tokens served from the model
@@ -1449,6 +1468,15 @@ event. Harness labels the saved text as unfinished, without sending the
 diagnostic or the temporary continuation instruction back as part of the
 answer. The original message still shows its interrupted or failed status.
 No extra request is made to recover the draft.
+
+DeepSeek's `aborted` and `insufficient_system_resource` stops leave an
+interrupted reply with a service-specific explanation. They do not trigger
+an output-limit retry. In [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/),
+requests advertising tools require native reasoning fields on earlier
+assistant messages. A joined or unfinished reply is public text only.
+When that history lacks the required fields, the next ordinary chat request
+uses a text-only exchange rather than inventing reasoning or replaying a
+partial operation.
 
 For other requests, including an empty response at the limit, Harness asks
 once for a shorter reply instead. Both recovery paths lower the configured

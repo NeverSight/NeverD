@@ -90,6 +90,19 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   return result;
 }
 
+bool ModelProfile::deepSeekChat() const {
+  return Protocol == ModelProtocol::ChatCompletions &&
+         (endpoint().host() == "api.deepseek.com" ||
+          Model.startsWith("deepseek-", Qt::CaseInsensitive) ||
+          Model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive));
+}
+
+QString ModelProfile::chatTokenField() const {
+  if (CompletionTokenField != "auto")
+    return CompletionTokenField;
+  return deepSeekChat() ? "max_tokens" : "max_completion_tokens";
+}
+
 int ModelProfile::chatOutputLimit() const {
   return std::min(OutputTokens,
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
@@ -195,7 +208,7 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
                      "integers, and the subtask depth cannot be negative.");
     return false;
   }
-  if (CompletionTokenField != "max_tokens" &&
+  if (CompletionTokenField != "auto" && CompletionTokenField != "max_tokens" &&
       CompletionTokenField != "max_completion_tokens") {
     error = Text::tr("Invalid output field for Chat Completions.");
     return false;
@@ -261,7 +274,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
-  if (value.contains("followModelContext") && !value["followModelContext"].isBool()) {
+  if (value.contains("followModelContext") &&
+      !value["followModelContext"].isBool()) {
     error = Text::tr("Wrong type for model configuration field: %1")
                 .arg("followModelContext");
     return std::nullopt;
@@ -274,6 +288,12 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       value.value("anthropicVersion").toString(result.AnthropicVersion);
   result.CompletionTokenField =
       value.value("completionTokenField").toString(result.CompletionTokenField);
+  // Older settings always serialized the OpenAI default. Migrate it only
+  // on the official endpoint, not on gateways with an explicit override.
+  if (result.Protocol == ModelProtocol::ChatCompletions &&
+      result.CompletionTokenField == "max_completion_tokens" &&
+      result.endpoint().host() == "api.deepseek.com")
+    result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
   result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {

@@ -1177,6 +1177,10 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>Automatique</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>Paramètres du modèle et de l’analyse</translation>
     </message>
@@ -2230,6 +2234,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>Le service manque de ressources. Vous pouvez continuer dans cette conversation.</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>Le service a interrompu cette réponse. Vous pouvez continuer dans cette conversation.</translation>
+    </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Le modèle a atteint sa limite de sortie. Vous pouvez envoyer un autre message ici.</translation>

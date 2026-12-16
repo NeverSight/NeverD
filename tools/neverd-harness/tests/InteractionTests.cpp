@@ -641,6 +641,75 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void deepSeekPlainHistory_data() {
+    QTest::addColumn<QString>("reason");
+    QTest::addColumn<bool>("unexpectedCall");
+    for (const auto *reason :
+         {"length", "aborted", "insufficient_system_resource",
+          "content_filter"})
+      QTest::newRow(reason) << QString(reason) << false;
+    QTest::newRow("unsolicited-call") << QString("aborted") << true;
+  }
+  void deepSeekPlainHistory() {
+    QFETCH(QString, reason);
+    QFETCH(bool, unexpectedCall);
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    auto profile = server.profile(ModelProtocol::ChatCompletions);
+    profile.Model = "deepseek-flash";
+    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                          false, ""));
+    workspace.setDraft("Write a poem");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QCOMPARE(server.Requests.first()["max_tokens"].toInt(),
+             profile.OutputTokens);
+    auto message = ProviderCodec::message("assistant", "Blue kite");
+    message["reasoning_content"] = "private-marker";
+    const QJsonObject choice{{"finish_reason", reason}, {"message", message}};
+    server.sendJson(0, {{"choices", QJsonArray{choice}}});
+    if (reason == "length") {
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!server.Requests[1].contains("tools"));
+      server.respond(1, profile.Protocol, " flies.");
+    }
+    QTRY_VERIFY(!workspace.running());
+    const auto reply = workspace.messages().last().toMap();
+    if (reason == "content_filter") {
+      QCOMPARE(reply["status"].toString(), "failed");
+      QCOMPARE(server.Requests.size(), 1);
+    } else {
+      QCOMPARE(reply["status"].toString(),
+               reason == "length" ? "succeeded" : "interrupted");
+      QVERIFY(!workspace.queuePaused());
+      QVERIFY(reply["text"].toString().startsWith("Blue kite"));
+      QVERIFY(!reply["text"].toString().contains("private-marker"));
+      const auto index = server.Requests.size();
+      workspace.setDraft("Next line");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), index + 1);
+      const auto request = server.Requests.last();
+      QVERIFY(!request.contains("tools"));
+      const auto bytes = QJsonDocument(request).toJson();
+      QVERIFY(bytes.contains("Blue kite"));
+      QVERIFY(!bytes.contains("reasoning_content"));
+      QVERIFY(!bytes.contains("Unfinished task:"));
+      if (unexpectedCall)
+        server.respond(index, profile.Protocol, {}, {"not_advertised"});
+      else
+        server.respond(index, profile.Protocol, "Done.");
+      QTRY_VERIFY(!workspace.running() || server.Requests.size() > index + 1);
+      QCOMPARE(server.Requests.size(), index + 1);
+      QCOMPARE(workspace.messages().last().toMap()["status"].toString(),
+               unexpectedCall ? "interrupted" : "succeeded");
+    }
+    QVERIFY(workspace.prepareClose());
+  }
+
   void compactPlainChat_data() {
     QTest::addColumn<QString>("mode");
     for (const auto *mode : {"main", "side", "cancel", "overflow", "rejected",

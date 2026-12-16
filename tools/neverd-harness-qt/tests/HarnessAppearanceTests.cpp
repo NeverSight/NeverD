@@ -1435,6 +1435,7 @@ ApplicationWindow {
     QVERIFY(deliver(first, 1048576));
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     QCOMPARE(value("values().outputTokens").toInt(), 8192);
+    QCOMPARE(value("values().completionTokenField").toString(), "auto");
     QVERIFY(value("values().followModelContext").toBool());
     auto *fetch = page->findChild<QQuickItem *>("fetchModels");
     QVERIFY(fetch);
