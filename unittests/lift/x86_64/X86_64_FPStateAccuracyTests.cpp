@@ -46,6 +46,10 @@
 namespace {
 class X86FPStateAccuracy : public X86FPStateFixture {
 protected:
+  unsigned plainFloatingWidth(bool IsDouble) const override {
+    return IsDouble ? 8 : 4;
+  }
+
   static std::vector<uint8_t> scalarKernel(bool IsDouble, uint8_t Opcode,
                                            bool KeepResult,
                                            bool Repeat = false) {

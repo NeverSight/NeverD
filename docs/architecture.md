@@ -19609,11 +19609,12 @@ value, and comparisons, whose flags become the comparisons they hold for. A
 compare mask (`CMPSD`, `CMPSS` and their VEX forms, every predicate) is its
 comparison choosing all ones or zero, so the mask anded with one, or read
 through a narrower view, is the comparison. Such an operation computes the
-instruction's number in every rounding mode, with denormals flushed or not,
-where the recompiled function runs as code of its own; a compiler that
-inlines it into code that changes the environment may move or fold it, as
-C's default `FENV_ACCESS OFF` allows. It keeps no more of the instruction
-than C's operation promises:
+instruction's number in every rounding mode, with denormal results flushed
+(FTZ) and denormal operands read as zero (DAZ) or not, where the recompiled
+function runs as code of its own; a compiler that inlines it into code that
+changes the environment may move or fold it, as C's default
+`FENV_ACCESS OFF` allows. It keeps no more of the instruction than C's
+operation promises:
 
 - The status flags the function leaves its caller are the recompiled code's.
   An operation nothing reads is gone; `MINSD` and `MAXSD` raise invalid for a
@@ -19624,6 +19625,8 @@ than C's operation promises:
 - A NaN result is a NaN, but its sign and payload are the compiler's: which
   operand's NaN a sum of two NaNs returns, and the sign of a NaN from a
   difference the compiler computes as a sum with the negated operand.
+- Under DAZ, x86's minimum and maximum, read as the selections they are,
+  return a denormal operand as it is, where the instruction returns zero.
 - Square root and rounding to an integral value call C's `sqrt` and
   `roundeven` families, so the recompiled unit links the math library, and
   where the compiler reports math errors in `errno`, a square root of a

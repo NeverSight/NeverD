@@ -62,6 +62,16 @@ protected:
   bool KeepResult = true;
   bool MinimalKernel = false;
   NdMemoryAddressSpace SourceSegment = NdMemoryAddressSpace::Default;
+  unsigned plainFloatingWidth(bool IsDouble) const override {
+    return IsDouble ? 8 : 4;
+  }
+  /// The kind of the form being checked: a minimum or maximum's plain
+  /// reading does not keep DAZ.
+  X86FPArithKind Checking = X86FPArithKind::Add;
+  bool plainKeepsDenormalsAreZero() const override {
+    return Checking != X86FPArithKind::Minimum &&
+           Checking != X86FPArithKind::Maximum;
+  }
   std::string comparisonDriver(bool IsDouble, bool Declare, bool Fault,
                                bool NativeCall = false) override {
     if (Fault)
@@ -140,6 +150,7 @@ int main(void) {
   }
 
   void check(const ArithForm &Form, bool Fault = false) {
+    Checking = Form.Kind;
     if (!llvm::sys::getHostCPUFeatures().lookup("avx"))
       GTEST_SKIP() << "native AVX required to observe complete YMM merge state";
     SCOPED_TRACE(arithFormName(Form));
