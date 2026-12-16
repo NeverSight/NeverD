@@ -490,12 +490,27 @@ MCP_TEST(AnAgentAssumesARMModesForItsOwnSession) {
                      "0x1874; supply --arm-function-mode=0xADDRESS:arm|"
                      "thumb"}}}}};
   Result = call(Service, "read_decompilation", {{"address", "0x1874"}});
-  const auto Message =
-      transport::parseJson(text(Result))["error"]["message"].get<std::string>();
+  auto Error = transport::parseJson(text(Result))["error"];
+  auto Message = Error["message"].get<std::string>();
   require(Message.find("assume_arm_modes decodes the function") !=
                   std::string::npos &&
-              Session.Calls.size() == 1,
-          "the remedy names the tool: " + Message);
+              Error["function"] == "0x1874" && Session.Calls.size() == 1,
+          "the remedy names the tool and the function: " + Error.dump());
+  // Bytes at a bare address may be a literal pool: no assumption is offered.
+  Session.Replies = {
+      {{"status", "error"},
+       {"revision", "10"},
+       {"error",
+        {{"code", "engine_error"},
+         {"message", "unknown or conflicting instruction mode at address"}}}}};
+  Result = call(Service, "read_disassembly", {{"address", "0x1940"}});
+  Error = transport::parseJson(text(Result))["error"];
+  Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              !Error.contains("function") &&
+              Message.find("assume_arm_modes") == std::string::npos,
+          "a bare address is no function to assume a mode for: " +
+              Error.dump());
 }
 
 MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {

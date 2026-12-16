@@ -1168,15 +1168,17 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
     if (!objectInScope(bound, object.Id))
       continue;
     const auto *engine = Engines.value(object.Id);
+    // Assumed ARM/Thumb modes are offered once NeverD named a function of
+    // the object it could not decode for want of one, and only by a session
+    // that offers them: a model told of them sooner assumes modes for
+    // literal pools and code NeverD reads already.
+    if (tools.contains(binary_tools::arm_modes::AssumeOperation) &&
+        !UnknownModeObjects.contains(object.Id))
+      continue;
     // Discovery shares the normal object connection. An unopened object can
-    // still advertise these tools once its analysis connection is established,
-    // except assumed ARM/Thumb modes: only an open 32-bit ARM session offers
-    // them, and no other image should show them meanwhile.
-    if (!engine || !engine->ready()) {
-      if (tools.contains(binary_tools::arm_modes::AssumeOperation))
-        continue;
+    // still advertise these tools once its analysis connection is established.
+    if (!engine || !engine->ready())
       return true;
-    }
     if (std::all_of(tools.cbegin(), tools.cend(), [engine](const auto &tool) {
           return engine->supportsReadOnly(tool);
         }))

@@ -51,8 +51,9 @@ Json asserted(const Json &Metadata);
 /// its command line, which an agent does not have.  A failure to decode at
 /// an address is the engine's for every architecture with instruction
 /// modes, so \p ARMImage is asked whether the image is 32-bit ARM first.
-/// \p CanAssume is asked, once the failure is one, whether the session
-/// offers AssumeOperation, which the reworded remedy then names.
+/// A failure that names a function also gives its entry as "function", and
+/// \p CanAssume is asked whether the session offers AssumeOperation, which
+/// that remedy then names; a failure at a bare address does not.
 void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage,
                        const std::function<bool()> &CanAssume = {});
 

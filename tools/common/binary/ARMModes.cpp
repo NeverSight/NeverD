@@ -61,16 +61,25 @@ void rewordUnknownMode(Json &Response, const std::function<bool()> &ARMImage,
   // A function without a mode: the engine names the function, then the
   // option of its command line that asserts one.
   const auto Option = Said.find(std::string("--") + arm_mode_cli::Option);
+  std::string Function;
   if (Option != std::string::npos) {
     const auto Clause = Said.rfind(';', Option);
     Said.erase(Clause == std::string::npos ? Option : Clause);
+    if (const auto At = Said.rfind("0x"); At != std::string::npos)
+      Function = entryKey(Said.substr(
+          At, Said.find_first_not_of("0123456789abcdefABCDEFx", At) - At));
   } else if (Said.find(UndecodedModeText) == std::string::npos || !ARMImage()) {
     return;
   }
   while (!Said.empty() && (Said.back() == ' ' || Said.back() == '\n'))
     Said.pop_back();
   (*Error)["code"] = UnknownModeCode;
-  (*Error)["message"] = Said + ". " + remedy(CanAssume && CanAssume());
+  // Only a function the engine names is one to assume a mode for. Bytes at
+  // an address can as well be a literal pool or the inside of a function.
+  if (!Function.empty())
+    (*Error)["function"] = Function;
+  (*Error)["message"] =
+      Said + ". " + remedy(!Function.empty() && CanAssume && CanAssume());
 }
 
 std::string entryKey(const std::string &Text) {

@@ -48,6 +48,9 @@ QString unsupported();
 /// Whether the tool result \p result is NeverD's refusal to decode for want
 /// of an ARM or Thumb mode.
 bool refusedForMode(const QJsonObject &result);
+/// The entry of the function such a refusal names, or nothing when it names
+/// none: bytes at a bare address may be data rather than a function.
+std::optional<QString> refusedFunction(const QJsonObject &result);
 
 /// Whether \p text names a function mode to assert, as ADDRESS:mode.
 bool namesMode(const QString &text);

@@ -168,6 +168,9 @@ private:
   QStringList ModeRefusals;
   /// The ARM/Thumb modes the model assumes, by object name.
   QMap<QString, QJsonObject> AssumedModes;
+  /// Objects with a function NeverD named but could not decode for want of
+  /// a mode: only they are offered assumed modes.
+  QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;

@@ -339,6 +339,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Running = true;
   ModeRefusals.clear();
   AssumedModes.clear();
+  UnknownModeObjects.clear();
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->TranscriptRunId = RunId;
@@ -1151,6 +1152,8 @@ void ResearchRuntime::queryEngine(AnalysisSession *engine,
         if (arm_function_modes::refusedForMode(result) &&
             !ModeRefusals.contains(target.Name))
           ModeRefusals.append(target.Name);
+        if (arm_function_modes::refusedFunction(result))
+          UnknownModeObjects.insert(target.Id);
         // The session's assumptions after this call, all of them.
         if (tool == binary_tools::arm_modes::AssumeOperation)
           if (const auto assumed = arm_function_modes::assumedModes(result)) {

@@ -204,6 +204,17 @@ bool refusedForMode(const QJsonObject &result) {
          binary_tools::arm_modes::UnknownModeCode;
 }
 
+std::optional<QString> refusedFunction(const QJsonObject &result) {
+  const auto error =
+      QJsonDocument::fromJson(EvidenceStore::resultText(result).toUtf8())
+          .object()["error"]
+          .toObject();
+  if (error["code"].toString() != binary_tools::arm_modes::UnknownModeCode ||
+      !error["function"].isString())
+    return std::nullopt;
+  return error["function"].toString();
+}
+
 bool namesMode(const QString &text) {
   static const QRegularExpression entry(
       QStringLiteral("0[xX][0-9a-fA-F]{1,8}\\s*[:\uFF1A]\\s*(arm|thumb)\\b"),

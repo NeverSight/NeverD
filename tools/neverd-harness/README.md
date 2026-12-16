@@ -77,8 +77,8 @@ unavailable view carries its own error.
 Project and object conversations start with common analysis and delivery tools.
 The native worker makes `inspect_binary_overview`, `search`,
 `read_disassembly`, `read_bytes` and `solve_constraints` available from the
-first request, and `assume_arm_modes` once the session of a 32-bit ARM object
-is open. Instructions and mapped bytes are what a doubtful decompilation is
+first request, and `assume_arm_modes` once NeverD named a function of a
+32-bit ARM object it could not decode for want of a mode. Instructions and mapped bytes are what a doubtful decompilation is
 checked against, and a model that does not know of the solver searches a
 constraint system by brute force instead, so a conversation never has to
 discover them first. An explicitly
@@ -1096,10 +1096,11 @@ file is being hashed.
 A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
 NeverD refuses to decode such a function instead of guessing. A tool answers
 that with `instruction_mode_unknown`, and the model can still read the bytes.
-Once NeverD's own worker has opened the image, the model is also offered
-`assume_arm_modes`: after reading an entry's bytes it may assume the entry's
+Once a read names such a function, NeverD's own worker also offers the model
+`assume_arm_modes`: after reading the entry's bytes it may assume the entry's
 mode for its own session, and NeverD decodes the file again with that mode,
-read-only, without saving it. An answer given after a refusal is asked, once,
+read-only, without saving it. A listing that fails at a bare address does not
+offer it, since those bytes can as well be a literal pool. An answer given after a refusal is asked, once,
 to name the entries and modes the model inferred, and one given after an
 assumption to name each mode it assumed, so its notes say what to assert. Right-click the
 object and choose **ARM/Thumb function modes…** to assert the modes, as
