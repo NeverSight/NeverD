@@ -3,6 +3,47 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## HighC Win32 application runs (2026-12-15)
+
+Run the generated xcpt4 entry and its transitive C functions. Use the
+original C++ dependencies for Test82 and Test90, a printf adapter and
+the target CRT. Compare the exit status and the entire stdout after
+normalizing CRLF. Verify the 90 test lines, including the original
+skips. The raw and optimized HighC inputs produced identical translation
+units for all 12 executables. The compiler matrix uses clang-cl 20.1.8,
+Od, O1, O2, Ox and O2 without inlining, each at default, 4, 8, 16 and
+32 byte stack alignment.
+
+[The baseline](https://github.com/gmh5225/test_mac_intel/actions/runs/49730948985)
+lost an ordinary -1 store in Test3 on three optimized EH3 inputs.
+The filter read zero. A matching constant alone cannot identify a
+registration store. The local HighC candidate checks the instruction
+address and width for a negative state store after installation.
+[The next run](https://github.com/gmh5225/test_mac_intel/actions/runs/49732094170)
+reached Test19 in all 24 configurations.
+
+The candidate also reuses the LLVM C register preservation for an empty
+accepting handler inside a single cleanup without a stack record.
+Isolating [Test81](https://github.com/gmh5225/test_mac_intel/actions/runs/49733579136)
+and [Test88](https://github.com/gmh5225/test_mac_intel/actions/runs/49734270828)
+showed caller corruption in all eight controls for each. Preserving
+EBX, ESI and EDI in both allowed the caller to finish.
+[Tests 79 through 90](https://github.com/gmh5225/test_mac_intel/actions/runs/49735548573)
+and [Tests 1 through 18 plus 27 through 68](https://github.com/gmh5225/test_mac_intel/actions/runs/49735978867)
+each matched the original lines in 300 isolated comparisons.
+
+[The full entry](https://github.com/gmh5225/test_mac_intel/actions/runs/49735670638)
+still diverged first at Test19 in all 300 trials. A return in an
+outlined finally must leave its parent. Compiling only that helper
+[with MSVC](https://github.com/gmh5225/test_mac_intel/actions/runs/49732789736)
+moved six failures to Test20 and two to Test23. Check the seven
+registration captures and their unwind callbacks against the new
+frame. [Tests 69 through 78](https://github.com/gmh5225/test_mac_intel/actions/runs/49737382143)
+returned zero in all 300 isolated runs, but Test71 and Test72 differed
+in every transcript. Making the local flags volatile alone
+[did not repair them](https://github.com/gmh5225/test_mac_intel/actions/runs/49736238565).
+Keep the HighC candidate separate pending full native validation.
+
 ## Win32 entry saves and nested cleanup state (2026-12-15)
 
 The 122 remaining raw LLVM C diagnostics in 50 functions were stores of
