@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QMap>
+#include <QPointer>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -3210,6 +3211,11 @@ void HarnessLoop::cancel() {
       complete({}, tr("Analysis cancelled."));
   });
 }
+HarnessLoop::~HarnessLoop() {
+  if (Running)
+    --Budget->Active;
+}
+
 void HarnessLoop::complete(QString text, QString error, bool interrupted,
                            const QString &draft) {
   if (!Running || Completing)
@@ -3245,21 +3251,26 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
       error = tr("Unable to persist Harness context: %1").arg(storageError);
     }
   }
-  Tools.close(
-      [this, text = std::move(text), error = std::move(error), interrupted] {
-        Running = false;
-        --Budget->Active;
-        Key.clear();
-        Status = Cancelling                                     ? "cancelled"
-                 : interrupted                                  ? "interrupted"
-                 : !error.isEmpty()                             ? "failed"
-                 : SubmittedResult.value("status") == "partial" ? "partial"
-                                                                : "succeeded";
-        Activity = Status == "partial" ? tr("Partially completed")
-                   : error.isEmpty()   ? tr("Completed")
-                                       : error;
-        emit changed();
-        emit finished(text, error, Cancelling);
-      });
+  // The host delivers this after its asynchronous cleanup, which can
+  // outlive the loop; a loop destroyed meanwhile returned its share of the
+  // run budget already.
+  Tools.close([this, self = QPointer<HarnessLoop>(this), text = std::move(text),
+               error = std::move(error), interrupted] {
+    if (!self)
+      return;
+    Running = false;
+    --Budget->Active;
+    Key.clear();
+    Status = Cancelling                                     ? "cancelled"
+             : interrupted                                  ? "interrupted"
+             : !error.isEmpty()                             ? "failed"
+             : SubmittedResult.value("status") == "partial" ? "partial"
+                                                            : "succeeded";
+    Activity = Status == "partial" ? tr("Partially completed")
+               : error.isEmpty()   ? tr("Completed")
+                                   : error;
+    emit changed();
+    emit finished(text, error, Cancelling);
+  });
 }
 } // namespace neverd::harness

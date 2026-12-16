@@ -5627,6 +5627,35 @@ private slots:
     QCOMPARE(server.Requests.size(), first + 2);
     QCOMPARE(reads, 1);
   }
+  // A loop destroyed while its tools still close, as a conversation removed
+  // right after it was stopped, is not called back afterwards; it only
+  // returns its share of the run budget.
+  void aLoopDestroyedWhileItsToolsCloseIsNotCalledBack() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    auto budget = std::make_shared<RunBudget>();
+    auto *loop = new HarnessLoop("project", "main", profile, "", budget);
+    std::shared_ptr<neverd::plugin::ActionCall> pending;
+    QString error;
+    QVERIFY(loop->tools().add(
+        "inspect", "Read slowly", {}, [&](auto call) { pending = call; },
+        error));
+    QSignalSpy finished(loop, &HarnessLoop::finished);
+    loop->start("Test", "Question", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, response({toolCall("inspect", "slow")}));
+    QTRY_VERIFY(pending != nullptr);
+    QCOMPARE(budget->Active, 1);
+    loop->cancel();
+    delete loop;
+    // The read ends after its loop: the host's cleanup finishes now.
+    NphTools::succeed(pending, {{"value", "late"}});
+    QTRY_COMPARE(budget->Active, 0);
+    QTest::qWait(50);
+    QCOMPARE(finished.size(), 0);
+  }
   void idleRetryDoesNotReplayTools_data() {
     QTest::addColumn<bool>("partial");
     QTest::newRow("silent") << false;

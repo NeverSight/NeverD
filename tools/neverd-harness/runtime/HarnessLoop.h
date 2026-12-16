@@ -54,6 +54,9 @@ class HarnessLoop final : public QObject {
 public:
   HarnessLoop(QString projectId, QString id, ModelProfile profile, QString key,
               std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
+  /// A loop destroyed while it runs, or while its tools close, returns its
+  /// share of the run budget.
+  ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath);
   void cancel();
   bool steer(const QString &inputId, const QString &text);
