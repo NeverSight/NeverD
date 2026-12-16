@@ -7927,8 +7927,13 @@ std::string HighCWriter::unknownValueText(const HighExpr &E,
   const llvm::StringRef Reason = Kind == "register"
                                      ? "incoming register has no definition"
                                      : "no recovered semantics";
-  const std::string Text =
-      "(__builtin_trap(), 0 " + failClosedComment(Reason, EmittingAddr) + ")";
+  const std::string Comment = failClosedComment(Reason, EmittingAddr);
+  // A record's unknown value is a value of the record, as its members are
+  // read from it (`.field_0`): an int would have none.
+  if (E.Type && E.Type->Kind == NdTypeKind::Struct && !E.Type->IsEnum &&
+      hasCValueLayout(E.Type))
+    return "(__builtin_trap(), (" + typeToC(E.Type) + "){0} " + Comment + ")";
+  const std::string Text = "(__builtin_trap(), 0 " + Comment + ")";
   if (E.Type && E.Type->Kind == NdTypeKind::Ptr)
     return "(" + typeToC(E.Type) + ")(uintptr_t)" + Text;
   return Text;

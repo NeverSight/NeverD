@@ -3924,6 +3924,31 @@ int main(void) {
 )c");
 }
 
+TEST(HighCPointerAddresses, AnUnknownRecordValueIsAValueOfItsRecord) {
+  // A function returns the members of a record nothing recovered, as Go's
+  // tail call of a function with several results can leave it: the unknown
+  // value is the record's, whose members C can read, and reading it fails
+  // as any unknown value does.
+  const auto Word = NdType::makeInt(8, false);
+  const TypeRef Pair = NdType::makeStruct({Word, Word});
+  ASSERT_TRUE(Pair);
+  auto Unknown = HighExpr::makeUndef(16);
+  Unknown->Type = Pair;
+  HighFunc Func;
+  Func.Name = "pair_of_unknown";
+  Func.Entry = 0x401000;
+  Func.ReturnType = Pair;
+  returnValue(Func, HighExpr::makeRecord(
+                        Pair, {HighExpr::makeRecordField(Unknown, 0, 8),
+                               HighExpr::makeRecordField(Unknown, 8, 8)}));
+  const std::string Source = emitFunctions({Func});
+  EXPECT_NE(Source.find("(__builtin_trap(), (struct nd_record_"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("(__builtin_trap(), 0 "), std::string::npos) << Source;
+  expectCSyntax(Source);
+}
+
 TEST(HighCPointerAddresses, SupervisorCallsPassTypedPointersAsRegisterBits) {
   for (const Arch Architecture : {Arch::AArch64, Arch::ARM}) {
     const bool A64 = Architecture == Arch::AArch64;
