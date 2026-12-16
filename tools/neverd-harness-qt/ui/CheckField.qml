@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NeverD.Harness
 
-// A check box: a 16-pixel box 8 from its label, the main button's blue with
-// a white mark while checked. The box leads the label: at the right in a
+// A check box: a 16-pixel box 8 from its label, the main button's contrast
+// while checked. The box leads the label: at the right in a
 // right-to-left layout.
 CheckBox {
     id: control
@@ -16,7 +16,7 @@ CheckBox {
         color: control.checked ? Theme.checkBoxChecked : Theme.checkBox
         border.width: 1
         border.color: control.visualFocus ? Theme.focusBorder
-                    : control.checked ? Theme.checkBoxChecked : Theme.checkBoxBorder
+                    : control.checked ? Theme.checkBoxCheckedBorder : Theme.checkBoxBorder
         opacity: control.enabled ? 1 : 0.4
         Icon {
             anchors.centerIn: parent

@@ -149,6 +149,13 @@ ApplicationWindow {
     }
     onClosing: close => { close.accepted = backend.prepareClose() }
 
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !settingsDialog.visible
+        onActivated: {
+            if (!details.findInFocusedChat()) mainChat.findInChat()
+        }
+    }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
@@ -323,6 +330,12 @@ ApplicationWindow {
                         spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
                         ActionButton {
+                            visible: mainChat.canFind
+                            glyph: "search"
+                            hint: qsTranslate("ChatFindBar", "Find in chat")
+                            onClicked: mainChat.findInChat()
+                        }
+                        ActionButton {
                             visible: titleActions.inProject
                             text: window.width >= 1000 ? qsTr("Goal") : ""
                             glyph: "bookmark"
@@ -390,6 +403,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Conversation {
+                            id: mainChat
                             anchors.fill: parent
                             backend: controller
                             onCreateRequested: createDialog.open()

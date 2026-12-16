@@ -347,6 +347,18 @@ scaled to the conversation font and system settings. Precision gestures keep
 their pixel distances. Scroll up to pause following a reply, then scroll to
 the end or choose **Jump to latest** to resume.
 
+Send and Save use the same high-emphasis face. Scope and model controls
+stay flat until hovered. High-contrast themes keep explicit button and
+keyboard focus outlines.
+
+Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
+side chat to find text in the displayed questions, replies and code. The
+search is literal and case-insensitive. **Enter** or **Ctrl+G** (**⌘G**)
+moves to the next match; hold **Shift** to go back. Navigation wraps.
+**Esc** returns to the composer without changing the draft or sending
+anything. Inherited messages are searchable when expanded. Searching is
+unavailable during inline editing.
+
 Press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
 questions in this conversation. Type words in any order. **↑/↓** moves
 between matches; **Enter**, **Tab** or a click appends the original text

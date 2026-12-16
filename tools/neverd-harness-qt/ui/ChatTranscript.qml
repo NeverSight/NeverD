@@ -175,12 +175,14 @@ ListView {
         }
         background: Rectangle {
             radius: height / 2
-            color: latest.hovered || latest.down ? Theme.toolHover : Theme.menu
+            color: latest.down ? Qt.tint(Theme.menu, Theme.pressed)
+                 : latest.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
             border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder : Theme.borderStrong
         }
     }
     delegate: Item {
         id: messageRow
+        readonly property alias messageBody: messageText
         required property var entry
         required property int index
         readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
@@ -262,8 +264,8 @@ ListView {
                             padding: Theme.spaceMedium
                             background: Rectangle {
                                 radius: Theme.controlRadius
-                                color: Theme.raised
-                                border.color: body.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                                color: Theme.composer
+                                border.color: body.activeFocus ? Theme.composerFocus : Theme.inputLine
                             }
                             Component.onCompleted: {
                                 text = messageList.editBuffer

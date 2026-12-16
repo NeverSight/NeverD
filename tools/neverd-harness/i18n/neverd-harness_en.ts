@@ -129,6 +129,25 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>Find in chat</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Previous match</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Next match</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Close search</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>Edit message</source>

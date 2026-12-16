@@ -129,6 +129,25 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>在對話中尋找</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一個相符項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一個相符項目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>關閉尋找</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>Edit message</source>

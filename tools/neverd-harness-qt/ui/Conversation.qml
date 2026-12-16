@@ -5,6 +5,8 @@ import NeverD.Harness
 
 Surface {
     id: conversation
+    readonly property alias canFind: findBar.available
+    function findInChat() { findBar.open() }
     required property var backend
     readonly property var objectApproval: backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !request.sideChatId) || null
@@ -140,6 +142,13 @@ Surface {
                 }
             }
         }
+        ChatFindBar {
+            id: findBar
+            Layout.fillWidth: true
+            transcript: messageList
+            editor: composer
+            sessionKey: composer.conversationKey
+        }
         ChatTranscript {
             id: messageList
             readingInset: parent.anchors.leftMargin
@@ -183,8 +192,7 @@ Surface {
             color: Theme.composer
             radius: Theme.largeRadius
             border.width: 1
-            border.color: !composer.activeFocus ? Theme.inputLine
-                          : Theme.highContrast ? Theme.focusBorder : Theme.tint(Theme.text, 0.38)
+            border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
             antialiasing: true
             Behavior on border.color { ColorAnimation { duration: 140 } }
             Rectangle {

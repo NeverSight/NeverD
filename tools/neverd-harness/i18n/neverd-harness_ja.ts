@@ -129,6 +129,25 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>チャット内を検索</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致項目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>検索を閉じる</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
     <message>
         <source>Edit message</source>

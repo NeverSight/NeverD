@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.45"
+  version: "1.46"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Edit public chat turns in place without resending, losing drafts, or replaying stale tool output; verify both roles in all themes."
+  changelog: "Unify chat action contrast and test in-conversation find on rendered Markdown in both panes, independently of draft recall."
 ---
 # Qt UI Design
 
@@ -26,6 +26,8 @@ user's current instructions.
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
+Compare primary, secondary, hover, press, focus and disabled faces on each
+actual surface. Check that finding text and recalling a prompt remain separate.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end.

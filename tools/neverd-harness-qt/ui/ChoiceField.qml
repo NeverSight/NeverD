@@ -23,15 +23,16 @@ ComboBox {
     contentItem: Text {
         text: control.displayText
         textFormat: Text.PlainText
-        color: control.enabled ? Theme.text : Theme.disabledText
+        color: !control.enabled ? Theme.disabledText
+             : control.quiet && !control.hovered && !control.popup.visible ? Theme.secondary : Theme.text
         font: control.font
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
     background: Rectangle {
         radius: control.quiet ? height / 2 : Theme.controlRadius
-        color: control.quiet ? (control.down || control.popup.visible ? Theme.toolHover
-                                : control.hovered ? Theme.hover : Theme.chip)
+        color: control.quiet ? (control.down || control.popup.visible ? Theme.pressed
+                                : control.hovered ? Theme.hover : "transparent")
              : control.enabled ? Theme.raised : Theme.controlDisabled
         Behavior on color { ColorAnimation { duration: 110 } }
         border.width: control.quiet && !control.visualFocus

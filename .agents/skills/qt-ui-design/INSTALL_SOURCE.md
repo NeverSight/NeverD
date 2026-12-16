@@ -134,3 +134,9 @@ or artwork was added.
 The inline editing checks use NeverD's main and side conversations, workspace
 persistence tests and the existing Microsoft Codicons edit path from the
 workbench. No additional icon pack or network assets are required.
+
+The Harness color and conversation-find review compared the supplied Codex
+screenshot and the public [appearance](https://learn.chatgpt.com/docs/reference/settings)
+and [shortcut](https://learn.chatgpt.com/docs/reference/commands) references.
+The palette uses NeverD's chrome and listing roles. The interaction uses Qt
+text selection and the existing local Codicons; no external assets were added.

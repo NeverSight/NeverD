@@ -13,7 +13,7 @@ Label {
     visible: text.length > 0
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
-    color: Theme.secondary
+    color: Theme.quiet
     font.family: "JetBrains Mono NL"
     font.pointSize: Theme.smallPointSize
     FontMetrics { id: metrics; font: footer.font }

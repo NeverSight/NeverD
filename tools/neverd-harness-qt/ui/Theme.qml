@@ -54,15 +54,19 @@ QtObject {
     readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
     readonly property color surface: graphite ? Qt.darker(chrome("Base"), 1.45) : chrome("Window")
     readonly property color navigationSurface: graphite ? chrome("Base") : surface
-    readonly property color content: graphite ? Qt.darker(chrome("Base"), 1.16) : chrome("Base")
-    readonly property color raised: chrome("Input")
-    readonly property color userBubble: graphite ? Qt.lighter(chrome("Window"), 1.2) : chrome("Window")
-    readonly property color assistantBubble: "transparent"
-    readonly property color bubbleBorder: highContrast ? chrome("Border") : tint(text, 0.06)
-    readonly property color code: graphite ? Qt.lighter(content, 1.38) : chrome("Window")
-    readonly property color prose: graphite ? Qt.lighter(chrome("Text"), 1.15) : text
+    readonly property color content: graphite ? Qt.darker(chrome("Base"), 1.25) : chrome("Base")
     readonly property color emphasis: chrome("TabActiveText")
-    readonly property color inlineCode: highContrast ? content : Qt.tint(content, tint(text, light ? 0.09 : 0.14))
+    // Mix paper and ink rather than stacking tinted workbench selection
+    // colors. The same steps recede on white and come forward on graphite.
+    function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }
+    readonly property color raised: highContrast ? chrome("Input") : light ? content : ink(0.055)
+    readonly property color composer: raised
+    readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.06 : 0.09)
+    readonly property color assistantBubble: "transparent"
+    readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
+    readonly property color code: highContrast ? chrome("Window") : ink(0.04)
+    readonly property color prose: highContrast ? text : ink(0.92)
+    readonly property color inlineCode: highContrast ? content : ink(light ? 0.07 : 0.105)
     readonly property color proseLink: chrome("Link")
     readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
 
@@ -73,18 +77,18 @@ QtObject {
                        tint(text, highContrast ? 0.34 : light ? 0.17 : 0.13))
     }
     readonly property var replySyntax: ({
-        inlineCode: token("CodeConstant"), keyword: token("CodeKeyword"),
+        inlineCode: highContrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(prose, 0.58)),
+        keyword: light && !highContrast ? Qt.tint(token("CodeKeyword"), tint(focusBorder, 0.58))
+                                        : token("CodeKeyword"),
         number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment")
     })
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
-    readonly property color composer: graphite ? Qt.lighter(content, 1.46) : chrome("Base")
-    readonly property color inputLine: highContrast ? inputBorder : tint(text, 0.17)
-    readonly property color chip: highContrast ? surface : tint(text, 0.065)
-    readonly property color hover: chrome("Hover")
-    readonly property color pressed: chrome("ToolBarHover")
-    // The row or toggle that is on: a quiet fill, so the window's one accent
-    // stays on its main button. High contrast fills nothing there and uses
-    // the checked tool button's colors.
+    readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
+    readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
+    readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
+    readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.085)
+    readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
+    // A persistent selection is distinct from a momentary press.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
@@ -92,36 +96,45 @@ QtObject {
     readonly property color selectedText: chrome("ListSelectionText")
     readonly property color selection: chrome("Highlight")
     readonly property color selectionText: chrome("HighlightedText")
+    // A search hit isn't a user selection. Reuse the workbench's warm
+    // listing match without changing the user's selection or code palette.
+    readonly property color findMark: highContrast ? selection : appearance.themeColor("ListingHighlight", mode)
+    readonly property color findText: highContrast ? selectionText : appearance.themeColor("ListingHighlightText", mode)
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
-    readonly property color inputBorder: chrome("InputBorder")
+    readonly property color inputBorder: inputLine
     // High contrast outlines what the other themes fill.
-    readonly property color primaryBorder: chrome("ButtonPrimaryBorder")
+    readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
     readonly property color toolHoverBorder: chrome("ToolBarHoverBorder")
     readonly property color shadow: chrome("Shadow")
     readonly property color text: graphite ? Qt.lighter(chrome("Text"), 1.12) : chrome("Text")
-    readonly property color secondary: chrome("SecondaryText")
-    readonly property color quiet: chrome("PlaceholderText")
-    readonly property color disabledText: chrome("DisabledText")
-    readonly property color focusBorder: chrome("Focus")
+    readonly property color secondary: highContrast ? chrome("SecondaryText") : ink(light ? 0.80 : 0.75)
+    readonly property color quiet: highContrast ? chrome("PlaceholderText") : ink(light ? 0.71 : 0.60)
+    readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
+    readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")
     readonly property color accent: chrome("Accent")
     readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.36) : chrome("Link")
     readonly property color focus: chrome("Focus")
-    // The one main button of a window, and every other push button.
-    readonly property color primary: chrome("ButtonPrimary")
-    readonly property color primaryHover: chrome("ButtonPrimaryHover")
-    readonly property color primaryText: chrome("ButtonPrimaryText")
-    readonly property color primaryDisabled: chrome("ButtonPrimaryDisabled")
-    readonly property color primaryDisabledText: chrome("ButtonPrimaryDisabledText")
-    readonly property color button: chrome("Button")
-    readonly property color buttonHover: chrome("ButtonHover")
-    readonly property color buttonText: chrome("ButtonText")
-    readonly property color controlDisabled: chrome("ControlDisabled")
-    readonly property color toolHover: chrome("ToolBarHover")
-    readonly property color iconHover: highContrast ? toolHover : tint(text, 0.08)
-    readonly property color checkBox: chrome("CheckboxBackground")
-    readonly property color checkBoxBorder: chrome("CheckboxBorder")
-    readonly property color checkBoxChecked: chrome("CheckboxChecked")
+    // Send, Save and other primary actions share one inverse face. Reserve
+    // chromatic emphasis for links, focus, selection and meaningful status.
+    readonly property color primary: highContrast ? chrome("ButtonPrimary") : ink(0.96)
+    readonly property color primaryHover: highContrast ? chrome("ButtonPrimaryHover") : ink(0.86)
+    readonly property color primaryPressed: highContrast ? chrome("ButtonPrimaryPressed") : ink(0.77)
+    readonly property color primaryText: highContrast ? chrome("ButtonPrimaryText") : content
+    readonly property color primaryDisabled: highContrast ? chrome("ButtonPrimaryDisabled") : tint(emphasis, 0.08)
+    readonly property color primaryDisabledText: highContrast ? chrome("ButtonPrimaryDisabledText") : disabledText
+    readonly property color button: highContrast ? chrome("Button") : tint(emphasis, 0.035)
+    readonly property color buttonHover: highContrast ? chrome("ButtonHover") : hover
+    readonly property color buttonEdge: highContrast ? chrome("ButtonBorder") : tint(emphasis, 0.16)
+    readonly property color disabledEdge: highContrast ? chrome("ButtonPrimaryDisabledBorder") : "transparent"
+    readonly property color buttonText: highContrast ? chrome("ButtonText") : text
+    readonly property color controlDisabled: highContrast ? chrome("ControlDisabled") : tint(emphasis, 0.035)
+    readonly property color toolHover: highContrast ? chrome("ToolBarHover") : hover
+    readonly property color iconHover: toolHover
+    readonly property color checkBox: highContrast ? chrome("CheckboxBackground") : button
+    readonly property color checkBoxBorder: highContrast ? chrome("CheckboxBorder") : composerFocus
+    readonly property color checkBoxChecked: highContrast ? chrome("CheckboxChecked") : primary
+    readonly property color checkBoxCheckedBorder: highContrast ? chrome("CheckboxCheckedBorder") : primary
     readonly property color menu: chrome("Menu")
     readonly property color menuText: chrome("MenuText")
     readonly property color menuSelection: chrome("MenuSelection")
@@ -135,7 +148,7 @@ QtObject {
     // Keep neutral caption controls as quiet as the adjacent project
     // tools. Preserve the distinct caption roles in both contrast themes.
     readonly property color controlHover: highContrast ? chrome("WindowControlHover") : iconHover
-    readonly property color controlPressed: highContrast ? chrome("WindowControlPressed") : toolHover
+    readonly property color controlPressed: highContrast ? chrome("WindowControlPressed") : pressed
     readonly property color closeHover: tint(chrome("WindowCloseHover"), highContrast ? 1 : 0.72)
     readonly property color closePressed: chrome("WindowClosePressed")
     readonly property color closeText: chrome("WindowCloseText")

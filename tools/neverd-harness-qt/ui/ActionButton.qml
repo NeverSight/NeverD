@@ -5,9 +5,8 @@ import NeverD.Harness
 
 // Three button faces. A command with a glyph is a tool button: flat until
 // hovered, a quiet fill while it is on, and with a label also a row of a list.
-// A text-only command is a push button in the button gray, and `primary` marks
-// the one main action of a window in the accent. `quiet` gives a text command
-// the tool face, for secondary actions in rows and cards.
+// Text commands have a fine edge unless quiet. Only the primary action
+// reverses ink and paper, independent of its shape or location.
 ToolButton {
     id: control
     property string glyph: ""
@@ -19,12 +18,11 @@ ToolButton {
     property bool chip: false
     property int elideMode: Text.ElideRight
     readonly property bool push: primary || (!quiet && glyph.length === 0 && text.length > 0)
-    readonly property bool neutralSend: round && primary && !Theme.highContrast
-    readonly property color foreground: neutralSend ? (enabled ? Theme.content : Theme.quiet)
-                                      : primary ? (enabled ? Theme.primaryText : Theme.primaryDisabledText)
+    readonly property color foreground: primary ? (enabled ? Theme.primaryText : Theme.primaryDisabledText)
                                       : !enabled ? Theme.disabledText
                                       : checked ? Theme.rowSelectedText
-                                      : push ? Theme.buttonText : Theme.text
+                                      : push ? Theme.buttonText
+                                      : chip && !hovered && !down ? Theme.secondary : Theme.text
     readonly property bool labelled: text.length > 0
     // Inset the background, not the hit target. A captioned tool such as
     // Goal can opt in without cutting into its translated label.
@@ -76,25 +74,24 @@ ToolButton {
     background: Rectangle {
         radius: control.round || control.chip ? height / 2 : control.push ? Theme.controlRadius
               : control.compactFace ? Theme.iconFaceRadius : Theme.toolRadius
-        color: control.neutralSend ? (!control.enabled ? Theme.rowSelected
-                                      : control.hovered || control.down ? Theme.secondary : Theme.text)
-             : control.primary ? (!control.enabled ? Theme.primaryDisabled
-                                  : control.hovered || control.down ? Theme.primaryHover : Theme.primary)
-             : control.push ? (!control.enabled ? Theme.controlDisabled
-                               : control.hovered || control.down ? Theme.buttonHover : Theme.button)
+        color: control.primary ? (!control.enabled ? Theme.primaryDisabled
+                                  : control.down ? Theme.primaryPressed
+                                  : control.hovered ? Theme.primaryHover : Theme.primary)
+             : !control.enabled ? (control.push ? Theme.controlDisabled : "transparent")
+             : control.down ? Theme.pressed
+             : control.push ? (control.hovered ? Theme.buttonHover : Theme.button)
              : control.checked ? Theme.rowSelected
-             : !control.enabled ? "transparent"
-             : control.down ? Theme.toolHover
-             : control.hovered ? (control.compactFace ? Theme.iconHover : Theme.hover)
-             : control.chip ? Theme.chip : "transparent"
-        Behavior on color { ColorAnimation { duration: 110 } }
-        // Keyboard focus rings any face; high contrast also outlines push
-        // and main faces, whose fills match the window there, and a tool
-        // face under the pointer, as the workbench does.
-        border.width: control.visualFocus || (Theme.highContrast && (control.push || control.checked
-                      || control.hovered || control.down)) ? 1 : 0
+             : control.hovered ? (control.compactFace ? Theme.iconHover : Theme.hover) : "transparent"
+        Behavior on color {
+            enabled: !control.primary && !Theme.highContrast
+            ColorAnimation { duration: 90 }
+        }
+        border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
+                      || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
         border.color: control.visualFocus ? Theme.focusBorder
+                    : !control.enabled ? Theme.disabledEdge
+                    : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder
-                    : control.push ? Theme.inputBorder : Theme.toolHoverBorder
+                    : control.push ? Theme.buttonEdge : Theme.toolHoverBorder
     }
 }
