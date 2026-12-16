@@ -2600,6 +2600,7 @@ TEST(HighCPointerAddresses, HeaderBytesAreNoStringLiteral) {
   }
   const std::string Source = emitFunctions({Func}, Arch::X64, &Img);
   EXPECT_EQ(Source.find("L\"@\""), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("u\"@\""), std::string::npos) << Source;
   EXPECT_NE(Source.find("Format((CStringT*)(uintptr_t)0x20)"),
             std::string::npos)
       << Source;

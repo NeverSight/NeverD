@@ -109,6 +109,25 @@ TEST(SourceDialect, ReturnProtectionRemainsVisibleInEveryDialect) {
   }
 }
 
+TEST(SourceDialect, UTF16AndWideTextStayWideInRustAndGo) {
+  // HighC spells an image's UTF-16 text u"" outside Windows and L"" on it
+  // (imageStringLiteral); both are wide text in Rust's and Go's views, and
+  // narrow text stays narrow.
+  const char *C = "void say(void *);\n"
+                  "void greet(void) {\n"
+                  "  say((void *)u\"hi\");\n"
+                  "  say((void *)L\"yo\");\n"
+                  "  say((void *)\"ok\");\n"
+                  "}\n";
+  for (SourceDialect Dialect : {SourceDialect::Rust, SourceDialect::Go}) {
+    const auto Text = spell(C, Dialect);
+    EXPECT_TRUE(Text.Unread.empty()) << Text.Text;
+    EXPECT_NE(Text.Text.find("L\"hi\""), std::string::npos) << Text.Text;
+    EXPECT_NE(Text.Text.find("L\"yo\""), std::string::npos) << Text.Text;
+    EXPECT_EQ(Text.Text.find("L\"ok\""), std::string::npos) << Text.Text;
+  }
+}
+
 TEST(SourceDialect, CxxOverloadsShareTheirName) {
   // The two __do_deallocate_handle_size overloads of the NDK's libc++, which
   // C names `handle` and `handle_2`, are both the one C++ name, as IDA prints

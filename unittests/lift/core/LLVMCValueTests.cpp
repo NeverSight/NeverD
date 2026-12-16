@@ -7928,6 +7928,50 @@ join:
   }
 }
 
+TEST(LLVMCValues, ImageUTF16StringsKeepTheirCodeUnits) {
+  // UTF-16 text is a wide literal only where wchar_t is 16 bits wide
+  // (Windows); elsewhere a wide literal would be UTF-32, so the text is a
+  // UTF-16 literal, whose code units are the image's bytes.
+  const struct {
+    neverd::BinaryFormat Format;
+    const char *Literal;
+  } Cases[] = {{neverd::BinaryFormat::COFF, "L\"hi, CIL\""},
+               {neverd::BinaryFormat::ELF, "u\"hi, CIL\""},
+               {neverd::BinaryFormat::MachO, "u\"hi, CIL\""},
+               {neverd::BinaryFormat::Unknown, "u\"hi, CIL\""}};
+  const char Text[] = "hi, CIL";
+  for (const auto &Case : Cases) {
+    SCOPED_TRACE(Case.Literal);
+    neverd::BinaryImage Image;
+    Image.Arch = neverd::Arch::AArch64;
+    Image.Bits = neverd::Bitness::Bits64;
+    Image.Format = Case.Format;
+    neverd::Segment Segment;
+    Segment.VA = 0x1000;
+    Segment.Size = Segment.FileSz = 32;
+    Segment.Flags = neverd::SegmentFlags::Readable;
+    Segment.Data.resize(32);
+    for (unsigned I = 0; I + 1 < sizeof(Text); ++I)
+      Segment.Data[2 * I] = static_cast<uint8_t>(Text[I]);
+    Image.Segments.push_back(std::move(Segment));
+    const auto Literal = neverd::imageStringLiteral(&Image, 0x1000);
+    ASSERT_EQ(Literal, std::optional<std::string>(Case.Literal));
+    if (Case.Format == neverd::BinaryFormat::COFF)
+      continue;
+    // The literal's bytes are the image's, as the program read them.
+    compileAndRun(
+        "#include <string.h>\n"
+        "int main(void) {\n"
+        "  static const unsigned char image[] = {'h', 0, 'i', 0, ',', "
+        "0, ' ', 0, 'C', 0, 'I', 0, 'L', 0, 0, 0};\n"
+        "  return sizeof(" +
+            *Literal + ") != sizeof(image) || memcmp(" + *Literal +
+            ", image, sizeof(image)) != 0;\n"
+            "}\n",
+        "-O0");
+  }
+}
+
 TEST(LLVMCValues, ImageStringsRejectOverlappingRelocationStorage) {
   for (bool Wide : {false, true}) {
     neverd::BinaryImage Image;
@@ -7943,8 +7987,9 @@ TEST(LLVMCValues, ImageStringsRejectOverlappingRelocationStorage) {
     for (unsigned I = 0; I < 5; ++I)
       Segment.Data[16 + I * Stride] = "hello"[I];
     Image.Segments.push_back(std::move(Segment));
+    // An image of no stated format spells UTF-16 as such (u"").
     const std::optional<std::string> Expected =
-        Wide ? "L\"hello\"" : "\"hello\"";
+        Wide ? "u\"hello\"" : "\"hello\"";
     ASSERT_EQ(neverd::imageStringLiteral(&Image, Address), Expected);
 
     // A fixup can overlap the first byte from the preceding pointer slot,

@@ -10591,7 +10591,8 @@ bool HighCWriter::objectOutgrowsLiteral(va_t Addr,
     Extent = std::max<uint64_t>(Extent, Width);
   // The literal's units run to its terminator, which ends it inside the
   // object when the object holds more.
-  const unsigned Unit = Literal.starts_with("L\"")   ? 2
+  const unsigned Unit = Literal.starts_with("L\"") || Literal.starts_with("u\"")
+                            ? 2
                         : Literal.starts_with("U\"") ? 4
                                                      : 1;
   for (uint64_t At = 0; At + Unit <= Extent; At += Unit) {
