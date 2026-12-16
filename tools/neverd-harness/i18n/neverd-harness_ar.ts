@@ -2418,6 +2418,10 @@ Notes, scripts and reports appear here.</source>
         <translation>بلغ النموذج حد الإخراج. يمكنك إرسال رسالة أخرى هنا.</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>قطعت خدمة النموذج ردّها. إعادة المحاولة (%1 من %2)</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>لم تستجب خدمة النموذج. إعادة المحاولة (%1 من %2)</translation>
     </message>

@@ -271,6 +271,15 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
         turn.Interrupted = ModelTurn::Interruption::Stream;
       }
     }
+    // Neither the client's own stop nor a limit, an overflow or a cut-off
+    // answer: the provider's error or a failed connection ended a stream
+    // that had begun.
+    turn.BrokenOff =
+        Streaming && Codec->started() && !Codec->completed() && !Cancelled &&
+        !TimedOut && !Codec->exceededLimit() && !turn.ContextExceeded &&
+        !turn.OutputLimited && !turn.MalformedResponse &&
+        !turn.Error.isEmpty() &&
+        (Codec->providerFailed() || Reply->error() != QNetworkReply::NoError);
     turn.RequestMs = elapsed;
     turn.QueueMs = FirstProgressMs < 0 ? elapsed : FirstProgressMs;
     if (FirstTextMs >= 0)

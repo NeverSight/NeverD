@@ -2418,6 +2418,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Das Modell hat sein Ausgabelimit erreicht. Sie können hier eine weitere Nachricht senden.</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>Der Modelldienst hat seine Antwort abgebrochen. Neuer Versuch (%1 von %2)</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>Keine Antwort vom Modelldienst. Neuer Versuch (%1 von %2)</translation>
     </message>

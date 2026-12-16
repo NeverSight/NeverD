@@ -1514,7 +1514,7 @@ truncation leaves the last accepted checkpoint intact.
 
 Truncated data is discarded. For required or manually requested checkpoints,
 transient service errors use the model's backoff policy and at most two retries
-shared across all segments. Work resumes at the last accepted offset,
+(six in a research run) shared across all segments. Work resumes at the last accepted offset,
 using the transcript if a native-prefix request failed. Optional history-cost
 checkpoints still fall back to the original history. Neither path replays
 tools or resets the caller's run deadline or token budget.
@@ -1700,8 +1700,10 @@ all calls in a question and its subtasks. Estimated usage is marked with ≈.
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
 503, 504 or 529 is sent again
-up to two more times. Local backoff starts at two seconds and doubles, up to
-thirty seconds. For both ordinary replies and summaries, a longer
+up to two more times for a plain chat reply and up to six more times for a
+research step, which no one waits on reply by reply. Local backoff starts at
+two seconds and doubles, up to thirty seconds: 6 seconds of a busy or failing
+service for a chat reply, 90 for a research step. For both ordinary replies and summaries, a longer
 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 is a minimum, not subject to this cap. The service may give whole seconds or
 a GMT date. Harness uses the response's `Date` when available to avoid clock
@@ -1710,7 +1712,13 @@ the timer range stops the retry rather than shortening it. You can cancel
 while waiting. This applies to [DeepSeek rate limits and service overload](https://api-docs.deepseek.com/quick_start/error_codes/)
 as well as other providers that send this header. A rejected
 request, a refused key, a partial JSON body on timeout or a stream that has
-already produced model output does not trigger this retry. Completed tool
+already produced model output does not trigger this retry. The exception is
+a research step, not a chat reply, whose stream the provider broke off after
+it began: an error event or failed response in the stream, or a connection
+failure, before the response completed. None of that step ran or entered the
+history, so it is sent again within the same retries. A chat reply keeps
+its visible draft instead, and a stream that timed out, reached a limit or
+closed without completing is not sent again. Completed tool
 calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.

@@ -452,8 +452,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                    !ContinuationPrefix.isEmpty()) &&
                   turn.TextOnly && turn.Calls.isEmpty() && turn.Error.isEmpty();
     if (!turn.Error.isEmpty()) {
-      if (turn.Transient &&
-          TransientRetries < model_limits::kTransientRetries) {
+      if (turn.Transient && TransientRetries < transientRetryLimit()) {
         // The request got no answer and nothing was added to the history,
         // so the same request goes out again. One dropped connection or a
         // busy provider used to end a question after dozens of rounds.
@@ -461,6 +460,16 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         // Keep its eventual reply eligible for public history and compaction.
         AllowTextContinuation = firstChatReply && StreamedText.isEmpty() &&
                                 turn.Output.isEmpty() && turn.Calls.isEmpty();
+        scheduleRetry(turn);
+        return;
+      }
+      // A research step the provider broke off after it began: none of it
+      // ran or entered the history, so the same request goes out again
+      // within the same retries. A chat reply keeps its draft instead.
+      if (turn.BrokenOff && !chatReply && !PlainChat &&
+          TransientRetries < transientRetryLimit()) {
+        if (!StreamedText.isEmpty() && !OutputSchema)
+          emit textDelta("\n\n");
         scheduleRetry(turn);
         return;
       }
@@ -1841,6 +1850,10 @@ bool HarnessLoop::endRetry(const QString &outcome) {
   record["outcome"] = outcome;
   return audit({{"kind", "retry_ended"}, {"retry", record}});
 }
+int HarnessLoop::transientRetryLimit() const {
+  return PlainChat ? model_limits::kTransientRetries
+                   : model_limits::kResearchTransientRetries;
+}
 void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
   // A disconnected analysis or summary must not roll back completed reads.
   // The failed reply and any partial summary are not part of Current.
@@ -1854,14 +1867,19 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
                        qint64(TransientRetryDelayMs) << attempt);
   const int delay = std::max(backoff, turn.RetryAfterSeconds * 1000);
   ++attempt;
-  Activity = delay > backoff
-                 ? tr("Service busy. Retrying in %1 s (%2 of %3)")
-                       .arg(turn.RetryAfterSeconds)
-                       .arg(attempt)
-                       .arg(model_limits::kTransientRetries)
-                 : tr("No answer from the model service. Retrying (%1 of %2)")
-                       .arg(attempt)
-                       .arg(model_limits::kTransientRetries);
+  const int limit = transientRetryLimit();
+  Activity =
+      delay > backoff ? tr("Service busy. Retrying in %1 s (%2 of %3)")
+                            .arg(turn.RetryAfterSeconds)
+                            .arg(attempt)
+                            .arg(limit)
+      : turn.BrokenOff
+          ? tr("The model service broke off its reply. Retrying (%1 of %2)")
+                .arg(attempt)
+                .arg(limit)
+          : tr("No answer from the model service. Retrying (%1 of %2)")
+                .arg(attempt)
+                .arg(limit);
   QJsonObject event{
       {"kind", summary ? "context_summary_retry" : "model_retry"}};
   if (summary)
@@ -2541,7 +2559,7 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
     // accepted offset without replaying analysis or feeding HTTP errors
     // to the model. All segments share this compaction's retry allowance.
     if (turn.Transient && !turn.TimedOut &&
-        SummaryRetries < model_limits::kTransientRetries) {
+        SummaryRetries < transientRetryLimit()) {
       scheduleRetry(turn);
       return;
     }

@@ -2418,6 +2418,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>The model reached its output limit. You can send another message here.</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>The model service broke off its reply. Retrying (%1 of %2)</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>No answer from the model service. Retrying (%1 of %2)</translation>
     </message>

@@ -2418,6 +2418,10 @@ Notes, scripts and reports appear here.</source>
         <translation>這則回覆已達模型輸出上限。你可以在此對話中繼續傳送訊息。</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>模型服務中途中斷了回覆，正在重試（%1/%2）</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>模型服務未回應，正在重試（%1/%2）</translation>
     </message>

@@ -50,6 +50,11 @@ struct ModelTurn {
   // The same request may be sent again; RetryAfterSeconds is the provider's
   // own pause when it named one.
   bool Transient = false;
+  // The provider broke off a stream it had begun: it sent an error of its
+  // own, or the connection failed, before the response completed. Nothing
+  // of the turn may be used; only a caller that keeps no partial reply may
+  // send the request again.
+  bool BrokenOff = false;
   int RetryAfterSeconds = 0;
 };
 
@@ -78,6 +83,8 @@ public:
     return ProgressEvents || NonTextOutput || !StopReason.isEmpty() ||
            !Blocks.isEmpty() || !Usage.isEmpty();
   }
+  // The provider sent an error event or a failed response in the stream.
+  bool providerFailed() const { return ProviderFailed; }
   quint64 keepAlives() const { return KeepAlives; }
   qint64 exceededLimit() const { return ExceededLimit; }
   quint64 progressEvents() const { return ProgressEvents; }
@@ -97,6 +104,7 @@ private:
   bool Completed = false;
   bool NonTextOutput = false;
   bool MalformedResponse = false;
+  bool ProviderFailed = false;
   quint64 ProgressEvents = 0, KeepAlives = 0;
   qint64 WireBytes = 0, StreamedBytes = 0, ChatBytes = 0, ExceededLimit = 0;
 };

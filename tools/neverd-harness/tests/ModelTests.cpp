@@ -4968,17 +4968,31 @@ private slots:
   void requestWithoutAnAnswerIsSentAgain_data() {
     QTest::addColumn<QList<int>>("failures");
     QTest::addColumn<bool>("answers");
-    QTest::newRow("a dropped connection") << QList<int>{0} << true;
-    QTest::newRow("a busy provider") << QList<int>{503} << true;
+    QTest::addColumn<bool>("chat");
+    // Unanswered every time, one more time than a research step's or a chat
+    // reply's retries allow.
+    QList<int> research, chat;
+    for (int i = 0; i <= model_limits::kResearchTransientRetries; ++i)
+      research.append(i % 2 ? 503 : 0);
+    for (int i = 0; i <= model_limits::kTransientRetries; ++i)
+      chat.append(i % 2 ? 503 : 0);
+    QTest::newRow("a dropped connection") << QList<int>{0} << true << false;
+    QTest::newRow("a busy provider") << QList<int>{503} << true << false;
     QTest::newRow("a rate limit, then a dropped connection")
-        << QList<int>{429, 0} << true;
-    QTest::newRow("no answer three times") << QList<int>{0, 503, 0} << false;
-    QTest::newRow("a rejected request") << QList<int>{400} << false;
-    QTest::newRow("a refused key") << QList<int>{401} << false;
+        << QList<int>{429, 0} << true << false;
+    QTest::newRow("a busy provider, retried longer in research")
+        << chat << true << false;
+    QTest::newRow("no answer past a research step's retries")
+        << research << false << false;
+    QTest::newRow("no answer past a chat reply's retries")
+        << chat << false << true;
+    QTest::newRow("a rejected request") << QList<int>{400} << false << false;
+    QTest::newRow("a refused key") << QList<int>{401} << false << false;
   }
   void requestWithoutAnAnswerIsSentAgain() {
     QFETCH(QList<int>, failures);
     QFETCH(bool, answers);
+    QFETCH(bool, chat);
     Server server;
     QTemporaryDir directory;
     ModelProfile profile;
@@ -4987,6 +5001,7 @@ private slots:
     auto budget = std::make_shared<RunBudget>();
     HarnessLoop loop("project", "main", profile, "", budget);
     loop.TransientRetryDelayMs = 5;
+    loop.AllowTextContinuation = chat;
     QJsonArray retries;
     loop.Audit = [&](const QJsonObject &event, QString &) {
       if (event["kind"] == "model_retry")
@@ -5411,6 +5426,137 @@ private slots:
       QCOMPARE(answer,
                complete ? "Blue kite." : "Unfinished reply:\nBlue kite.");
     QVERIFY(!answer.contains("private-draft"));
+  }
+  // A research step whose stream the provider breaks off after it began,
+  // with an error of its own or a dropped connection, goes out again: none
+  // of it ran or entered the history. Its tool ran once, before.
+  void brokenOffResearchStepIsSentAgain_data() {
+    QTest::addColumn<QString>("mode");
+    for (const auto *name : {"error-event", "error-object", "failed-response",
+                             "dropped", "chat", "every-time", "before-output"})
+      QTest::newRow(name) << QString(name);
+  }
+  void brokenOffResearchStepIsSentAgain() {
+    QFETCH(QString, mode);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    const bool chat = mode == "error-object" || mode == "chat";
+    if (chat) {
+      profile.Protocol = ModelProtocol::ChatCompletions;
+      profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    }
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.TransientRetryDelayMs = 5;
+    // A plain chat reply keeps its draft instead of starting over.
+    loop.AllowTextContinuation = mode == "chat";
+    int reads = 0;
+    QString error;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read once", {},
+        [&](auto call) {
+          ++reads;
+          NphTools::succeed(call, {{"value", "observed"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto completion = [](const QJsonObject &message,
+                               const QString &stop) {
+      return QJsonObject{
+          {"choices", QJsonArray{QJsonObject{{"finish_reason", stop},
+                                             {"message", message}}}}};
+    };
+    int first = 0;
+    if (mode != "chat") {
+      server.respond(
+          0, chat
+                 ? completion(
+                       {{"role", "assistant"},
+                        {"content", QJsonValue::Null},
+                        {"tool_calls",
+                         QJsonArray{QJsonObject{
+                             {"id", "one"},
+                             {"type", "function"},
+                             {"function", QJsonObject{{"name", "inspect"},
+                                                      {"arguments", "{}"}}}}}}},
+                       "tool_calls")
+                 : response({toolCall("inspect", "one")}));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      first = 1;
+    }
+    const auto breakOff = [&](int index) {
+      auto *socket = server.Sockets[index].data();
+      socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+      const auto chunk = [&](const QByteArray &bytes) {
+        socket->write(QByteArray::number(bytes.size(), 16) + "\r\n" + bytes +
+                      "\r\n");
+      };
+      if (mode != "before-output")
+        chunk(chat ? sseEvent({{"choices",
+                                QJsonArray{QJsonObject{
+                                    {"delta",
+                                     QJsonObject{{"content", "Checking"}}}}}}})
+                   : sseEvent({{"type", "response.output_text.delta"},
+                               {"delta", "Checking"}}));
+      if (mode == "dropped") {
+        socket->disconnectFromHost();
+        return;
+      }
+      const QString reason = "proxy response stream failed";
+      if (chat)
+        chunk(sseEvent({{"error", QJsonObject{{"message", reason}}}}));
+      else if (mode == "failed-response")
+        chunk(sseEvent(
+            {{"type", "response.failed"},
+             {"response",
+              QJsonObject{{"status", "failed"},
+                          {"error", QJsonObject{{"code", "server_error"},
+                                                {"message", reason}}}}}}));
+      else
+        chunk(sseEvent({{"type", "error"}, {"message", reason}}));
+    };
+    breakOff(first);
+    if (mode == "chat" || mode == "before-output") {
+      // A draft the person sees, and an error before any output, are not
+      // sent again.
+      QTRY_COMPARE(done.size(), 1);
+      QCOMPARE(server.Requests.size(), first + 1);
+      QVERIFY(!done[0][1].toString().isEmpty());
+      return;
+    }
+    QTRY_COMPARE(server.Requests.size(), first + 2);
+    QCOMPARE(server.Requests[first], server.Requests[first + 1]);
+    if (mode == "every-time") {
+      // Within the research step's retries, and not past them.
+      QCOMPARE(loop.transientRetryLimit(),
+               model_limits::kResearchTransientRetries);
+      for (int retry = 1; retry < loop.transientRetryLimit(); ++retry) {
+        breakOff(first + retry);
+        QTRY_COMPARE(server.Requests.size(), first + retry + 2);
+      }
+      breakOff(first + loop.transientRetryLimit());
+      QTRY_COMPARE(done.size(), 1);
+      QCOMPARE(server.Requests.size(), first + loop.transientRetryLimit() + 1);
+      QVERIFY2(done[0][1].toString().contains("stream failed"),
+               qPrintable(done[0][1].toString()));
+      QCOMPARE(reads, 1);
+      return;
+    }
+    server.respond(
+        first + 1,
+        chat ? completion(ProviderCodec::message("assistant", "done"), "stop")
+             : response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY2(done[0][1].toString().isEmpty(),
+             qPrintable(done[0][1].toString()));
+    QCOMPARE(done[0][0].toString(), "done");
+    QCOMPARE(server.Requests.size(), first + 2);
+    QCOMPARE(reads, 1);
   }
   void idleRetryDoesNotReplayTools_data() {
     QTest::addColumn<bool>("partial");
@@ -7283,7 +7429,7 @@ private slots:
     QTest::addColumn<bool>("cancel");
     QTest::newRow("resume") << 503 << 1 << false;
     QTest::newRow("retry-limit")
-        << 429 << model_limits::kTransientRetries + 1 << false;
+        << 429 << model_limits::kResearchTransientRetries + 1 << false;
     QTest::newRow("bad-request") << 400 << 1 << false;
     QTest::newRow("cancel-backoff") << 503 << 1 << true;
   }
@@ -7347,9 +7493,10 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done.first()[1].toString().isEmpty(), resume);
     QCOMPARE(reads, 1);
-    QCOMPARE(retries, status == 400
-                          ? 0
-                          : qMin(failures, model_limits::kTransientRetries));
+    QCOMPARE(retries,
+             status == 400
+                 ? 0
+                 : qMin(failures, model_limits::kResearchTransientRetries));
     QCOMPARE(budget->Reserved, 0);
     QCOMPARE(budget->Steps, server.Requests.size());
     QCOMPARE(loop.contextUsage()["compactions"].toInt(), resume ? 1 : 0);
@@ -8160,7 +8307,7 @@ private slots:
     QVERIFY(server.waitForRequest(step));
     QCOMPARE(server.Requests[step], resumed);
     if (reopen) {
-      for (int attempt = 1; attempt <= model_limits::kTransientRetries;
+      for (int attempt = 1; attempt <= model_limits::kResearchTransientRetries;
            ++attempt) {
         QVERIFY(server.waitForRequest(step));
         QCOMPARE(server.Requests[step], resumed);

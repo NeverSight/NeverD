@@ -2418,6 +2418,10 @@ Notes, scripts and reports appear here.</source>
         <translation>모델의 출력 한도에 도달했습니다. 이 대화에서 계속 메시지를 보낼 수 있습니다.</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>모델 서비스가 응답을 도중에 끊었습니다. 다시 시도 중(%1/%2)</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>모델 서비스가 응답하지 않습니다. 다시 시도 중(%1/%2)</translation>
     </message>

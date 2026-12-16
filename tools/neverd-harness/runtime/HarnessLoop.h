@@ -91,6 +91,9 @@ public:
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
+  /// Times a request that got no answer is sent again: a plain chat's, or a
+  /// research step's (model_limits).
+  int transientRetryLimit() const;
   int ChatTurnLimitMs = model_limits::kMaxChatTurnMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;

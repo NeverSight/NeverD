@@ -249,6 +249,7 @@ bool ProviderCodec::event(const QByteArray &data,
     Final = obj;
     Error =
         obj["error"].toObject()["message"].toString("Model returned an error.");
+    ProviderFailed = true;
     return false;
   }
   if (Protocol == ModelProtocol::Responses) {
@@ -282,12 +283,15 @@ bool ProviderCodec::event(const QByteArray &data,
           Final["incomplete_details"].toObject()["reason"].toString();
       if (type == "response.incomplete")
         StopReason = reason;
+      else
+        ProviderFailed = true;
       Error = Final["error"].toObject()["message"].toString(
           "Model response incomplete (" + reason +
           "); no tool calls were executed.");
     } else if (type == "error") {
       Final["error"] = obj;
       Error = obj["message"].toString("Model stream error.");
+      ProviderFailed = true;
     }
   } else if (Protocol == ModelProtocol::ChatCompletions) {
     if (obj["usage"].isObject())

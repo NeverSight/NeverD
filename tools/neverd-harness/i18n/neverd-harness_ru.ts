@@ -2418,6 +2418,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Достигнут лимит вывода модели. Вы можете отправить ещё одно сообщение в этом чате.</translation>
     </message>
     <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>Сервис модели оборвал ответ. Повтор (%1 из %2)</translation>
+    </message>
+    <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>Сервис модели не ответил. Повтор (%1 из %2)</translation>
     </message>
