@@ -7215,7 +7215,11 @@ void Pipeline::buildLowIR(
       AuditIt->UnsupportedInstructions = Low.UnsupportedInstructionAddresses;
       AuditIt->UnprovenReturns = Low.UnprovenReturnAddresses;
       AuditIt->TruncatedPaths = Low.TruncatedPathAddresses;
-      if (Opts.DeferMedIR) {
+      // A failed path need not be the last one in address order. Keep
+      // independent block starts available to the instruction view even
+      // when this run goes straight to source rather than stopping at CFG.
+      if (Opts.DeferMedIR || (Opts.allowsAnalysisRecovery() &&
+                              !Low.hasCompleteInstructionLift())) {
         std::set<va_t> Addresses;
         for (const auto &Block : Low.Blocks)
           for (const auto &Instruction : Block.InstructionBoundaries)

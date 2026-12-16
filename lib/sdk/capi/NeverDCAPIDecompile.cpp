@@ -17,6 +17,7 @@
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
 #include "LibraryPresentation.h"
+#include "PartialSource.h"
 #include "SessionImpl.h"
 #include "SourceDefinitionNotes.h"
 #include "SourceEdits.h"
@@ -309,6 +310,8 @@ void emitMedView(const MedFunc &F, const LowFunc *Low, const IRRowSink &Sink) {
 // ===--------------------------------------------------------------------===//
 
 namespace {
+const Session::FunctionSource *partialSource(Session &S, va_t Entry);
+
 /// Why \p Entry has no HighIR, naming the pipeline's audit disposition when
 /// it recorded one (for example a rejected or absorbed candidate), and the
 /// section of \p Img that holds it where that section runs no code: a
@@ -1034,6 +1037,15 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
     return dupStr(std::string());
   const HighFunc *HF = S->findHighFunc(FuncEntry);
   if (!HF) {
+    if (Route == Session::SourceRoute::ImageViewC && !SourceMap) {
+      try {
+        if (const auto *Source = partialSource(*S, FuncEntry))
+          return dupStr(Source->Text);
+      } catch (const std::exception &Error) {
+        S->setError(emissionFailure(Error));
+        return dupStr(std::string());
+      }
+    }
     S->setError(missingHighFunctionReason(S->PipeResult, S->Img, FuncEntry));
     return dupStr(std::string());
   }
@@ -1691,7 +1703,8 @@ static void writeCallSites(llvm::json::OStream &J, const LowFunc *Low,
 /// anchors, or serialize every variable again for each requested viewport.
 std::shared_ptr<const SourceFunctionView>
 sourceFunctionView(Session &S, va_t Entry,
-                   const Session::FunctionSource &Source) {
+                   const Session::FunctionSource &Source,
+                   llvm::ArrayRef<std::pair<size_t, va_t>> PartialRows = {}) {
   const CSourceMap &Map = *Source.Map;
   auto View = std::make_shared<SourceFunctionView>();
   llvm::StringRef Full(Source.Text);
@@ -1755,6 +1768,12 @@ sourceFunctionView(Session &S, va_t Entry,
     });
     std::set<va_t> Origins;
     std::optional<va_t> Primary;
+    // The instruction listing records its own physical rows. These are
+    // navigation addresses only, never canonical LowIR occurrences.
+    if (!PartialRows.empty() && PartialRows.front().first == Start) {
+      Primary = PartialRows.front().second;
+      PartialRows = PartialRows.drop_front();
+    }
     size_t SmallestSpan = std::numeric_limits<size_t>::max();
     // A span's occurrences belong to the line that contains its first byte.
     // Copying them onto every later line makes one page's JSON larger than
@@ -1886,8 +1905,12 @@ sourceFunctionView(Session &S, va_t Entry,
                   Slim ? llvm::json::Array() : llvm::json::Array(Renamed));
       J.attribute("library_regions",
                   Slim ? llvm::json::Array() : llvm::json::Array(Regions));
-      J.attribute("mapping_status",
-                  Anchors.empty() ? "library_regions" : "instruction_anchors");
+      const bool Partial = Source.Route == Session::SourceRoute::Partial;
+      if (Partial)
+        J.attribute("partial", true);
+      J.attribute("mapping_status", Partial || !Anchors.empty()
+                                        ? "instruction_anchors"
+                                        : "library_regions");
       if (Map.Definitions.size() == 1) {
         const size_t Begin = Map.Definitions.front().Begin;
         if (Begin > 0 && Begin < Full.size() && Full[Begin - 1] == '\n')
@@ -1912,6 +1935,36 @@ sourceFunctionView(Session &S, va_t Entry,
   return View;
 }
 
+/// Only a local decode/lift refusal has an instruction view. An unknown
+/// entry, a failed proof of a return, or a later emission error keeps its
+/// own diagnostic. Do not cache a listing as editable or re-liftable C.
+const Session::FunctionSource *partialSource(Session &S, va_t Entry) {
+  constexpr auto Route = Session::SourceRoute::Partial;
+  if (const auto *Cached = S.findFunctionSource(Entry, Route))
+    return Cached;
+  const auto &Audits = S.PipeResult.FunctionAudits;
+  const auto Audit = llvm::find_if(
+      Audits, [Entry](const auto &A) { return A.Entry == Entry; });
+  if (Audit == Audits.end() ||
+      Audit->Disposition != PipelineFunctionDisposition::RejectedIncomplete ||
+      !Audit->UnprovenReturns.empty() ||
+      (Audit->UnsupportedInstructions.empty() &&
+       Audit->DecodeFailures.empty()) ||
+      !S.SourceOptions.VariableEdits.empty() ||
+      !S.SourceOptions.CallTypes.empty() ||
+      !S.SourceOptions.VariableTypes.empty() ||
+      !S.SourceOptions.StackFrame.Variables.empty())
+    return nullptr;
+  PartialSource Listing = renderPartialSource(S, *Audit);
+  if (Listing.Text.empty())
+    return nullptr;
+  CSourceMap Map;
+  S.rememberFunctionSource(Entry, Route, std::move(Listing.Text), &Map);
+  auto *Source = S.findFunctionSource(Entry, Route);
+  Source->View = sourceFunctionView(S, Entry, *Source, Listing.Rows);
+  return Source;
+}
+
 /// Writes a bounded page from the kept source's physical row index. Function
 /// metadata and span validation have the same lifetime as the emitted text.
 void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
@@ -1923,22 +1976,34 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
     throw std::runtime_error(S.LastError);
   (void)S.synchronizeFunctions();
   const Session::FunctionSource *Source = nullptr;
+  // The automatic language view can still show a C listing when there
+  // is no definition to translate into the program's source language.
+  if (Stage == "source" && Dialect != SourceDialect::C &&
+      !S.findHighFunc(Entry) && partialSource(S, Entry))
+    Dialect = SourceDialect::C;
   if (Dialect && *Dialect != SourceDialect::C) {
     Source = &dialectSource(Sess, Entry, *Dialect);
   } else {
     const auto Route = Stage == "llvmc" ? Session::SourceRoute::LLVMC
                                         : Session::SourceRoute::ImageViewC;
     Source = S.findFunctionSource(Entry, Route);
+    if (!Source)
+      Source = S.findFunctionSource(Entry, Session::SourceRoute::Partial);
     if (!Source || !Source->Map) {
       CSourceMap Map;
       std::unique_ptr<const char, decltype(&neverd_free_string)> Owned(
           Stage == "llvmc" ? decompileLlvmC(Sess, Entry, 0, &Map)
                            : decompileHighC(Sess, Entry, &Map, Route),
           neverd_free_string);
-      if (!Owned || !S.LastError.empty())
-        throw std::runtime_error(S.LastError.empty() ? "source emission failed"
-                                                     : S.LastError);
-      Source = S.findFunctionSource(Entry, Route);
+      if (!Owned || !S.LastError.empty()) {
+        Source = partialSource(S, Entry);
+        if (!Source)
+          throw std::runtime_error(
+              S.LastError.empty() ? "source emission failed" : S.LastError);
+        S.clearError();
+      } else {
+        Source = S.findFunctionSource(Entry, Route);
+      }
     }
   }
   assert(Source && Source->Map && "successful native emission keeps its map");
