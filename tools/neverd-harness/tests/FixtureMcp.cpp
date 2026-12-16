@@ -165,6 +165,9 @@ int main(int argc, char **argv) {
   output.open(stdout, QIODevice::WriteOnly | QIODevice::Unbuffered);
   if (!app.arguments().contains("--file"))
     return nativeFixture(input, output);
+  const auto inputPath =
+      app.arguments().value(app.arguments().indexOf("--file") + 1);
+  const bool modules = inputPath.endsWith("module.bin");
   const QString content = QString(600000, QChar(0x7ed3)) + " snapshot end";
   bool created = false;
   while (!input.atEnd()) {
@@ -174,8 +177,6 @@ int main(int argc, char **argv) {
     const auto method = request["method"].toString();
     QJsonObject result;
     if (method == "initialize") {
-      const auto inputPath =
-          app.arguments().value(app.arguments().indexOf("--file") + 1);
       // An input no loader takes fails as the engine words it, location
       // and line end included.
       if (inputPath.endsWith("unloadable.bin")) {
@@ -205,9 +206,11 @@ int main(int argc, char **argv) {
       result = {{"protocolVersion", "2025-06-18"}};
     } else if (method == "tools/list") {
       QJsonArray tools;
-      const bool sourceOnly = app.arguments()
-                                  .value(app.arguments().indexOf("--file") + 1)
-                                  .endsWith("source-only.bin");
+      const bool sourceOnly = inputPath.endsWith("source-only.bin");
+      if (modules)
+        tools.append(
+            QJsonObject{{"name", "optimize_llvm_ir"},
+                        {"annotations", QJsonObject{{"readOnlyHint", true}}}});
       for (const auto *name :
            {"read_cfg", "read_file_bytes", "read_decompilation", "list_xrefs",
             "list_imports", "find_string_references", "list_call_tree"}) {
@@ -223,6 +226,26 @@ int main(int argc, char **argv) {
         tools.append(tool);
       }
       result = {{"tools", tools}};
+    } else if (modules && method == "tools/call") {
+      const auto params = request["params"].toObject();
+      const auto args = params["arguments"].toObject();
+      QJsonObject report;
+      if (params["name"] == "read_decompilation") {
+        report = {{"revision", "7"},
+                  {"representation", "llvm"},
+                  {"offset", 0},
+                  {"complete", args["address"] != "partial"},
+                  {"text", "define i64 @f() {\n  ret i64 1\n}\n"}};
+      } else if (params["name"] == "optimize_llvm_ir") {
+        // Echo the provider request; only the Harness understands evidence.
+        report = args;
+      } else {
+        return 9;
+      }
+      const auto text = QJsonDocument(report).toJson(QJsonDocument::Compact);
+      result = {{"content",
+                 QJsonArray{QJsonObject{{"type", "text"},
+                                        {"text", QString::fromUtf8(text)}}}}};
     } else if (method == "tools/call" &&
                request["params"].toObject()["name"] == "read_file_bytes") {
       const auto args = request["params"].toObject()["arguments"].toObject();
@@ -246,8 +269,6 @@ int main(int argc, char **argv) {
                request["params"].toObject()["name"] == "read_decompilation") {
       const auto args = request["params"].toObject()["arguments"].toObject();
       const auto requested = args["address"].toString();
-      const auto inputPath =
-          app.arguments().value(app.arguments().indexOf("--file") + 1);
       // A function whose ARM or Thumb mode the image does not record: the
       // refusal as the tools word it for an agent.
       if (requested == "mode_fixture") {

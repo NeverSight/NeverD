@@ -745,12 +745,28 @@ by name, or search in English or Chinese with `tool_search`. For example, call
 Only `sat` carries a model. Do not treat `unknown` as `unsat` or a partial
 path exploration as exhaustive. Guest runs require the corresponding build
 options and use only the opened file, not edits or a host process.
+After discovery, the provider's actual catalog controls availability. On
+current builds a disabled guest operation is absent even though its SDK
+entry point exists. An unopened object can still offer a tool provisionally.
 
 `read_decompilation` accepts `source_options` for per-request simplification
 and a selection of built-in LLVM-C passes. Use `representation: "llvm"` with
 `prelude: true`, `exact: true` and `format: "json"` to retrieve a module.
-Edit the returned text on a copy, then pass it to `optimize_llvm_ir`. Neither
-operation installs code, writes to the project or loads external passes.
+For one change to a complete page, use its `research_source` or `evidence_id`
+instead of sending the whole module back to `optimize_llvm_ir`:
+
+```json
+{"edit":{"evidence_id":"R1","old_text":"ret i64 1","new_text":"ret i64 9"}}
+```
+
+The Harness requires a successful exact read of the same object in the
+current analysis session, starting at offset zero. The old text must occur
+exactly once. If it is ambiguous, include more surrounding text. The provider
+checks the source revision before optimizing the copy. The original record
+and binary stay unchanged. For several edits or a paged module, assemble the
+full text at one revision and supply `ir` instead of `edit`. The raw MCP tool
+accepts `ir`, not Harness evidence references. Neither form installs code,
+writes to the project or loads external passes.
 
 `list_strings` and `find_string_references` also accept `filters` with a `terms`
 array of 1 to 32 nonblank strings. Omit the single `filter` in this form.

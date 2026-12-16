@@ -39,10 +39,11 @@ Json integer(std::int64_t Minimum, std::int64_t Maximum) {
 
 Tool listedTool(const char *Name, const char *Operation,
                 const char *Description, Json Schema) {
-  // A revision guards the continuation of a page against analysis that
-  // publishes a newer one meanwhile.
+  // Guard page continuations, addresses and copies of a module read at
+  // an earlier revision against intervening analysis.
   auto &Properties = Schema.at("properties");
-  if (Properties.contains("offset") || Properties.contains("address"))
+  if (Properties.contains("offset") || Properties.contains("address") ||
+      Properties.contains("ir"))
     Properties["expected_revision"] = {{"type", "string"}};
   Json Listed{{"name", Name},
               {"description", Description},

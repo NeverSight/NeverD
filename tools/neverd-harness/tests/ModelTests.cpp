@@ -1485,6 +1485,96 @@ private slots:
     runtime.cancel();
     QTRY_VERIFY(!runtime.running());
   }
+  void moduleEditsUseOnlyAnExactCompleteRecord() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Module", error);
+    QVERIFY2(project, qPrintable(error));
+    QFile sample(directory.filePath("module.bin"));
+    QVERIFY(sample.open(QIODevice::WriteOnly));
+    QCOMPARE(sample.write("fixture"), 7);
+    sample.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(sample.fileName()), error));
+    auto fixture = QDir(QCoreApplication::applicationDirPath())
+                       .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    fixture += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QVERIFY2(runtime.start(*project, profile, {}, fixture, "IR 修改",
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests.first(), "optimize_llvm_ir"));
+    const auto read = [](const QString &name) {
+      return toolCall("read_decompilation", name,
+                      {{"address", name},
+                       {"representation", "llvm"},
+                       {"format", "json"},
+                       {"prelude", true},
+                       {"exact", true}});
+    };
+    server.respond(0, response({read("whole"), read("partial")}));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto result = [&](int index) {
+      return QJsonObject::fromVariantMap(
+          runtime.execution().at(index).toMap()["result"].toMap());
+    };
+    QCOMPARE(runtime.execution().size(), 2);
+    const auto ref = result(0)["research_source"].toString();
+    const auto partial = result(1)["evidence_id"].toString();
+    QVERIFY(!ref.isEmpty() && !partial.isEmpty());
+    const auto edit = [](const QString &id, const QString &before) {
+      return QJsonObject{
+          {"evidence_id", id}, {"old_text", before}, {"new_text", "ret i64 9"}};
+    };
+    const auto call = [](const QString &id, const QJsonObject &args) {
+      return toolCall("optimize_llvm_ir", id, args);
+    };
+    const auto replacement = edit(ref, "ret i64 1");
+    server.respond(
+        1, response({call("missing", {{"edit", edit(ref, "ret i64 4")}}),
+                     call("ambiguous", {{"edit", edit(ref, "i64")}}),
+                     call("truncated", {{"edit", edit(partial, "ret i64 1")}}),
+                     call("wrong",
+                          {{"edit", replacement}, {"expected_revision", "8"}}),
+                     call("both", {{"edit", replacement}, {"ir", "other"}}),
+                     call("empty", {{"edit", edit(ref, "")}})}));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QCOMPARE(runtime.execution().size(), 8);
+    for (int i = 2; i < 8; ++i) {
+      QCOMPARE(result(i)["error_code"].toString(), "invalid_module_edit");
+      QVERIFY(!result(i).contains("evidence_id"));
+    }
+    QVERIFY(result(2)["error"].toString().contains("not found"));
+    QVERIFY(result(3)["error"].toString().contains("more than once"));
+    QVERIFY(result(4)["error"].toString().contains("complete LLVM"));
+    server.respond(
+        2,
+        response({call("replace", {{"edit", replacement}, {"max_rounds", 1}}),
+                  call("raw", {{"ir", "define void @f() { ret void }"}})}));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QCOMPARE(runtime.execution().size(), 10);
+    const auto sent = EvidenceStore::resultMetadata(result(8));
+    QCOMPARE(sent["ir"].toString(), "define i64 @f() {\n  ret i64 9\n}\n");
+    QCOMPARE(sent["expected_revision"].toString(), "7");
+    QCOMPARE(sent["max_rounds"].toInt(), 1);
+    QVERIFY(!sent.contains("edit"));
+    QCOMPARE(EvidenceStore::resultMetadata(result(9))["ir"].toString(),
+             "define void @f() { ret void }");
+    QJsonObject original;
+    QVERIFY(EvidenceStore::read(*project, result(0)["evidence_id"].toString(),
+                                original, error));
+    QVERIFY(original["text"].toString().contains("ret i64 1"));
+    runtime.cancel();
+    QTRY_VERIFY(!runtime.running());
+  }
   void functionContextRetainsSourceAndPinsReferences_data() {
     QTest::addColumn<bool>("stale");
     QTest::newRow("same revision") << false;

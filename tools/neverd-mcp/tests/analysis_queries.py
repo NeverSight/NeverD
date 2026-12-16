@@ -182,10 +182,13 @@ def analysis(session, server, image):
         view = dict(
             address=ENTRY, representation="llvm", format="json", prelude=True, exact=True
         )
-        original_ir = nd.call("read_decompilation", **view)["text"]
+        module_page = nd.call("read_decompilation", **view)
+        original_ir = module_page["text"]
         edited = original_ir.replace("ret i64 1", "ret i64 9", 1)
         assert edited != original_ir, original_ir
-        optimized = nd.call("optimize_llvm_ir", ir=edited)
+        stale = nd.call("optimize_llvm_ir", ir=edited, expected_revision="stale", error=True)
+        assert stale["error"]["code"] == "stale_revision", stale
+        optimized = nd.call("optimize_llvm_ir", ir=edited, expected_revision=module_page["revision"])
         assert "i64 9" in optimized["outputIR"], optimized
         assert nd.call("read_decompilation", **view)["text"] == original_ir
         args = {"address": ENTRY, "representation": "llvmc", "format": "json"}

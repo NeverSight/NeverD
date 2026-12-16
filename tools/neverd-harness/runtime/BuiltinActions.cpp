@@ -130,6 +130,76 @@ QString evidenceText(const Project &project, const QJsonObject &result,
   return saved["text"].toString();
 }
 
+// Only the Harness owns the evidence store. Expand the request locally;
+// the provider still validates a regular textual module and its revision.
+const binary_tools::Json &moduleEditSchema() {
+  using namespace limits::binary_tools;
+  static const binary_tools::Json schema{
+      {"type", "object"},
+      {"additionalProperties", false},
+      {"properties",
+       {{"evidence_id", {{"type", "string"}, {"minLength", 1}}},
+        {"old_text",
+         {{"type", "string"},
+          {"minLength", 1},
+          {"maxLength", kQueryMaxModule}}},
+        {"new_text", {{"type", "string"}, {"maxLength", kQueryMaxModule}}}}},
+      {"required", {"evidence_id", "old_text", "new_text"}}};
+  return schema;
+}
+
+QString expandModuleEdit(const HarnessLoop &loop, const QString &object,
+                         const AnalysisSession *engine, QJsonObject &args) {
+  if (args.contains("ir"))
+    return "Supply either ir or edit, not both.";
+  const auto edit = args.take("edit");
+  try {
+    if (!edit.isObject())
+      return "edit must be an object.";
+    binary_tools::validate(NphTools::json(edit.toObject()), moduleEditSchema());
+  } catch (const binary_tools::QueryError &failure) {
+    return QString::fromStdString(failure.Message);
+  }
+  const auto fields = edit.toObject();
+  QString error;
+  const auto id = loop.resolveEvidence(fields["evidence_id"].toString(), error);
+  if (!error.isEmpty())
+    return error;
+  const auto record = loop.ReadResultEvidence(id);
+  const auto request = record["arguments"].toObject();
+  const auto revision = record["revision"].toString();
+  if (record["tool"] != "read_decompilation" || record["objectId"] != object ||
+      record["nextOffset"].toInteger() != -1 ||
+      request["representation"] != "llvm" || request["format"] != "json" ||
+      !request["prelude"].toBool() || !request["exact"].toBool() ||
+      revision.isEmpty() || !engine || !engine->ready() ||
+      record["analysisSession"] != engine->identity())
+    return "Read this object's whole module in the current session with "
+           "read_decompilation (llvm, prelude=true, exact=true, format=json).";
+  if (args.contains("expected_revision") &&
+      args.value("expected_revision") != revision)
+    return "The requested revision differs from the module evidence.";
+  const auto page =
+      QJsonDocument::fromJson(record["text"].toString().toUtf8()).object();
+  if (page["representation"] != "llvm" || page["revision"] != revision ||
+      page["offset"].toInteger(-1) != 0 || !page["complete"].toBool() ||
+      !page["text"].isString())
+    return "The evidence must contain one complete LLVM page from offset 0.";
+  auto text = page["text"].toString();
+  const auto before = fields["old_text"].toString();
+  const auto after = fields["new_text"].toString();
+  if (before == after)
+    return "new_text must differ from old_text.";
+  const auto at = text.indexOf(before);
+  if (at < 0)
+    return "old_text was not found. Copy the exact text from the LLVM page.";
+  if (text.indexOf(before, at + 1) >= 0)
+    return "old_text matches more than once. Include surrounding LLVM lines.";
+  args["ir"] = text.replace(at, before.size(), after);
+  args["expected_revision"] = revision;
+  return {};
+}
+
 QString functionPreview(const QString &body) {
   auto preview = body.section('\n', 0, kFunctionContextPreviewLines - 1)
                      .left(kFunctionContextPreviewCharacters);
@@ -610,12 +680,25 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
-    schema["properties"] = properties;
-    const auto description = QString::fromStdString(
+    auto description = QString::fromStdString(
         definition.Listed.at("description").get<std::string>());
+    if (name == "optimize_llvm_ir") {
+      properties["edit"] = NphTools::object(moduleEditSchema());
+      schema.remove("required");
+      schema["oneOf"] =
+          QJsonArray{QJsonObject{{"required", QJsonArray{"ir"}}},
+                     QJsonObject{{"required", QJsonArray{"edit"}}}};
+      description =
+          "Optimize a copy of LLVM IR, never write back. Supply ir or edit. "
+          "Prefer edit for one unique exact replacement: use the evidence_id "
+          "or research_source of a complete read_decompilation page (llvm, "
+          "prelude=true, exact=true, format=json) from this session. "
+          "The source revision is checked.";
+    }
+    schema["properties"] = properties;
     if (loop->tools().addQuery(
             name, description, schema,
-            [this, bound, name](Call call) {
+            [this, bound, name, loop](Call call) {
               auto args =
                   NphTools::object(call->request().Parameters["arguments"]);
               const auto object = args.take("object_id");
@@ -630,6 +713,15 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
               if (!target) {
                 reply(call, {{"error", error}});
                 return;
+              }
+              if (name == "optimize_llvm_ir" && args.contains("edit")) {
+                error = expandModuleEdit(*loop, target->Id,
+                                         Engines.value(target->Id), args);
+                if (!error.isEmpty()) {
+                  reply(call, {{"error_code", "invalid_module_edit"},
+                               {"error", error}});
+                  return;
+                }
               }
               queryObject(*target, call, name, args);
             },

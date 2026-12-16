@@ -380,7 +380,7 @@ MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
           "2025-06-18 is answered in kind");
 }
 
-MCP_TEST(PagesAndAddressQueriesTakeARevisionGuard) {
+MCP_TEST(PagesAddressesAndModuleCopiesTakeARevisionGuard) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
@@ -389,10 +389,11 @@ MCP_TEST(PagesAndAddressQueriesTakeARevisionGuard) {
   const auto Tools = Service.handle(request("tools/list"))["tools"];
   for (const auto &Listed : Tools) {
     const auto &Properties = Listed["inputSchema"]["properties"];
-    require(
-        Properties.contains("expected_revision") ==
-            (Properties.contains("offset") || Properties.contains("address")),
-        Listed["name"].get<std::string>());
+    const auto Name = Listed["name"].get<std::string>();
+    const bool Guarded = Properties.contains("offset") ||
+                         Properties.contains("address") ||
+                         Name == "optimize_llvm_ir";
+    require(Properties.contains("expected_revision") == Guarded, Name);
   }
 }
 

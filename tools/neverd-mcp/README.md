@@ -227,7 +227,8 @@ is true. An assignment identifies a variable by name **and width**. The
 To edit a native function on a copy, first call `read_decompilation` with
 `{"address":"main","representation":"llvm","prelude":true,"exact":true,"format":"json"}`.
 Join the pages' `text` fields at one revision, including the declarations
-and metadata. Send the edited module as `ir` to `optimize_llvm_ir`. The
+and metadata. Send the edited module as `ir` to `optimize_llvm_ir` and
+use `expected_revision` to reject a stale source revision. The
 optimizer verifies the module and NeverD contracts; a partial view is not
 a complete module. Rereading the function still shows the original.
 
