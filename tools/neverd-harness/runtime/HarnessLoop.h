@@ -119,6 +119,7 @@ private:
   void settleRequest(const ModelTurn &turn);
   void scheduleRetry(const ModelTurn &turn);
   void beginCompaction(bool forReplay);
+  QString checkpointHint() const;
   void keepHistory(const QString &reason);
   void compactNext();
   void sendCheckpoint(ModelProfile profile, const QString &system,
@@ -170,8 +171,8 @@ private:
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   // The active task can carry small exact observations independently of
   // the model's prose. Never ask the next summarizer to transcribe them.
-  QByteArray FileReadFacts;
-  QString CheckpointWithoutReads;
+  QByteArray FileReadFacts, ReportPaths;
+  QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;

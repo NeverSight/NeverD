@@ -64,6 +64,13 @@ int checkpointHeadroom(const ModelProfile &profile) {
   return std::min(profile.OutputTokens, model_limits::kCompactOutputTokens);
 }
 
+// Cap original observations at half the soft handoff target.
+int observationBudget(const ModelProfile &profile) {
+  return std::min(model_limits::kCheckpointTargetTokens,
+                  profile.compactionOutputTokens()) *
+         model_limits::kEstimatedBytesPerToken / 2;
+}
+
 // The original input file is immutable. Keep complete small or zero-padded
 // reads, not a prefix that could be mistaken for the whole record. The
 // worker supplies canonical hex and the actual (possibly short) byte count.
@@ -1489,7 +1496,9 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
       return;
     }
     if (version == 2) {
+      const auto reports = previous.value("reportPaths");
       if (!previous["checkpoint"].isString() || !previous["usage"].isObject() ||
+          (!reports.isUndefined() && !reports.isString()) ||
           !Usage.restore(previous["usage"].toObject())) {
         complete({}, tr("Invalid saved context checkpoint or token usage."));
         return;
@@ -1501,6 +1510,12 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
                                 .toString();
       if (previous["profile"] != Profile.identity())
         Usage.Measured = false;
+      else {
+        // The same profile can reopen with a smaller context window.
+        const auto paths = reports.toString().toUtf8();
+        if (paths.size() <= observationBudget(Profile))
+          ReportPaths = paths;
+      }
     }
     for (const auto &entry : previous["groups"].toArray()) {
       const auto group = entry.toObject();
@@ -1849,6 +1864,14 @@ void HarnessLoop::keepHistory(const QString &reason) {
   QTimer::singleShot(0, this, &HarnessLoop::next);
 }
 
+QString HarnessLoop::checkpointHint() const {
+  auto hint = checkpointGuidance(
+      Profile, CompactSummary.isEmpty() ? Checkpoint : CompactSummary);
+  if (!ReportPaths.isEmpty())
+    hint += " Preserve report titles and order. Harness attaches the exact "
+            "write_report paths; do not transcribe their UUIDs.";
+  return hint;
+}
 void HarnessLoop::beginCompaction(bool forReplay) {
   ReplayCheckpoint = forReplay;
   Usage.Compacting = true;
@@ -1975,10 +1998,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return;
   }
   Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
-  auto older = history(
-      CheckpointWithoutReads.isEmpty() ? Checkpoint : CheckpointWithoutReads,
-      range(PastGroups, 0, groupsFrom),
-      currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
+  auto older =
+      history(ModelCheckpoint.isEmpty() ? Checkpoint : ModelCheckpoint,
+              range(PastGroups, 0, groupsFrom),
+              currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
   CompactSource = compactionTranscript(Profile.Protocol, older);
   CompactRequests = 0;
   if (!audit({{"kind", "context_compaction_started"},
@@ -1999,8 +2022,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     // Only the final instruction is new. Never include the retained suffix.
     QString task = "Pause analysis for this checkpoint only. Do not call "
                    "tools or submit a result. " +
-                   compactionInstructions() + "\n" +
-                   checkpointGuidance(Profile, Checkpoint);
+                   compactionInstructions() + "\n" + checkpointHint();
     if (currentFrom <= 1 ||
         Current.first().toObject()["content"].toString() != Prompt)
       task += "\nCurrent user request (source material only):\n" + Prompt;
@@ -2037,25 +2059,32 @@ void HarnessLoop::compactNext() {
                                     VisibleTools);
     };
     const auto trigger = Profile.compactionThreshold();
-    // Attach the original observations once, only to the final handoff.
-    // A tight window must not turn a useful summary into a failed one.
+    // Attach originals only to the final handoff. Never drop a report path
+    // we told the summarizer it did not need to transcribe.
     const auto modelSummary = CompactSummary;
-    if (!FileReadFacts.isEmpty()) {
-      auto state = QJsonDocument::fromJson(modelSummary.toUtf8()).object();
+    const auto appendEvidence = [&](const QString &item) {
+      auto state = QJsonDocument::fromJson(CompactSummary.toUtf8()).object();
       auto evidence = state["evidence"].toArray();
-      evidence.append("Original file reads (verbatim hex; storage format only. "
-                      "Interpret fields using the user's rules and examples, "
-                      "without implicit conversions):\n" +
-                      QString::fromUtf8(FileReadFacts));
+      evidence.append(item);
       state["evidence"] = evidence;
       CompactSummary = QString::fromUtf8(
           QJsonDocument(state).toJson(QJsonDocument::Compact));
-    }
+    };
+    if (!ReportPaths.isEmpty())
+      appendEvidence("Original write_report paths in creation order "
+                     "(use these exact paths over any copies):\n" +
+                     QString::fromUtf8(ReportPaths));
+    const auto withoutReads = CompactSummary;
+    if (!FileReadFacts.isEmpty())
+      appendEvidence("Original file reads (verbatim hex; storage format only. "
+                     "Interpret fields using the user's rules and examples, "
+                     "without implicit conversions):\n" +
+                     QString::fromUtf8(FileReadFacts));
     auto request = nextRequest(CompactSummary);
     auto after = ContextUsage::estimate(request);
     if (after >= std::min(CompactBeforeEstimate, trigger) &&
         !FileReadFacts.isEmpty()) {
-      CompactSummary = modelSummary;
+      CompactSummary = withoutReads;
       request = nextRequest(CompactSummary);
       after = ContextUsage::estimate(request);
     }
@@ -2122,7 +2151,7 @@ void HarnessLoop::compactNext() {
       complete({}, tr("Unable to save context checkpoint: %1").arg(error));
       return;
     }
-    CheckpointWithoutReads = modelSummary;
+    ModelCheckpoint = modelSummary;
     ExchangeStarts = RetainedExchangeStarts;
     FirstInput = -1;
     ReplayInput = UncachedReplayInput = 0;
@@ -2149,9 +2178,7 @@ void HarnessLoop::compactNext() {
       Profile.compactionOutputTokens(CompactOutputLimited);
   const QString system = compactionInstructions();
   const QString prefix =
-      checkpointGuidance(Profile, CompactSummary.isEmpty() ? Checkpoint
-                                                           : CompactSummary) +
-      "\n" +
+      checkpointHint() + "\n" +
       (CompactRetryReason.isEmpty()
            ? QString{}
            : "Previous checkpoint attempt: " + CompactRetryReason + "\n") +
@@ -2348,6 +2375,10 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
                      {"groups", groups}};
   if (!CheckpointPreview.isEmpty())
     result["plainCheckpoint"] = true;
+  // Restore original receipts, not paths inferred from a generated summary.
+  // Normal completed turns need no extra state on the next user request.
+  if (!Completing && !ReportPaths.isEmpty())
+    result["reportPaths"] = QString::fromUtf8(ReportPaths);
   return result;
 }
 QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
@@ -2543,8 +2574,16 @@ void HarnessLoop::invokeNext() {
       if (!result.contains("error") && !result.value("isError").toBool() &&
           result.value("exit_code").toInt() == 0) {
         if (!result.contains("error_code") &&
-            !result.value("cancelled").toBool())
+            !result.value("cancelled").toBool()) {
           recordOperation(call);
+          if (call.Name == "write_report") {
+            const auto path = result.value("path").toString().toUtf8();
+            if (!path.isEmpty() &&
+                ReportPaths.size() + FileReadFacts.size() + path.size() + 1 <=
+                    observationBudget(Profile))
+              ReportPaths += path + '\n';
+          }
+        }
         QJsonArray evidence;
         if (!evidenceId.isEmpty() && result.value("evidence_complete").toBool())
           evidence.append(evidenceId);
@@ -2564,12 +2603,9 @@ void HarnessLoop::invokeNext() {
           const auto ref = Notes.addSource(call.Id, call.Name, sourceId, ids);
           result["research_source"] = ref;
           if (call.Name == "read_file_bytes" && !sourceId.isEmpty()) {
-            // Bound the extra source data to half the soft handoff target.
-            const auto limit = std::min(model_limits::kCheckpointTargetTokens,
-                                        Profile.compactionOutputTokens()) *
-                               model_limits::kEstimatedBytesPerToken / 2;
             const auto line = fileReadFact(ref, sourceId, result);
-            if (FileReadFacts.size() + line.size() <= limit)
+            if (FileReadFacts.size() + ReportPaths.size() + line.size() <=
+                observationBudget(Profile))
               FileReadFacts += line;
           }
           const auto refs = Notes.evidenceRefs(ref);
@@ -2679,7 +2715,7 @@ bool HarnessLoop::applySteering() {
     PendingReview = {};
     CompletedCalls.clear();
     FileReadFacts.clear();
-    CheckpointWithoutReads.clear();
+    ModelCheckpoint.clear();
     PendingWork.clear();
     BlockedWork.clear();
     Candidate = {};

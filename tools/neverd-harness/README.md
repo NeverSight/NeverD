@@ -1416,6 +1416,14 @@ the summarizer. It is omitted if it would prevent compaction. Installed
 observations survive reopening as historical data; a new user direction
 starts a new list. This does not cache tool calls or change any receipt.
 
+Successful `write_report` paths share that bounded allowance with file
+reads. The runtime carries whole paths in creation order and adds them to
+the handoff from the original receipts, not from a model's copy of a UUID.
+If those paths prevent compaction, Harness keeps the original history.
+In-progress v2 snapshots also save the paths for a same-profile restart.
+The extra list expires at turn completion; the reports and the installed
+checkpoint remain.
+
 The runtime normally permits one correction per segment. A syntax error
 gives the model a byte offset and a request for a complete new object, not the
 malformed draft. An idle timeout halves the source segment.

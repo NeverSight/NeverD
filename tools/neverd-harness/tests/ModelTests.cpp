@@ -7327,6 +7327,70 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  void exactReportPathSurvivesRestartAndCompaction() {
+    using neverd::plugin::ActionEffect;
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ContextTokens = 18500;
+    profile.OutputTokens = 4096;
+    const QString report = "reports/release-5b5c-4ce8.md";
+    QString error;
+    {
+      HarnessLoop loop("project", "session", profile, "",
+                       std::make_shared<RunBudget>());
+      QVERIFY(loop.tools().add(
+          "write_report", "Create a report", {},
+          [&](auto call) { NphTools::succeed(call, {{"path", report}}); },
+          error, ActionEffect::Artifact));
+      loop.start("Test", "Write the first report, then compare", path);
+      QVERIFY(server.waitForRequest(0));
+      server.respond(0, response({toolCall("write_report", "one")}));
+      QVERIFY(server.waitForRequest(1));
+    }
+    HarnessLoop next("project", "session", profile, "",
+                     std::make_shared<RunBudget>());
+    QVERIFY(next.tools().add(
+        "page", "Read a page", {},
+        [](auto call) {
+          NphTools::succeed(call, {{"text", QString(24000, 'x')}});
+        },
+        error));
+    QSignalSpy done(&next, &HarnessLoop::finished);
+    next.start("Test", "Continue", path);
+    int step = 2;
+    QVERIFY(server.waitForRequest(step));
+    for (int page = 0; page < 3; ++page) {
+      auto reply = response({toolCall("page", QString::number(page))});
+      reply["usage"] =
+          QJsonObject{{"input_tokens", 6500}, {"output_tokens", 150}};
+      server.respond(step++, reply);
+      QVERIFY(server.waitForRequest(step));
+      QCOMPARE(server.Requests[step]["instructions"].toString(),
+               compactionInstructions());
+      // Do not let the summarizer carry a copy between checkpoints.
+      if (page)
+        QVERIFY(!QJsonDocument(server.Requests[step])
+                     .toJson()
+                     .contains(report.toUtf8()));
+      server.respond(step++, response(answer(checkpoint("Report created"))));
+      QVERIFY(server.waitForRequest(step));
+      const auto body =
+          QJsonDocument(server.Requests[step]["input"].toArray()).toJson();
+      QCOMPARE(body.count(report.toUtf8()), 1);
+      QVERIFY(!body.contains("function_call_output"));
+    }
+    server.respond(step, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readJson(path, saved, error));
+    QVERIFY(saved["checkpoint"].toString().contains(report));
+    QVERIFY(!saved.contains("reportPaths"));
+  }
   void failedToolProgressSaveStopsBeforeNextRequest() {
     QTemporaryDir directory;
     const auto path = directory.filePath("context.json");
