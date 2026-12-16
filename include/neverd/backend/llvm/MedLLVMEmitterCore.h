@@ -2927,6 +2927,8 @@ private:
   struct SourceMsvcCall {
     int32_t State = -1;
     std::vector<va_t> Continuations;
+    /// The call itself reads one loader-bound, read-only import slot.
+    bool ReadOnlyImport = false;
   };
   struct SourceMsvcPlan {
     /// Why the function keeps its readable form; empty when it is lowered.

@@ -35,6 +35,7 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -246,7 +247,15 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
         if (Into.Part.Role == coff_loader::MsvcCxxRole::CatchBlock &&
             !Into.FrameParameter)
           refuse("the catch block reads no establisher frame to pass on");
-        Into.Calls[Op.Addr] = {State, ContinuationsOf(State, Op.Addr)};
+        auto &Site = Into.Calls[Op.Addr];
+        Site = {State, ContinuationsOf(State, Op.Addr)};
+        if (usesOriginalImageStorage() && Op.Opcode == NdOp::INDIR_CALL &&
+            Op.NumInputs && Op.Inputs[0].isConst()) {
+          const va_t Slot = Op.Inputs[0].ConstVal;
+          Site.ReadOnlyImport =
+              Img->readOnlyAfterRelocations(Slot, Img->getPointerSize()) &&
+              isFileBackedPEImportSlot(*Img, Slot);
+        }
       }
   };
 
@@ -713,6 +722,19 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
     const bool DirectCallee =
         Named && (!Returns || Named->isIntrinsic() ||
                   libc::isKnownFunction(Named->getName().str()));
+    // A read-only import can be read at the call in the thunk. Keeping the
+    // slot load with the call lets the C writer name its loader binding.
+    // Passing a value from the original image instead would pass the file's
+    // unbound contents. A mutable or computed target stays in the record.
+    llvm::LoadInst *ImportLoad = nullptr;
+    auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Callee);
+    if (Site->second.ReadOnlyImport && Callee->hasOneUse()) {
+      auto *Load =
+          llvm::dyn_cast<llvm::LoadInst>(Cast ? Cast->getOperand(0) : Callee);
+      if (Load && Load->hasOneUse() && Load->isSimple() &&
+          llvm::isa<llvm::Constant>(Load->getPointerOperand()))
+        ImportLoad = Load;
+    }
     std::vector<llvm::Type *> Fields;
     std::vector<llvm::Value *> Stored;
     for (llvm::Value *Argument : Call->args())
@@ -720,7 +742,7 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         Fields.push_back(Argument->getType());
         Stored.push_back(Argument);
       }
-    if (!DirectCallee) {
+    if (!DirectCallee && !ImportLoad) {
       Fields.push_back(Callee->getType());
       Stored.push_back(Callee);
     }
@@ -765,8 +787,14 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
           ++Field;
         }
       llvm::Value *Target = Callee;
-      if (!DirectCallee)
+      if (ImportLoad) {
+        auto &Body = *TB.GetInsertBlock();
+        ImportLoad->moveBefore(Body, Body.end());
+        if (Cast)
+          Cast->moveBefore(Body, Body.end());
+      } else if (!DirectCallee) {
         Target = TB.CreateLoad(Callee->getType(), FieldAt(TB, In, Field++));
+      }
       llvm::CallInst *Made = TB.CreateCall(CalleeTy, Target, Arguments);
       Made->setCallingConv(Call->getCallingConv());
       Made->setAttributes(Call->getAttributes());
