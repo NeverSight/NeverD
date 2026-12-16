@@ -506,6 +506,16 @@ These records identify required synchronization, not instruction admission.
 | Fxrstor | export-before; refresh-after | conservative-unknown |
 | Fxsave64Mem | export-before; refresh-after | conservative-unknown |
 | Fxrstor64Mem | export-before; refresh-after | conservative-unknown |
+| X86LinuxXsaveStatus | export-before; refresh-after | conservative-unknown |
+| X86LinuxFxrstorStatus | export-before; refresh-after | conservative-unknown |
+| X86LinuxXsaveFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxXsavesFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxXrstorFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxXrstorsFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxFxsaveFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxFxrstorFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxFrstorFault | export-before; refresh-after | conservative-unknown |
+| X86LinuxFnsaveFault | export-before; refresh-after | conservative-unknown |
 | Xsave | export-before; refresh-after | conservative-unknown |
 | Xsavec | export-before; refresh-after | conservative-unknown |
 | Xsaves | export-before; refresh-after | conservative-unknown |
