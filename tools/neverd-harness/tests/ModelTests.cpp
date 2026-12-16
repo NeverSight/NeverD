@@ -4462,6 +4462,23 @@ private slots:
     const auto trace = traced["error"].toString();
     QVERIFY2(trace.contains("File \"analysis.py\", line 2"), qPrintable(trace));
     QVERIFY2(!trace.contains(QDir::tempPath()), qPrintable(trace));
+    // A helper the script never defined is a NameError at its call, as in
+    // CPython, and a script can catch it.
+    QJsonObject undefined;
+    builtin::runPython(this, "def run():\n    return solve(1)\nrun()\n", {},
+                       QJsonValue::Null, [&](auto row) { undefined = row; });
+    QTRY_VERIFY(undefined.contains("error"));
+    const auto missing = undefined["error"].toString();
+    QVERIFY2(missing.contains("File \"analysis.py\", line 2") &&
+                 missing.contains("NameError: name 'solve' is not defined"),
+             qPrintable(missing));
+    QJsonObject caught;
+    builtin::runPython(
+        this, "try:\n    solve(1)\nexcept NameError as e:\n    print(e)\n", {},
+        QJsonValue::Null, [&](auto row) { caught = row; });
+    QTRY_VERIFY(!caught.isEmpty());
+    QCOMPARE(caught["stdout"].toString(),
+             QString("name 'solve' is not defined\n"));
     QJsonObject result;
     auto cancel =
         builtin::runPython(this, "while True:\n pass", {}, QJsonValue::Null,
