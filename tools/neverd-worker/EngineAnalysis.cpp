@@ -22,11 +22,18 @@
 #include "neverd/sdk/NeverDCAPISimplify.h"
 #include "neverd/sdk/NeverDCAPISymbolic.h"
 
+#include <functional>
 #include <string_view>
 #include <vector>
 
 namespace neverd::worker {
 namespace {
+/// The SDK's cancel probe over the active request's cancellation.
+int requestCancelled(void *Context) {
+  const auto &Cancelled = *static_cast<const std::function<bool()> *>(Context);
+  return Cancelled && Cancelled();
+}
+
 template <typename Function>
 Function resolve(const binary_tools::AnalysisQuery &Query) {
   const auto Entry = engineSymbol<Function>(Query.Symbol);
@@ -114,9 +121,20 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
       return Report(
           Simplify(Expression.c_str(), Width, Payload.value("deep", true)));
     }
+    // The whole request shares the budgets, and a cancelled request stops
+    // the search, so it does not hold the worker after the client has gone.
+    neverd_solve_constraints_options_v2 Options{};
+    Options.struct_size = sizeof(Options);
+    Options.models = Payload.value("models", 1u);
+    Options.max_conflicts = kQuerySolverMaxConflicts;
+    Options.max_propagations = kQuerySolverMaxPropagations;
+    Options.max_watch_visits = kQuerySolverMaxWatchVisits;
+    Options.max_gates = kQuerySolverMaxGates;
+    Options.cancel = requestCancelled;
+    Options.context = &cancelled_;
     const auto Solve =
-        resolve<decltype(&neverd_solve_constraints_json_v1)>(Query);
-    return Report(Solve(Expression.c_str(), Width));
+        resolve<decltype(&neverd_solve_constraints_json_v2)>(Query);
+    return Report(Solve(Expression.c_str(), Width, &Options));
   }
   if (Name == "optimize_llvm_ir") {
     neverd_optimize_llvm_ir_options Options{};

@@ -751,7 +751,8 @@ are native Harness actions, not shell commands: `symbolic_explore`,
 `concolic_execute`, `emulate_process`, `emulate_driver_init`,
 `simplify_expression`, `solve_constraints` and `optimize_llvm_ir`. Request them
 by name, or search in English or Chinese with `tool_search`. For example, call
-`solve_constraints` with `{"expression":"x + 1 == 0 && x > 0","width":8}`.
+`solve_constraints` with `{"expression":"x + 1 == 0 && x > 0","width":8}`,
+and add `"models": 2` to learn whether the answer is unique.
 Only `sat` carries a model. Do not treat `unknown` as `unsat` or a partial
 path exploration as exhaustive. Guest runs require the corresponding build
 options and use only the opened file, not edits or a host process.

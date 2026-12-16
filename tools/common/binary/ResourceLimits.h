@@ -28,6 +28,19 @@ inline constexpr unsigned kQueryMaxVisits = 8;
 inline constexpr unsigned kQueryMaxFlipAttempts = 16;
 inline constexpr unsigned kQueryMaxRegisterSeeds = 64;
 inline constexpr unsigned kQueryMaxExpression = 4096;
+// solve_constraints: n linear equations over n byte unknowns, written as
+// terms like zext(x0#8, 32) * 0x1f2e, take about 27 * n * n characters, so
+// this admits such systems of up to about 48 equations.
+inline constexpr unsigned kQueryMaxConstraint = 65536;
+inline constexpr unsigned kQueryMaxModels = 16;
+// The search budgets of one solve_constraints request, every listed model
+// together. A 24 x 24 byte system decides within them in about 20 seconds;
+// factoring a 64-bit semiprime exhausts them in about 50, and a cancelled
+// request stops within about a millisecond.
+inline constexpr std::uint64_t kQuerySolverMaxConflicts = 100'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxPropagations = 10'000'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxWatchVisits = 4'000'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxGates = std::uint64_t(1) << 22;
 inline constexpr unsigned kQueryMaxWidth = 1024;
 inline constexpr unsigned kQueryMaxModule = 65536;
 inline constexpr unsigned kQueryMaxArguments = 32;

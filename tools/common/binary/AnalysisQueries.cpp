@@ -62,6 +62,10 @@ std::vector<AnalysisQuery> catalog() {
                         {"width", positive(kQueryMaxWidth)}};
   auto Simplification = Expression;
   Simplification["deep"] = Flag;
+  static_assert(kQueryMaxModels <= NEVERD_SOLVE_CONSTRAINTS_MAX_MODELS_V2);
+  const Json Constraint{{"expression", text(kQueryMaxConstraint)},
+                        {"width", positive(kQueryMaxWidth)},
+                        {"models", positive(kQueryMaxModels)}};
   const Json Seed =
       object({{"offset",
                {{"type", "integer"},
@@ -107,12 +111,13 @@ std::vector<AnalysisQuery> catalog() {
        "evidence.",
        object(std::move(Simplification), {"expression"}),
        /*ReadsImage=*/false},
-      {"solve_constraints", "neverd_solve_constraints_json_v1",
-       "Check an independent infix bitvector constraint (nonzero is true, && "
-       "joins predicates, unsigned by default, e.g. x + 1 == 0 && x > 0). "
-       "Width defaults to 32 bits. Returns sat with a model, unsat, or "
-       "unknown.",
-       object(Expression, {"expression"}),
+      {"solve_constraints", "neverd_solve_constraints_json_v2",
+       "Solve infix bitvector constraints copied from C (nonzero is true, && "
+       "joins predicates, unsigned by default, x#8 sets a width, e.g. x + 1 "
+       "== 0 && x > 0). Width defaults to 32 bits. Returns sat with a model, "
+       "unsat, or unknown with a reason. models > 1 lists up to that many "
+       "distinct models; exhausted true proves there are no others.",
+       object(Constraint, {"expression"}),
        /*ReadsImage=*/false},
       {"emulate_process", "neverd_emulate_process_json",
        "Emulate only the opened file on disk as a bounded guest, never a host "

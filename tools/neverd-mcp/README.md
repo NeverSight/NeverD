@@ -217,7 +217,7 @@ discovery. Attached clients use the workbench's advertised capabilities.
 | `emulate_process` | `{"profile":"linux-elf64-v1","backend":"unicorn","instruction_limit":1000}` | [Guest process](../../docs/process-emulation.md) stop, output and nullable exit status. Optional guest `arguments` includes argv[0]. Android takes `android.entry_symbol` and optional hex `android.arguments` instead. |
 | `emulate_driver_init` | `{"instruction_limit":1000}` | [x64 WDM initialization](../../docs/driver-emulation.md) only. A returned stop need not mean successful initialization. No scenario, unload or host driver loading. |
 | `simplify_expression` | `{"expression":"(x ^ y) + 2*(x & y)","width":32,"deep":true}` | Rewrite outcome, expression, costs and evidence. |
-| `solve_constraints` | `{"expression":"x + 1 == 0 && x > 0","width":8}` | Independent fixed-width predicate. Only `sat` returns a model (here x = 0xff). `unknown` means undecided, not `unsat`. |
+| `solve_constraints` | `{"expression":"x * 3 == 7","width":8,"models":2}` | Independent fixed-width predicates. Only `sat` returns a model. `models` lists up to 16 distinct ones, and `exhausted: true` proves there are no others (here the one model x = 0xad is unique). `unknown` carries a `reason` and means undecided, not `unsat`. |
 | `optimize_llvm_ir` | `{"ir":"define i32 @id(i32 %x) { %v = add i32 %x, 0\nret i32 %v }"}` | Optimize a supplied or edited textual LLVM module transactionally. Read `stop`, `changed` and `outputIR`; nothing is executed or installed into the project. |
 
 The expression tools use [NeverD infix syntax](../../include/neverd/symbolic/SymParse.h)
@@ -225,7 +225,10 @@ with a 32-bit default leaf width, unsigned comparisons and explicit widths
 such as `x#8`. For constraints, combine predicates with `&&`; a nonzero word
 is true. An assignment identifies a variable by name **and width**. The
 [solver API](../../include/neverd/sdk/NeverDCAPISymbolic.h) is
-`neverd_solve_constraints_json_v1(expression, width)`.
+`neverd_solve_constraints_json_v2(expression, width, options)`. One request's
+budgets cover all its models; a 24-equation byte system decides within them,
+and a search that exhausts them answers `unknown`. Cancelling the request
+stops the search.
 
 To edit a native function on a copy, first call `read_decompilation` with
 `{"address":"main","representation":"llvm","prelude":true,"exact":true,"format":"json"}`.

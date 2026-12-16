@@ -189,6 +189,11 @@ def analysis(session, server, image):
         assert sat["model"] == [{"name": "x", "width": 64, "value": "0xffffffffffffffff"}], sat
         unsat = nd.call("solve_constraints", expression="x == 3 && x == 4", width=8)
         assert unsat["status"] == "unsat" and "model" not in unsat, unsat
+        # An odd factor is invertible: asked for two models, the answer lists
+        # one and proves there is no other.
+        unique = nd.call("solve_constraints", expression="x * 3 == 7", width=8, models=2)
+        assert unique["status"] == "sat" and unique["exhausted"] is True, unique
+        assert [model[0]["value"] for model in unique["models"]] == ["0xad"], unique
         nd.call("solve_constraints", error=True, expression="x ==")
         module = "define i32 @id(i32 %x) { %y = add i32 %x, 0\nret i32 %y }"
         ir = nd.call("optimize_llvm_ir", ir=module)

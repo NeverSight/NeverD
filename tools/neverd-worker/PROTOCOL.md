@@ -525,7 +525,10 @@ The read-only operations `symbolic_explore`, `concolic_execute`,
 [`AnalysisQueries.cpp`](../common/binary/AnalysisQueries.cpp), also used by the
 [MCP tool catalog](../neverd-mcp/README.md#bounded-analysis-tools). Use a
 hexadecimal function address on the worker wire; MCP resolves names first.
-All require an open session. Emulation checks the original input file's
+The path and emulation operations require an open session;
+`solve_constraints`, `simplify_expression` and `optimize_llvm_ir` read only
+their request and are answered before an open too. A `cancel` of a
+`solve_constraints` request stops its search. Emulation checks the original input file's
 size and timestamp and reopens it, not an analysis overlay. No file path or
 external pass is selectable. The capability denotes an exported ABI entry;
 an SDK built without the emulator returns its build-option error on use.
