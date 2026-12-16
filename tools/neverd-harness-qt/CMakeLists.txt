@@ -55,15 +55,22 @@ qt_add_qml_module(neverd-harness-qt
   URI NeverD.Harness
   VERSION 1.0
   NO_GENERATE_QTCONF
-  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Surface.qml
-    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
+  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Surface.qml
+    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/ThemedToolTip.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
-# Brand artwork is shared; action glyphs belong to ui/Icon.qml.
+# Keep attribution alongside the path data, including standalone packages.
+set(_harness_icon_notices
+  "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/resources/icons/Codicons-LICENSE.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md")
+qt_add_resources(neverd-harness-qt harness_notices PREFIX "/harness/licenses"
+  BASE "${CMAKE_CURRENT_SOURCE_DIR}/../.." FILES ${_harness_icon_notices})
+install(FILES ${_harness_icon_notices} DESTINATION share/neverd-harness-qt/licenses/icons)
+
 set(_harness_logo "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-dark.svg")
 set_source_files_properties("${_harness_logo}" PROPERTIES QT_RESOURCE_ALIAS "brand.svg")
 qt_add_resources(neverd-harness-qt harness_icons PREFIX "/harness/icons" FILES "${_harness_logo}")

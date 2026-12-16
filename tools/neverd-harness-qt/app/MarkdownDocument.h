@@ -29,6 +29,7 @@ public:
                           const QFont &font = QFont(), qreal codePointSize = 0);
   Q_INVOKABLE void copySource() const;
   Q_INVOKABLE QVariantList codePanels() const;
+  Q_INVOKABLE QVariantList quoteBars() const;
   Q_INVOKABLE bool hasCodeAt(int position) const;
   Q_INVOKABLE void copyCodeAt(int position) const;
   const QTextDocument &textDocument() const { return Document; }
@@ -50,6 +51,7 @@ private:
   QPointer<QQuickTextDocument> Target;
   QString Source;
   QList<CodeBlock> CodeBlocks;
+  QList<int> QuotePositions;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_APP_MARKDOWNDOCUMENT_H

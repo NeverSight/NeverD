@@ -199,6 +199,33 @@ private slots:
     configureDocking();
   }
 
+  void captionCloseKeepsTheCodiconMaskAtDisplayScale() {
+    using namespace ::neverd::limits::gui_config;
+    QWidget window;
+    QToolButton button;
+    button.resize(kTitleBarButtonWidth, kTitleBarHeight);
+    const QIcon close = icon(QStringLiteral("chrome_close"));
+    QVERIFY(!close.isNull());
+    const qreal scale = button.devicePixelRatioF();
+    QImage rendered(button.size() * scale, QImage::Format_ARGB32_Premultiplied);
+    rendered.setDevicePixelRatio(scale);
+    rendered.fill(Qt::transparent);
+    QImage expected = rendered;
+    {
+      QPainter painter(&rendered);
+      TitleBar::paintWindowControl(painter, button, window,
+                                   TitleBar::WindowControl::Close);
+    }
+    {
+      QPainter painter(&expected);
+      painter.drawPixmap(qRound((button.width() - 16) / 2.0),
+                         qRound((button.height() - 16) / 2.0),
+                         close.pixmap(QSize(16, 16), scale));
+    }
+    QCOMPARE(rendered.convertToFormat(QImage::Format_Alpha8),
+             expected.convertToFormat(QImage::Format_Alpha8));
+  }
+
   void closeButtonKeepsTheGlyphClearWithoutAHotFill() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();

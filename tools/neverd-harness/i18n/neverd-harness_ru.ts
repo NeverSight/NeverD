@@ -117,10 +117,6 @@
         <translation>NeverD · Раунд цели %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>Цитировать</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>Цитировать в черновике основной беседы</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Выбор   Tab Дополнить   Enter Выполнить   Esc Закрыть</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>Открыть проект…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Опишите вопрос или проследите зацепку…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Задайте вопрос или введите / для выбора команды</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>Код</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>Копировать выделенный текст</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Обсудите здесь побочный вопрос с учётом контекста основной беседы.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Другой вопрос…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Вопрос · / команды</translation>
     </message>
     <message>
         <source>Add context…</source>

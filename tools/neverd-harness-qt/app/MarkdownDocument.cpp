@@ -46,6 +46,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
   Document.setDefaultFont(font);
   Source = source;
   CodeBlocks.clear();
+  QuotePositions.clear();
   if (markdown)
     Document.setMarkdown(source, QTextDocument::MarkdownFeatures(
                                      QTextDocument::MarkdownDialectGitHub) |
@@ -75,6 +76,19 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     cursor.insertText("[" + (it->second.isEmpty() ? tr("Image") : it->second) +
                       "]");
   }
+  // After a fence Qt can leave a paragraph separator before the first
+  // header in a Markdown table. Remove only that empty paragraph, never
+  // the boundary of a genuinely empty cell.
+  for (auto *frame : Document.rootFrame()->childFrames()) {
+    auto *table = qobject_cast<QTextTable *>(frame);
+    if (!table)
+      continue;
+    const auto cell = table->cellAt(0, 0);
+    auto first = cell.firstCursorPosition();
+    if (first.block().length() == 1 &&
+        first.position() < cell.lastCursorPosition().position())
+      first.deleteChar();
+  }
   const auto mono =
       QFontDatabase::hasFamily("JetBrains Mono NL")
           ? QString("JetBrains Mono NL")
@@ -91,8 +105,13 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     if (!isCode(block.blockFormat()))
       continue;
     const int end = block.position() + block.length() - 1;
+    // Consecutive fences can be adjacent in Qt's parsed blocks even
+    // when the source has a blank line between them.
     if (!codeRanges.isEmpty() &&
-        codeRanges.last().second + 1 == block.position())
+        codeRanges.last().second + 1 == block.position() &&
+        block.previous().blockFormat().property(
+            QTextFormat::BlockCodeLanguage) ==
+            block.blockFormat().property(QTextFormat::BlockCodeLanguage))
       codeRanges.last().second = end;
     else
       codeRanges.append({block.position(), end});
@@ -131,7 +150,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     QTextCursor cursor(block);
     const bool fenced =
         cursor.currentFrame()->frameFormat().boolProperty(kCodeFrameProperty);
-    const bool compact = format.headingLevel() > 0 || cursor.currentTable();
+    const int heading = format.headingLevel();
+    const auto *table = cursor.currentTable();
+    const bool tableHeader = table && table->cellAt(cursor).row() == 0;
+    const bool compact = heading > 0 || table;
     format.setLineHeight(fenced    ? 118
                          : compact ? 116
                                    : 126,
@@ -157,14 +179,17 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         CodeBlocks.append({block.position(), block.position() + block.length(),
                            block.text()});
     } else {
-      format.setTopMargin(block.blockNumber() == 0 ? 0
-                          : format.headingLevel()  ? 14
-                          : block.textList()       ? 2
-                                                   : 7);
-      format.setBottomMargin(block.textList() ? 2 : 4);
-      if (format.hasProperty(QTextFormat::BlockQuoteLevel)) {
-        format.setLeftMargin(12);
-        format.setBackground(code);
+      // Cell padding owns the table's rhythm, not paragraph margins.
+      format.setTopMargin(table || block.blockNumber() == 0 ? 0
+                          : heading                         ? 16
+                          : block.textList()                ? 2
+                                                            : 8);
+      format.setBottomMargin(table ? 0 : block.textList() ? 2 : 4);
+      if (!table && format.intProperty(QTextFormat::BlockQuoteLevel) > 0) {
+        format.setLeftMargin(14);
+        format.setRightMargin(14);
+        format.clearBackground();
+        QuotePositions.append(block.position());
       }
     }
     previousCode = fenced;
@@ -180,6 +205,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         continue;
       auto character = fragment.charFormat();
       character.setForeground(character.isAnchor() ? link : text);
+      // The paragraph removed after a fence can also leave the first
+      // heading in the body weight. Style the row as a single unit.
+      if (tableHeader)
+        character.setFontWeight(QFont::DemiBold);
       if (!markdown || fenced || character.fontFixedPitch()) {
         character.setFontFamilies({mono});
         character.setFontFixedPitch(true);
@@ -193,8 +222,17 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
           character.setBackground(code);
         else
           character.clearBackground();
-      } else
+      } else {
         character.setFontFamilies(font.families());
+        // Keep a reply in the reading column, not at HTML's display sizes.
+        // Preserve the parsed heading level for selection and accessibility.
+        if (heading && font.pointSizeF() > 0) {
+          character.clearProperty(QTextFormat::FontSizeAdjustment);
+          const qreal scale = heading == 1 ? 1.32 : heading == 2 ? 1.18 : 1.06;
+          character.setFontPointSize(font.pointSizeF() * scale);
+          character.setFontWeight(QFont::DemiBold);
+        }
+      }
       cursor.setPosition(fragment.position());
       cursor.setPosition(fragment.position() + fragment.length(),
                          QTextCursor::KeepAnchor);
@@ -205,6 +243,8 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     for (auto *child : frame->childFrames()) {
       if (auto *table = qobject_cast<QTextTable *>(child)) {
         auto format = table->format();
+        format.setTopMargin(10);
+        format.setBottomMargin(6);
         format.setBorder(0.5);
         format.setBorderBrush(border);
         format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
@@ -242,6 +282,14 @@ QVariantList MarkdownDocument::codePanels() const {
                               {"headerHeight", format.topMargin()}});
   }
   return panels;
+}
+
+QVariantList MarkdownDocument::quoteBars() const {
+  QVariantList bars;
+  for (const int position : QuotePositions)
+    bars.append(Document.documentLayout()->blockBoundingRect(
+        Document.findBlock(position)));
+  return bars;
 }
 
 void MarkdownDocument::copySource() const {

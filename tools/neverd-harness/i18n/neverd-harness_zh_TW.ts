@@ -117,10 +117,6 @@
         <translation>NeverD · 目標第 %1 輪</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>引用</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>引用到主對話草稿</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 選取   Tab 補全   Enter 執行   Esc 收起</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>開啟專案…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>描述問題，或追蹤一條線索…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>輸入問題，或輸入 / 查看指令</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>程式碼</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>複製選取的文字</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>帶著主對話的上下文，在這裡探討旁支問題。</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>其他問題…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>側聊提問 · / 查看指令</translation>
     </message>
     <message>
         <source>Add context…</source>

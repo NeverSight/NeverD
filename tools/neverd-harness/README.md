@@ -276,9 +276,12 @@ installation prefix.
 
 Qt deployment is part of the install step. Distribute the installed directory,
 including Qt libraries, plugins and QML imports, rather than copying the exe
-alone. The application uses the existing NeverD logo and its own consistently
-stroked, monochrome Qt Quick vector action glyphs (`../neverd-harness-qt/ui/Icon.qml`). No external
-agent source code or runtime is embedded.
+alone. The application uses the NeverD logo and Microsoft Codicons 0.0.36
+(CC BY 4.0). The local vector paths and source names are in
+[`Codicons.js`](../neverd-harness-qt/ui/Codicons.js); the
+[notices](../../THIRD_PARTY_NOTICES.md) and license ship in the application
+and under `share/neverd-harness-qt/licenses/icons`. No external agent source
+code or runtime is embedded.
 
 Open **Workspace settings** with **Ctrl+,** or launch
 `neverd-harness-qt --show-workspace-settings`. Use the search box to filter the
@@ -322,6 +325,24 @@ Messages share a reading column up to 800 logical pixels wide. Questions sit
 in a bubble on the trailing edge and replies use the full column. Hover or
 focus a message to see its time and actions. The input grows from two lines
 to eight and groups the current scope and model beside the send button.
+The copy button above a code block copies only that block. The message's
+copy button preserves the original Markdown.
+
+In a project's empty composer, type **/** to see local commands. Filter by
+command name or translated label. Use **↑/↓** to move, **Tab** to complete,
+**Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
+Editing the command reopens the list. These are desktop actions, not shell
+commands or requests to the model.
+
+- **Main chat:** `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
+  `/progress`, `/research`, `/evidence`, `/review`, `/memory`, `/settings`.
+  When idle, `/goal Organize the notes` prefills the goal editor for review;
+  it does not start work.
+- **Side chat:** `/new` creates a side conversation, `/context` opens its
+  context picker and `/history` opens the side conversation list.
+- **While running:** `/stop` stops the current task and pauses that chat's queue.
+  Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
+  messages remain ordinary text.
 
 Controls use the bundled Noto families at a minimum of 14 logical pixels.
 Chat text is a step larger. Mixed Chinese and Latin text uses the bundled CJK

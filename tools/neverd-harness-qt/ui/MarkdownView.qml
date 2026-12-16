@@ -26,7 +26,9 @@ TextEdit {
     textFormat: TextEdit.RichText
     Accessible.role: Accessible.StaticText
     function layoutPanels() {
-        if (ready) panels.model = renderer.codePanels()
+        if (!ready) return
+        panels.model = renderer.codePanels()
+        quoteBars.model = renderer.quoteBars()
     }
     function refresh() {
         const first = selectionStart
@@ -56,6 +58,18 @@ TextEdit {
     onLinkActivated: link => linkRequested(link)
     MarkdownDocument { id: renderer; document: view.textDocument }
     Repeater {
+        id: quoteBars
+        delegate: Rectangle {
+            required property rect modelData
+            x: view.LayoutMirroring.enabled ? view.width - width - 2 : 2
+            y: modelData.y + 1
+            width: 3
+            height: Math.max(0, modelData.height - 2)
+            radius: 1
+            color: Theme.highContrast ? Theme.text : Theme.tint(Theme.secondary, 0.65)
+        }
+    }
+    Repeater {
         id: panels
         delegate: Item {
             id: panel
@@ -72,17 +86,25 @@ TextEdit {
                 border.width: 1
                 border.color: Theme.softLine
             }
+            Icon {
+                anchors.left: parent.left
+                anchors.leftMargin: 12
+                y: (panel.modelData.headerHeight - height) / 2
+                name: "code"
+                color: Theme.quiet
+            }
             Label {
                 anchors.left: parent.left
-                anchors.leftMargin: 14
+                anchors.leftMargin: 36
                 anchors.right: parent.right
                 anchors.rightMargin: 42
                 height: panel.modelData.headerHeight
                 textFormat: Text.PlainText
-                text: panel.modelData.language
+                text: panel.modelData.language || qsTr("Code")
+                horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
-                font.family: "JetBrains Mono NL"
+                font.weight: Font.Medium
                 font.pointSize: Theme.smallPointSize
                 color: Theme.secondary
             }
@@ -107,7 +129,7 @@ TextEdit {
             height: 28
             z: 1
             glyph: copied.running ? "check" : "copy"
-            hint: qsTr("Copy code block")
+            hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy code block")
             onClicked: {
                 renderer.copyCodeAt(modelData.position)
                 copied.restart()

@@ -117,10 +117,6 @@
         <translation>NeverD · 目標ラウンド %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>引用</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>メイン会話の下書きに引用</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 選択   Tab 補完   Enter 実行   Esc 閉じる</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>プロジェクトを開く…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>質問や追いたい手がかりを入力…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>質問を入力するか、/ でコマンドを表示</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>コード</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>選択したテキストをコピー</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>メイン会話のコンテキストを引き継いで、ここで別の疑問を掘り下げられます。</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>別の質問…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>質問を入力 · / でコマンド</translation>
     </message>
     <message>
         <source>Add context…</source>

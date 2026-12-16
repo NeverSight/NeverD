@@ -117,10 +117,6 @@
         <translation>NeverD · Zielrunde %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>Zitieren</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>Im Entwurf der Hauptunterhaltung zitieren</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Auswahl   Tab Ergänzen   Eingabe Ausführen   Esc Schließen</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>Projekt öffnen…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Beschreiben Sie eine Frage oder verfolgen Sie eine Spur…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Frage stellen oder / für Befehle eingeben</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>Ausgewählten Text kopieren</translation>
     </message>
@@ -1580,8 +1587,8 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
         <translation>Verfolgen Sie hier eine Nebenfrage mit dem Kontext der Hauptunterhaltung.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Eine weitere Frage…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Frage stellen · / Befehle</translation>
     </message>
     <message>
         <source>Add context…</source>

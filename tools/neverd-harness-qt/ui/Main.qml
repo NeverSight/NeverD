@@ -336,7 +336,10 @@ ApplicationWindow {
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
                             onModelSettingsRequested: window.showModelSettings()
-                            onGoalRequested: goalEditor.open()
+                            onGoalRequested: objective => goalEditor.openWithObjective(objective)
+                            onSettingsRequested: window.showSettings()
+                            onPanelRequested: kind => window.openSide(kind,
+                                ["progress", "evidence", "memory"].includes(kind) ? backend.selectedObjectId : "")
                             onContextRequested: window.showContextPicker(false)
                         }
                         // What the application reports while it works, and

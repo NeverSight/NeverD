@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.36"
+  version: "1.37"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Measure wrapped rows and translated actions at the usable minimum size. Size the About logo to its two text lines, and check Quick Start keys against every action state."
+  changelog: "Use caption Codicons and quiet Harness icons. Keep slash commands in the editor and check reply typography, reflow and per-block copying across themes."
 ---
 # Qt UI Design
 
@@ -23,6 +23,9 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
+rather than the workbench's dense command colors. Check both chat inputs,
+their keyboard paths, and a rendered answer, not just the welcome page.
 For other products, use the general guidance without importing NeverD's palette
 or screen dimensions.
 

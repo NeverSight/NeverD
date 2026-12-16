@@ -7,6 +7,11 @@ Dialog {
     id: editor
     required property var backend
     property bool editing: false
+    property string initialObjective: ""
+    function openWithObjective(value) {
+        initialObjective = value
+        open()
+    }
     anchors.centerIn: parent
     modal: true
     width: Math.min(640, parent.width - 48)
@@ -19,7 +24,8 @@ Dialog {
     onOpened: {
         const goal = backend.goal
         editing = !!goal.id && goal.status !== "completed"
-        objective.text = goal.objective || ""
+        objective.text = initialObjective || goal.objective || ""
+        initialObjective = ""
         tokens.text = String(goal.tokenBudget || goal.defaultTokenBudget)
         rounds.text = String(goal.roundLimit || goal.defaultRoundLimit)
     }

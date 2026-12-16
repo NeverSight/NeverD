@@ -49,7 +49,7 @@ conversation laid out as Visual Studio Code's chat view. The section's last
 rule and the conversation-windows item came on 2026-11-15 from reshaping the
 Agent's own window after OpenAI's Codex desktop application: the shapes of a
 window that holds a conversation, with the product's own colors. The profile's
-"The Agent's own window" section records NeverD's values. The rule on lists
+"The Harness window" section records NeverD's values. The rule on lists
 the application keeps, the rule on text the application did not write, and
 their two checklist items came the same day from adding project removal to
 that window and from finding that a project's name could make it fetch an
@@ -94,3 +94,9 @@ section 1.8 and the desktop profile's guidance on dialog controls and
 translated commands. The review of Pseudocode's tab and selector together
 led to the split-view guidance in section 1.7, its checklist item and the
 profile's rendering checks for pane focus and toolbar choices.
+
+On 2026-12-16 the Harness review added the caption, command menu and
+transcript checks to "The Harness window" in the desktop profile. The
+glyphs are Microsoft Codicons 0.0.36; see THIRD_PARTY_NOTICES.md. The Qt
+implementation is local, informed by the public command pickers in Codex
+and Grok Build and the Markdown view in VS Code.

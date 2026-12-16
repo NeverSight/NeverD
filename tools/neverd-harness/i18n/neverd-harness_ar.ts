@@ -117,10 +117,6 @@
         <translation>NeverD · جولة الهدف %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>اقتباس</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>اقتباس في مسودة المحادثة الرئيسية</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ تحديد   Tab إكمال   Enter تنفيذ   Esc إغلاق</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>فتح مشروع…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>صِف سؤالًا، أو تتبّع خيطًا…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>اطرح سؤالًا أو اكتب / لعرض الأوامر</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>رمز برمجي</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>نسخ النص المحدد</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>استكشف سؤالًا جانبيًا هنا، مع سياق المحادثة الرئيسية.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>سؤال آخر…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>اسأل هنا · / للأوامر</translation>
     </message>
     <message>
         <source>Add context…</source>

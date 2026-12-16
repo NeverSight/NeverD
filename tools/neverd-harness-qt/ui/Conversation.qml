@@ -14,7 +14,9 @@ Surface {
     signal addObjectRequested()
     signal filesRequested()
     signal modelSettingsRequested()
-    signal goalRequested()
+    signal goalRequested(string objective)
+    signal settingsRequested()
+    signal panelRequested(string kind)
     signal contextRequested()
     color: Theme.content
     radius: Theme.workspaceRadius
@@ -65,7 +67,7 @@ Surface {
             visible: !!conversation.backend.goal.id && conversation.backend.previewTitle.length === 0
             Layout.fillWidth: true
             backend: conversation.backend
-            onEditRequested: conversation.goalRequested()
+            onEditRequested: conversation.goalRequested("")
         }
         ScrollView {
             visible: conversation.backend.previewTitle.length > 0
@@ -204,8 +206,37 @@ Surface {
                     ChatComposer {
                         id: composer
                         objectName: "requestComposer"
+                        commandAnchor: composerBox
+                        commands: [
+                            {key: "new", icon: "plus", label: qsTranslate("ProjectSidebar", "New conversation"),
+                             run: () => conversation.backend.createSession(conversation.backend.activeId)},
+                            {key: "model", icon: "options", label: qsTranslate("ModelSettings", "Model and analysis settings"),
+                             run: () => conversation.modelSettingsRequested()},
+                            {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
+                             acceptsText: !conversation.backend.running, run: value => conversation.goalRequested(value)},
+                            {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),
+                             run: () => conversation.contextRequested()},
+                            {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
+                             run: () => conversation.panelRequested("chat")},
+                            {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
+                            {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
+                             run: () => conversation.panelRequested("progress")},
+                            {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
+                             run: () => conversation.panelRequested("research")},
+                            {key: "evidence", icon: "search", label: qsTranslate("Main", "Function evidence"),
+                             run: () => conversation.panelRequested("evidence")},
+                            {key: "review", icon: "review", label: qsTranslate("Main", "Change review"),
+                             run: () => conversation.panelRequested("review")},
+                            {key: "memory", icon: "archive", label: qsTranslate("Main", "Object memory"),
+                             run: () => conversation.panelRequested("memory")},
+                            {key: "settings", aliases: ["config"], icon: "settings", label: qsTranslate("ProjectSidebar", "Workspace settings…"),
+                             run: () => conversation.settingsRequested()}
+                        ].concat(conversation.backend.running ? [
+                            {key: "stop", icon: "stop", label: qsTr("Stop the current task and pause the queue"),
+                             run: () => conversation.backend.cancelRun()}
+                        ] : [])
                         readonly property real linePitch: contentHeight / Math.max(1, lineCount)
-                        placeholderText: qsTr("Describe a question, or follow a lead…")
+                        placeholderText: qsTr("Ask a question, or type / for commands")
                         placeholderTextColor: Theme.quiet
                         color: Theme.text
                         selectByMouse: true
@@ -290,7 +321,7 @@ Surface {
                     ActionButton {
                         visible: conversation.backend.running
                         glyph: "chevron_down"; hint: qsTr("Send options")
-                        enabled: composer.text.trim().length > 0
+                        enabled: composer.canSubmit
                         onClicked: sendMode.open()
                         ThemedMenu {
                             id: sendMode

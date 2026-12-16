@@ -107,11 +107,21 @@ Surface {
                 delegate: ActionButton {
                     required property var modelData
                     width: fileList.width
-                    text: (modelData.directory ? (modelData.expanded ? "⌄ " : "› ") : "") + modelData.name
-                    glyph: modelData.directory ? "folder" : "file"
+                    id: fileRow
+                    readonly property int indent: Theme.spaceSmall + modelData.depth * 14
+                    text: modelData.name
+                    glyph: modelData.directory ? (modelData.expanded ? "open" : "folder") : "file"
                     elideMode: Text.ElideMiddle
                     hint: modelData.path
-                    leftPadding: 8 + modelData.depth * 14
+                    leftPadding: mirrored ? Theme.spaceSmall : indent + 20
+                    rightPadding: mirrored ? indent + 20 : Theme.spaceSmall
+                    Icon {
+                        visible: fileRow.modelData.directory
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: fileRow.indent
+                        name: fileRow.modelData.expanded ? "chevron_down" : "chevron_right"
+                    }
                     onClicked: modelData.directory ? panel.backend.toggleDirectory(modelData.path) : panel.backend.previewFile(modelData.path)
                 }
                 Label {

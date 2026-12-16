@@ -184,33 +184,23 @@ ListView {
                             ? null : messageRow.entry.turnUsage || null
                     }
                 }
-                ToolButton {
+                ActionButton {
                     id: copyButton
-                    property bool copied: false
-                    text: copied ? qsTr("Copied") : qsTr("Copy")
+                    glyph: copyTimer.running ? "check" : "copy"
+                    hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                     opacity: parent.shown ? 1 : 0
-                    palette.buttonText: Theme.secondary
-                    font.pointSize: Theme.smallPointSize
-                    padding: 3
-                    leftPadding: 6
-                    rightPadding: 6
-                    background: Rectangle { color: parent.hovered ? Theme.toolHover : "transparent"; radius: Theme.toolRadius - 2 }
-                    onClicked: { messageText.copyMessage(); copied = true; copyTimer.restart() }
-                    Timer { id: copyTimer; interval: 1500; onTriggered: copyButton.copied = false }
+                    implicitHeight: 28
+                    onClicked: { messageText.copyMessage(); copyTimer.restart() }
+                    Timer { id: copyTimer; interval: 1500 }
                 }
-                ToolButton {
+                ActionButton {
                     id: quoteButton
                     visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
-                    text: qsTr("Quote")
+                    glyph: "quote"
+                    hint: qsTr("Quote in the main conversation draft")
                     opacity: parent.shown ? 1 : 0
-                    palette.buttonText: Theme.secondary
-                    font.pointSize: Theme.smallPointSize
-                    padding: 3
-                    leftPadding: 6
-                    rightPadding: 6
-                    background: Rectangle { color: parent.hovered ? Theme.toolHover : "transparent"; radius: Theme.toolRadius - 2 }
+                    implicitHeight: 28
                     onClicked: messageList.quoteRequested(messageRow.entry.id)
-                    ThemedToolTip { visible: parent.hovered; text: qsTr("Quote in the main conversation draft") }
                 }
                 Label {
                     textFormat: Text.PlainText

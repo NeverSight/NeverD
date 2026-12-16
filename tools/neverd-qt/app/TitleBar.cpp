@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "DevicePixels.h"
+#include "Icons.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
@@ -176,6 +177,24 @@ protected:
                      name);
   }
 };
+
+// The caption Codicon has the same ten-pixel ink box as the other controls.
+// Keep the original 16-unit grid; tint only the cached SVG's alpha mask so
+// idle, inactive and hovered captions follow the window, not a file action.
+void paintClose(QPainter &painter, QPoint origin, const QColor &glyph) {
+  constexpr int side = 16;
+  constexpr int inset =
+      (side - ::neverd::limits::gui_config::kTitleBarGlyphSize) / 2;
+  QPixmap mask =
+      icon(QStringLiteral("chrome_close"))
+          .pixmap(QSize(side, side), painter.device()->devicePixelRatioF());
+  QPainter tint(&mask);
+  tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+  tint.fillRect(QRect(0, 0, side, side), glyph);
+  tint.end();
+  painter.drawPixmap(origin - QPoint(inset, inset), mask);
+}
+
 /// A window control's glyph at a fractional scale, its one-pixel strokes on
 /// whole device pixels: the same lines in a box \p origin's glyph size wide.
 void paintSnappedGlyph(QPainter &painter, QPoint origin, const QColor &glyph,
@@ -203,18 +222,9 @@ void paintSnappedGlyph(QPainter &painter, QPoint origin, const QColor &glyph,
       stroke(0, 0, size, size, all);
     }
     break;
-  case TitleBar::WindowControl::Close: {
-    DevicePixels device(painter);
-    const QRect box = device.rect(QRect(origin, QSize(size, size)));
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(glyph, device.width(1)));
-    const QPointF topLeft = box.topLeft();
-    const QPointF bottomRight = topLeft + QPointF(box.width(), box.height());
-    painter.drawLine(topLeft, bottomRight);
-    painter.drawLine(QPointF(bottomRight.x(), topLeft.y()),
-                     QPointF(topLeft.x(), bottomRight.y()));
+  case TitleBar::WindowControl::Close:
+    paintClose(painter, origin, glyph);
     break;
-  }
   }
 }
 } // namespace
@@ -273,14 +283,7 @@ void TitleBar::paintWindowControl(QPainter &painter,
     }
     break;
   case WindowControl::Close:
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.drawLine(
-        QPointF(left, top),
-        QPointF(left + ::neverd::limits::gui_config::kTitleBarGlyphSize,
-                top + ::neverd::limits::gui_config::kTitleBarGlyphSize));
-    painter.drawLine(
-        QPointF(left + ::neverd::limits::gui_config::kTitleBarGlyphSize, top),
-        QPointF(left, top + ::neverd::limits::gui_config::kTitleBarGlyphSize));
+    paintClose(painter, QPoint(int(left), int(top)), glyph);
     break;
   }
 }

@@ -117,10 +117,6 @@
         <translation>NeverD · Obiettivo, turno %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>Cita</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>Cita nella bozza della conversazione principale</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Scegli   Tab Completa   Invio Esegui   Esc Chiudi</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>Apri progetto…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Descrivi una domanda o segui una pista…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Fai una domanda o digita / per i comandi</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>Codice</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>Copia il testo selezionato</translation>
     </message>
@@ -1580,8 +1587,8 @@ Durante l’analisi puoi chiedere ridenominazioni, commenti o tipi più precisi.
         <translation>Esplora qui una questione secondaria, con il contesto della conversazione principale.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Un’altra domanda…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Domanda · / comandi</translation>
     </message>
     <message>
         <source>Add context…</source>

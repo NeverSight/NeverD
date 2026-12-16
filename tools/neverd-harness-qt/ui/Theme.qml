@@ -25,7 +25,7 @@ QtObject {
     readonly property int checkRadius: 4
     readonly property real radius: 14
     readonly property int largeRadius: 20
-    readonly property int iconSize: 18
+    readonly property int iconSize: 16
     readonly property int spaceTiny: 4
     readonly property int spaceSmall: 8
     readonly property int spaceMedium: 16

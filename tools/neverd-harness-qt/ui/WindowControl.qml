@@ -31,30 +31,10 @@ ToolButton {
         border.color: Theme.focus
     }
     contentItem: Item {
-        Item {
+        Icon {
             anchors.centerIn: parent
-            width: 10
-            height: 10
-            Rectangle { visible: control.kind === "minimize"; x: 0; y: 5; width: 10; height: 1; color: control.ink }
-            Rectangle {
-                visible: control.kind === "maximize" && !control.frame.maximized
-                width: 10; height: 10; color: "transparent"; border.width: 1; border.color: control.ink
-            }
-            Item {
-                visible: control.kind === "maximize" && control.frame.maximized
-                Rectangle { x: 2; width: 8; height: 8; color: "transparent"; border.width: 1; border.color: control.ink }
-                Rectangle {
-                    y: 2; width: 8; height: 8
-                    color: control.lit ? (control.down ? Theme.controlPressed : Theme.controlHover) : Theme.content
-                    border.width: 1; border.color: control.ink
-                }
-            }
-            Item {
-                visible: control.kind === "close"
-                anchors.fill: parent
-                Rectangle { anchors.centerIn: parent; width: 14; height: 1; rotation: 45; color: control.ink; antialiasing: true }
-                Rectangle { anchors.centerIn: parent; width: 14; height: 1; rotation: -45; color: control.ink; antialiasing: true }
-            }
+            name: control.kind === "maximize" && control.frame.maximized ? "restore" : control.kind
+            color: control.ink
         }
     }
 }

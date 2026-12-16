@@ -117,10 +117,6 @@
         <translation>NeverD · 목표 라운드 %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>인용</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>메인 대화 초안에 인용</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 선택   Tab 완성   Enter 실행   Esc 닫기</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>프로젝트 열기…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>질문을 설명하거나 단서를 추적하세요…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>질문을 입력하거나 / 키로 명령 보기</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>코드</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>선택한 텍스트 복사</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>메인 대화의 컨텍스트를 바탕으로 여기에서 곁가지 질문을 살펴보세요.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>다른 질문…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>질문 입력 · / 명령 보기</translation>
     </message>
     <message>
         <source>Add context…</source>

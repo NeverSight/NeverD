@@ -296,7 +296,7 @@ Surface {
         }
         ActionButton {
             text: qsTr("Workspace settings…")
-            glyph: "options"
+            glyph: "settings"
             Layout.fillWidth: true
             Layout.margins: 12
             onClicked: sidebar.settingsRequested()

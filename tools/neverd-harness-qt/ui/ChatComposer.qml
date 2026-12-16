@@ -4,7 +4,10 @@ import NeverD.Harness
 
 TextArea {
     id: composer
-    readonly property bool canSubmit: enabled && text.trim().length > 0
+    property var commands: []
+    property Item commandAnchor: composer
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !commandMenu.local && text.trim().length > 0
+    CommandMenu { id: commandMenu; editor: composer }
     ContextMenu.menu: EditMenu { editor: composer }
     signal submitRequested()
 
@@ -38,8 +41,13 @@ TextArea {
     }
 
     Keys.onPressed: event => {
-        if (inputMethodComposing || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
-                || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+        if (inputMethodComposing || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+            return
+        if (commandMenu.handleKey(event)) {
+            event.accepted = true
+            return
+        }
+        if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
             return
         event.accepted = true
         if (!event.isAutoRepeat && canSubmit)

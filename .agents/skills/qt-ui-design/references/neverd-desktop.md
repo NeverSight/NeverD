@@ -152,7 +152,7 @@ In logical pixels, which Qt scales for the screen.
   icon shows what its commands share; a tall menu scrolls in one column
   ("Icon family", "Workbench chrome").
 - Icons: Codicons, the icons of Visual Studio Code (CC BY 4.0), on a 16-pixel
-  grid; operand formats outlined from JetBrains Mono NL; control chrome, quick
+  grid; operand formats outlined from JetBrains Mono NL; custom controls, quick
   start glyphs and the logo NeverD's. Each Codicon and outlined glyph takes
   one solid color for its group of commands from the `Icon...` roles of
   `ChromeColors.def`, set for every theme: amber for files and
@@ -1974,7 +1974,25 @@ the workbench.
   workbench's own settings, and read them again when the Agent window becomes
   active, so a choice made in the workbench is the Agent's too.
 
-### The Agent's own window
+### The Harness window
+
+- Use Microsoft `chrome-close` on the caption in Widgets and Quick, not two
+  intersecting pen strokes. Keep the 16-unit canvas centered inside the full
+  hit area. Use `close` on compact Quick tabs and chips. Leave hover rose and
+  resting ink to the caption roles. Do not color every Harness action like a
+  workbench command. Use one quiet foreground and a clear selection, with a
+  focus outline in high contrast. Name each upstream SVG in `ui/Codicons.js`
+  and ship its CC BY notice with standalone packages.
+- A slash menu floats **above** the composer, outside its scroll clip. The
+  editor keeps focus. Show only actions that belong to that conversation and
+  reuse their existing owners. Match stable keys first and translated labels
+  too. Test arrows, completion, click, Escape, input-method composition, paths,
+  the queue and side chat. Never dispatch a local action as a model request.
+- Keep replies in one selectable document. Scale headings from conversation
+  type; leave code size independent. Reflow quote rules and code panels with
+  the document. Check adjacent fenced languages, partial streams, table
+  cells, original Markdown copy and per-block copy. No network-loaded art
+  or HTML in the transcript. Exercise all four theme roles and RTL.
 
 The standalone Agent window was first shaped as the workbench is: a title
 band, panes parted by hairlines, corners of 2, 3 and 6, one text size, a
@@ -1982,7 +2000,7 @@ status bar, and an empty state set at the left edge. On 2026-11-15 the user
 found that window not good-looking and asked for the design of OpenAI's Codex
 desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
-(`tools/neverd-agent-qt/ui/Theme.qml`).
+(`tools/neverd-harness-qt/ui/Theme.qml`).
 
 - Take geometry, type and spacing from the reference and every color from a
   role of `ChromeColors.def`. Codex's desktop stylesheet (version 26.928, the
@@ -1996,8 +2014,8 @@ dense tool window; a window that holds a conversation takes these instead
 - Set those on NeverD's own grid of 4: corners of 8 for rows, buttons, fields
   and menu items, 12 for cards, menus and sheets, 20 for the composer and a
   message; rows at least 30 high, push buttons and fields 2 more; a side list
-  of 272 (232 in a window under 1100 wide); a strip of 44; a reading column
-  of 768. Codex scales its corners by 1.25 where the browser draws them as
+  of 268 (232 when narrow); a strip of at least 54; a reading column
+  of 800. Codex scales its corners by 1.25 where the browser draws them as
   superellipses; Qt draws arcs of a circle, where 8 at 30 high reads as its
   10 does.
 - Keep NeverD's order of surfaces. Codex's content is a card lighter than its
@@ -2043,7 +2061,7 @@ dense tool window; a window that holds a conversation takes these instead
 - Make the composer the window's main object: a floating surface (`Menu` fill,
   `FloatingWindowBorder` outline, the focus color while typed in) with corners
   of 20, growing from two lines to eight, its pickers quiet until hovered, and
-  Send a disc in the accent. A flat block in the input gray with a square
+  Send a neutral disc (the primary action color in high contrast). A flat block in the input gray with a square
   Send read as a form field. Inside the right panel's card, a composer is a
   well of the conversation's `Base` in the same outline.
 - Size a menu to its longest command (`ThemedMenu.fit`). At a desktop's 11
@@ -2057,14 +2075,14 @@ dense tool window; a window that holds a conversation takes these instead
   it opens; with none left the window shows its start page and the right
   panel closes.
 - Offer what cannot be undone as a box that is never ticked for the person:
-  the same sheet can also delete the Agent's records (`.nd-agent`). While the
+  the same sheet can also delete the Harness records (`.nd-harness`). While the
   box is ticked the sentence above it says what is deleted, what is kept and
   that it cannot be undone, and the button reads **Remove and delete**; the
   box is clear again each time the sheet opens, and is absent where there are
   no records to delete. A check box leads its label, so in a right-to-left
   layout its box stands at the right.
 - Keep a listed folder that did not open as a row, in the quiet text color
-  with a folder glyph that carries a mark; its tool tip gives the folder and
+  with a warning glyph; its tool tip gives the folder and
   the reason, a click tries it again, and its menu removes it. The window
   first answered such a folder with an error sheet at every start and no way
   to take it off the list.
@@ -2076,7 +2094,7 @@ dense tool window; a window that holds a conversation takes these instead
   left to its default lays such text out as markup when it looks like markup
   and fetches the image it names, so a name could call another machine by
   being displayed. Every `Label` and `Text` states
-  `textFormat: Text.PlainText`, which `scripts/check_agent_qml_text.py`
+  `textFormat: Text.PlainText`, which `scripts/check_harness_qml_text.py`
   checks, and the window's engine has no network (`platform/OfflineQml.h`).
   A long title wraps to a second line before it is cut.
 - Give a text input the application's own editing menu. From Qt 6.9 Qt Quick
@@ -2086,13 +2104,13 @@ dense tool window; a window that holds a conversation takes these instead
   `ContextMenu.menu`: Undo, Redo, Cut, Copy, Paste and Select all in the
   themed menu and the Agent's catalogs, with Cut and Copy off for a field
   that hides what is typed. The check for the window's text requires it.
-- Check the window with `neverd-agent-qt --capture`, which needs no display, on
+- Check the window with `neverd-harness-qt --capture`, which needs no display, on
   illustrative data in a private home: an empty workspace, a conversation, an
   empty project, a paused goal with queued inputs, each right panel and the
   settings sheet; in the four themes; in Chinese, German and Arabic; and at
   800 by 560 and just under 1100 wide. Hover, menus and sheets need the window
   on a private Xvfb. `--capture` exits with 1 and writes the reason to
-  `agent.log` when the workspace cannot start.
+  `harness.log` when the workspace cannot start.
 
 ## Resizing is part of the design
 

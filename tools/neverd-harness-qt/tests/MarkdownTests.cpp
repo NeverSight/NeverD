@@ -97,6 +97,66 @@ private slots:
     QVERIFY(!document.textDocument().toPlainText().contains(
         QChar::ObjectReplacementCharacter));
   }
+  void neighboringLanguagesKeepIndependentCopyTargets() {
+    MarkdownDocument document;
+    document.render(
+        "```cpp\nint count = 3;\n```\n\n```json\n{\"count\": 3}\n```", true,
+        Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto panels = document.codePanels();
+    QCOMPARE(panels.size(), 2);
+    QCOMPARE(panels.last().toMap()["language"].toString(), "json");
+    document.copyCodeAt(panels.first().toMap()["position"].toInt());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "int count = 3;");
+  }
+
+  void tableAfterCodeHasOneHeaderLine() {
+    MarkdownDocument document;
+    document.render(
+        "```txt\nNote\n```\n\n| Name | Value |\n| --- | --- |\n| A | B |", true,
+        Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto &text = document.textDocument();
+    const auto *table = text.find("Name").currentTable();
+    QVERIFY(table);
+    QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), "Name");
+    QCOMPARE(table->cellAt(0, 1).firstCursorPosition().block().text(), "Value");
+    QCOMPARE(text.find("Name").charFormat().fontWeight(),
+             text.find("Value").charFormat().fontWeight());
+    QVERIFY(text.find("Name").charFormat().fontWeight() >= QFont::DemiBold);
+  }
+
+  void quotesKeepTheOriginalTextAndFollowReflow() {
+    MarkdownDocument document;
+    const QString source =
+        "> A note with **emphasis** in a long quotation.\n\nBody";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    auto &text = *document.textDocument().rootFrame()->document();
+    text.setTextWidth(480);
+    QCOMPARE(document.quoteBars().size(), 1);
+    const auto wide = document.quoteBars().first().toRectF();
+    text.setTextWidth(110);
+    QVERIFY(document.quoteBars().first().toRectF().height() > wide.height());
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), source);
+    document.render(source, false, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    QVERIFY(document.quoteBars().isEmpty());
+  }
+
+  void headingsUseTheConversationScale() {
+    MarkdownDocument document;
+    QFont font = QGuiApplication::font();
+    font.setPointSizeF(12);
+    document.render("# Overview\n\n## Notes\n\n### Details\n\nBody", true,
+                    Qt::white, Qt::black, Qt::cyan, Qt::gray, font);
+    const auto &text = document.textDocument();
+    const auto size = [&](const char *word) {
+      return text.find(word).charFormat().fontPointSize();
+    };
+    QVERIFY(size("Overview") <= 1.4 * font.pointSizeF());
+    QVERIFY(size("Overview") > size("Notes"));
+    QVERIFY(size("Notes") > size("Details"));
+    QVERIFY(size("Details") >= font.pointSizeF());
+  }
+
   void codePanelsTrackFencesAndCopyAcrossReflow() {
     MarkdownDocument document;
     const auto render = [&](const QString &source) {

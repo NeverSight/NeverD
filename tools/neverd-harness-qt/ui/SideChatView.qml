@@ -91,6 +91,7 @@ ColumnLayout {
         onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
     }
     Surface {
+        id: composerBox
         Layout.fillWidth: true; Layout.preferredHeight: 124
         // In the panel's card the composer is a well of the conversation's
         // ground, inside a floating surface's outline.
@@ -106,9 +107,20 @@ ColumnLayout {
                 ChatComposer {
                     id: composer
                     objectName: "sideChatComposer"
+                    commandAnchor: composerBox
+                    commands: [
+                        {key: "new", icon: "plus", label: qsTr("New side chat from the main conversation"),
+                         run: () => view.backend.createSideChat()},
+                        {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
+                         run: () => view.contextRequested()},
+                        {key: "history", icon: "clock", label: qsTr("Side chat history"),
+                         run: () => chooser.popup.open()}
+                    ].concat(view.chat && view.chat.running ? [
+                        {key: "stop", icon: "stop", label: qsTr("Stop and pause the queue"), run: () => view.chat.cancel()}
+                    ] : [])
                     font.pointSize: Theme.bodyPointSize
                     enabled: view.chat !== null
-                    placeholderText: qsTr("Another question…")
+                    placeholderText: qsTr("Ask here · / for commands")
                     placeholderTextColor: Theme.quiet; color: Theme.text
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
@@ -143,7 +155,7 @@ ColumnLayout {
                 }
                 ActionButton {
                     visible: view.chat && view.chat.running
-                    glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.text.trim().length > 0
+                    glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
                     onClicked: sideSendMode.open()
                     ThemedMenu {
                         id: sideSendMode; y: -height - 8

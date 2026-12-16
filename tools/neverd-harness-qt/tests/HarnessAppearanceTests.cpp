@@ -13,6 +13,7 @@
 #include "platform/WorkbenchSettings.h"
 
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QLocale>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -29,6 +30,15 @@ using namespace neverd::harness;
 
 class HarnessAppearanceTests : public QObject {
   Q_OBJECT
+
+  // These fixtures check English strings and search terms. An isolated data
+  // directory alone still inherits the language of the user's workbench.
+  static QString useEnglish(HarnessAppearance &appearance) {
+    auto values = appearance.preferences();
+    values["language"] = "en";
+    return appearance.save(values);
+  }
+
 private slots:
   void initTestCase() {
     const auto theme = QFINDTESTDATA("../ui/Theme.qml");
@@ -114,7 +124,7 @@ private slots:
   void usageArrivesOnAShownAnswer() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    QCOMPARE(useEnglish(appearance), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
@@ -329,7 +339,7 @@ private slots:
   void turnUsageDistinguishesEstimatesAndUnreportedCalls() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    QCOMPARE(useEnglish(appearance), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/TurnUsageLabel.qml");
@@ -445,6 +455,103 @@ private slots:
     QCOMPARE(field->property("text").toString(), "1000000");
     for (auto *button : presets)
       QVERIFY(!button->property("checked").toBool());
+  }
+
+  void slashCommandsKeepFocusAndStayOutOfTheSendQueue() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ChatComposer {
+    width: 340; height: 80; y: 340
+    property string action: ""
+    commands: [
+        {key: "model", label: "Configure", icon: "options", run: () => action = "model"},
+        {key: "memory", label: "Notes", icon: "file", run: () => action = "memory"},
+        {key: "goal", label: "Objective", icon: "bookmark", acceptsText: true,
+         run: value => action = "goal:" + value}
+    ]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("CommandsTest.qml")));
+    QQuickWindow window;
+    window.resize(340, 440);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *editor = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(editor);
+    editor->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    editor->forceActiveFocus();
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    const auto key = [&](Qt::Key k) { QTest::keyClick(&window, k); };
+    const auto text = [&] { return editor->property("text").toString(); };
+    const auto set = [&](const char *value) {
+      editor->setProperty("text", QString::fromLatin1(value));
+      editor->setProperty("cursorPosition", text().size());
+    };
+    key(Qt::Key_Slash);
+    auto *menu = editor->findChild<QObject *>("commandMenu");
+    QVERIFY(menu);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(editor->hasActiveFocus());
+    QVERIFY(!editor->property("canSubmit").toBool());
+    key(Qt::Key_M);
+    key(Qt::Key_Down);
+    key(Qt::Key_Tab);
+    QCOMPARE(text(), "/memory");
+    key(Qt::Key_Return);
+    QCOMPARE(editor->property("action").toString(), "memory");
+    QVERIFY(text().isEmpty());
+    set("/NOTES");
+    key(Qt::Key_Tab);
+    QCOMPARE(text(), "/memory");
+    key(Qt::Key_Escape);
+    QVERIFY(!menu->property("visible").toBool());
+    QCOMPARE(text(), "/memory");
+    key(Qt::Key_Return);
+    QCOMPARE(text(), "/memory");
+    set("/unknown");
+    key(Qt::Key_Return);
+    QCOMPARE(text(), "/unknown");
+    set("/goal Read the notes");
+    key(Qt::Key_Return);
+    QCOMPARE(editor->property("action").toString(), "goal:Read the notes");
+    // Preedit belongs to the input method; it cannot choose an action.
+    set("/m");
+    QInputMethodEvent preedit("mo", {});
+    QCoreApplication::sendEvent(editor, &preedit);
+    QVERIFY(editor->property("inputMethodComposing").toBool());
+    QVERIFY(!menu->property("visible").toBool());
+    QVERIFY(!editor->property("canSubmit").toBool());
+    QInputMethodEvent finished;
+    QCoreApplication::sendEvent(editor, &finished);
+    set("/mo");
+    QTRY_VERIFY(menu->property("visible").toBool());
+    auto *rows = menu->property("contentItem").value<QQuickItem *>();
+    QVERIFY(rows);
+    QTRY_VERIFY(rows->property("currentItem").value<QQuickItem *>());
+    auto *item = rows->property("currentItem").value<QQuickItem *>();
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        item->mapToScene(item->boundingRect().center()).toPoint());
+    QCOMPARE(editor->property("action").toString(), "model");
+    QVERIFY(text().isEmpty());
+    QCOMPARE(sends.count(), 0);
+    for (auto literal : {"/tmp/file", "//server", "Ask /model", "a\n/goal"}) {
+      set(literal);
+      QVERIFY(!menu->property("visible").toBool());
+      key(Qt::Key_Return);
+    }
+    QCOMPARE(sends.count(), 4);
   }
 
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
@@ -601,7 +708,7 @@ ProjectSidebar {
   void workspaceSettingsNavigationAndArchiveActions() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    QCOMPARE(useEnglish(appearance), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/ProjectSidebar.qml");

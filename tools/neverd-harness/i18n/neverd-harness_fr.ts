@@ -117,10 +117,6 @@
         <translation>NeverD · Objectif, tour %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>Citer</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>Citer dans le brouillon de la conversation principale</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Choisir   Tab Compléter   Entrée Exécuter   Échap Fermer</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>Ouvrir un projet…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Décrivez une question ou suivez une piste…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Posez une question ou tapez / pour les commandes</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>Copier le texte sélectionné</translation>
     </message>
@@ -1580,8 +1587,8 @@ Pendant l’analyse, vous pouvez demander des renommages, des commentaires ou de
         <translation>Explorez ici une question annexe, avec le contexte de la conversation principale.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Une autre question…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Question · / commandes</translation>
     </message>
     <message>
         <source>Add context…</source>

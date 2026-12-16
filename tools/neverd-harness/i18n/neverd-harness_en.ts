@@ -117,10 +117,6 @@
         <translation>NeverD · Goal round %1</translation>
     </message>
     <message>
-        <source>Quote</source>
-        <translation>Quote</translation>
-    </message>
-    <message>
         <source>Quote in the main conversation draft</source>
         <translation>Quote in the main conversation draft</translation>
     </message>
@@ -263,6 +259,13 @@
     </message>
 </context>
 <context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Select   Tab Complete   Enter Run   Esc Close</translation>
+    </message>
+</context>
+<context>
     <name>Conversation</name>
     <message>
         <source>Project file preview</source>
@@ -309,8 +312,8 @@
         <translation>Open project…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Describe a question, or follow a lead…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Ask a question, or type / for commands</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -951,6 +954,10 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>MarkdownView</name>
     <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
+    <message>
         <source>Copy selected text</source>
         <translation>Copy selected text</translation>
     </message>
@@ -1580,8 +1587,8 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <translation>Explore a side question here, with the main conversation&apos;s context.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Another question…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Ask here · / for commands</translation>
     </message>
     <message>
         <source>Add context…</source>

@@ -19,8 +19,14 @@ are kept with the icon resources, and *About NeverD* credits the icons and
 links the license. The notices also ship beside the executable under
 `licenses/icons` and in installed desktop packages. The license grants no rights
 to Microsoft's names, logos or trademarks. The icons for operand formats are
-glyph outlines of the JetBrains Mono NL font above; the control chrome, the
-quick start's glyphs and the logo are NeverD's.
+glyph outlines of the JetBrains Mono NL font above. The logo, quick start
+glyphs and other custom controls are NeverD's.
+
+The workbench caption uses Microsoft's `chrome-close`. NeverD Harness uses
+the same Codicons release and license. [Harness glyphs](tools/neverd-harness-qt/ui/Codicons.js)
+retain the upstream SVG path data, combined by glyph and tinted for the current
+theme in Qt Quick. Comments identify each original icon. Notices and license
+are embedded in Harness and installed under `share/neverd-harness-qt/licenses/icons`.
 
 ## SQLite
 

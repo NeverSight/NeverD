@@ -94,6 +94,7 @@ NEVERD_ICON("map_file", File, "Codicons: table")
 NEVERD_ICON("save", File, "Codicons: save")
 NEVERD_ICON("pack_database", File, "Codicons: database")
 NEVERD_ICON("close", File, "Codicons: close")
+NEVERD_ICON("chrome_close", File, "Codicons: chrome-close")
 NEVERD_ICON("exit", File, "Codicons: sign-out")
 
 // Navigation.
