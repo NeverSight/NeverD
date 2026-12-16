@@ -16,6 +16,7 @@
 #include <QVariantMap>
 
 namespace neverd::harness {
+struct ModelTurn;
 struct ContextUsage {
   qint64 Input = 0, Output = 0, Cached = 0, Tokens = 0, Baseline = 0;
   qint64 Before = 0, After = 0;
@@ -47,6 +48,23 @@ struct ContextUsage {
 private:
   // Adjacent live requests only. A saved context cannot establish a cache hit.
   qint64 OverlapEnd = 0;
+};
+
+/// Disjoint request costs for one ordinary reply. Queue and body timings
+/// are parts of request time, not extra costs.
+struct ChatPhases {
+  struct Phase {
+    int Requests = 0, Counted = 0;
+    qint64 Ms = 0, QueueMs = 0, BodyMs = -1;
+    qint64 Input = 0, Output = 0, Cached = 0;
+    bool Estimated = false, Incomplete = false, CacheMissing = false;
+    void record(const ModelTurn &turn, const ContextUsage &measured,
+                qint64 input, qint64 output);
+    QJsonObject toJson() const;
+  } Answer, Summary, Retry;
+  qint64 FirstTextMs = -1, RetryWaitMs = 0;
+  bool Prepared = false;
+  QJsonObject toJson() const;
 };
 
 /// Public messages, calls and results only. Opaque reasoning/signatures are

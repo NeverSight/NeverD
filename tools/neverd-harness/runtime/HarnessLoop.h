@@ -15,6 +15,7 @@
 #include "project/ResearchPlan.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QMap>
 #include <QPair>
@@ -25,6 +26,12 @@
 
 namespace neverd::harness {
 class AnswerSchema;
+/// Single-use, in-memory result of compacting a specific saved chat.
+struct PreparedChat {
+  QJsonObject Source;
+  QJsonArray Retained;
+  QString Summary;
+};
 struct RunBudget {
   int Steps = 0, Active = 0;
   // Ordinary conversations account for usage without a cumulative ceiling.
@@ -33,6 +40,7 @@ struct RunBudget {
   bool Estimated = false, LimitReached = false;
   // All loops in one reply share these counters. A goal can span replies.
   struct {
+    ChatPhases Phases;
     qint64 Input = 0, Output = 0, ModelMs = 0;
     qint64 SummaryInput = 0, SummaryOutput = 0, Reasoning = 0;
     int Summaries = 0;
@@ -64,6 +72,8 @@ public:
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
   bool CompactOnly = false;
+  bool PrepareOnly = false;
+  PreparedChat Prepared;
   QString RejectedPrompt;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
@@ -189,6 +199,7 @@ private:
   // Requests sent again in a row because the last one got no answer.
   int TransientRetries = 0;
   QJsonObject Retry;
+  QElapsedTimer RetryClock;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
   bool ReplayCheckpoint = false, CheckpointDeclined = false;

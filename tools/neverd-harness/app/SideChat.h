@@ -47,6 +47,7 @@ public:
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }
   bool running() const { return Runtime.running(); }
+  ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
   QVariantMap contextUsage() const;

@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>الانتظار %1 · أول نص %2 · نقل النص %3 · انتظار إعادة المحاولة %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>الإجابة</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>الملخص</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>ملخص في الخلفية</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>استُخدم الملخص المعدّ مسبقًا</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— غير متاح · ≈ تقديري · ≥ جزئي</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>الوقت والاستخدام</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>بيانات التخزين المؤقت غير متاحة</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>سنطلب تأكيدك بعد هذا الرد. استخدم ‎/compact مجددًا للإلغاء. يُلغى الطلب عند تبديل المحادثة أو إغلاق التطبيق.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>جارٍ إعداد الملخص…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>الملخص جاهز لهذا السجل.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>لم يُعدّ ملخص. بقي السجل الأصلي كما هو.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>إعداد في الخلفية (تجريبي)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>إلغاء الطلب</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>تصدير المحادثة · الحافظة أو [ملف]</translation>

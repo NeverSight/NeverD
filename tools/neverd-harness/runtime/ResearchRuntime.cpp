@@ -156,6 +156,76 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
   }
   return true;
 }
+bool ResearchRuntime::deferCompaction() {
+  if (!Running || !PlainTurn || compactOnly() || Cancelling)
+    return false;
+  if (!CompactIntent) {
+    CompactIntent = true;
+    emit changed();
+  }
+  return true;
+}
+
+bool ResearchRuntime::canPrepare() const {
+  return PlainTurn && !Running && !PendingReviews && !CompactIntent &&
+         !compactOnly() && Profile.deepSeekChat() &&
+         resultStatus() == "succeeded";
+}
+
+bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
+                                     const QString &key) {
+  auto chat = profile;
+  chat.OutputTokens = profile.chatOutputLimit();
+  if (!canPrepare() || chat.toJson() != Profile.toJson() || Preview ||
+      !Prepared.Summary.isEmpty() || chatCooldownMs(chat) > 0)
+    return false;
+  // One explicitly requested, tool-free preview. It must neither acquire
+  // the foreground run slot nor append a message or modify the session.
+  BackgroundUsage = {};
+  auto budget = std::make_shared<RunBudget>();
+  auto *loop = new HarnessLoop(ProjectValue.Id, uid(), chat, key, budget, this);
+  Preview = loop;
+  loop->CompactOnly = loop->PrepareOnly = true;
+  connect(loop, &HarnessLoop::finished, this,
+          [this, loop, budget](const QString &, const QString &error,
+                               bool cancelled) {
+            loop->deleteLater();
+            if (Preview != loop)
+              return;
+            Preview.clear();
+            BackgroundUsage = budget->Turn.Phases.toJson();
+            if (!cancelled && error.isEmpty() &&
+                !loop->Prepared.Summary.isEmpty())
+              Prepared = std::move(loop->Prepared);
+            else
+              BackgroundUsage["failed"] = true;
+            emit changed();
+          });
+  const auto path = QDir(ContextDirectory).filePath("router/context.json");
+  QTimer::singleShot(0, loop, [this, loop, path] {
+    if (Preview == loop)
+      loop->start({}, {}, path);
+  });
+  emit changed();
+  return true;
+}
+
+bool ResearchRuntime::discardCompaction() {
+  if (!CompactIntent && !Preview && Prepared.Summary.isEmpty() &&
+      BackgroundUsage.isEmpty())
+    return false;
+  CompactIntent = false;
+  Prepared = {};
+  BackgroundUsage = {};
+  if (auto *worker = Preview.data()) {
+    Preview.clear(); // cancel() may synchronously deliver a network result
+    worker->cancel();
+    worker->deleteLater();
+  }
+  emit changed();
+  return true;
+}
+
 bool ResearchRuntime::compact(const Project &project,
                               const ModelProfile &profile, const QString &key,
                               const QString &session, bool side,
@@ -189,6 +259,19 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     error = tr("Compaction requires an idle text conversation.");
     return false;
   }
+  auto effective = profile;
+  if (plainChat)
+    effective.OutputTokens = profile.chatOutputLimit();
+  PreparedChat ready;
+  QJsonObject background;
+  if (plainChat && options.SessionId == SessionId &&
+      project.Id == ProjectValue.Id && !BackgroundUsage.isEmpty() &&
+      effective.toJson() == Profile.toJson()) {
+    ready = std::move(Prepared);
+    background = BackgroundUsage;
+  }
+  discardCompaction();
+  PlainTurn = plainChat;
   ContextDirectory = ProjectStore::sessionDirectory(project, options.SessionId);
   if (ContextDirectory.isEmpty()) {
     error = "Invalid analysis conversation identity.";
@@ -221,9 +304,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     EngineWaiters.clear();
   }
   ProjectValue = project;
-  Profile = profile;
-  if (plainChat)
-    Profile.OutputTokens = profile.chatOutputLimit();
+  Profile = std::move(effective);
   Key = std::move(key);
   McpPath = std::move(mcp);
   WorkerPath = std::move(options.WorkerPath);
@@ -261,6 +342,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->TranscriptRunId = RunId;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
+  Root->Prepared = std::move(ready);
   Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
   // are ARM and which Thumb. The user can assert that only if the answer
@@ -274,11 +356,17 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
       return {};
     return arm_function_modes::deliveryRequest(ModeRefusals);
   };
-  connect(Root, &HarnessLoop::textDelta, this, &ResearchRuntime::textDelta);
+  connect(Root, &HarnessLoop::textDelta, this, [this](const QString &text) {
+    auto &first = Budget->Turn.Phases.FirstTextMs;
+    if (PlainTurn && first < 0 && !text.trimmed().isEmpty())
+      first = Clock.elapsed();
+    emit textDelta(text);
+  });
   connect(Root, &HarnessLoop::steeringApplied, this,
           &ResearchRuntime::steeringApplied);
   connect(Root, &HarnessLoop::finished, this,
-          [this](const QString &text, const QString &error, bool cancelled) {
+          [this, background](const QString &text, const QString &error,
+                             bool cancelled) {
             const auto &totals = Budget->Turn;
             TurnUsage = {{"hasExecution", TraceRevision > 0},
                          {"elapsedMs", Clock.elapsed()},
@@ -296,6 +384,17 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
             }
             if (totals.Reasoning && !totals.ReasoningIncomplete)
               TurnUsage["reasoningTokens"] = totals.Reasoning;
+            if (PlainTurn) {
+              auto phases = totals.Phases.toJson();
+              if (!compactOnly() && !phases.contains("firstTextMs") &&
+                  !text.isEmpty() && error.isEmpty() && !cancelled)
+                phases["firstTextMs"] = TurnUsage["elapsedMs"];
+              if (!background.isEmpty())
+                phases["background"] = background;
+              TurnUsage["phases"] = phases;
+            }
+            if (cancelled || !error.isEmpty() || resultStatus() != "succeeded")
+              CompactIntent = false;
             Running = false;
             Key.clear();
             AuditFile.close();
@@ -1097,6 +1196,7 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
 }
 void ResearchRuntime::cancel() {
   Cancelling = true;
+  discardCompaction();
   for (auto *loop : Nodes)
     loop->cancel();
 }
@@ -1128,6 +1228,20 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};
   auto usage = Root->contextUsage();
+  if (CompactIntent)
+    usage["compactionIntent"] = Running ? "waiting" : "confirm";
+  if (canPrepare())
+    usage["canPrepare"] = true;
+  if (Preview)
+    usage["backgroundSummary"] = "preparing";
+  else if (!Prepared.Summary.isEmpty())
+    usage["backgroundSummary"] = "ready";
+  else if (BackgroundUsage["failed"].toBool())
+    usage["backgroundSummary"] = "failed";
+  if (!BackgroundUsage.isEmpty())
+    usage["backgroundUsage"] = BackgroundUsage.toVariantMap();
+  if (compactOnly() && !Running)
+    usage["manualUsage"] = TurnUsage["phases"].toObject().toVariantMap();
   double liveTps = 0;
   if (Running)
     for (const auto *loop : Nodes)

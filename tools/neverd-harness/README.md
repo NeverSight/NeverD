@@ -396,8 +396,14 @@ commands or requests to the model.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
   conversation as Markdown or saves it to a file. **`/compact`** asks for
   confirmation before spending model tokens on a summary of earlier messages.
-  It works in an idle text conversation, without project objects, a workbench
-  attachment, queued messages or an active goal. It never sends the command
+  During an ordinary text reply it records a single request and asks again
+  when the reply finishes successfully. Repeating the command lets you
+  cancel that request. No model call starts until you confirm. Stopping the
+  reply, queuing another message, changing conversation or model, editing
+  history or closing the app clears the request. An old confirmation cannot
+  authorize a different turn. Compaction runs only in an idle text chat,
+  without project objects, a workbench attachment, queued messages or an
+  active goal. It never sends the command
   as a question, adds a chat bubble or deletes messages. If even the smallest
   valid checkpoint with the retained turns cannot reduce the request estimate,
   Harness shows a notice without calling the model. A cancelled, invalid or
@@ -1537,6 +1543,29 @@ checkpoint objective and shows current-run summary input/output and reasoning
 tokens when reported. These are subsets, not additional charges to add to
 the input/output totals. No summary is scheduled just because a chat is idle.
 
+### Experimental background summary
+
+After an ordinary DeepSeek reply, choose **/compact → Prepare in background
+(experimental)** to spend tokens on one preview. It is off by default, not a
+saved preference. The same option is available in a side chat. Only public
+chat history is eligible. No tools, automatic retries or multi-request
+summaries run in this experiment. A failed or cancelled preview leaves the
+original history intact. The chat remains available for typing and sending.
+
+The preview lives only in memory. Check the context ring for status and
+usage. Open **/compact** again to cancel it or confirm compaction. The next
+ordinary reply can also reuse it **if compaction is already due**. Reuse
+requires an identical saved context, model settings and retained messages.
+The new question still has to fit. Otherwise normal compaction rules apply.
+Foreground work never waits for an unfinished preview. Starting a new turn
+consumes or discards the preview; edits, model changes, switching chats and
+closing the app invalidate it. A discarded request may still be billable.
+
+Keep the option experimental until matched provider runs show lower P95
+waiting time, intact user constraints and no increase in cost per successful
+reply, including unused previews. Loopback timings and synthetic token
+counts cannot establish those production outcomes.
+
 ### Progress and token usage
 
 The main and side chat composers show output tokens per second (TPS) next
@@ -1578,6 +1607,23 @@ can report usage on the last choice before `[DONE]`. A valid finish reason
 and that marker settle the reply once, without waiting for the HTTP connection
 to close. The counters alone do not make an incomplete stream successful.
 Older replies without these records have no usage line.
+
+In either chat, expand **Timing and usage** on a reply (click, or Tab and
+Space/Enter). **Queue** is the sum of observed request waits until the first
+generation event, or until completion for a non-streaming reply or a request
+with no generation. It includes network latency, not just provider queuing.
+Queue comments are not generation. **First text** is elapsed time from the
+start of the turn until the first visible answer text, not reasoning.
+**Body** measures streaming from first text to completion and is unavailable
+for a non-streaming reply. **Retry wait** is actual time spent waiting, even
+if cancelled. These durations overlap; do not sum them.
+
+Answer, independent summary and retry rows show disjoint request counts,
+times and input/output tokens. A summary retry is counted in the retry row.
+A prepared background summary is separate from foreground totals. The context
+ring also shows manual summary usage. Missing counters are not zero and a
+token count is not a monetary charge. Workspace clients receive this data in
+`turnUsage.phases`; older transcripts keep their original display.
 
 The cache count is the number of input tokens served from the model
 provider's cache. The hit rate divides their sum by all input tokens for
@@ -1958,9 +2004,9 @@ refused and must be registered explicitly as another object/version.
 ## Verification
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers 84 earlier fault and control
-scenarios plus 12 cases for retention, cache samples, fresh history and
-restart safety. It checks request contents and counts, visible status, drafts,
+Python 3.10+ (standard library only). It covers 96 earlier fault and control
+scenarios plus 25 for timings and accounting, deferred confirmation, and
+background summary reuse and invalidation. It checks request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
 ```sh

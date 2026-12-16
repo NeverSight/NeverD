@@ -13,6 +13,7 @@
 #include "project/EvidenceStore.h"
 #include "project/ProjectStore.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -1496,6 +1497,30 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
     complete({}, error);
     return;
   }
+  // The experimental worker never owns a writable session. Compare the
+  // whole snapshot (including edits and the previous checkpoint), not just
+  // the number of messages or the last run ID.
+  if (PrepareOnly) {
+    SessionPath.clear();
+    const auto groups = previous["groups"].toArray();
+    if (!CompactOnly || previous["profile"] != Profile.identity() ||
+        previous.contains("reportPaths") ||
+        (!previous["checkpoint"].toString().isEmpty() &&
+         !previous["plainCheckpoint"].toBool()) ||
+        !std::all_of(groups.constBegin(), groups.constEnd(), [](const auto &g) {
+          return g.toObject()["plainChat"].toBool();
+        })) {
+      complete({}, QCoreApplication::translate(
+                       "neverd::harness::ResearchRuntime",
+                       "Compaction requires an idle text conversation."));
+      return;
+    }
+    Prepared.Source = previous;
+  } else if (!Prepared.Summary.isEmpty()) {
+    if (!PlainChat || Prepared.Source != previous)
+      Prepared = {};
+    Prepared.Source = {};
+  }
   if (!previous.isEmpty()) {
     const auto version = previous["version"].toInt();
     if ((version != 1 && version != 2) || !previous["groups"].isArray()) {
@@ -1666,6 +1691,8 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   measured.observe(Profile.Protocol, turn.Usage, {});
   Budget->Reserved -= RequestReservation;
   auto &totals = Budget->Turn;
+  const auto beforeInput = totals.Input;
+  const auto beforeOutput = totals.Output;
   totals.Incomplete |= turn.UsageIncomplete;
   if (PlainChat && Usage.Compacting) {
     ++totals.Summaries;
@@ -1705,6 +1732,19 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     if (!measured.Measured)
       totals.Estimated = Budget->Estimated = true;
   }
+  if (PlainChat) {
+    // A retried summary is charged once, to retry. The existing summary
+    // counters above still describe the entire summary operation.
+    auto &phases = totals.Phases;
+    const bool retry = Retry.value("attempt").toInt() > 0 ||
+                       (Usage.Compacting ? !CompactRetryReason.isEmpty()
+                                         : RequestedShorterReply);
+    auto &phase = retry              ? phases.Retry
+                  : Usage.Compacting ? phases.Summary
+                                     : phases.Answer;
+    phase.record(turn, measured, totals.Input - beforeInput,
+                 totals.Output - beforeOutput);
+  }
   if (Budget->TokenLimit > 0 && Budget->Tokens >= Budget->TokenLimit)
     Budget->LimitReached = true;
   RequestReservation = 0;
@@ -1714,6 +1754,8 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
 bool HarnessLoop::startRetry() {
   if (Retry.isEmpty())
     return true;
+  Budget->Turn.Phases.RetryWaitMs += RetryClock.elapsed();
+  RetryClock.invalidate();
   // Journal before posting. A crash between this write and the actual POST
   // is indistinguishable from a lost response: never replay it on startup.
   Retry["state"] = "started";
@@ -1722,6 +1764,10 @@ bool HarnessLoop::startRetry() {
 bool HarnessLoop::endRetry(const QString &outcome) {
   if (Retry.isEmpty())
     return true;
+  if (RetryClock.isValid()) {
+    Budget->Turn.Phases.RetryWaitMs += RetryClock.elapsed();
+    RetryClock.invalidate();
+  }
   auto record = std::exchange(Retry, QJsonObject{});
   record["state"] = "ended";
   record["outcome"] = outcome;
@@ -1761,8 +1807,10 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt) {
   event["attempt"] = attempt;
   event["delayMs"] = delay;
   if (PlainChat) {
-    if (Retry.isEmpty())
+    if (Retry.isEmpty()) {
       Retry["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+      RetryClock.start();
+    }
     Retry["state"] = "scheduled";
     Retry["summary"] = summary;
     Retry["attempt"] = attempt;
@@ -2077,6 +2125,19 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return;
   }
   Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
+  // Reuse only for the very same history cut. In particular a larger
+  // incoming question can leave less room for verbatim user requests.
+  if (!PrepareOnly && !Prepared.Summary.isEmpty() && !forReplay &&
+      !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
+      Prepared.Retained == RetainedGroups) {
+    CompactSummary = Prepared.Summary;
+    CompactSource.clear();
+    CompactRequests = 0;
+    compactNext();
+    return;
+  }
+  if (!PrepareOnly)
+    Prepared = {};
   auto older =
       history(ModelCheckpoint.isEmpty() ? Checkpoint : ModelCheckpoint,
               range(PastGroups, 0, groupsFrom),
@@ -2131,6 +2192,9 @@ void HarnessLoop::compactNext() {
     return;
   }
   if (CompactOffset == CompactSource.size()) {
+    const bool reused = !PrepareOnly && !Prepared.Summary.isEmpty();
+    if (reused)
+      Prepared = {};
     const auto nextRequest = [&](const QString &summary) {
       const auto candidate =
           withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
@@ -2168,6 +2232,12 @@ void HarnessLoop::compactNext() {
       after = ContextUsage::estimate(request);
     }
     if (after >= CompactBeforeEstimate || after >= trigger) {
+      if (reused) {
+        // The preview did not include this question. Replan normally if
+        // the combined request cannot be admitted.
+        beginCompaction(false);
+        return;
+      }
       if (ReplayCheckpoint || AllowTextContinuation) {
         keepHistory("no_savings");
         return;
@@ -2181,7 +2251,14 @@ void HarnessLoop::compactNext() {
         complete({}, reason);
       return;
     }
+    if (PrepareOnly) {
+      Prepared.Summary = CompactSummary;
+      Prepared.Retained = RetainedGroups;
+      complete({});
+      return;
+    }
     if (!audit({{"kind", "context_compacted"},
+                {"prepared", reused},
                 {"checkpoint", CompactSummary},
                 {"checkpointBytes", CompactSummary.toUtf8().size()},
                 {"beforeTokens", Usage.Before},
@@ -2234,6 +2311,8 @@ void HarnessLoop::compactNext() {
       return;
     }
     PendingToolSave = ToolSave::None;
+    if (reused)
+      Budget->Turn.Phases.Prepared = true;
     ModelCheckpoint = modelSummary;
     ExchangeStarts = RetainedExchangeStarts;
     FirstInput = -1;
@@ -2314,6 +2393,11 @@ void HarnessLoop::compactNext() {
     return;
   }
   CompactEnd = CompactOffset + low;
+  if (PrepareOnly && CompactEnd != CompactSource.size()) {
+    // The experiment is one request, never a chain of paid segments.
+    complete({});
+    return;
+  }
   sendCheckpoint(summaryProfile, system, input(low), {});
 }
 void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
@@ -2368,6 +2452,10 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
       candidate = parseCheckpoint(turn.Text, error);
   }
   if (!error.isEmpty()) {
+    if (PrepareOnly) {
+      complete({}, error);
+      return;
+    }
     const bool proactive = AllowTextContinuation && PendingSteers.isEmpty() &&
                            !CompactOnly && !RecoveringOverflow;
     // A broken response envelope uses the same single correction as a

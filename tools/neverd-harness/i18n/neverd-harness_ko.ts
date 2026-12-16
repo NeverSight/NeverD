@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>대기 %1 · 첫 본문 %2 · 본문 전송 %3 · 재시도 대기 %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>답변</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>요약</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>재시도</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>백그라운드 요약</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>준비된 요약 사용</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 정보 없음 · ≈ 추정 · ≥ 일부만 집계</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>시간 및 사용량</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>캐시 정보 없음</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>답변이 끝난 후 확인합니다. /compact 를 다시 입력하면 취소할 수 있습니다. 채팅을 바꾸거나 앱을 닫으면 요청이 취소됩니다.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>요약 준비 중…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>현재 기록의 요약이 준비되었습니다.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>요약을 만들지 않았습니다. 원본 기록은 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>백그라운드에서 준비(실험 기능)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>요청 취소</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>대화 내보내기 · 클립보드 또는 [파일]</translation>

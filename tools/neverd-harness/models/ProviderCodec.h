@@ -30,6 +30,8 @@ struct ModelTurn {
   QList<ModelToolCall> Calls;
   QJsonObject Usage;
   qint64 RequestMs = 0;
+  // Observed from POST, not the provider's internal queue duration.
+  qint64 QueueMs = 0, BodyMs = -1;
   bool Cancelled = false;
   bool TimedOut = false;
   bool OutputLimited = false;

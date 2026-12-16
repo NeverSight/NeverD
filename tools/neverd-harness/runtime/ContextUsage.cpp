@@ -9,6 +9,8 @@
 //===----------------------------------------------------------------------===//
 #include "ContextUsage.h"
 
+#include "models/ProviderCodec.h"
+
 #include <QJsonDocument>
 #include <algorithm>
 #include <climits>
@@ -35,6 +37,61 @@ bool count(const QJsonObject &object, const char *key, qint64 &result,
   return true;
 }
 } // namespace
+
+void ChatPhases::Phase::record(const ModelTurn &turn,
+                               const ContextUsage &measured, qint64 input,
+                               qint64 output) {
+  ++Requests;
+  Ms += turn.RequestMs;
+  QueueMs += turn.QueueMs;
+  if (turn.BodyMs >= 0)
+    BodyMs = std::max<qint64>(BodyMs, 0) + turn.BodyMs;
+  Incomplete |= turn.UsageIncomplete;
+  CacheMissing |= !measured.CacheReported;
+  if (!measured.Measured && (turn.Cancelled || !turn.Error.isEmpty())) {
+    Incomplete = true;
+    return;
+  }
+  ++Counted;
+  Estimated |= !measured.Measured;
+  Input += input;
+  Output += output;
+  Cached += measured.Cached;
+}
+
+QJsonObject ChatPhases::Phase::toJson() const {
+  QJsonObject data{{"requests", Requests},
+                   {"ms", Ms},
+                   {"queueMs", QueueMs},
+                   {"estimated", Estimated},
+                   {"incomplete", Incomplete}};
+  if (BodyMs >= 0)
+    data["bodyMs"] = BodyMs;
+  if (Counted) {
+    data["input"] = Input;
+    data["output"] = Output;
+    if (!CacheMissing)
+      data["cached"] = Cached;
+  }
+  return data;
+}
+
+QJsonObject ChatPhases::toJson() const {
+  QJsonObject data;
+  if (Answer.Requests)
+    data["answer"] = Answer.toJson();
+  if (Summary.Requests)
+    data["summary"] = Summary.toJson();
+  if (Retry.Requests)
+    data["retry"] = Retry.toJson();
+  if (FirstTextMs >= 0)
+    data["firstTextMs"] = FirstTextMs;
+  if (RetryWaitMs)
+    data["retryWaitMs"] = RetryWaitMs;
+  if (Prepared)
+    data["prepared"] = true;
+  return data;
+}
 
 qint64 ContextUsage::estimate(const QJsonObject &request) {
   return QJsonDocument(request).toJson(QJsonDocument::Compact).size() /

@@ -467,6 +467,25 @@ private slots:
     QCOMPARE(text(), "200 in / 14 out · 5s elapsed · Cache hits 0 (0%)");
     label->setProperty("lineWidth", 120);
     QCOMPARE(text(), "200 in / 14 out · 5s elapsed\nCache hits 0 (0%)");
+    const QVariantMap answer{{"requests", 1}, {"queueMs", 120}, {"ms", 400},
+                             {"bodyMs", 180}, {"input", 200},   {"output", 14}};
+    const QVariantMap retry{
+        {"requests", 1}, {"queueMs", 10}, {"ms", 10}, {"incomplete", true}};
+    usage["phases"] = QVariantMap{{"answer", answer},
+                                  {"retry", retry},
+                                  {"firstTextMs", 220},
+                                  {"retryWaitMs", 2000}};
+    label->setProperty("usage", usage);
+    QVERIFY(text().contains("Timing and usage"));
+    QVERIFY(!text().contains("First text"));
+    label->setProperty("expanded", true);
+    QVERIFY(text().contains("Queue 130 ms"));
+    QVERIFY(text().contains("First text 220 ms"));
+    QVERIFY(text().contains("Body 180 ms"));
+    QVERIFY(text().contains("Retry wait 2s"));
+    QVERIFY(text().contains("Retry ×1 · — in / — out"));
+    label->setProperty("usage", QVariantMap{});
+    QVERIFY(text().isEmpty());
   }
 
   void composerSpeedTracksTheCurrentConversation() {
@@ -621,6 +640,8 @@ private slots:
     appearance.refresh();
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
     const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
     QQmlComponent component(&engine);
     component.setData(
@@ -709,6 +730,38 @@ ChatComposer {
       QVERIFY(!menu->property("visible").toBool());
       key(Qt::Key_Return);
     }
+    QCOMPARE(sends.count(), 4);
+
+    auto *dialog = editor->findChild<QObject *>("compactConversationDialog");
+    QVERIFY(dialog);
+    QSignalSpy actions(editor, SIGNAL(compactionAction(QString, QString)));
+    QVariantMap context{{"run", QVariantMap{{"id", "first"}}}};
+    editor->setProperty("chatRunning", true);
+    editor->setProperty("contextUsage", context);
+    QQmlExpression(qmlContext(editor), editor, "compactCommand.run()")
+        .evaluate();
+    QCOMPARE(actions.count(), 1);
+    QCOMPARE(actions.takeFirst(), QVariantList({"first", "defer"}));
+    context["compactionIntent"] = "waiting";
+    editor->setProperty("contextUsage", context);
+    QVERIFY(!dialog->property("visible").toBool());
+    editor->setProperty("chatRunning", false);
+    context["compactionIntent"] = "confirm";
+    editor->setProperty("contextUsage", context);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(actions.isEmpty());
+    key(Qt::Key_Escape);
+    QTRY_COMPARE(actions.size(), 1);
+    QCOMPARE(actions.first(), QVariantList({"first", "cancel"}));
+    context.remove("compactionIntent");
+    editor->setProperty("contextUsage", context);
+    context["run"] = QVariantMap{{"id", "second"}};
+    context["compactionIntent"] = "confirm";
+    editor->setProperty("contextUsage", context);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+    QTRY_COMPARE(actions.size(), 2);
+    QCOMPARE(actions.last(), QVariantList({"second", "confirm"}));
     QCOMPARE(sends.count(), 4);
   }
 

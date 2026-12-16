@@ -23,6 +23,7 @@
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 QVariantMap HarnessController::modelSettings() const {
@@ -158,6 +159,8 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
   }
   if (!old.CredentialId.isEmpty() && old.CredentialId != Profile.CredentialId)
     removeCredential(old.CredentialId);
+  if (old.toJson() != Profile.toJson())
+    discardInactiveCompactions(true);
   emit settingsChanged();
   emit credentialChanged();
   emit modelSettingsSaved();
@@ -389,6 +392,7 @@ void HarnessController::startModelContext(int requestId,
               emit operationError(error);
               return;
             }
+            discardInactiveCompactions(true);
             emit settingsChanged();
             emit runChanged();
           });
@@ -468,20 +472,71 @@ QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
 bool HarnessController::sendRequest(const QString &objectId) {
   return submitRequest(objectId, "queue");
 }
+ResearchRuntime *HarnessController::chatRuntime(bool side) const {
+  if (!side)
+    return Runtimes.value(activeSession());
+  auto *chat = sideChat();
+  return chat ? chat->chatRuntime() : nullptr;
+}
+
+void HarnessController::discardInactiveCompactions(bool all) {
+  const auto *main = chatRuntime(false);
+  const auto *side = sideChat();
+  for (auto *runtime : std::as_const(Runtimes))
+    if (all || runtime != main)
+      runtime->discardCompaction();
+  for (auto *chat : std::as_const(SideChats))
+    if (all || chat != side)
+      chat->chatRuntime()->discardCompaction();
+}
+
+bool HarnessController::manageCompaction(bool side, const QString &runId,
+                                         const QString &action) {
+  auto *runtime = chatRuntime(side);
+  if (!runtime || runId.isEmpty() || runId != runtime->runId())
+    return false;
+  // A command typed during generation can reach the CLI after the reply
+  // finishes. A stale request to wait is never permission to send a POST.
+  if (action == "defer")
+    return runtime->running() && compactSession(side);
+  if (action == "cancel")
+    return runtime->discardCompaction();
+  if (action == "confirm" && runtime->awaitingConfirmation()) {
+    runtime->discardCompaction();
+    return compactSession(side);
+  }
+  const auto *project = findProject(ActiveId);
+  if (action != "prepare" || !project || !project->Objects.isEmpty() ||
+      !WorkbenchAttachment.isEmpty() || busy() || reviewBusy() ||
+      (side ? !sideChat()->pendingInputs().isEmpty()
+            : !pendingInputs().isEmpty() ||
+                  Goals.value(activeSession()).Status == "active"))
+    return false;
+  QString key, error;
+  if (!readModelKey(key, error)) {
+    emit operationError(error);
+    return false;
+  }
+  return runtime->prepareSummary(Profile, key);
+}
+
 bool HarnessController::compactSession(bool side) {
   const auto session = activeSession();
   const auto *project = findProject(session.ProjectId);
   auto *chat = side ? sideChat() : nullptr;
-  auto *runtime = Runtimes.value(session);
+  auto *runtime = chatRuntime(side);
   const bool unavailable =
-      side ? !chat || chat->running() || chat->reviewPending() ||
-                 !chat->pendingInputs().isEmpty()
-           : (runtime && (runtime->running() || runtime->reviewPending())) ||
+      side ? !chat || chat->reviewPending() || !chat->pendingInputs().isEmpty()
+           : (runtime && runtime->reviewPending()) ||
                  Goals.value(session).Status == "active" ||
                  !pendingInputs().isEmpty();
-  if (!project || !project->Objects.isEmpty() ||
-      !WorkbenchAttachment.isEmpty() ||
-      WritingProjects.contains(session.ProjectId) || busy() || unavailable) {
+  const bool eligible =
+      project && project->Objects.isEmpty() && WorkbenchAttachment.isEmpty() &&
+      !WritingProjects.contains(session.ProjectId) && !busy() && !unavailable;
+  if (eligible && runtime && runtime->running() && runtime->deferCompaction())
+    return true;
+  if (!eligible ||
+      (runtime && (runtime->running() || runtime->awaitingConfirmation()))) {
     emit operationError(QCoreApplication::translate(
         "neverd::harness::ResearchRuntime",
         "Compaction requires an idle text conversation."));

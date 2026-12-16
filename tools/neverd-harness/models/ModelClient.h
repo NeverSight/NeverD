@@ -59,6 +59,7 @@ private:
   QTimer Timer, QueueDeadline;
   QTimer RateTimer;
   QElapsedTimer RequestClock;
+  qint64 FirstProgressMs = -1, FirstTextMs = -1;
   struct Sample {
     qint64 Bytes = 0, Ms = 0;
   } Previous, Latest;

@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>待機 %1 · 最初の本文 %2 · 本文転送 %3 · 再試行待ち %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>要約</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>バックグラウンド要約</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>準備済みの要約を使用</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未報告 · ≈ 推定 · ≥ 一部のみ</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>時間と使用量</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>キャッシュ情報なし</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>この返信の後に確認します。/compact を再度入力すると予約を取り消せます。チャットを切り替えるかアプリを閉じると予約が解除されます。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>要約を準備中…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>この履歴の要約を準備しました。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>要約は作成されませんでした。元の履歴はそのままです。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>バックグラウンドで準備（試験機能）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>予約を取り消す</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>会話をエクスポート · クリップボードまたは [ファイル]</translation>

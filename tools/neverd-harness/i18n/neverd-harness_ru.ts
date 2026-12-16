@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Ожидание %1 · Первый текст %2 · Передача %3 · Пауза до повтора %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Ответ</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Сводка</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повтор</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Фоновая сводка</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Использована готовая сводка</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— нет данных · ≈ оценка · ≥ частично</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Время и расход</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>Нет данных о кэше</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>После ответа потребуется подтверждение. Повторите /compact для отмены. При смене чата или закрытии приложения запрос отменяется.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Подготовка сводки…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Сводка этой истории готова.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>Сводка не создана. История не изменилась.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Подготовить в фоне (эксперимент)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Отменить запрос</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>Экспорт диалога · буфер обмена или [файл]</translation>

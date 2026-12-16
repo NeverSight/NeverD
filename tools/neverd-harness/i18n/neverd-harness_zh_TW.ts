@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>排隊 %1 · 首段文字 %2 · 內文傳輸 %3 · 重試等待 %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>背景摘要</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>已使用預先準備的摘要</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未提供 · ≈ 估算 · ≥ 部分計量</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>耗時與用量</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>快取未回報</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>這次回覆結束後會請你確認。再次輸入 /compact 可取消預約。切換對話或關閉應用程式將清除預約。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>正在準備摘要…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>目前對話的摘要已準備好。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>未產生摘要，原始紀錄未變更。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>在背景準備摘要（實驗性）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消請求</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>匯出對話 · 複製到剪貼簿或指定檔名</translation>

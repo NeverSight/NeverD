@@ -168,6 +168,7 @@ public:
   void cancelModelList();
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
+  bool manageCompaction(bool side, const QString &runId, const QString &action);
   bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
@@ -251,6 +252,8 @@ private:
   SessionKey activeSession() const {
     return {ActiveId, SessionIndexes.value(ActiveId).Active};
   }
+  ResearchRuntime *chatRuntime(bool side) const;
+  void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {
     return Conversations.value(activeSession());
   }

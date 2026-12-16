@@ -97,6 +97,38 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Cola %1 · Primer texto %2 · Transmisión %3 · Espera del reintento %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Respuesta</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Resumen</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Reintento</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Resumen en segundo plano</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Se usó el resumen preparado</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— sin datos · ≈ estimado · ≥ parcial</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Tiempo y uso</translation>
+    </message>
+    <message>
         <source>Cache unavailable</source>
         <translation>Sin datos de caché</translation>
     </message>
@@ -115,6 +147,30 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>Se pedirá confirmación tras esta respuesta. Usa /compact otra vez para cancelar. Cambiar de chat o cerrar la aplicación cancela la solicitud.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Preparando resumen…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Resumen listo para este historial.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>No se preparó el resumen. El historial no cambió.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Preparar en segundo plano (experimental)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Cancelar solicitud</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>Exportar conversación · portapapeles o [archivo]</translation>

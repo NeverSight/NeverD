@@ -276,6 +276,8 @@ bool HarnessController::submitSideRequest(const QString &mode) {
       emit operationError(error);
     return false;
   }
+  if (mode == "queue" && !chat->pendingInputs().isEmpty())
+    chat->chatRuntime()->discardCompaction();
   return true;
 }
 void HarnessController::quoteSideAnswer(const QString &messageId) {

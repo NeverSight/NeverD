@@ -53,6 +53,10 @@ public:
                const QString &key, const QString &session, bool side,
                QString &error);
   bool compactOnly() const { return Root && Root->CompactOnly; }
+  bool deferCompaction();
+  bool awaitingConfirmation() const { return CompactIntent && !Running; }
+  bool prepareSummary(const ModelProfile &profile, const QString &key);
+  bool discardCompaction();
   QString rejectedPrompt() const {
     return Root ? Root->RejectedPrompt : QString{};
   }
@@ -172,6 +176,11 @@ private:
   QList<Subtask> Subtasks;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
+  bool PlainTurn = false, CompactIntent = false;
+  QPointer<HarnessLoop> Preview;
+  PreparedChat Prepared;
+  QJsonObject BackgroundUsage;
+  bool canPrepare() const;
   QFile AuditFile;
   ExecutionTrace Trace;
   QMap<qsizetype, QString> ActiveTools;

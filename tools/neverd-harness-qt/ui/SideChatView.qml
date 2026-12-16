@@ -158,6 +158,8 @@ ColumnLayout {
                     }
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     contextUsage: view.chat ? view.chat.contextUsage : ({})
+                    chatRunning: !!view.chat && view.chat.running
+                    onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
                     onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }

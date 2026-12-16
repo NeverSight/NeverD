@@ -123,6 +123,21 @@ class Handler(BaseHTTPRequestHandler):
         def emit(data):
             self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
 
+        if mode == "timed":
+            emit(b": keep-alive\n\n")
+            time.sleep(0.12)
+            emit(b'data: {"choices":[{"index":0,"delta":{"reasoning_content":"X"}}]}\n\n')
+            time.sleep(0.12)
+            emit(frame("Spring. " * 1000))
+            time.sleep(0.12)
+            emit(frame("", "stop") + b"data: [DONE]\n\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if mode == "slow_summary":
+            time.sleep(0.65)
+            emit(stream(SUMMARY))
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if mode in ("quiet", "heartbeats"):
             for _ in range(7):
                 if mode == "heartbeats":
@@ -287,6 +302,21 @@ class Workspace:
                     return entry
             time.sleep(0.04)
         raise AssertionError(f"Missing retry state: {state}")
+
+    def context(self, side=False):
+        return (self.side if side else self.state)["contextUsage"]
+
+    def manage(self, action, side=False, run=None):
+        return self.invoke("manageCompaction", side, run or self.context(side)["run"]["id"], action)
+
+    def wait_summary(self, state, side=False):
+        while self.context(side).get("backgroundSummary") == "preparing":
+            self.read()
+        assert self.context(side).get("backgroundSummary") == state, self.context(side)
+
+    def idle(self, side=False):
+        while (self.side if side else self.state)["running"]:
+            self.read()
 
     def events(self):
         return [
@@ -776,6 +806,186 @@ def quality():
         assert "retryState" not in c.rows[-1] and not c.state["draft"]
 
 
+def timing():
+    with case("queue_reasoning_body", ["timed"]) as c:
+        row = c.ask()
+        phases = row["turnUsage"]["phases"]
+        answer = phases["answer"]
+        assert 80 <= answer["queueMs"] < phases["firstTextMs"]
+        assert phases["firstTextMs"] >= 200 and answer["bodyMs"] >= 80
+        assert answer["ms"] >= answer["queueMs"] + answer["bodyMs"]
+        assert answer["requests"] == 1 and answer["input"] == 112 and answer["output"] == 30
+        assert not answer["incomplete"] and not answer["estimated"]
+        assert answer["cached"] == 90 and "summary" not in phases and "retry" not in phases
+        c.reopen()
+        assert c.rows[-1]["turnUsage"]["phases"] == phases
+    reply = chat("A short poem about spring.")
+    del reply["usage"]
+    with case("usage_estimate", [reply]) as c:
+        answer = c.ask()["turnUsage"]["phases"]["answer"]
+        assert answer["estimated"] and answer["input"] > 0 and answer["output"] > 0
+        assert "cached" not in answer
+    with case("usage_missing", [(401, "unauthorized")]) as c:
+        usage = c.ask(status="failed")["turnUsage"]["phases"]
+        assert "firstTextMs" not in usage and usage["answer"]["incomplete"]
+        assert not {"input", "output", "cached"}.intersection(usage["answer"])
+    with case("retry_time", [(429, "1"), chat("Hello")]) as c:
+        phases = c.ask()["turnUsage"]["phases"]
+        assert phases["retryWaitMs"] >= 1900 and phases["firstTextMs"] >= phases["retryWaitMs"]
+        assert phases["answer"]["incomplete"] and "input" not in phases["answer"]
+        assert phases["retry"]["input"] == 112 and phases["retry"]["output"] == 30
+    with case("summary_time", capacity() + [chat(SUMMARY), chat("Done")]) as c:
+        pressure(c)
+        row = c.ask()
+        phases = row["turnUsage"]["phases"]
+        assert phases["summary"]["requests"] == 1 and phases["summary"]["input"] == 112
+        assert phases["answer"]["input"] + phases["summary"]["input"] == row["turnUsage"]["input"]
+        assert row["turnUsage"]["elapsedMs"] >= phases["firstTextMs"] >= phases["summary"]["ms"]
+
+
+def deferred():
+    for side in (False, True):
+        with case(f"deferred_{side}", ["timed", chat(SUMMARY)]) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.submit(QUESTION, side)
+            assert c.manage("defer", side)
+            assert c.invoke("compactSession", side)
+            assert c.context(side)["compactionIntent"] == "waiting"
+            c.idle(side)
+            assert c.context(side)["compactionIntent"] == "confirm" and len(c.requests) == 1
+            assert not c.manage("defer", side)
+            assert not c.manage("confirm", side, "stale")
+            c.invoke("side.setDraft" if side else "setDraft", RULE)
+            assert c.manage("confirm", side)
+            c.idle(side)
+            assert c.context(side)["compactions"] == 1
+            assert "compactionIntent" not in c.context(side)
+            assert (c.side if side else c.state)["draft"] == RULE
+            assert len(c.side_rows if side else c.rows) == 2
+    for action in ("cancel", "reject", "stop", "switch", "close", "queued"):
+        plan = ["timed"] + ([chat("Next")] if action == "queued" else [])
+        with case("intent_" + action, plan) as c:
+            c.submit(QUESTION)
+            assert c.invoke("compactSession", False)
+            run = c.context()["run"]["id"]
+            if action == "cancel":
+                assert c.manage("cancel")
+            if action == "stop":
+                deadline = time.monotonic() + 3
+                while not c.requests:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.01)
+                c.invoke("cancelRun")
+            if action == "queued":
+                c.submit(RULE)
+                while len(c.rows) < 4 or c.rows[-1]["status"] == "running":
+                    c.read()
+            c.idle()
+            if action == "reject":
+                assert c.manage("cancel")
+            if action == "switch":
+                session = c.state["activeProject"]["sessionId"]
+                assert c.invoke("createSession", c.state["activeId"])
+                assert c.invoke("selectSession", c.state["activeId"], session)
+            if action == "close":
+                c.reopen()
+            assert "compactionIntent" not in c.context()
+            assert not c.manage("confirm", run=run)
+            assert c.context().get("compactions", 0) == 0
+
+
+def background():
+    long_reply = chat("Spring. " * 1000, native=True)
+    for side in (False, True):
+        with case(f"prepare_{side}", [long_reply, chat(SUMMARY)]) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask(QUESTION, side)
+            state = c.context(side)
+            assert state["canPrepare"] and "backgroundSummary" not in state
+            path = next(c.book.rglob("context.json"))
+            saved = path.read_bytes()
+            assert c.manage("prepare", side)
+            assert not c.manage("prepare", side)
+            c.wait_summary("ready", side)
+            assert not (c.side if side else c.state)["running"]
+            assert saved == path.read_bytes() and c.context(side)["compactions"] == 0
+            assert c.context(side)["backgroundUsage"]["summary"]["input"] == 112
+            assert c.invoke("compactSession", side)
+            c.idle(side)
+            assert c.context(side)["compactions"] == 1 and path.read_bytes() != saved
+            assert c.context(side)["manualUsage"]["prepared"]
+            assert c.context(side)["manualUsage"]["background"]["summary"]["output"] == 30
+            assert "backgroundSummary" not in c.context(side)
+    correction = "Blue Kite 蓝风筝: 37, not 42."
+    heavy = chat("Spring. " * 12000, tokens=49500, cached=47000, native=True)
+    with case("prepare_capacity", [heavy, chat(SUMMARY), chat("37")]) as c:
+        c.ask(correction)
+        assert c.manage("prepare")
+        c.wait_summary("ready")
+        row = c.ask("How many?")
+        assert row["turnUsage"]["phases"]["prepared"]
+        assert row["turnUsage"]["input"] == 112 and c.usage["compactions"] == 1
+        assert correction in str(c.last) and c.last[-1]["content"] == "How many?"
+    for reason in ("edit", "model", "switch", "close", "cancel", "foreground", "failed", "version"):
+        plan = [long_reply, chat(SUMMARY)]
+        if reason in ("cancel", "foreground", "model"):
+            plan[1] = "slow_summary"
+        if reason == "failed":
+            plan[1] = chat("not a summary")
+        if reason == "version":
+            plan.append(chat(SUMMARY.replace("Keep BLUE-KITE", "Fresh summary")))
+        plan.append(chat("Next"))
+        with case("discard_" + reason, plan) as c:
+            c.ask()
+            path = next(c.book.rglob("context.json"))
+            before = path.read_bytes()
+            assert c.manage("prepare")
+            if plan[1] == "slow_summary":
+                deadline = time.monotonic() + 3
+                while len(c.requests) < 2:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.02)
+            else:
+                c.wait_summary("failed" if reason == "failed" else "ready")
+            assert before == path.read_bytes()
+            if reason == "edit":
+                assert c.invoke("editMessage", c.rows[-1]["id"], "Revised", False)
+            if reason == "version":
+                data = json.loads(before)
+                data["groups"][0]["items"][-1]["content"] = "Revised on disk. " * 500
+                path.write_text(json.dumps(data), encoding="utf-8")
+            if reason == "model":
+                profile = dict(c.state["modelSettings"], model="deepseek-other")
+                assert c.invoke("updateModelSettings", profile, "", False, "")
+            if reason == "switch":
+                session = c.state["activeProject"]["sessionId"]
+                assert c.invoke("createSession", c.state["activeId"])
+                assert c.invoke("selectSession", c.state["activeId"], session)
+            if reason == "close":
+                c.reopen()
+            if reason == "cancel":
+                assert c.manage("cancel")
+            if reason not in ("foreground", "failed", "version"):
+                assert "backgroundSummary" not in c.context()
+            if reason == "version":
+                c.compact(True)
+                assert "Fresh summary" in path.read_text(encoding="utf-8")
+                assert "Revised on disk" in str(c.last)
+            c.ask("Next request")
+            if plan[1] == "slow_summary":
+                time.sleep(0.7)
+            assert "backgroundSummary" not in c.context()
+            assert c.usage["compactions"] == (1 if reason == "version" else 0)
+            assert ("Historical context checkpoint" in str(c.last)) == (reason == "version")
+            if reason == "edit":
+                assert "Revised" in str(c.last)
+    with case("prepare_unsupported", [long_reply], **LEGACY) as c:
+        c.ask()
+        assert not c.context().get("canPrepare") and not c.manage("prepare")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -789,6 +999,9 @@ if __name__ == "__main__":
         transport: 18,
         quality: 8,
         recovery: 4,
+        timing: 5,
+        deferred: 8,
+        background: 12,
     }
     parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
     args = parser.parse_args()

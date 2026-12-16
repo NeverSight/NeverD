@@ -189,6 +189,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   TimedOut = false;
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
   Previous = Latest = {};
+  FirstProgressMs = FirstTextMs = -1;
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
   RequestClock.start();
@@ -269,6 +270,9 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       }
     }
     turn.RequestMs = elapsed;
+    turn.QueueMs = FirstProgressMs < 0 ? elapsed : FirstProgressMs;
+    if (FirstTextMs >= 0)
+      turn.BodyMs = elapsed - FirstTextMs;
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();
@@ -297,9 +301,16 @@ void ModelClient::read() {
   if (Streaming) {
     const auto previous = Codec->progressEvents();
     const auto comments = Codec->keepAlives();
-    if (!Codec->feed(bytes,
-                     [this](const QString &text) { emit textDelta(text); }) ||
-        Codec->completed()) {
+    const bool ok = Codec->feed(bytes, [this](const QString &text) {
+      if (FirstTextMs < 0 && !text.isEmpty())
+        FirstTextMs = RequestClock.elapsed();
+      emit textDelta(text);
+    });
+    // A complete SSE response can arrive in one read. Take the sample
+    // before abort() can synchronously deliver finished().
+    if (FirstProgressMs < 0 && (Codec->progressEvents() || FirstTextMs >= 0))
+      FirstProgressMs = FirstTextMs >= 0 ? FirstTextMs : RequestClock.elapsed();
+    if (!ok || Codec->completed()) {
       Failure = Codec->error();
       if (Reply->isRunning())
         Reply->abort();

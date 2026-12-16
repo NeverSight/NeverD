@@ -100,6 +100,17 @@ ToolButton {
                 text: qsTranslate("ExecutionView", "Waiting for the model…")
             }
             Detail {
+                visible: !!meter.usage.compactionIntent || !!meter.usage.backgroundSummary
+                text: meter.usage.compactionIntent ? qsTranslate("ChatComposer", "We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.")
+                    : meter.usage.backgroundSummary === "preparing" ? qsTranslate("ChatComposer", "Preparing a summary…")
+                    : meter.usage.backgroundSummary === "ready" ? qsTranslate("ChatComposer", "Summary ready for this history.")
+                    : qsTranslate("ChatComposer", "No summary prepared. The original history is unchanged.")
+            }
+            TurnUsageLabel {
+                Layout.fillWidth: true
+                phases: meter.usage.manualUsage || (meter.usage.backgroundUsage ? {background: meter.usage.backgroundUsage} : null)
+            }
+            Detail {
                 visible: !!meter.usage.textOnlyHistory
                 text: qsTr("Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.")
             }
