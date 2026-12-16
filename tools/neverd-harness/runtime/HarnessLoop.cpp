@@ -745,7 +745,9 @@ void HarnessLoop::describeResearchTools() {
                               "with zero matches."}};
     auto citations = textList;
     citations["minItems"] = 1;
-    citations["description"] = "Use research_source (R1, R2.1) or evidence_id.";
+    citations["description"] =
+        "Copy each research_source exactly, including the R (R1, R2.1), "
+        "or use the full evidence_id. No bare numbers or ranges.";
     const QJsonObject scope{
         {"type", "string"},
         {"description", "View and filter for not_observed."}};
@@ -1042,7 +1044,8 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
       const auto record = evidence(id);
       if (record.isEmpty())
         return path + " references evidence unavailable in this task: " + id +
-               ". read_evidence reopens a saved record.";
+               ". Copy the full research_source including the R. "
+               "read_evidence reopens a saved record.";
       if (status == "not_observed" && isEmptySearch(record))
         covered = true;
       if (nullValue && !witnessedNull) {

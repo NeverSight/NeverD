@@ -597,8 +597,9 @@ same single-record labels. A note in `update_evidence_notes` can refer to
 an individual record or a whole group such as `R3`. A citation or a read
 using only a multi-record group fails with a diagnostic.
 
-Labels belong to the current agent and run. Bare evidence IDs and exact
-`nd-evidence://` links remain valid. The runtime resolves each citation,
+Labels belong to the current agent and run. Copy each label in full,
+including the `R`; a bare index or range is not a label. Bare evidence IDs
+and exact `nd-evidence://` links remain valid. The runtime resolves each citation,
 removes duplicates in first-citation order and verifies that each record
 is available in this task. Saved findings use canonical IDs.
 

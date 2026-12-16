@@ -2541,13 +2541,15 @@ private slots:
                    .isEmpty());
     }
     if (scenario == "unreadable" || flat) {
-      server.respond(step++,
-                     response({structured("unknown-proof", "missing")}));
+      // A dropped label prefix must not silently bind to an unrelated ID.
+      server.respond(step++, response({structured("unknown-proof",
+                                                  flat ? "missing" : "1")}));
       QVERIFY(server.waitForRequest(step));
       const auto rejected =
           runtime.execution().last().toMap()["result"].toMap();
       QCOMPARE(rejected["error_code"].toString(), "invalid_result");
       QVERIFY(rejected["error"].toString().contains("findings[0]"));
+      QVERIFY(rejected["error"].toString().contains("including the R"));
       QVERIFY(advertises(server.Requests[step], "read_evidence"));
       const auto unknown =
           "nd-evidence://" + QUuid::createUuid().toString(QUuid::WithoutBraces);
