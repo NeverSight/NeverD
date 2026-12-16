@@ -226,9 +226,9 @@ such as `x#8`. For constraints, combine predicates with `&&`; a nonzero word
 is true. An assignment identifies a variable by name **and width**. The
 [solver API](../../include/neverd/sdk/NeverDCAPISymbolic.h) is
 `neverd_solve_constraints_json_v2(expression, width, options)`. One request's
-budgets cover all its models; a 24-equation byte system decides within them,
-and a search that exhausts them answers `unknown`. Cancelling the request
-stops the search.
+budgets cover all its models and end a search within seconds: a 20-equation
+byte system decides within them, and a search that exhausts them answers
+`unknown`.
 
 To edit a native function on a copy, first call `read_decompilation` with
 `{"address":"main","representation":"llvm","prelude":true,"exact":true,"format":"json"}`.

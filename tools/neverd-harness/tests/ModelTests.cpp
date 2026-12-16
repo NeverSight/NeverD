@@ -959,6 +959,97 @@ private slots:
     QVERIFY2(!sent.contains("host folder"), sent.constData());
   }
 
+  // A system of 20 byte equations, the size a key check copied from C has,
+  // goes through the tool path whole and comes back solved and unique.
+  void nativeWorkerSolvesAConstraintSystem() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to solve with the engine.");
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "System", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QFile data(directory.filePath("check.bin"));
+    QVERIFY(data.open(QIODevice::WriteOnly));
+    data.write("not an image");
+    data.close();
+    QVERIFY2(ProjectStore::addObject(
+                 *project, ProjectStore::fingerprint(data.fileName()), error),
+             qPrintable(error));
+    constexpr int Unknowns = 20;
+    quint32 state = 7;
+    const auto next = [&state] {
+      state = state * 1103515245u + 12345u;
+      return state >> 8;
+    };
+    QList<quint32> key;
+    for (int j = 0; j < Unknowns; ++j)
+      key.append(32 + next() % 95);
+    QStringList equations;
+    for (int i = 0; i < Unknowns; ++i) {
+      QStringList terms;
+      quint32 total = 0;
+      for (int j = 0; j < Unknowns; ++j) {
+        const quint32 factor = 1 + next() % 0xffff;
+        total += factor * key[j];
+        terms.append(
+            QStringLiteral("zext(x%1#8, 32) * 0x%2").arg(j).arg(factor, 0, 16));
+      }
+      equations.append(QStringLiteral("(%1 == 0x%2)")
+                           .arg(terms.join(" + "))
+                           .arg(total, 0, 16));
+    }
+    const auto expression = equations.join(" && ");
+    QVERIFY(expression.size() > 10000);
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Solve the key check",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests[0], "solve_constraints"));
+    server.respond(
+        0, response({toolCall("solve_constraints", "solve",
+                              {{"expression", expression}, {"models", 2}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 120000);
+    QString output;
+    for (const auto &entry : server.Requests[1]["input"].toArray()) {
+      const auto row = entry.toObject();
+      if (row["type"] == "function_call_output" && row["call_id"] == "solve")
+        output = row["output"].toString();
+    }
+    // The tool's answer is the content of an MCP result.
+    const auto wrapped = QJsonDocument::fromJson(output.toUtf8()).object();
+    const auto report = QJsonDocument::fromJson(wrapped["content"]
+                                                    .toArray()
+                                                    .first()
+                                                    .toObject()["text"]
+                                                    .toString()
+                                                    .toUtf8())
+                            .object();
+    QVERIFY2(report["status"].toString() == "sat",
+             qPrintable(output.left(600)));
+    QVERIFY2(report["exhausted"].toBool(), qPrintable(output));
+    const auto models = report["models"].toArray();
+    QCOMPARE(models.size(), 1);
+    QMap<QString, quint32> found;
+    for (const auto &value : models.first().toArray()) {
+      const auto assignment = value.toObject();
+      found.insert(assignment["name"].toString(),
+                   assignment["value"].toString().toUInt(nullptr, 16));
+    }
+    for (int j = 0; j < Unknowns; ++j)
+      QCOMPARE(found.value(QStringLiteral("x%1").arg(j)), key[j]);
+    runtime.cancel();
+    QTRY_VERIFY(!runtime.running());
+  }
+
   // What the model is sent about an object, and what is kept as evidence of
   // it, says which file was read and not which folder of the host holds it.
   void nativeWorkerAnswersNameFilesNotFolders() {

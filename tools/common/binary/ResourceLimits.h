@@ -34,12 +34,13 @@ inline constexpr unsigned kQueryMaxExpression = 4096;
 inline constexpr unsigned kQueryMaxConstraint = 65536;
 inline constexpr unsigned kQueryMaxModels = 16;
 // The search budgets of one solve_constraints request, every listed model
-// together. A 24 x 24 byte system decides within them in about 20 seconds;
-// factoring a 64-bit semiprime exhausts them in about 50, and a cancelled
-// request stops within about a millisecond.
+// together. The worker may also serve a workbench's navigation, so like
+// emulate_process's default timeout they end a search in seconds: a 20 x 20
+// byte system decides within them in about 2 seconds, and factoring a 64-bit
+// semiprime exhausts them in about 5. A worker cancel stops a search sooner.
 inline constexpr std::uint64_t kQuerySolverMaxConflicts = 100'000'000;
 inline constexpr std::uint64_t kQuerySolverMaxPropagations = 10'000'000'000;
-inline constexpr std::uint64_t kQuerySolverMaxWatchVisits = 4'000'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxWatchVisits = 300'000'000;
 inline constexpr std::uint64_t kQuerySolverMaxGates = std::uint64_t(1) << 22;
 inline constexpr unsigned kQueryMaxWidth = 1024;
 inline constexpr unsigned kQueryMaxModule = 65536;
