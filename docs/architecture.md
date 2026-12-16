@@ -25677,7 +25677,11 @@ before `UWOP_SET_FPREG`, which `proveLowSEHTerminationFrame`
 (`lib/ir/low/SEHEstablisherFrame.cpp`) certifies from the normalized unwind
 codes cross-checked against the decoded prologue, refusing a frame register the
 prologue does not set exactly once, a stack adjustment on any path into the
-guarded scope, or chained or incomplete unwind data. A block only a certified
+guarded scope, or chained or incomplete unwind data. The prologue may continue
+past the entry block where a shrink-wrapped test returns before the frame
+exists: each later prologue block is entered only from the one before it, and
+no path that leaves the prologue early reaches a guarded scope. The in-function
+`__except` proof shares that rule. A block only a certified
 handler's own local unwind enters joins that proof with the code of every
 termination scope, on whose frame the unwind resumes. The bytes it returns ride
 `MedFunc::SEHTerminationFrameBytes` to HighIR, where `attachSEHFinallyBodies`

@@ -46,6 +46,9 @@ struct LowSEHEstablisherFrame {
   /// but the handler never explicitly reads that SP before restoring it.
   bool HasVaryingEntrySP = false;
   std::vector<bool> RelevantBlocks;
+  /// The blocks that hold the prologue: the entry block and, where a
+  /// shrink-wrapped test ends it early, the fall-through blocks after it.
+  std::vector<bool> PrologueBlocks;
   std::vector<bool> ProtectedBlocks;
   std::vector<va_t> CheckedEnd;
   std::map<va_t, uint64_t> DecodedAdjustments;

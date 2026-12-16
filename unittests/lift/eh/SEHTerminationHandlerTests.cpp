@@ -59,6 +59,11 @@ enum class Shape {
   FrameRegister,
   /// A termination handler that calls a function with a stack argument.
   HandlerPassesAStackArgument,
+  /// `test edx,edx; je <ret>` before the prologue: the entry block ends
+  /// inside the range the unwind codes describe.
+  ShrinkWrapped,
+  /// The same test, whose je enters the guarded call with the entry SP.
+  ShrinkWrappedIntoScope,
 };
 
 struct ParentImage {
@@ -99,6 +104,8 @@ BinaryImage makeTerminationImage(Shape Kind) {
   place(D, 0x00, {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x48, 0x83, 0xec, 0x20});
   va_t End = Entry + 0x1f;
   ExceptionAddressRange Guarded{Entry + 0x0d, Entry + 0x13};
+  const bool ShrinkWrapped =
+      Kind == Shape::ShrinkWrapped || Kind == Shape::ShrinkWrappedIntoScope;
   switch (Kind) {
   case Shape::Plain:
   case Shape::HandlerPassesAStackArgument:
@@ -134,6 +141,34 @@ BinaryImage makeTerminationImage(Shape Kind) {
            0x07, 0,    0,    0,    0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3});
     End = Entry + 0x1f;
     Guarded = {Entry + 0x0d, Entry + 0x13};
+    break;
+  case Shape::ShrinkWrapped:
+  case Shape::ShrinkWrappedIntoScope:
+    // test edx,edx; je <ret, or the guarded call>; mov [rsp+0x10],rdx;
+    // push rbx; sub rsp,0x20; mov rbx,rdx; call foo; nop;
+    // mov dword [rbx],100; add rsp,0x20; pop rbx; ret
+    place(
+        D, 0x00,
+        {0x85, 0xd2,
+         0x74, static_cast<uint8_t>(Kind == Shape::ShrinkWrapped ? 0x1e : 0x0d),
+         0x48, 0x89,
+         0x54, 0x24,
+         0x10, 0x53,
+         0x48, 0x83,
+         0xec, 0x20,
+         0x48, 0x8b,
+         0xda, 0xe8,
+         0x2a, 0,
+         0,    0,
+         0x90, 0xc7,
+         0x03, 0x64,
+         0,    0,
+         0,    0x48,
+         0x83, 0xc4,
+         0x20, 0x5b,
+         0xc3});
+    End = Entry + 0x23;
+    Guarded = {Entry + 0x11, Entry + 0x17};
     break;
   case Shape::FrameRegister:
     // push rbp in place of push rbx; lea rbp,[rsp+0x20]; call foo; nop;
@@ -194,7 +229,7 @@ BinaryImage makeTerminationImage(Shape Kind) {
   Parent.Encoding = ExceptionEncoding::X64UnwindV1;
   Parent.UnwindVersion = 1;
   Parent.UnwindFlags = 3;
-  Parent.PrologueSize = 0x0a;
+  Parent.PrologueSize = ShrinkWrapped ? 0x0e : 0x0a;
   Parent.Personality = ExceptionPersonality::CSpecificHandler;
   if (Kind == Shape::FrameRegister) {
     Parent.PrologueSize = 0x0f;
@@ -203,11 +238,11 @@ BinaryImage makeTerminationImage(Shape Kind) {
     Parent.UnwindOperations.push_back(
         unwindOp(UnwindOperationKind::SetFramePointer, 0x0f));
   }
+  Parent.UnwindOperations.push_back(unwindOp(
+      UnwindOperationKind::AllocateSmall, ShrinkWrapped ? 0x0e : 0x0a, 0x20));
   Parent.UnwindOperations.push_back(
-      unwindOp(UnwindOperationKind::AllocateSmall, 0x0a, 0x20));
-  Parent.UnwindOperations.push_back(
-      unwindOp(UnwindOperationKind::PushNonVolatile, 6, 0,
-               Kind == Shape::FrameRegister ? 5 : 3));
+      unwindOp(UnwindOperationKind::PushNonVolatile, ShrinkWrapped ? 0x0a : 6,
+               0, Kind == Shape::FrameRegister ? 5 : 3));
   Parent.SEH.emplace();
   if (Kind == Shape::NestedExcept) {
     SEHScopeRecord Except;
@@ -295,6 +330,29 @@ TEST(SEHTerminationFrame, RejectsAnSPWriteOnThePathIntoTheScope) {
   EXPECT_NE(terminationFrameError(Low, Funclet)
                 .find("SP is not stable from prologue through protected scope"),
             std::string::npos)
+      << terminationFrameError(Low, Funclet);
+  EXPECT_TRUE(collectLowSEHTerminationFrames(Low, Arch::X64).empty());
+}
+
+TEST(SEHTerminationFrame, AShrinkWrappedPrologueLocatesTheEstablisher) {
+  // The je returns before the frame exists; every path into the guarded call
+  // runs the whole prologue, which continues in the block after the entry's.
+  const BinaryImage Img = makeTerminationImage(Shape::ShrinkWrapped);
+  const LowFunc Low = decodeParent(Img);
+  ASSERT_FALSE(Low.Blocks.empty());
+  ASSERT_LT(Low.Blocks.front().EndAddr, Entry + 0x0e);
+  EXPECT_EQ(terminationFrameError(Low, Funclet), "proved 40");
+  EXPECT_EQ(collectLowSEHTerminationFrames(Low, Arch::X64),
+            (std::map<va_t, uint64_t>{{Funclet, 0x28}}));
+}
+
+TEST(SEHTerminationFrame, RejectsAnEarlyExitIntoTheGuardedCode) {
+  const BinaryImage Img = makeTerminationImage(Shape::ShrinkWrappedIntoScope);
+  const LowFunc Low = decodeParent(Img);
+  EXPECT_NE(
+      terminationFrameError(Low, Funclet)
+          .find("a path into a protected scope leaves the prologue early"),
+      std::string::npos)
       << terminationFrameError(Low, Funclet);
   EXPECT_TRUE(collectLowSEHTerminationFrames(Low, Arch::X64).empty());
 }

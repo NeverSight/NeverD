@@ -726,6 +726,91 @@ TEST(MedSEHEstablisherFrame, NormalHandlerAndJoinUseTheSameLocalSlot) {
   EXPECT_EQ(Seen, Expected);
 }
 
+// A shrink-wrapped function tests an argument before it makes its frame and
+// returns at once on one outcome: `cmp edx,1; jne <early exit>` ends the entry
+// block inside the range the unwind codes describe, and the rest of the
+// prologue is the block its fall-through enters. \p EarlyExit is the jne's
+// displacement.
+BinaryImage makeShrinkWrappedSEHFrameImage(uint8_t EarlyExit) {
+  auto Img = makeFixedSEHFrameImage();
+  auto &Text = Img.Segments.front().Data;
+  std::fill(Text.begin(), Text.end(), 0xcc);
+  // cmp edx,1; jne <early exit>; push rdi; sub rsp,128;
+  // mov dword [rsp+36],1; protected nop; jmp join.
+  const uint8_t Prologue[] = {0x83, 0xfa, 0x01, 0x75, EarlyExit, 0x57,
+                              0x48, 0x81, 0xec, 0x80, 0,         0,
+                              0,    0xc7, 0x44, 0x24, 0x24,      1,
+                              0,    0,    0,    0x90, 0xeb,      0x18};
+  std::copy(std::begin(Prologue), std::end(Prologue), Text.begin());
+  // Handler: eax=[rsp+36]; eax+=20; [rsp+36]=eax; jmp join.
+  const uint8_t Handler[] = {0x8b, 0x44, 0x24, 0x24, 0x83, 0xc0, 20,
+                             0x89, 0x44, 0x24, 0x24, 0xeb, 3};
+  std::copy(std::begin(Handler), std::end(Handler), Text.begin() + 0x20);
+  // Join: eax=[rsp+36]; add rsp,128; pop rdi; ret, which a jne displacement
+  // of 0x37 shares with the early exit.
+  const uint8_t Join[] = {0x8b, 0x44, 0x24, 0x24, 0x48, 0x81, 0xc4,
+                          0x80, 0,    0,    0,    0x5f, 0xc3};
+  std::copy(std::begin(Join), std::end(Join), Text.begin() + 0x30);
+  auto &EH = Img.ExceptionMetadata.Functions.front();
+  EH.PrologueSize = 0x0d;
+  for (UnwindOperation &Op : EH.UnwindOperations)
+    Op.CodeOffset = Op.Kind == UnwindOperationKind::AllocateLarge ? 0x0d : 0x06;
+  EH.SEH->Scopes.front().GuardedRange = {Img.Entry + 0x15, Img.Entry + 0x16};
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+TEST(MedSEHEstablisherFrame, AShrinkWrappedPrologueKeepsTheFrame) {
+  auto Img = makeShrinkWrappedSEHFrameImage(0x37);
+  auto Low = decodeFixedSEHFrame(Img);
+  ASSERT_FALSE(Low.Blocks.empty());
+  ASSERT_LT(Low.Blocks.front().EndAddr, Img.Entry + 0x0d);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_EQ(Proof->FrameBytes, 136u);
+  auto Med = LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "shrink-wrapped-seh"));
+  std::set<va_t> Seen;
+  const std::set<va_t> Expected = {Img.Entry + 0x0d, Img.Entry + 0x20,
+                                   Img.Entry + 0x27, Img.Entry + 0x30};
+  for (const MedBlock &B : Med.Blocks)
+    for (const MedOp &Op : B.Ops)
+      if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
+          Expected.count(Op.Addr)) {
+        ASSERT_GT(Op.NumInputs, 0u);
+        EXPECT_EQ(entrySPOffset(Med, Op.Inputs[0]), -100) << Op.Addr;
+        Seen.insert(Op.Addr);
+      }
+  EXPECT_EQ(Seen, Expected);
+}
+
+TEST(MedSEHEstablisherFrame, AnEarlyExitIntoTheProtectedScopeRefuses) {
+  // The jne enters the protected nop with the entry SP.
+  auto Img = makeShrinkWrappedSEHFrameImage(0x10);
+  auto Low = decodeFixedSEHFrame(Img);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_FALSE(bool(Proof));
+  EXPECT_NE(llvm::toString(Proof.takeError()).find("leaves the prologue early"),
+            std::string::npos);
+}
+
+TEST(MedSEHEstablisherFrame, AJumpIntoTheSplitPrologueRefuses) {
+  // The handler's jmp enters the prologue at its `sub rsp,128`.
+  auto Img = makeShrinkWrappedSEHFrameImage(0x37);
+  Img.Segments.front().Data[0x2c] = 0xd9;
+  auto Low = decodeFixedSEHFrame(Img);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_FALSE(bool(Proof));
+  EXPECT_NE(llvm::toString(Proof.takeError()).find("nonlinear prologue"),
+            std::string::npos);
+}
+
 TEST(MedSEHEstablisherFrame, CallBeforeStackRestoreKeepsHandlerFrameLive) {
   for (bool Indirect : {false, true}) {
     SCOPED_TRACE(Indirect);

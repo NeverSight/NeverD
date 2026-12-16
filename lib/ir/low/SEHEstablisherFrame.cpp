@@ -34,6 +34,10 @@ struct FrameCFG {
   std::map<va_t, int> Starts;
   std::map<va_t, std::vector<size_t>> HandlerScopes;
   std::map<size_t, std::vector<int>> GuardedBlocks;
+  /// The blocks that hold the prologue, in address order
+  /// (lowSEHPrologueBlocks), and each block's membership.
+  std::vector<int> Prologue;
+  std::vector<bool> InPrologue;
 };
 
 bool touchesFunctionTemporary(const LowFunc &F, const NdVar &V) {
@@ -62,6 +66,31 @@ bool chargeOperation(const LowOp &Op, size_t &WorkRemaining) {
   }
   WorkRemaining -= Cost;
   return true;
+}
+
+/// The blocks that hold the prologue the unwind codes describe, in address
+/// order: the entry block and, while a block ends before \p PrologueEnd, the
+/// block its fall-through enters. A shrink-wrapped function tests an argument
+/// before it makes its frame and returns on one outcome (`cmp edx, 1; jne
+/// <ret>`), which ends the entry block inside that range. No other block
+/// enters a later prologue block. Whether a path that leaves the prologue
+/// early still reaches a protected scope is the caller's to check.
+std::optional<std::vector<int>>
+lowSEHPrologueBlocks(const LowFunc &Low, va_t PrologueEnd,
+                     const std::vector<std::vector<int>> &Preds) {
+  std::vector<int> Blocks{0};
+  while (Low.Blocks[Blocks.back()].EndAddr < PrologueEnd) {
+    const LowBlock &Block = Low.Blocks[Blocks.back()];
+    const auto Next = llvm::find_if(Block.Succs, [&](int S) {
+      return S >= 0 && static_cast<size_t>(S) < Low.Blocks.size() &&
+             Low.Blocks[S].StartAddr == Block.EndAddr;
+    });
+    if (Block.EndAddr <= Block.StartAddr || Next == Block.Succs.end() ||
+        llvm::any_of(Preds[*Next], [&](int P) { return P != Blocks.back(); }))
+      return std::nullopt;
+    Blocks.push_back(*Next);
+  }
+  return Blocks;
 }
 } // namespace
 
@@ -227,8 +256,6 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   if (!*X87Handles)
     return Fail("function temporary other than the x87 context handle");
   const va_t PrologueEnd = Low.Entry + EH.PrologueSize;
-  if (Low.Blocks.front().EndAddr < PrologueEnd)
-    return Fail("nonlinear prologue is not certified");
 
   const size_t N = Low.Blocks.size();
   if (!CachedCFG) {
@@ -261,6 +288,17 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
           return Fail("frame propagation budget exhausted");
         CFG.HandlerScopes[EH.SEH->Scopes[I].HandlerVA].push_back(I);
       }
+    if (CFG.Preds[0].empty()) {
+      if (!Charge(N))
+        return Fail("frame propagation budget exhausted");
+      auto Prologue = lowSEHPrologueBlocks(Low, PrologueEnd, CFG.Preds);
+      if (!Prologue)
+        return Fail("nonlinear prologue is not certified");
+      CFG.InPrologue.assign(N, false);
+      for (int B : *Prologue)
+        CFG.InPrologue[B] = true;
+      CFG.Prologue = std::move(*Prologue);
+    }
     CachedCFG = std::move(CFG);
   }
   if (!Charge(N + Low.CxxContinuationEntries.size() + 1))
@@ -273,6 +311,8 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
       HandlerPosition == CachedCFG->Starts.end() ? -1 : HandlerPosition->second;
   if (!Preds[0].empty())
     return Fail("ordinary control flow re-enters the prologue");
+  const std::vector<int> &PrologueBlocks = CachedCFG->Prologue;
+  const std::vector<bool> &InPrologue = CachedCFG->InPrologue;
   if (HandlerId <= 0)
     return Fail("handler also has an ordinary entry role");
   if (!OrdinaryEntry && !Preds[HandlerId].empty()) {
@@ -597,7 +637,18 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   // still has to match the unwind record; no saved cell or local-unwind frame
   // argument receives a fact from this less precise coordinate.
   if (IndependentSP)
-    Relevant[0] = true;
+    for (int B : PrologueBlocks)
+      Relevant[B] = true;
+  // Every path into a protected scope runs the whole prologue. One that
+  // leaves it early, as a shrink-wrapped test returns at once, reaches none.
+  for (size_t I = 0; I + 1 < PrologueBlocks.size(); ++I) {
+    const LowBlock &Block = Low.Blocks[PrologueBlocks[I]];
+    if (!Charge(Block.Succs.size() + 1))
+      return Fail("frame propagation budget exhausted");
+    for (int S : Block.Succs)
+      if (S != PrologueBlocks[I + 1] && Relevant[S])
+        return Fail("a path into a protected scope leaves the prologue early");
+  }
 
   for (size_t B = 0; B < N; ++B)
     if (ProtectedBlock[B])
@@ -765,7 +816,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
           const uint64_t End = Boundary.Address + Boundary.Size;
           if (!Charge(I - Boundary.FirstOp + 1))
             return Fail("frame propagation budget exhausted");
-          if (B != 0 || End > PrologueEnd ||
+          if (!InPrologue[B] || End > PrologueEnd ||
               End - Low.Entry != *SetFramePointerOffset ||
               !SetsFramePointer(Block, Boundary, I))
             return Fail("frame register is not set once by the prologue");
@@ -775,7 +826,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
         if (!OverlapsSP(Op.Output))
           continue;
         const bool AfterPrologue =
-            B != 0 || Boundary.Address + Boundary.Size > PrologueEnd;
+            !InPrologue[B] || Boundary.Address + Boundary.Size > PrologueEnd;
         if (HasFrameRegister && AfterPrologue &&
             (ProtectedBlock[B] || OrdinaryEntry) &&
             Use == LowSEHFrameUse::SourceProjection &&
@@ -790,7 +841,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
           DynamicSP = true;
           continue;
         }
-        if (B != 0 || Boundary.Address + Boundary.Size > PrologueEnd ||
+        if (!InPrologue[B] || Boundary.Address + Boundary.Size > PrologueEnd ||
             Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
             Op.Output.Offset != TRI.StackPointer || Op.NumInputs != 2 ||
             Op.Inputs[0] != NdVar::reg(TRI.StackPointer, 8) ||
@@ -827,6 +878,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   Result.DynamicSP = DynamicSP;
   Result.HasIndependentEntries = IndependentSP;
   Result.RelevantBlocks = std::move(Relevant);
+  Result.PrologueBlocks = InPrologue;
   Result.ProtectedBlocks = std::move(ProtectedBlock);
   Result.CheckedEnd = std::move(CheckedEnd);
   Result.DecodedAdjustments = std::move(DecodedAdjustments);
@@ -853,6 +905,10 @@ struct TerminationFrame {
   std::map<uint32_t, uint64_t> ExpectedAdjustments;
   uint64_t FrameBytes = 0;
   va_t PrologueEnd = 0;
+  /// The blocks that hold the prologue, in address order
+  /// (lowSEHPrologueBlocks), and each block's membership.
+  std::vector<int> Prologue;
+  std::vector<bool> InPrologue;
   /// The frame register and the end of the prologue instruction that sets it,
   /// by unwind-code offset, in a function that has one.
   std::optional<uint64_t> FrameRegister;
@@ -912,8 +968,6 @@ prepareTerminationFrame(const LowFunc &Low, const TargetRegInfo &TRI,
     return Fail("missing decoded prologue");
   TerminationFrame Frame;
   Frame.PrologueEnd = Low.Entry + EH.PrologueSize;
-  if (Low.Blocks.front().EndAddr < Frame.PrologueEnd)
-    return Fail("nonlinear prologue is not certified");
 
   const size_t N = Low.Blocks.size();
   std::map<int, size_t> Positions;
@@ -941,6 +995,15 @@ prepareTerminationFrame(const LowFunc &Low, const TargetRegInfo &TRI,
   }
   if (!Frame.Preds[0].empty())
     return Fail("ordinary control flow re-enters the prologue");
+  if (!Charge(N))
+    return Fail("work budget exhausted");
+  auto Prologue = lowSEHPrologueBlocks(Low, Frame.PrologueEnd, Frame.Preds);
+  if (!Prologue)
+    return Fail("nonlinear prologue is not certified");
+  Frame.InPrologue.assign(N, false);
+  for (int B : *Prologue)
+    Frame.InPrologue[B] = true;
+  Frame.Prologue = std::move(*Prologue);
 
   // The codes run from the prologue's last instruction back to its first;
   // output reads them again the same way (decodeX64UnwindFrame).
@@ -1071,6 +1134,16 @@ proveTerminationHandler(const LowFunc &Low, const TerminationFrame &Frame,
   }
   if (!Relevant[0])
     return Fail("protected code is unreachable from the entry");
+  // Every path into the guarded code runs the whole prologue. One that leaves
+  // it early, as a shrink-wrapped test returns at once, reaches none.
+  for (size_t I = 0; I + 1 < Frame.Prologue.size(); ++I) {
+    const LowBlock &Block = Low.Blocks[Frame.Prologue[I]];
+    if (!Charge(Block.Succs.size() + 1))
+      return Fail("work budget exhausted");
+    for (int S : Block.Succs)
+      if (S != Frame.Prologue[I + 1] && Relevant[static_cast<size_t>(S)])
+        return Fail("a path into a protected scope leaves the prologue early");
+  }
 
   // The prologue's SP writes are exactly those allocations. Nothing else on
   // the way to or inside the guarded code writes SP; after the last guarded
@@ -1099,7 +1172,8 @@ proveTerminationHandler(const LowFunc &Low, const TerminationFrame &Frame,
         if (Frame.FrameRegister && Op.Output.isReg() && Op.Output.Size &&
             Op.Output.Offset < *Frame.FrameRegister + 8 &&
             *Frame.FrameRegister < Op.Output.Offset + Op.Output.Size) {
-          if (B != 0 || Boundary.Address + Boundary.Size > PrologueEnd ||
+          if (!Frame.InPrologue[B] ||
+              Boundary.Address + Boundary.Size > PrologueEnd ||
               Boundary.Address + Boundary.Size - Low.Entry !=
                   Frame.SetFramePointerOffset ||
               !setsLowFramePointer(Block, Boundary, I, *Frame.FrameRegister,
@@ -1112,7 +1186,8 @@ proveTerminationHandler(const LowFunc &Low, const TerminationFrame &Frame,
             Op.Output.Offset >= TRI.StackPointer + 8 ||
             Op.Output.Offset + Op.Output.Size <= TRI.StackPointer)
           continue;
-        if (B != 0 || Boundary.Address + Boundary.Size > PrologueEnd ||
+        if (!Frame.InPrologue[B] ||
+            Boundary.Address + Boundary.Size > PrologueEnd ||
             Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
             Op.Output.Offset != TRI.StackPointer || Op.NumInputs != 2 ||
             Op.Inputs[0] != NdVar::reg(TRI.StackPointer, 8) ||
@@ -1153,34 +1228,36 @@ llvm::Expected<uint64_t> proveLowSEHFixedFrame(const LowFunc &Low,
   // The decoded prologue makes exactly the allocations the unwind codes
   // record, at the same instruction ends.
   std::map<uint32_t, uint64_t> ActualAdjustments;
-  const LowBlock &Prologue = Low.Blocks.front();
-  if (!chargeTerminationWork(WorkRemaining,
-                             Prologue.Ops.size() +
-                                 Prologue.InstructionBoundaries.size()))
-    return terminationFrameError("work budget exhausted");
-  for (const LowInstructionBoundary &Boundary :
-       Prologue.InstructionBoundaries) {
-    if (Boundary.Address >= Frame->PrologueEnd)
-      break;
-    for (size_t I = Boundary.FirstOp;
-         I < Boundary.FirstOp + Boundary.OpCount && I < Prologue.Ops.size();
-         ++I) {
-      const LowOp &Op = Prologue.Ops[I];
-      if (!Op.Output.isReg() || !Op.Output.Size ||
-          Op.Output.Offset >= TRI.StackPointer + 8 ||
-          Op.Output.Offset + Op.Output.Size <= TRI.StackPointer)
-        continue;
-      if (Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
-          Op.Output.Offset != TRI.StackPointer || Op.NumInputs != 2 ||
-          Op.Inputs[0] != NdVar::reg(TRI.StackPointer, 8) ||
-          !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 8 ||
-          !ActualAdjustments
-               .emplace(static_cast<uint32_t>(Boundary.Address + Boundary.Size -
-                                              Low.Entry),
-                        Op.Inputs[1].Offset)
-               .second)
-        return terminationFrameError(
-            "prologue SP write is not an unwind allocation");
+  for (int B : Frame->Prologue) {
+    const LowBlock &Prologue = Low.Blocks[B];
+    if (!chargeTerminationWork(WorkRemaining,
+                               Prologue.Ops.size() +
+                                   Prologue.InstructionBoundaries.size()))
+      return terminationFrameError("work budget exhausted");
+    for (const LowInstructionBoundary &Boundary :
+         Prologue.InstructionBoundaries) {
+      if (Boundary.Address >= Frame->PrologueEnd)
+        break;
+      for (size_t I = Boundary.FirstOp;
+           I < Boundary.FirstOp + Boundary.OpCount && I < Prologue.Ops.size();
+           ++I) {
+        const LowOp &Op = Prologue.Ops[I];
+        if (!Op.Output.isReg() || !Op.Output.Size ||
+            Op.Output.Offset >= TRI.StackPointer + 8 ||
+            Op.Output.Offset + Op.Output.Size <= TRI.StackPointer)
+          continue;
+        if (Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
+            Op.Output.Offset != TRI.StackPointer || Op.NumInputs != 2 ||
+            Op.Inputs[0] != NdVar::reg(TRI.StackPointer, 8) ||
+            !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 8 ||
+            !ActualAdjustments
+                 .emplace(static_cast<uint32_t>(Boundary.Address +
+                                                Boundary.Size - Low.Entry),
+                          Op.Inputs[1].Offset)
+                 .second)
+          return terminationFrameError(
+              "prologue SP write is not an unwind allocation");
+      }
     }
   }
   if (ActualAdjustments != Frame->ExpectedAdjustments)
@@ -1319,6 +1396,10 @@ collectLowSEHHomedArguments(const LowFunc &Low, Arch TargetArch) {
   }
   if (Homed.empty())
     return Homed;
+  // The walk below runs each block other than the entry at the body SP. A
+  // prologue that continues past the entry block runs before that SP holds.
+  if (Low.Blocks.front().EndAddr < Low.Entry + EH.PrologueSize)
+    return {};
 
   // Nothing else the function computes from its stack pointer writes a slot.
   size_t WorkRemaining = limits::kMaxSEHEstablisherFrameWork;
