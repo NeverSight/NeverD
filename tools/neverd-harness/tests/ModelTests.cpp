@@ -4509,6 +4509,50 @@ private slots:
       QCOMPARE(retries[i].toObject()["attempt"].toInt(), int(i) + 1);
   }
 
+  void idleRetryDoesNotReplayTools_data() {
+    QTest::addColumn<bool>("partial");
+    QTest::newRow("silent") << false;
+    QTest::newRow("partial") << true;
+  }
+  void idleRetryDoesNotReplayTools() {
+    QFETCH(bool, partial);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.TimeoutSeconds = 1;
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.TransientRetryDelayMs = 5;
+    int reads = 0;
+    QString error;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read once", {},
+        [&](auto call) {
+          ++reads;
+          NphTools::succeed(call, {{"value", "observed"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Question", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    server.respond(0, response({toolCall("inspect", "one")}));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    if (partial)
+      server.Sockets[1]->write(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+          "Connection: close\r\n\r\n{\"status\":");
+    else {
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QCOMPARE(server.Requests[1], server.Requests[2]);
+      server.respond(2, response(answer("done")));
+    }
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][1].toString().isEmpty(), !partial);
+    QCOMPARE(server.Requests.size(), partial ? 2 : 3);
+    QCOMPARE(reads, 1);
+  }
+
   void sideChatSnapshotDoesNotReplayPendingTools() {
     Server server;
     QTemporaryDir directory;

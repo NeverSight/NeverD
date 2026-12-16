@@ -164,6 +164,11 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else
       turn = Codec->finish(Streaming, Body);
     turn.TimedOut = TimedOut;
+    // An idle connection with no body can use the same bounded retry as a
+    // dropped connection. Do not replay a partial reply on timeout.
+    if (TimedOut && !Cancelled && Received == 0 &&
+        (!status || (status >= 200 && status < 300)))
+      turn.Transient = true;
     turn.RequestMs = elapsed;
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
