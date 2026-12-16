@@ -2062,6 +2062,20 @@ void HarnessLoop::recordOperation(const ModelToolCall &call) {
   PendingReview = {};
 }
 
+void HarnessLoop::queueObjectReads() {
+  // Resolve a contiguous group once. A long queue on one worker should
+  // neither hold up other workers nor be rescanned at every completion.
+  while (NextCall < Calls.size()) {
+    const auto object = ReadObject(Calls[NextCall]);
+    if (object.isEmpty())
+      break;
+    auto &queue = ReadQueues[object];
+    if (queue.isEmpty())
+      ReadyReads.insert(NextCall, object);
+    queue.append(NextCall++);
+  }
+}
+
 void HarnessLoop::invokeNext() {
   if (!Running || Completing || Calls.isEmpty())
     return;
@@ -2072,9 +2086,14 @@ void HarnessLoop::invokeNext() {
   // A new user direction supersedes calls that have not started. Close each
   // announced call explicitly before appending the new user message, preserving
   // provider pairing even when a multi-call batch is only partly executed.
-  if (!PendingSteers.isEmpty())
-    while (NextCall < Calls.size()) {
-      const auto index = NextCall++;
+  if (!PendingSteers.isEmpty() &&
+      (NextCall < Calls.size() || !ReadQueues.isEmpty())) {
+    NextCall = Calls.size();
+    ReadyReads.clear();
+    ReadQueues.clear();
+    for (qsizetype index = 0; index < Calls.size(); ++index) {
+      if (InFlightCalls.contains(index) || FinishedCalls.contains(index))
+        continue;
       const auto &call = Calls[index];
       const QJsonObject result{
           {"error",
@@ -2088,6 +2107,7 @@ void HarnessLoop::invokeNext() {
       Results[index] = result;
       FinishedCalls.insert(index);
     }
+  }
   if (FinishedCalls.size() == Calls.size()) {
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
     const bool checkpoint = !Candidate.Receipt.isEmpty() &&
@@ -2109,19 +2129,33 @@ void HarnessLoop::invokeNext() {
     QTimer::singleShot(0, this, &HarnessLoop::next);
     return;
   }
-  while (!Cancelling && !Completing && NextCall < Calls.size()) {
-    const auto index = NextCall;
+  while (!Cancelling && !Completing && PendingSteers.isEmpty() &&
+         (NextCall < Calls.size() || !ReadyReads.isEmpty())) {
+    if (SerialCallActive)
+      return;
+    if (ReadObject && Profile.MaxAgents > 1 && InFlightCalls.isEmpty() &&
+        ReadQueues.isEmpty())
+      queueObjectReads();
+    // Do not mix reads with a serial tool or an active delegation group.
+    if (!ReadQueues.isEmpty() &&
+        (ReadyReads.isEmpty() || InFlightCalls.size() >= Profile.MaxAgents))
+      return;
+    const auto index = ReadyReads.isEmpty() ? NextCall : ReadyReads.firstKey();
+    const auto object = ReadyReads.value(index);
     auto call = Calls[index];
-    const bool concurrent = Tools.concurrent(call.Name);
-    if (InFlightCalls && (SerialCallActive || !concurrent))
+    const bool concurrent = !object.isEmpty() || Tools.concurrent(call.Name);
+    if (!InFlightCalls.isEmpty() && !concurrent)
       return;
     if (!audit({{"kind", "tool_request"},
                 {"callId", call.Id},
                 {"tool", call.Name},
                 {"arguments", call.Arguments}}))
       return;
-    ++NextCall;
-    ++InFlightCalls;
+    if (object.isEmpty())
+      ++NextCall;
+    else
+      ReadyReads.remove(index);
+    InFlightCalls.insert(index);
     SerialCallActive = !concurrent;
     Activity = call.Name;
     emit changed();
@@ -2137,7 +2171,7 @@ void HarnessLoop::invokeNext() {
       call.Arguments = QJsonObject{{"result", call.Arguments}};
     QElapsedTimer started;
     started.start();
-    Tools.call(call, [this, call, index, concurrent,
+    Tools.call(call, [this, call, index, concurrent, object,
                       started](QJsonObject result) {
       if (!Running || Completing)
         return;
@@ -2229,7 +2263,15 @@ void HarnessLoop::invokeNext() {
         return;
       Results[index] = compactToolResult(call.Name, std::move(result));
       FinishedCalls.insert(index);
-      --InFlightCalls;
+      InFlightCalls.remove(index);
+      if (!object.isEmpty() && PendingSteers.isEmpty()) {
+        auto queue = ReadQueues.find(object);
+        queue->removeFirst();
+        if (queue->isEmpty())
+          ReadQueues.erase(queue);
+        else
+          ReadyReads.insert(queue->first(), object);
+      }
       if (!concurrent)
         SerialCallActive = false;
       QTimer::singleShot(0, this, &HarnessLoop::invokeNext);

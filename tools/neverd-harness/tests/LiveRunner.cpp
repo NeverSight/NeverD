@@ -48,6 +48,21 @@ static int ephemeralRun(QCoreApplication &app, const QJsonObject &options) {
     QTextStream(stderr) << error << '\n';
     return 2;
   }
+  // A project-wide run can exercise independent reads on separate workers.
+  // A single fixture keeps the original, selected-object scope.
+  if (options.contains("additionalBinaries") &&
+      !options.value("additionalBinaries").isArray()) {
+    QTextStream(stderr) << "additionalBinaries must be an array of paths.\n";
+    return 2;
+  }
+  const auto additional = options.value("additionalBinaries").toArray();
+  for (const auto &path : additional) {
+    if (!ProjectStore::addObject(
+            *project, ProjectStore::fingerprint(path.toString()), error)) {
+      QTextStream(stderr) << error << '\n';
+      return 2;
+    }
+  }
   ResearchRuntime runtime;
   QObject::connect(
       &runtime, &ResearchRuntime::finished, &app,
@@ -56,6 +71,7 @@ static int ephemeralRun(QCoreApplication &app, const QJsonObject &options) {
             {"text", text},
             {"error", issue},
             {"cancelled", cancelled},
+            {"context", QJsonObject::fromVariantMap(runtime.contextUsage())},
             {"execution", QJsonArray::fromVariantList(runtime.execution())}};
         const bool written = ProjectStore::writeJson(
             options["output"].toString(), result, error);
@@ -67,9 +83,10 @@ static int ephemeralRun(QCoreApplication &app, const QJsonObject &options) {
   run.WorkerPath = options["worker"].toString();
   run.EagerTools = options["eager"].toBool();
   run.UseMemory = false;
+  const auto selected =
+      additional.isEmpty() ? project->Objects.front().Id : QString{};
   if (!runtime.start(*project, *profile, key, options["mcp"].toString(),
-                     options["prompt"].toString(), project->Objects.front().Id,
-                     {}, error, run)) {
+                     options["prompt"].toString(), selected, {}, error, run)) {
     QTextStream(stderr) << error << '\n';
     return 2;
   }

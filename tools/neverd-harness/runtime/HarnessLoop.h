@@ -15,6 +15,7 @@
 #include "project/ResearchPlan.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QMap>
 #include <QPair>
 #include <QSet>
@@ -69,6 +70,8 @@ public:
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
+  // Canonical object ID for an independent read. Empty means a barrier.
+  std::function<QString(const ModelToolCall &)> ReadObject;
   /// What the runtime still needs a submitted result to tell the user, or
   /// nothing. The model is answered with it in place of a delivery.
   std::function<QString(const QJsonObject &)> DeliveryRequest;
@@ -119,6 +122,7 @@ private:
   void describeResearchTools();
   void describeDecompilationRepresentations();
   void recordOperation(const ModelToolCall &call);
+  void queueObjectReads();
   void invokeNext();
   void finishText(const QString &text);
   void finishModelFailure(const QString &text, const QString &error,
@@ -143,7 +147,10 @@ private:
   QList<QJsonObject> Results;
   QSet<qsizetype> FinishedCalls;
   qsizetype NextCall = 0;
-  int InFlightCalls = 0;
+  QSet<qsizetype> InFlightCalls;
+  // Only the first unblocked call per object competes for a slot.
+  QHash<QString, QList<qsizetype>> ReadQueues;
+  QMap<qsizetype, QString> ReadyReads;
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;

@@ -1588,8 +1588,13 @@ they never disable tools, force a final answer or stop a task. Obsolete
 when settings are next saved. Context compaction and user cancellation remain
 available. Goal token usage and reservations remain shared across all contexts.
 
-Ordinary tool calls execute in order. Calls marked concurrent can overlap
-within a batch. Results enter the conversation in the original call order.
+Independent object queries in a batch can overlap on separate workers.
+Each conversation can use up to `maxAgents` read slots. Reads of the same
+object serialize even if one uses a name and another uses its ID. A busy
+object does not block a different one in the same group of reads. Edits,
+other serial tools and delegation all end that group. Explicitly concurrent
+delegations can still overlap each other. Results enter the conversation
+in the original call order, not completion order.
 `maxAgents` counts the primary conversation and starting or active subtasks.
 Set it to 1 or set `maxDepth` to 0 for strictly single-agent operation.
 The primary conversation queues excess independent tasks. A nested task
@@ -1711,9 +1716,9 @@ Orchestration tests cover ordinary runs exceeding four million tokens,
 independent tasks with and without an object, five requests sharing two
 subtask slots, out-of-order completion, queued cancellation, continued
 tool use beyond the former 32-call limit, compatibility with obsolete `maxSteps`
-settings, and preservation of completed tool results after interruption. Only
-explicitly concurrent tool registrations overlap;
-ordinary tool calls keep their ordering barriers. Audit-write failure prevents
+settings, and preservation of completed tool results after interruption.
+Tests cover bounded cross-object reads and ordering barriers between groups.
+Audit-write failure prevents
 the next invocation even when a concurrent batch is being admitted.
 
 On 2026-11-08, the configured Responses model answered a Windows-message research

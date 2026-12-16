@@ -4622,6 +4622,154 @@ private slots:
     QCOMPARE(budget->Steps, 91);
     QCOMPARE(budget->Active, 0);
   }
+  void independentObjectReadsUseBoundedSlots_data() {
+    QTest::addColumn<int>("width");
+    QTest::newRow("serial") << 1;
+    QTest::newRow("overlap") << 2;
+  }
+  void independentObjectReadsUseBoundedSlots() {
+    QFETCH(int, width);
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Reads", error);
+    QVERIFY2(project, qPrintable(error));
+    for (const auto &name : QStringList{"a.bin", "b.bin", "c.bin"}) {
+      QFile file(directory.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QCOMPARE(file.write(name.toUtf8()), 5);
+      file.close();
+      QVERIFY2(ProjectStore::addObject(
+                   *project, ProjectStore::fingerprint(file.fileName()), error),
+               qPrintable(error));
+    }
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.MaxAgents = width;
+    auto fixture = QDir(QCoreApplication::applicationDirPath())
+                       .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    fixture += ".exe";
+#endif
+    ResearchRuntime runtime;
+    QVERIFY2(runtime.start(*project, profile, {}, fixture, "Read the files", {},
+                           {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto read = [](const QString &id, const QString &object) {
+      return toolCall("read_file_bytes", id,
+                      {{"object_id", object}, {"size", 1}});
+    };
+    // A name and an ID for the same file must share a slot. The second
+    // read must not hold up b.bin, and list_objects must fence c.bin.
+    server.respond(
+        0, response({read("a1", project->Objects.first().Id),
+                     read("a2", "a.bin"), read("b", "b.bin"),
+                     read("c", "c.bin"), toolCall("list_objects", "barrier"),
+                     read("after", "b.bin")}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 15000);
+    QFile audit(QDir(ProjectStore::stateDirectory(*project))
+                    .filePath("runs/" + runtime.runId() + "/events.jsonl"));
+    QVERIFY(audit.open(QIODevice::ReadOnly));
+    QSet<QString> active;
+    QStringList starts;
+    qsizetype peak = 0;
+    for (const auto &line : audit.readAll().split('\n')) {
+      const auto event = QJsonDocument::fromJson(line).object();
+      const auto id = event["callId"].toString();
+      if (event["kind"] == "tool_request") {
+        if (id == "a2")
+          QVERIFY(!active.contains("a1"));
+        if (id == "barrier" || id == "after")
+          QVERIFY(active.isEmpty());
+        starts.append(id);
+        active.insert(id);
+        peak = qMax(peak, active.size());
+      } else if (event["kind"] == "tool_result") {
+        QVERIFY(active.remove(id));
+      }
+    }
+    QVERIFY(active.isEmpty());
+    QCOMPARE(peak, width);
+    QCOMPARE(starts.size(), 6);
+    QCOMPARE(starts[1], width == 1 ? "a2" : "b");
+    QCOMPARE(starts.last(), "after");
+    const QHash<QString, QString> expected{
+        {"a1", "61"}, {"a2", "61"}, {"b", "62"}, {"c", "63"}, {"after", "62"}};
+    QStringList order;
+    for (const auto &item : server.Requests[1]["input"].toArray()) {
+      const auto row = item.toObject();
+      if (row["type"] != "function_call_output")
+        continue;
+      order.append(row["call_id"].toString());
+      const auto body = row["output"].toString();
+      QVERIFY2(!body.contains("error_code"), qPrintable(body));
+      if (order.last() != "barrier") {
+        const auto result = QJsonDocument::fromJson(body.toUtf8()).object();
+        QCOMPARE(EvidenceStore::resultMetadata(result)["data"].toString(),
+                 expected.value(order.last()));
+      }
+    }
+    QCOMPARE(order, QStringList({"a1", "a2", "b", "c", "barrier", "after"}));
+    runtime.cancel();
+    QTRY_VERIFY(!runtime.running());
+  }
+  void steeringSkipsOnlyQueuedObjectReads() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.MaxAgents = 2;
+    HarnessLoop loop("project", "session", profile, "",
+                     std::make_shared<RunBudget>());
+    QStringList resolved;
+    loop.ReadObject = [&](const ModelToolCall &call) {
+      resolved.append(call.Id);
+      return call.Id.left(1);
+    };
+    QList<std::shared_ptr<neverd::plugin::ActionCall>> pending;
+    QString error;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read one object", {},
+        [&](auto call) { pending.append(call); }, error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("system", "question", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const QStringList ids{"a1", "a2", "a3", "b1", "c1"};
+    QJsonArray calls;
+    for (const auto &id : ids)
+      calls.append(toolCall("inspect", id));
+    server.respond(0, response(calls));
+    QTRY_COMPARE(pending.size(), 2);
+    NphTools::succeed(pending[1], {{"answer", "b1"}});
+    QTRY_COMPARE(pending.size(), 3);
+    QVERIFY(loop.steer("change", "Answer from the finished reads."));
+    NphTools::succeed(pending[2], {{"answer", "c1"}});
+    NphTools::succeed(pending[0], {{"answer", "a1"}});
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QCOMPARE(resolved, ids);
+    QCOMPARE(pending.size(), 3);
+    QStringList order;
+    for (const auto &entry : server.Requests[1]["input"].toArray()) {
+      const auto row = entry.toObject();
+      if (row["type"] != "function_call_output")
+        continue;
+      const auto id = row["call_id"].toString();
+      order.append(id);
+      const auto result =
+          QJsonDocument::fromJson(row["output"].toString().toUtf8()).object();
+      if (id == "a2" || id == "a3")
+        QVERIFY(result["skipped"].toBool());
+      else
+        QCOMPARE(result["answer"].toString(), id);
+    }
+    QCOMPARE(order, ids);
+    server.respond(1, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+  }
   void concurrentToolsKeepResultOrderAndSerialBarriers() {
     Server server;
     ModelProfile profile;

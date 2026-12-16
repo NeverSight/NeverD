@@ -300,7 +300,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       handler(*target, call, args);
     };
   };
-  const auto inspect = [this, &onObject](const QString &name) {
+  QSet<QString> independentReads;
+  const auto inspect = [this, &onObject,
+                        &independentReads](const QString &name) {
+    independentReads.insert(name);
     return onObject([this, name](const AnalysisObject &target, Call call,
                                  const QJsonObject &args) {
       queryObject(target, call, name, args);
@@ -482,6 +485,7 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
           queryObject(target, call, "read_decompilation", args);
         }),
         {"read_decompilation"});
+    independentReads.insert("read_decompilation");
   }
   auto viewNames = functionViews().keys();
   std::sort(viewNames.begin(), viewNames.end());
@@ -729,10 +733,23 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
             error,
             [this, bound, name] {
               return analysisToolsAvailable(bound, {name});
-            }) &&
-        !initiallyVisible)
-      loop->tools().defer(name, aliases.value(name));
+            })) {
+      independentReads.insert(name);
+      if (!initiallyVisible)
+        loop->tools().defer(name, aliases.value(name));
+    }
   }
+  loop->ReadObject = [this, bound, reads = std::move(independentReads)](
+                         const ModelToolCall &call) -> QString {
+    // A referenced edit can depend on a receipt from an earlier read.
+    if (ProjectValue.Objects.size() < 2 || !reads.contains(call.Name) ||
+        call.Arguments.contains("edit"))
+      return {};
+    QString issue;
+    const auto *target = objectForTool(
+        bound, call.Arguments.value("object_id").toString(), issue);
+    return target ? target->Id : QString{};
+  };
 }
 
 void ResearchRuntime::queryStringFilters(const AnalysisObject &target,
