@@ -354,6 +354,9 @@ int main(void) {
   if (!setjmp(Env)) { printf("97 %lld\n", (long long)(L__Unboxed(NULL))); } else printf("97 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("98 %lld\n", (long long)(L__Unboxed(Counter__new()))); } else printf("98 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("99 %lld\n", (long long)(L__SameInt(21))); } else printf("99 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("100 %lld\n", (long long)(L__Narrow(-5))); } else printf("100 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("101 %lld\n", (long long)(L__Narrow(3))); } else printf("101 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("102 %lld\n", (long long)(L__Narrow(40))); } else printf("102 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -460,6 +463,9 @@ const char *const Expected = R"(0 -2147483648
 97 x:NullReferenceException
 98 x:InvalidCastException
 99 42
+100 -5093
+101 3115
+102 -25427
 )";
 
 /// What the runtime provides for references/Uses.dll's C, and the calls
@@ -578,7 +584,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 79u);
+  ASSERT_EQ(Result->Methods.size(), 83u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
     // The runtime provides a delegate's methods.

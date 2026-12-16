@@ -252,4 +252,12 @@ public static class L {
   // A call of a generic method's instance: a function of its own, which
   // the C calls by its arguments' names.
   public static int SameInt(int a) => Same(a) * 2;
+  // Narrow arguments, which a call reads from its register's low 32 bits:
+  // a bool in the first register and in the third, a short in the second.
+  public static int Sign(bool positive) => positive ? 1 : -1;
+  public static int Choose(int a, int b, bool first) => first ? a : b;
+  public static int AddShort(int a, short s) => a + s;
+  public static int Narrow(int a) =>
+      Sign(a > 0) * 100 + Choose(a, -a, a == 3) + Choose(7, 9, a < -1) +
+      AddShort(a, (short)(a * 1000));
 }

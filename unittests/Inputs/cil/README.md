@@ -6,8 +6,9 @@ checked arithmetic, division, saturating and checked conversions, unordered
 float comparisons, a switch, static and instance fields, an enum, objects,
 virtual calls, type tests, a delegate, arrays, throws, locals and
 arguments whose address a call takes, a value type's values and their
-boxes, a call of a generic method's instance), and two methods
-the lowering does not read yet (an exception handler and a generic method).
+boxes, a call of a generic method's instance, narrow arguments), and two
+methods the lowering does not read yet (an exception handler and a generic
+method).
 `NeverDCILMetadataTests` read it; `NeverDCILRecoveryTests` decompile it,
 compile the C and compare each call's result with the value the .NET
 runtime gives, which the test lists.
@@ -23,7 +24,7 @@ The build is deterministic and writes no debug information, so the same SDK
 gives the same bytes:
 
 ```text
-sha256 6a835b0a7eabc425da81de165f87090cc173c6ead40323c9754f397791bf5a55  Methods.dll
+sha256 4e4c65ff16f9f88d9405be472896e9f29c136d65969b32aafb3e960c8b581125  Methods.dll
 ```
 
 When `Methods.cs` changes, rebuild `Methods.dll`, update the hash here, and

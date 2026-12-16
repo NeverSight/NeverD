@@ -70,7 +70,7 @@ TEST(CILMetadata, ReadsTheTablesHeapsAndBodiesOfAnAssembly) {
   EXPECT_EQ(M->Version, "v4.0.30319");
   EXPECT_EQ(M->EntryPointToken, 0u);
   EXPECT_EQ(M->rows(Table::TypeDef), 10u);
-  EXPECT_EQ(M->rows(Table::MethodDef), 79u);
+  EXPECT_EQ(M->rows(Table::MethodDef), 83u);
   EXPECT_EQ(M->rows(Table::Field), 15u);
   EXPECT_EQ(M->rows(Table::MemberRef), 9u);
   // The types in declaration order, then the class the compiler adds to
@@ -176,7 +176,7 @@ TEST(CILMetadata, MalformedAssembliesFailWithWhereAndWhy) {
       continue;
     }
     EXPECT_GT(Size, Metadata + 0x100);
-    EXPECT_EQ(Cut->rows(Table::MethodDef), 79u);
+    EXPECT_EQ(Cut->rows(Table::MethodDef), 83u);
   }
   EXPECT_TRUE(failure(Bytes).empty());
 }

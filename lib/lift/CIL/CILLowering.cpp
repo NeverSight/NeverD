@@ -2019,10 +2019,18 @@ llvm::Error Lowering::call(const Instruction &I) {
     if (*Name != ".ctor" && overridable(Row))
       Address = CILLayout::nonVirtualAddress(Row);
   }
-  const auto Pass = [&](const SourceABIValueLocation &L, const NdVar &V) {
+  const auto Pass = [&](const SourceABIValueLocation &L, const NdVar &V,
+                        bool Signed = false) {
     if (L.Kind == SourceABICarrierKind::Stack) {
       // The callee's entry stack pointer is this frame's bottom.
       emit(NdOp::STORE, {}, {slotAddress(L.EntryStackOffset), V});
+      return;
+    }
+    // AArch64 writes 32 or 64 bits of a register, never fewer, and a call
+    // reads a narrower argument from the 32: its value extended there.
+    if (L.Kind == SourceABICarrierKind::IntegerRegister && L.ValueBytes < 4) {
+      emit(Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT,
+           NdVar::reg(L.RegisterOffset, 4), {V});
       return;
     }
     emit(NdOp::COPY, location(L), {V});
@@ -2053,7 +2061,7 @@ llvm::Error Lowering::call(const Instruction &I) {
         isValueKind(kindAt(Depth))
             ? operand(Depth)
             : toDeclared(operand(Depth), kindAt(Depth), Carried->ParamTypes[K]);
-    Pass(Carried->Params[K], V);
+    Pass(Carried->Params[K], V, declaredSigned(Carried->ParamTypes[K]));
   }
   pop(unsigned(N - First));
   emit(NdOp::CALL, {}, {NdVar::cst(Address, 8)});
