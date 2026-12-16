@@ -1525,7 +1525,8 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
   va_t Use = End < B.Ops.size() ? B.Ops[End].Addr : InvalidVA;
   while (End && Work) {
     --Work;
-    if (V.Size != 8 || (!V.isReg() && !V.isTemp()))
+    const bool Address = TRI.PointerSize == 4 && V.isTemp() && V.Size == 8;
+    if ((!Address && V.Size != TRI.PointerSize) || (!V.isReg() && !V.isTemp()))
       return false;
     const LowOp &Op = B.Ops[--End];
     if (V.isTemp() && Use != InvalidVA && Op.Addr != Use)
@@ -1569,9 +1570,14 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       continue;
     if (Out != V || !Op.NumInputs)
       return false;
-    if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
-        Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-        Offsets.size() < limits::types::kBTFMaxDepth)
+    if (Address) {
+      // LowIR extends i386 effective addresses, not the loaded pointer.
+      if (Op.Opcode != NdOp::INT_ZEXT || Op.NumInputs != 1 ||
+          Op.Inputs[0].Size != TRI.PointerSize)
+        return false;
+    } else if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+               Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+               Offsets.size() < limits::types::kBTFMaxDepth)
       Offsets.push_back(0);
     else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
              !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
@@ -1582,7 +1588,8 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
     V = Op.Inputs[0];
     Use = Op.Addr;
   }
-  return !End && V.isReg() && V.Size == 8 && B.ExceptionalPreds.empty();
+  return !End && V.isReg() && V.Size == TRI.PointerSize &&
+         B.ExceptionalPreds.empty();
 }
 
 std::optional<CallbackPath> parameterPath(const BinaryImage &Image,
@@ -1634,6 +1641,28 @@ std::optional<X86LinuxCall>
 X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
                         const LowBlock &Block, size_t Index,
                         const NdVar &Target, size_t &Work) const {
+  if (Image.Arch == Arch::X86) {
+    // kernel/params.c: ops->set/get(buf, param). The wrapper takes a
+    // module_attribute, not the enclosing param_attribute. Its embedded
+    // parameter offset depends on the build; prove it from both paths.
+    const bool Store = Func.Name == "param_attr_store";
+    if ((!Store && Func.Name != "param_attr_show") ||
+        helperName(Image, Func.Entry) != Func.Name || !Target.isReg() ||
+        Target.Offset == RAX || Target.Offset == RDX)
+      return std::nullopt;
+    auto Member = parameterPath(Image, *this, Func, Block, Index, Target, Work);
+    if (!Member || Member->Value != NdVar::reg(RAX, 4) ||
+        Member->Offsets.size() != 3 ||
+        Member->Offsets[0] != (Store ? 4u : 8u) || Member->Offsets[1] != 8 ||
+        !Member->Offsets[2])
+      return std::nullopt;
+    auto Param = parameterPath(Image, *this, Func, Block, Index,
+                               NdVar::reg(RDX, 4), Work);
+    if (!Param || Param->Value != Member->Value || Param->Offsets.size() != 1 ||
+        Param->Offsets[0] != Member->Offsets[2])
+      return std::nullopt;
+    return registers({RAX, RDX}, RAX, Volatile);
+  }
   auto Path = parameterPath(Image, *this, Func, Block, Index, Target, Work);
   if (!Path)
     return std::nullopt;

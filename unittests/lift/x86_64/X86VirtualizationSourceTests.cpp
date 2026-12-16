@@ -4147,6 +4147,20 @@ TEST(X86LinuxKernelSource, I386SinglePointerPairUsesProvenPhysicalWidth) {
   }
 }
 
+static void registerReadCallback(BinaryImage &I) {
+  I.Symbols.front().Name = "bpf_read_value";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  Segment Data;
+  Data.VA = Entry + 0x1000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.resize(64);
+  Data.Size = Data.FileSz = Data.Data.size();
+  llvm::support::endian::write32le(Data.Data.data(), Entry);
+  I.addSymbol("bpf_read_value_proto", Data.VA, Data.Size, false).Origin =
+      NameOrigin::Stated;
+  I.Segments.push_back(std::move(Data));
+}
+
 TEST(X86LinuxKernelSource, RegisteredCallbackNeedsBothReturnWords) {
   // The helper is reached through a registration rather than a direct call.
   // A high-word definition alone cannot establish a 64-bit interface.
@@ -4157,17 +4171,7 @@ TEST(X86LinuxKernelSource, RegisteredCallbackNeedsBothReturnWords) {
       auto &B = I.Segments.front().Data;
       B[0] = B[1] = B[2] = 0x90;
     }
-    I.Symbols.front().Name = "bpf_read_value";
-    I.Symbols.front().Origin = NameOrigin::Stated;
-    Segment Data;
-    Data.VA = Entry + 0x1000;
-    Data.Flags = SegmentFlags::Readable;
-    Data.Data.resize(64);
-    Data.Size = Data.FileSz = Data.Data.size();
-    llvm::support::endian::write32le(Data.Data.data(), Entry);
-    I.addSymbol("bpf_read_value_proto", Data.VA, Data.Size, false).Origin =
-        NameOrigin::Stated;
-    I.Segments.push_back(std::move(Data));
+    registerReadCallback(I);
     auto Check = [&](bool ExpectPair) {
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
         ASSERT_TRUE(F.ReturnType);
@@ -4183,6 +4187,33 @@ TEST(X86LinuxKernelSource, RegisteredCallbackNeedsBothReturnWords) {
     I.Symbols.back().Name = "bpf_another_value_proto";
     Check(false);
   }
+}
+
+TEST(X86LinuxKernelSource, I386PairSurvivesSplitEpilogue) {
+  // A null input returns zero. Otherwise both exits forward EDX:EAX,
+  // including the one after the verified save/call/restore thunk.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x85, 0xc0, 0x74, 16,   0xe8, 16,   0,    0,    0,    0x85,
+                  0xc0, 0x74, 1,    0xc3, 0xe8, 12,   0,    0,    0,    0xc3,
+                  0x31, 0xc0, 0x31, 0xd2, 0xc3, 0x8b, 0x50, 4,    0x8b, 0,
+                  0xc3, 0xe9, 0,    0,    0,    0,    0x50, 0x51, 0x52, 0xe8,
+                  4,    0,    0,    0,    0x5a, 0x59, 0x58, 0xc3, 0xc3});
+  I.Symbols.front().Size = 25;
+  registerReadCallback(I);
+  I.addSymbol("__sock_gen_cookie", Entry + 25, 6, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__SCT__preempt_schedule", Entry + 31, 5, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("preempt_schedule", Entry + 48, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_TRUE(C.contains("__sock_gen_cookie(")) << C.str();
+    EXPECT_TRUE(C.contains("__SCT__preempt_schedule(")) << C.str();
+    EXPECT_FALSE(C.contains("return (uint64_t)((uint32_t)(")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, SavingBothCookieWordsDoesNotReturnTheLowOne) {
@@ -6428,6 +6459,39 @@ TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
       }
     });
   }
+}
+
+TEST(X86LinuxKernelSource, I386ParamCallbackUsesBufferAndParameter) {
+  for (bool Store : {false, true})
+    for (bool Matching : {false, true}) {
+      SCOPED_TRACE(Store);
+      SCOPED_TRACE(Matching);
+      // Save the buffer. Load param, param->ops and the get/set member.
+      // The other member does not prove the wrapper's callback contract.
+      auto I = image(
+          Arch::X86, BinaryFormat::ELF,
+          {0x53, 0x89, 0xcb, 0x8b, 0x50, 0x1c,
+           0x8b, 0x42, 8,    0x8b, 0x48, uint8_t(Store == Matching ? 4 : 8),
+           0x89, 0xd8, 0xe8, 2,    0,    0,
+           0,    0x5b, 0xc3, 0xe8, 1,    0,
+           0,    0,    0xcc, 0x89, 0x0c, 0x24,
+           0xc3});
+      I.Symbols.front().Size = 21;
+      I.Symbols.front().Name = Store ? "param_attr_store" : "param_attr_show";
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      I.addSymbol("dispatch", Entry + 21, 10, true);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+        const auto &CI = F.CallInfos.front();
+        ASSERT_TRUE(CI.IsIndirect);
+        EXPECT_EQ(CI.Args.size(), Matching ? 2u : 0u) << C.str();
+        if (Matching) {
+          EXPECT_EQ(CI.IntegerRegisterArgCount, 2) << C.str();
+          EXPECT_FALSE(C.contains("(*)(void)")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        }
+      });
+    }
 }
 
 TEST(X86LinuxKernelSource, RetpolineForwardsAnUnreadOutputPointer) {

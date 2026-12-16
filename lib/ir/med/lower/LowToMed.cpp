@@ -2601,7 +2601,10 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
-      if (LinuxCalls && LinuxCalls->Callbacks && Image &&
+      if (LinuxCalls && Image &&
+          (LinuxCalls->Callbacks ||
+           (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
+            Physical.Opcode == NdOp::CALL)) &&
           SourceReturnProjectionEnabled && !CachedTarget &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&

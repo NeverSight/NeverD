@@ -20,6 +20,7 @@
 
 #define DEBUG_TYPE "neverd-med-llvm-return"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
@@ -438,18 +439,21 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               Pred != Blocks->end())
             Writes = Pred->second;
       }
-      const bool ARMPair = WantPair && TargetArch == Arch::ARM &&
-                           TargetFormat == BinaryFormat::ELF;
-      bool CanInheritPair = ARMPair;
+      const bool I386Pair = WantPair && TargetArch == Arch::X86 &&
+                            TargetFormat == BinaryFormat::ELF;
+      const bool FollowPair =
+          I386Pair || (WantPair && TargetArch == Arch::ARM &&
+                       TargetFormat == BinaryFormat::ELF);
+      bool CanInheritPair = FollowPair;
       std::set<int> Seen;
       size_t End = RetVar           ? 0
                    : Writes == &Blk ? &Op - Blk.Ops.data()
                                     : Writes->Ops.size();
       for (;;) {
         if (!End) {
-          // ARM guards can separate either word from the epilogue. Keep
+          // A guard can separate either word from the epilogue. Keep
           // each newest definition and follow only an unambiguous edge
-          // for the missing word. The scalar fallback would lose R1.
+          // for the missing word. The scalar fallback loses R1 or EDX.
           if (!CanInheritPair || (RetVar && HiVar))
             break;
           if (!SawReturnView)
@@ -479,6 +483,16 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         const auto *RIt = &Writes->Ops[--End];
         if (RIt->Opcode == NdOp::CALL || RIt->Opcode == NdOp::INDIR_CALL ||
             !RIt->IntrinsicOutputs.empty()) {
+          // A verified save/restore thunk can sit between the pair
+          // definition and one of its returns. Require preservation of
+          // both full registers, not just a void return type.
+          if (I386Pair && !RIt->Output.Size && RIt->IntrinsicOutputs.empty() &&
+              (RIt->PreservesCallerSaved ||
+               (callPreservesRegisterBytes(TargetArch, RIt->CallPreservedGPRs,
+                                           IntRetOff, WordBytes) &&
+                callPreservesRegisterBytes(TargetArch, RIt->CallPreservedGPRs,
+                                           HiRetOff, WordBytes))))
+            continue;
           // A local call may itself define the result register. It cannot
           // justify reaching into an earlier block for a missing word.
           if (Writes != &Blk)
@@ -512,7 +526,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             RetVar = &RIt->Output;
         }
         if (WantPair && RIt->Output.RegOff == HiRetOff &&
-            (!ARMPair || Writes == &Blk || !HiVar)) {
+            (!FollowPair || Writes == &Blk || !HiVar)) {
           // A SUBBYTES that extracts the high PointerSize bytes (e.g. ARM
           // `vmov rLo,rHi,dN` lowers the high register to SUBBYTES(d,4)) is a
           // genuine high half; only a sub-register narrowing at another

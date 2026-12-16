@@ -18431,6 +18431,14 @@ original i386 instruction before interpreting an EDX use as the upper
 half of an indirect result. A saved parameter may still have its incoming
 SSA name even when the machine instruction reads ESI.
 
+An i386 return in a separate epilogue must still combine EDX and EAX.
+Follow only a unique predecessor; cross a scheduling thunk only when its
+register summary preserves both words. Zero-extending EAX would silently
+lose half of a socket cookie. For the parameter attribute callbacks, trace
+the selected get/set member back to the same parameter field carried in
+EDX before binding the buffer in EAX and the parameter in EDX. Do not
+assume an offset for the enclosing attribute or replace the indirect call.
+
 For i386 paravirtual spin-unlock and vCPU predicate calls, validate the
 patch record, absolute memory operand, slot, initializer, save/restore
 sequence and native target together. A callee-save call with the i386
