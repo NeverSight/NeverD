@@ -494,6 +494,18 @@ resolveOpenCodedDeferLayout(const ImageReader &R, const FuncLayout &L,
 // GoModuleData.cpp
 //===----------------------------------------------------------------------===//
 
+/// Word index of `moduledata.text`.  Everything ahead of it — the header
+/// pointer, six slices, the find-func table, and the pc bounds — has been at
+/// these positions since Go 1.16.
+inline constexpr unsigned ModuleDataTextWordIndex = 22;
+
+/// Read the three words at \p Index of the module data at \p ModuleVA as a
+/// `[]textsect` and confirm every entry describes a real text section.  Used
+/// as the structural landmark that fixes where the surrounding fields are, so
+/// it is deliberately strict.
+bool readTextSectionMap(const ImageReader &R, va_t ModuleVA, unsigned Index,
+                        std::vector<TextSection> &Out);
+
 std::optional<va_t> findModuleData(const ImageReader &R, const BinaryImage &Img,
                                    const PcHeader &H);
 

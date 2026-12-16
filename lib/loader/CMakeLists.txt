@@ -161,6 +161,7 @@ add_neverd_component_library(NeverDLoader
   ExceptionEdge.cpp
   Go/GoDeferInfo.cpp
   Go/GoFuncTable.cpp
+  Go/GoInterfaceMethods.cpp
   Go/GoModuleData.cpp
   Go/GoPclntab.cpp
   Go/GoRuntimeEH.cpp

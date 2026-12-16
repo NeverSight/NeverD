@@ -1382,6 +1382,10 @@ bool ofGoUnit(llvm::DWARFDie Die) {
   return Die.getLanguage() == llvm::dwarf::DW_LANG_Go;
 }
 
+/// The kind Go's DWARF gives an interface type (DW_AT_go_kind, reflect's
+/// Interface).
+constexpr uint64_t kGoKindInterface = 20;
+
 /// Whether the Go formal parameter \p Param is one of its function's results,
 /// which Go lists among the parameters, marked DW_AT_variable_parameter.  An
 /// out-of-line copy marks it on the abstract parameter it refers to.
@@ -1575,6 +1579,16 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
         Tag == llvm::dwarf::DW_TAG_typedef)
       if (const auto *Name = Die.getName(llvm::DINameKind::ShortName))
         Target->SourceName = Name;
+    // A Go interface's record is runtime.iface for every interface; the
+    // typedef names which interface it is (`main.Shape`), as its runtime
+    // type and its itabs do (goInterfaceMethods).
+    if (Target && Tag == llvm::dwarf::DW_TAG_typedef && ofGoUnit(Die) &&
+        constantAttribute(Die, llvm::dwarf::DW_AT_GO_kind) == kGoKindInterface)
+      if (const auto *Name = Die.getName(llvm::DINameKind::ShortName)) {
+        auto Named = std::make_shared<NdType>(*Target);
+        Named->TypedefName = Name;
+        return Named;
+      }
     return Target;
   }
   case llvm::dwarf::DW_TAG_array_type: {

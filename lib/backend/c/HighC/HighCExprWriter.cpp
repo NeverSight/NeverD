@@ -8256,6 +8256,92 @@ HighCWriter::authenticatedCalleeStr(const HighExpr &E,
       exprStr(*E.Operands[2]));
 }
 
+std::string HighCWriter::goInterfaceOfTab(const HighExpr &Value,
+                                          unsigned Depth) {
+  if (Depth > limits::kMaxCopyForwardAliasDepth)
+    return {};
+  const unsigned Word = getTargetRegInfo(Opts.TheArch).PointerSize;
+  // An interface is two words, its itab's and its data's.
+  const uint16_t InterfaceBytes = static_cast<uint16_t>(2 * Word);
+  // The interface whose first word is at \p Offset of \p Record: the record
+  // itself, or its member there.
+  const auto At = [&](const TypeRef &Record, uint64_t Offset) -> std::string {
+    if (!Record)
+      return {};
+    if (Offset == 0 && !Record->TypedefName.empty())
+      return Record->TypedefName;
+    if (Record->Kind != NdTypeKind::Struct || Record->IsEnum)
+      return {};
+    if (Dbg)
+      Dbg->completeType(Record);
+    const TypeRef Member = Record->displayFieldTypeAt(Offset, InterfaceBytes,
+                                                      /*ArrayElements=*/true);
+    return Member && Member->Size == InterfaceBytes ? Member->TypedefName
+                                                    : std::string();
+  };
+  const HighExpr *Tab = peelIntegerViewOps(&Value);
+  if (!Tab)
+    return {};
+  if (Tab->Kind == ExprKind::Var || Tab->Kind == ExprKind::Phi) {
+    // A parameter's word: of an interface parameter, or of an interface
+    // member of a record parameter.
+    if (Tab->Var.Kind == MedVar::Param && Tab->Var.Id >= 0) {
+      const DebugParamBinding B =
+          debugParamBinding(*CurrentFunc, static_cast<size_t>(Tab->Var.Id));
+      const auto &FS = resolvedFunction(*CurrentFunc);
+      if (B.Index < 0 || !FS ||
+          static_cast<size_t>(B.Index) >= FS->Params.size())
+        return {};
+      return At(FS->Params[B.Index].second, B.Offset);
+    }
+    // A variable, as what it is forwarded from.
+    const std::string Name = copyForwardName(varName(Tab->Var));
+    if (const auto Forward = ValueForward.find(Name);
+        Forward != ValueForward.end() && Forward->second &&
+        Forward->second != Tab)
+      return goInterfaceOfTab(*Forward->second, Depth + 1);
+    if (const auto Source = FieldForwardSources.find(Name);
+        Source != FieldForwardSources.end() && Source->second &&
+        Source->second != Tab)
+      return goInterfaceOfTab(*Source->second, Depth + 1);
+    return {};
+  }
+  // A load of a typed record's member: the interface member it opens.
+  if (Tab->Kind == ExprKind::Load && !Tab->Operands.empty() && Tab->Operands[0])
+    if (const auto Peeled = typedPointerOffset(*Tab->Operands[0]))
+      return At(declaredRecordPointee(*Peeled->first), Peeled->second);
+  return {};
+}
+
+std::optional<std::string>
+HighCWriter::goInterfaceMethodCalled(const HighExpr &SlotAddr) {
+  // internal/abi.ITab: the interface, the type, the hash and its padding,
+  // then `fun`, a word for each method.
+  const unsigned Word = getTargetRegInfo(Opts.TheArch).PointerSize;
+  const uint64_t Fun = 3 * uint64_t(Word);
+  if (!Opts.Image || !CurrentFunc || Word != 8 ||
+      SlotAddr.Kind != ExprKind::BinOp || SlotAddr.Op != NdOp::INT_ADD ||
+      SlotAddr.Operands.size() != 2 || !SlotAddr.Operands[0] ||
+      !SlotAddr.Operands[1] || SlotAddr.Operands[1]->Kind != ExprKind::Const ||
+      SlotAddr.Operands[1]->ConstVal < Fun ||
+      (SlotAddr.Operands[1]->ConstVal - Fun) % Word)
+    return std::nullopt;
+  const uint64_t Index = (SlotAddr.Operands[1]->ConstVal - Fun) / Word;
+  const std::string Named = goInterfaceOfTab(*SlotAddr.Operands[0], 0);
+  if (Named.empty())
+    return std::nullopt;
+  if (!GoInterfaces)
+    GoInterfaces = goInterfaceMethods(*Opts.Image);
+  const auto Interface = GoInterfaces->find(Named);
+  if (Interface == GoInterfaces->end() || Index >= Interface->second.size())
+    return std::nullopt;
+  const std::string Name = Interface->first + "." + Interface->second[Index];
+  // A comment holds the name only while the name closes no comment.
+  if (Name.find("*/") != std::string::npos)
+    return std::nullopt;
+  return Name;
+}
+
 std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
                                            const TypeRef &ReturnType,
                                            const TypeRef &FunctionType) {
@@ -8309,8 +8395,13 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
     if (Slot && !Slot->Operands.empty() && Slot->Operands[0])
       if (const HighExpr *SlotAddr =
               peelIntegerViewOps(Slot->Operands[0].get()))
-        if (auto Member = typedMemberAccess(*SlotAddr, PtrSize))
-          return UntypedCallee("(" + *Member + ")");
+        if (auto Member = typedMemberAccess(*SlotAddr, PtrSize)) {
+          // A Go interface's method, which an itab's `fun` holds.
+          const std::optional<std::string> Method =
+              goInterfaceMethodCalled(*SlotAddr);
+          return UntypedCallee("(" + *Member +
+                               (Method ? " /* " + *Method + " */" : "") + ")");
+        }
   }
   // Slot load of `*(vtbl + imm)` where `vtbl` is `*obj` (MSVC vfptr at 0).
   // Keep the inner vfptr load; `obj + imm` would name a field, not a method.
@@ -8369,8 +8460,12 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
         } else {
           SlotBase = pointerObjectStr(*Ptr);
         }
+        // A Go interface's method, which an itab's `fun` holds.
+        const std::optional<std::string> Method =
+            goInterfaceMethodCalled(*Addr);
         return UntypedCallee("(*(void **)((uintptr_t)(" + SlotBase + ") + " +
-                             constStr(Off->ConstVal) + "))");
+                             constStr(Off->ConstVal) + "))" +
+                             (Method ? " /* " + *Method + " */" : ""));
       }
     }
   }

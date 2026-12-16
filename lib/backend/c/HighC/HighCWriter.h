@@ -37,6 +37,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/Go/GoInterfaceMethods.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 
@@ -1034,6 +1035,19 @@ public:
   TypeRef fixedCalleeFunctionType(const FunctionSym &Callee) const;
   std::string authenticatedCalleeStr(const HighExpr &E,
                                      llvm::StringRef FunctionPointerType);
+  /// The Go interface method a call through \p SlotAddr calls, as
+  /// `main.Shape.Area`: the slot is the k-th word of an itab's `fun`, the itab
+  /// the first word of a parameter the debug information types as that
+  /// interface, whose methods the module's type metadata lists
+  /// (goInterfaceMethods).  None otherwise.
+  std::optional<std::string> goInterfaceMethodCalled(const HighExpr &SlotAddr);
+  /// The Go interface whose itab \p Value is, by the name the debug
+  /// information gives it: an interface parameter's first word, an
+  /// interface member's of a record parameter or of a typed record a load
+  /// reads, or what a variable is forwarded from.  Empty otherwise.
+  std::string goInterfaceOfTab(const HighExpr &Value, unsigned Depth);
+  /// The methods of the image's Go interfaces, read on first use.
+  std::optional<std::map<std::string, std::vector<std::string>>> GoInterfaces;
   std::string indirectCalleeStr(const HighExpr &E,
                                 const TypeRef &ReturnType = nullptr,
                                 const TypeRef &FunctionType = nullptr);

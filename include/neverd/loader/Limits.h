@@ -168,6 +168,16 @@ inline constexpr uint64_t kELFProgramLinkingStringBudget = 16 * 1024 * 1024;
 /// from turning into a long walk.
 inline constexpr uint32_t kGoDeferInfoMaxLegacyDeferArguments = 64;
 
+// lib/loader/Go/GoInterfaceMethods.cpp
+/// Bounds on the Go type metadata read for interface method names: the types
+/// `typelinks` and the itabs `itablinks` list, the methods one interface
+/// declares and the bytes one name holds.  Each is far above what a real Go
+/// link produces.
+inline constexpr uint64_t kGoInterfaceMethodsMaxTypeLinks = 1u << 20;
+inline constexpr uint64_t kGoInterfaceMethodsMaxItabLinks = 1u << 18;
+inline constexpr uint64_t kGoInterfaceMethodsMaxMethods = 1u << 12;
+inline constexpr uint64_t kGoInterfaceMethodsMaxNameBytes = 1u << 12;
+
 // lib/loader/Go/GoRuntimeDetail.h
 /// Bounds.  Each is far above anything a real Go link produces and far below
 /// what would let a mis-identified table run the decoder out of time.

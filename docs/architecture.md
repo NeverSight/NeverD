@@ -8190,6 +8190,20 @@ piece, 1 is a spill slot past the results, which the check does not model,
 and 9 are location lists the code shows wrong, in functions that swap their
 parameters, such as math/big's `(*Int).And`.
 
+An interface value is two words, its itab and its data, and the itab's `fun`
+holds the code of the interface's methods in the order its type lists them.
+`goInterfaceMethods` (`lib/loader/Go/GoInterfaceMethods.cpp`) reads each
+interface's methods from the module's type metadata: the interface each itab
+is for and the types `typelinks` lists, in the module data of Go 1.18 to the
+release that dropped `typelinks` and `itablinks`, and the itabs laid out one
+after another from `types` after it; the funcdata base the decoder confirmed
+says which layout a module has. The DWARF loader keeps the name of a Go
+interface's typedef (`main.Shape`) on its `runtime.iface` record
+(`NdType::TypedefName`). A call through `fun[k]` of the itab an interface
+parameter, an interface member of a record parameter or of a typed record,
+or what a variable is forwarded from holds prints the method's name beside
+the slot: `(*(uint64_t*)&s_tab->Fun) /* main.Shape.Area */`.
+
 A unit built with line tables only (rustc's `-Cdebuginfo=1`, the level of the
 Rust standard library; clang's `-gline-tables-only`; gcc's `-g1`) names its
 functions and records the type of none: no subprogram has a `DW_AT_type`, a
