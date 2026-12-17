@@ -8225,6 +8225,9 @@ types::CallingConvention declaredConvention(DebugCallConv Convention) {
     return types::CallingConvention::Thiscall;
   case DebugCallConv::Fastcall:
     return types::CallingConvention::Fastcall;
+  case DebugCallConv::GoRegisterABI:
+    // The unit defines a Go function as a C function, whose convention its
+    // calls take too.
   case DebugCallConv::Unknown:
     break;
   }

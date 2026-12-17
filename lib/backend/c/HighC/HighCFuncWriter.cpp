@@ -2813,6 +2813,8 @@ llvm::StringRef debugCallConvAttribute(DebugCallConv CC) {
     return "__attribute__((thiscall)) ";
   case DebugCallConv::Fastcall:
     return "__fastcall ";
+  case DebugCallConv::GoRegisterABI:
+    // The unit defines a Go function as a C function: no attribute.
   case DebugCallConv::Unknown:
     return "";
   }
