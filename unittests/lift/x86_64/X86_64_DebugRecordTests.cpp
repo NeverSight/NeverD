@@ -77,7 +77,8 @@ TEST_F(X86_64_DebugRecords, RecordsCCannotSpellKeepMachineTypes) {
 }
 
 // A wrapper passes its `sigset_t *` on to sigsuspend's `const sigset_t *`,
-// through the PLT a dynamically linked program calls it by.  C converts a
+// through the PLT a dynamically linked program calls it by, and main a
+// local's address to sigemptyset, which <signal.h> declares.  C converts a
 // pointer to the parameter's own record itself; glibc's sigset_t is a
 // typedef of an untagged record, so a cast naming `struct __sigset_t` names
 // a type no declaration has.
@@ -94,7 +95,9 @@ TEST_F(X86_64_DebugRecords, APointerToTheParametersOwnRecordPassesAsItIs) {
 __attribute__((noinline)) int wait_for(sigset_t *s) { return sigsuspend(s); }
 int main(int c, char **v) {
   (void)v;
-  return c > 5 ? wait_for(NULL) : 0;
+  sigset_t s;
+  sigemptyset(&s);
+  return c > 5 ? wait_for(&s) : 0;
 }
 )c";
   const auto Executable = tmpFile("sigset_wrapper");

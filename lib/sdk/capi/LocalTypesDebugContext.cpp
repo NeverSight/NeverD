@@ -1327,12 +1327,7 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
       GivenEnumerators;
   CRecordDefinitions Result;
   std::vector<const types::LocalType *> Roots;
-  const types::TypeLibrary *System = nullptr;
-  for (const types::HeaderLibrary Library : Headers)
-    if (types::headerLibrarySystem(Library)) {
-      System = types::headerLibrary(Library);
-      break;
-    }
+  const types::TypeLibrary *System = systemTypes();
   for (const TypeRef &Requested : Records) {
     const bool Declaration = Requested && Requested->Kind == NdTypeKind::Ptr;
     const TypeRef &Record = Declaration ? Requested->Pointee : Requested;
@@ -1437,6 +1432,41 @@ std::optional<types::HeaderLibrary> LocalTypesDebugContext::prototypeHeader(
   return std::nullopt;
 }
 
+const types::TypeLibrary *LocalTypesDebugContext::systemTypes() const {
+  for (const types::HeaderLibrary Library : Headers)
+    if (types::headerLibrarySystem(Library))
+      return types::headerLibrary(Library);
+  return nullptr;
+}
+
+bool LocalTypesDebugContext::namesTypedefOnlyTag(
+    llvm::StringRef Declaration) const {
+  const types::TypeLibrary *System = systemTypes();
+  if (!System)
+    return false;
+  llvm::StringRef Previous;
+  for (size_t I = 0; I < Declaration.size();) {
+    if (!llvm::isAlpha(Declaration[I]) && Declaration[I] != '_') {
+      ++I;
+      continue;
+    }
+    size_t End = I;
+    while (End < Declaration.size() &&
+           (llvm::isAlnum(Declaration[End]) || Declaration[End] == '_'))
+      ++End;
+    const llvm::StringRef Word = Declaration.slice(I, End);
+    // The test definitions() puts a record to before the unit spells it by
+    // its header's typedef.
+    if (Previous == "struct" || Previous == "union" || Previous == "enum")
+      if (const types::LocalType *Their = System->find(Word);
+          Their && Their->TypedefNamed && !Their->Header.empty())
+        return true;
+    Previous = Word;
+    I = End;
+  }
+  return false;
+}
+
 const types::TypeSpeller &
 LocalTypesDebugContext::portablePrototypeSpeller() const {
   if (!PortablePrototypeSpeller) {
@@ -1536,9 +1566,15 @@ LocalTypesDebugContext::resolvePrototype(llvm::StringRef Name) const {
     Unspecified->Convention = types::CallingConvention::Unspecified;
     PortableFunction = std::move(Unspecified);
   }
-  Signature->PortablePrototypeDeclaration =
+  std::string PortableDeclaration =
       (PortableFunction->NoReturn ? "_Noreturn " : "") +
       Portable.spell(*types::makeFunction(PortableFunction), Name.str());
+  // The portable spelling names records by their tags, which a header the
+  // unit includes may not declare: such a declaration is no one's, and a
+  // unit declares and calls the routine as its types spell it instead.
+  if (namesTypedefOnlyTag(PortableDeclaration))
+    return Signature;
+  Signature->PortablePrototypeDeclaration = std::move(PortableDeclaration);
   for (const auto &Parameter : PortableFunction->Params)
     Signature->PortableParameterTypes.push_back(
         Portable.spell(*Parameter.Type));
