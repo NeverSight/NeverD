@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 
 #include <map>
@@ -35,8 +36,7 @@ bool isArchitecturalNoReturn(const MedOp &Op) {
       !Op.Inputs[0].isConst())
     return false;
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
-  if (Op.DoesNotReturn && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-      canMarkTerminalTrap(Id, Op.Inputs[1].ConstVal))
+  if (Op.DoesNotReturn && hasTerminalTrapShape(Op))
     return true;
   return intrinsicNeverReturns(
       Id, Op.NumInputs >= 2 && Op.Inputs[1].isConst()

@@ -25,14 +25,16 @@ struct BinaryImage;
 bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target);
 
 /// Immutable evidence from the linked ELF. File == InvalidVA denotes a
-/// compact bug_entry. Fatal BUG entries keep ordinary UD2 semantics.
-struct X86LinuxWarning {
+/// compact bug_entry. Only BUGFLAG_WARNING permits resumption.
+struct X86LinuxBugEntry {
   va_t Site;
   va_t Record;
   va_t File;
   uint16_t Line;
   uint16_t Flags;
 };
+
+using X86LinuxWarning = X86LinuxBugEntry;
 
 struct X86LinuxJumpLabel {
   va_t Site;
@@ -56,6 +58,7 @@ struct X86LinuxRegisterFixup {
 
 struct X86LinuxPatchSites {
   std::vector<X86LinuxWarning> Warnings;
+  std::vector<X86LinuxBugEntry> FatalBugs;
   std::vector<X86LinuxJumpLabel> Jumps;
   std::vector<X86LinuxRegisterFixup> RegisterFixups;
 

@@ -84,7 +84,7 @@ template <typename T> bool sortUnique(std::vector<T> &Entries) {
 // displacement is relative to its own field, including the file pointer.
 // DEBUG_BUGVERBOSE adds the file and line; a compact entry has tail padding.
 bool readBugs(const BinaryImage &Image, const Section &S, const uint8_t *Data,
-              bool Verbose, std::vector<X86LinuxWarning> &Entries) {
+              bool Verbose, std::vector<X86LinuxBugEntry> &Entries) {
   const unsigned Stride = Verbose ? 12 : 8;
   if (S.Size % Stride)
     return false;
@@ -119,21 +119,24 @@ bool readBugs(const BinaryImage &Image, const Section &S, const uint8_t *Data,
   return sortUnique(Entries);
 }
 
-void warnings(const BinaryImage &Image, const Section &S,
-              X86LinuxPatchSites &Sites) {
+void bugEntries(const BinaryImage &Image, const Section &S,
+                X86LinuxPatchSites &Sites) {
   if (S.VA % 4)
     return;
   const auto *P = tableBytes(Image, S.VA, S.Size);
   if (!P)
     return;
-  std::vector<X86LinuxWarning> Verbose, Compact;
+  std::vector<X86LinuxBugEntry> Verbose, Compact;
   const bool V = readBugs(Image, S, P, true, Verbose);
   const bool C = readBugs(Image, S, P, false, Compact);
   if (V == C)
     return;
-  Sites.Warnings = std::move(V ? Verbose : Compact);
-  // Test only BUGFLAG_WARNING; the ONCE, taint and other bits must survive.
-  std::erase_if(Sites.Warnings, [](const auto &W) { return !(W.Flags & 1); });
+  // Split only after validating uniqueness across both kinds. Preserve
+  // the sorted order and all flags, including ONCE and taint.
+  constexpr uint16_t BugFlagWarning = 1;
+  for (const auto &Entry : V ? Verbose : Compact)
+    (Entry.Flags & BugFlagWarning ? Sites.Warnings : Sites.FatalBugs)
+        .push_back(Entry);
 }
 
 std::optional<X86LinuxJumpLabel> jump(const BinaryImage &Image, va_t Record,
@@ -574,14 +577,14 @@ void readX86LinuxPatchSites(BinaryImage &Image,
   }
   auto Sites = std::make_shared<X86LinuxPatchSites>();
   if (Bugs)
-    warnings(Image, *Bugs, *Sites);
+    bugEntries(Image, *Bugs, *Sites);
   jumps(Image, Labels, *Sites);
   if (Exceptions)
     registerFixups(Image, *Exceptions, *Sites);
   linkedFunctions(Image, *Sites, File);
-  if (!Sites->Warnings.empty() || !Sites->Jumps.empty() ||
-      !Sites->RegisterFixups.empty() || !Sites->ColdParts.empty() ||
-      !Sites->Loggers.empty())
+  if (!Sites->Warnings.empty() || !Sites->FatalBugs.empty() ||
+      !Sites->Jumps.empty() || !Sites->RegisterFixups.empty() ||
+      !Sites->ColdParts.empty() || !Sites->Loggers.empty())
     Image.X86LinuxSites = std::move(Sites);
 }
 

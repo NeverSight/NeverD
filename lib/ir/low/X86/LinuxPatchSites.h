@@ -8,6 +8,7 @@
 #define NEVERD_LIB_IR_LOW_X86_LINUXPATCHSITES_H
 
 #include "neverd/ir/X86/LinuxXstate.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/lift/LiftCommon.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -161,19 +162,25 @@ inline void liftX86LinuxXstateFixup(const BinaryImage &Image, va_t Site,
   Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(It->Fixup, Width), Fault});
 }
 
+inline const X86LinuxBugEntry *
+x86LinuxBugAt(const BinaryImage &Image, va_t Site,
+              llvm::ArrayRef<X86LinuxBugEntry> Entries) {
+  const auto It =
+      std::lower_bound(Entries.begin(), Entries.end(), Site,
+                       [](const auto &E, va_t VA) { return E.Site < VA; });
+  if (It == Entries.end() || It->Site != Site ||
+      Image.hasBytePatchIn(Site, 2) ||
+      Image.hasBytePatchIn(It->Record, It->File == InvalidVA ? 8 : 12))
+    return nullptr;
+  return It;
+}
+
 inline bool liftX86LinuxWarning(const BinaryImage &Image, va_t Site,
                                 unsigned Size, std::vector<LowOp> &Ops) {
-  if (Size != 2 || Ops.size() != 1 || Ops[0].Opcode != NdOp::INTRINSIC ||
-      Ops[0].NumInputs != 1 || !Ops[0].Inputs[0].isConst() ||
-      Ops[0].Inputs[0].Offset != unsigned(Intrinsic::Ud2))
+  if (!isX86Ud2(Ops, Size))
     return false;
-  const auto &Warnings = Image.X86LinuxSites->Warnings;
-  const auto It =
-      std::lower_bound(Warnings.begin(), Warnings.end(), Site,
-                       [](const auto &W, va_t VA) { return W.Site < VA; });
-  if (It == Warnings.end() || It->Site != Site ||
-      Image.hasBytePatchIn(Site, Size) ||
-      Image.hasBytePatchIn(It->Record, It->File == InvalidVA ? 8 : 12))
+  const auto *It = x86LinuxBugAt(Image, Site, Image.X86LinuxSites->Warnings);
+  if (!It)
     return false;
   Ops.clear();
   LiftStateBase Lift(Site, Size, Ops);

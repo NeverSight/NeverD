@@ -5688,6 +5688,74 @@ unsigned countSites(const MedFunc &F, Intrinsic Id) {
 }
 } // namespace
 
+TEST(X86LinuxKernelSource, FatalBugInCalleeDoesNotReachNextColdPartition) {
+  // The cold call ends at an unrelated function. Adjacency is not proof
+  // that the call cannot return; only a fatal helper on every path is.
+  enum class Kind { Bug, Warning, ReturningArm, PatchedSite, PatchedRecord };
+  for (Arch A : {Arch::X64, Arch::X86})
+    for (Kind K : {Kind::Bug, Kind::Warning, Kind::ReturningArm,
+                   Kind::PatchedSite, Kind::PatchedRecord}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(unsigned(K));
+      const uint8_t Arg = A == Arch::X64 ? 0xff : 0xc0;
+      const bool Verbose = A == Arch::X64;
+      auto I = linkedSiteImage(
+          A, {0x85, Arg,  0x74, 2,    0xc3, 0xcc, // test; jz first.cold; ret
+              0xe8, 5,    0,    0,    0,          // first.cold: call report
+              0x0f, 0xae, 0xe8, 0xc3, 0xcc,       // other.cold: lfence; ret
+              0x85, Arg,  0x75, 0,    0x0f, 0x0b, 0xc3}, // report: UD2; ret
+          "__bug_table", Verbose ? 12 : 8);
+      if (K == Kind::ReturningArm)
+        I.Segments.front().Data[19] = 2; // the other arm bypasses UD2
+      I.Symbols.front().Name = "first";
+      I.Symbols.front().Size = 5;
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      I.addSymbol("first.cold", Entry + 6, 5, true).Origin = NameOrigin::Stated;
+      I.addSymbol("other.cold", Entry + 11, 4, true).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("report", Entry + 16, 7, true).Origin = NameOrigin::Stated;
+      bugRecord(I, 0, Entry + 20, Verbose, K == Kind::Warning ? 0x903 : 0);
+      readX86LinuxPatchSites(I);
+      if (K == Kind::PatchedSite)
+        I.BytePatchRanges.emplace_back(Entry + 21, 1);
+      if (K == Kind::PatchedRecord)
+        I.BytePatchRanges.emplace_back(SiteTable + (Verbose ? 10 : 4), 1);
+      for (va_t Extra : {InvalidVA, Entry + 16}) {
+        SCOPED_TRACE(Extra);
+        checkKernelProjection(
+            I,
+            [&](const MedFunc &F, llvm::StringRef C) {
+              bool Report = false, Next = false;
+              for (const auto &B : F.Blocks)
+                for (const auto &Op : B.Ops) {
+                  if (Op.Dead || Op.Opcode != NdOp::CALL)
+                    continue;
+                  if (Op.Addr == Entry + 6) {
+                    Report = true;
+                    EXPECT_EQ(Op.DoesNotReturn, K == Kind::Bug) << C.str();
+                  }
+                  Next |= Op.Addr == Entry + 11;
+                }
+              EXPECT_TRUE(Report) << C.str();
+              EXPECT_EQ(Next, K != Kind::Bug) << C.str();
+              EXPECT_FALSE(F.DoesNotReturn);
+              EXPECT_TRUE(C.contains("report(")) << C.str();
+              // When the body is selected LLVM may itself prove an
+              // unannotated trap unreachable. Check the conservative
+              // MedIR edge above even in that case.
+              if (Extra == InvalidVA || K == Kind::Bug || K == Kind::Warning ||
+                  K == Kind::ReturningArm)
+                EXPECT_EQ(C.contains("other_cold("), K != Kind::Bug) << C.str();
+              if (Extra != InvalidVA) {
+                EXPECT_EQ(C.contains("__bug_table"), K == Kind::Warning);
+                EXPECT_EQ(C.contains("__builtin_trap"), K != Kind::Warning);
+              }
+            },
+            Extra);
+      }
+    }
+}
+
 TEST(X86LinuxKernelSource, WarnResumesThroughAdjacentUd2ButBugDoesNot) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Verbose : {true, false}) {
@@ -7247,6 +7315,49 @@ TEST(X86LinuxKernelSource, StackFormatKeepsTheWholeArgumentList) {
     EXPECT_TRUE(Call.contains("%u%u%u%u%u%u")) << Text.str();
     EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, I386LoggerOnlyConsumesProvedIncomingWords) {
+  // The wrapper gets three regparm inputs and a stack word. It passes
+  // that word, ECX, EDX and a field of *EAX to a cdecl logger. With the
+  // shorter format the register pushes are outside the argument list.
+  for (bool Full : {true, false}) {
+    SCOPED_TRACE(Full);
+    auto I = linkedSiteImage(Arch::X86,
+                             {0xff, 0x30, 0x52, 0x51, 0xff, 0x74, 0x24, 0x10,
+                              0x68, 0,    0,    0,    0,    0xe8, 4,    0,
+                              0,    0,    0x83, 0xc4, 0x14, 0xc3, 0xc3},
+                             ".rodata", 16);
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 9,
+                                     SiteTable);
+    I.Symbols.front().Size = 22;
+    I.addSymbol("_printk", Entry + 22, 1, true).Origin = NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    llvm::StringRef Format = Full ? "%s%px%u%u" : "%s";
+    std::copy(Format.begin(), Format.end(), I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      auto Has = [&](uint64_t R) {
+        return llvm::any_of(F.Params, [=](const MedVar &P) {
+          return P.RegOff == R && P.Id >= 0;
+        });
+      };
+      EXPECT_EQ(Has(x86reg::RDX), Full) << C.str();
+      EXPECT_EQ(Has(x86reg::RCX), Full) << C.str();
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Args = F.CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), Full ? 5u : 2u) << C.str();
+      if (Full) {
+        EXPECT_EQ(Args[2].RegOff, x86reg::RCX) << C.str();
+        EXPECT_EQ(Args[3].RegOff, x86reg::RDX) << C.str();
+        EXPECT_FALSE(C.contains("__entry")) << C.str();
+      }
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, ScheduledSystemReadKeepsPushedCdeclArguments) {

@@ -56,6 +56,14 @@ checkedInstructionOperations(const LowBlock &Block,
   return Ops;
 }
 
+/// UD2 alone is not a no-return contract for callers.
+inline bool isX86Ud2(llvm::ArrayRef<LowOp> Ops, unsigned Size) {
+  return Size == 2 && Ops.size() == 1 && Ops[0].Opcode == NdOp::INTRINSIC &&
+         !Ops[0].Output.Size && Ops[0].NumInputs == 1 &&
+         Ops[0].Inputs[0].isConst() &&
+         Ops[0].Inputs[0].Offset == unsigned(Intrinsic::Ud2);
+}
+
 /// Check the shape of an already non-resumable instruction. The image and
 /// its ABI decide whether the builder may set that flag in the first place.
 inline bool

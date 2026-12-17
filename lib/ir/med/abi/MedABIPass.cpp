@@ -4086,7 +4086,7 @@ void recoverCallAbi(
         StackDeltas.invalidate();
 
       const bool MayForwardRegparm =
-          LocalRegparm && EntryBlock && !Func.ExactRegisterParameters &&
+          KernelRegparm && EntryBlock && !Func.ExactRegisterParameters &&
           !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
           !Func.SkippedSSA;
       const auto RegparmInput = [&](const MedVar &V) {
@@ -4128,7 +4128,7 @@ void recoverCallAbi(
         const auto ForwardedWord = [&](int K, const MedVar &V) {
           return KernelStackPrefix && K < CalleeArgs && !HeaderVariadic &&
                  !OpenVariadicArity && V.Size == TRI.PointerSize &&
-                 MayForwardRegparm && RegparmInput(V);
+                 LocalRegparm && MayForwardRegparm && RegparmInput(V);
         };
         bool OnTop = true;
         for (int K = MaxArgs - 1; K >= 0; --K) {
@@ -5654,12 +5654,41 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
+      bool CompleteLogger = false;
+      // Discard adjacent locals only after the entire proved argument
+      // run is present. Wide conversions never supply this word bound.
+      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
+          *LoggerWords <= StackPart.size() &&
+          StackPartOffsets.size() == StackPart.size()) {
+        size_t I = 0;
+        while (I < *LoggerWords && StackPart[I].Size == 4 &&
+               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
+          ++I;
+        if (I == *LoggerWords) {
+          CompleteLogger = true;
+          StackPart.resize(I);
+          StackPartOffsets.resize(I);
+          // cdecl reaches the format through stack stores, not through
+          // LowToMed's register binder. Carry the same exact operands
+          // into HighC and LLVM only after proving every stack position.
+          if (LoggerPointers && I <= limits::kMaxBoundSourceCallArgs &&
+              Op.NumInputs == 1 && !Op.SourceCallHint &&
+              !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+              CI.Args.empty()) {
+            for (const auto &Word : StackPart)
+              Op.addInput(Word);
+            Op.ExactArguments = true;
+            Op.ExactPointerInputs = LoggerPointers;
+          }
+        }
+      }
       // i386 can move EDX:EAX to ECX:EDX or push an incoming word for
       // a later stack argument. Bind the original entry identity, not the
       // outgoing position. An unused register or a push around a call is
       // not an argument: require a consumed slot or an explicit setup
       // for a call without a summary.
-      if (MayForwardRegparm && FoundFP.empty()) {
+      if (MayForwardRegparm && FoundFP.empty() &&
+          (LocalRegparm || CompleteLogger)) {
         auto Forward = [&](MedVar V) {
           if (V.Size != TRI.PointerSize)
             return;
@@ -5702,8 +5731,13 @@ void recoverCallAbi(
                RegparmSetup[Slot] >= 0))
             Forward(IntPart[I]);
         }
-        if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
-            IntPart.size() == static_cast<size_t>(CalleeRegArgs))
+        // The variadic callee takes no registers, but the caller may
+        // have pushed its own regparm inputs into these proved slots.
+        if (CompleteLogger) {
+          for (const auto &Word : StackPart)
+            Forward(Word);
+        } else if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
+                   IntPart.size() == static_cast<size_t>(CalleeRegArgs))
           for (size_t I = 0;
                I < StackPart.size() && I < size_t(CalleeArgs - CalleeRegArgs);
                ++I)
@@ -5757,32 +5791,6 @@ void recoverCallAbi(
               CallLaneOps.push_back(std::move(Load));
               FoundFP.clear();
             }
-          }
-        }
-      }
-      // Discard adjacent locals only after the entire proved argument
-      // run is present. Wide conversions never supply this word bound.
-      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
-          *LoggerWords <= StackPart.size() &&
-          StackPartOffsets.size() == StackPart.size()) {
-        size_t I = 0;
-        while (I < *LoggerWords && StackPart[I].Size == 4 &&
-               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
-          ++I;
-        if (I == *LoggerWords) {
-          StackPart.resize(I);
-          StackPartOffsets.resize(I);
-          // cdecl reaches the format through stack stores, not through
-          // LowToMed's register binder. Carry the same exact operands
-          // into HighC and LLVM only after proving every stack position.
-          if (LoggerPointers && I <= limits::kMaxBoundSourceCallArgs &&
-              Op.NumInputs == 1 && !Op.SourceCallHint &&
-              !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
-              CI.Args.empty()) {
-            for (const auto &Word : StackPart)
-              Op.addInput(Word);
-            Op.ExactArguments = true;
-            Op.ExactPointerInputs = LoggerPointers;
           }
         }
       }

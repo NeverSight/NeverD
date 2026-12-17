@@ -18237,7 +18237,11 @@ For linked i386 and amd64 Linux kernel ELFs, the loader indexes verified
 BUGFLAG_WARNING resumes at the next instruction. The warning still executes
 UD2; both source routes retain the file relocation, line and flags (or the
 compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
-terminal. A hard function boundary conflicting with a WARN is incomplete.
+terminal. Only a fatal entry with unchanged instruction and record bytes
+can justify a no-return marker on UD2. To rule out a return into adjacent
+cold code, the callee proof must cover every reachable path. A bare UD2 or
+an adjacent symbol alone does not prove the call cannot return.
+A hard function boundary conflicting with a WARN is incomplete.
 When successive conditions read the same word through the same SSA base
 and displacement and the second guards a BUG or WARN, both routes retain the
 two machine reads as volatile accesses. In particular, a flag tested by
@@ -18281,8 +18285,12 @@ A null check on an indirect target does not identify the first argument
 of the call.
 
 For i386 regparm, a word pushed from a live-in register into a required
-stack slot of a fixed kernel call is not alignment padding. A bare return
-can also leave EAX unchanged on just one edge. In both x86 C projections
+stack slot of a fixed kernel call is not alignment padding. A variadic
+logger also consumes incoming words when its format proves the word
+count and the complete stack prefix agrees. Bind those words to the
+caller's registers, not to the logger's cdecl positions. Pushes beyond
+that prefix are not evidence of parameters.
+A bare return can also leave EAX unchanged on just one edge. In both x86 C projections
 an unambiguous embedded DWARF C definition can establish a void return
 when the symbol, entry and extent agree. A line match alone cannot.
 Such a definition outranks a libc name match, including when the last
