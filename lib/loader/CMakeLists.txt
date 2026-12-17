@@ -59,6 +59,7 @@ add_neverd_component_library(NeverDLoader
   CIL/CILNames.cpp
   CIL/CILReferences.cpp
   CIL/CILSignature.cpp
+  NE/NECode.cpp
   NE/NEModule.cpp
   Wasm/WasmCode.cpp
   Wasm/WasmModule.cpp

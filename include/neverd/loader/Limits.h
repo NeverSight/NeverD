@@ -285,6 +285,10 @@ inline constexpr uint32_t kMaxCILStackHeight = 0xFFFF;
 /// these bound a module whose segments share bytes and records.
 inline constexpr uint32_t kMaxNERelocationRecords = uint32_t(1) << 20;
 inline constexpr uint32_t kMaxNEChainLocations = uint32_t(1) << 22;
+/// The most instructions a listing of an NE module's code decodes, over all
+/// of its segments (lib/loader/NE/NECode.cpp): each segment holds at most
+/// 64 KiB, but a module may hold thousands of segments.
+inline constexpr uint32_t kMaxNECodeInstructions = uint32_t(1) << 22;
 
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.

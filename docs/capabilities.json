@@ -15036,13 +15036,16 @@
       "status": "experimental",
       "owner": "loader",
       "targets": [
-        "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory"
+        "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory",
+        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule"
       ],
       "docs": [
         "docs/ne.md"
       ],
       "limitations": [
-        "NeverD does not decode or lift 16-bit x86 code: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "NeverD lists 16-bit x86 code but does not lift it: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "The code listing does not follow indirect jumps or calls. An entry the module does not export and the target of any other internal relocation may name data, and are listed only as candidates.",
+        "The decoder names CWD and CBW in 16-bit code after their 32-bit forms, CDQ and CWDE.",
         "A part the format does not allow (a segment's bytes past the file's end, a relocation's unknown kind or target, a chain that leaves its segment or repeats) is listed with its problem, not refused: whoever uses the part refuses it.",
         "An OS/2 module's resources are its last segments; the reader reads the resource directory of Windows modules only.",
         "Chains of more than one location, and low-byte, 48-bit and 32-bit relocations, are read as the format states them: no linker the reader was compared on writes them."
@@ -15129,7 +15132,139 @@
           "runner": "gtest",
           "target": "NeverDNEModuleTests",
           "source": "unittests/loader/NEModuleTests.cpp",
-          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotDecodeItsCode",
+          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotLiftItsCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.FollowsTransfersAndNamesWhatFarCallsGoTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.OnlyExportedEntriesAreProvenRoots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.CodeMayEnterAnInstructionThatEndsWithIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.CodeOutOfStepWithAListedInstructionIsAConflict",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.WhereACallReturnsIsDecodedLastAndMayConflict",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.AReturnPointHoldsOtherCodeOnlyBehindPrefixes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.AReturnPointListedFirstIsDroppedForCodeInsideIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.ACandidateNeverHoldsNorRefutesProvenCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.TrapsEndAFlowAndNearTargetsFollowTheOperandSize",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.RelocationsCheckTheListing",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.IteratedSegmentsAreNotListed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.TheLimitBoundsTheInstructionsAModuleTakes",
           "platforms": [
             "darwin",
             "linux",
@@ -15142,7 +15277,8 @@
         "python": [],
         "cli": [
           "neverd ne",
-          "neverd ne --json"
+          "neverd ne --json",
+          "neverd ne --code"
         ],
         "json": []
       }

@@ -326,8 +326,8 @@ std::string Loader::describeRefusal(const std::filesystem::path &Path) {
       ne::hasNEHeader(llvm::arrayRefFromStringRef((*Buffer)->getBuffer())))
     return pathToUTF8(Path) +
            ": a segmented (NE) module for 16-bit Windows or OS/2; NeverD "
-           "reads its structure (neverd ne) but does not decode or lift its "
-           "16-bit x86 code";
+           "lists its structure and its 16-bit x86 code (neverd ne --code) "
+           "but does not lift that code";
   if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Name)
     return pathToUTF8(Path) +
            ": only its name ties it to EVM bytecode, a name other tools give "

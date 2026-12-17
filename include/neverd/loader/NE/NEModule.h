@@ -13,8 +13,8 @@
 /// tables the file does not hold, or that asks more than the loader's
 /// limits, fails to read; a part the format does not allow is read as the
 /// file states it, with a problem that says what is wrong, for whoever uses
-/// the part to refuse.  It reads structure only: no part of NeverD decodes
-/// or lifts 16-bit x86 code.
+/// the part to refuse.  It reads structure only: NECode lists the code
+/// segments' 16-bit x86 code, which no part of NeverD lifts.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_NE_NEMODULE_H

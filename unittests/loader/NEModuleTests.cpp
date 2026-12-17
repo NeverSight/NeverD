@@ -6,7 +6,7 @@
 /// \file
 /// Reading NE modules the tests lay out: every table of a library, the
 /// chains of relocated locations, malformed modules, and how identify and a
-/// load name a module whose 16-bit code NeverD does not decode.
+/// load name a module whose 16-bit code NeverD does not lift.
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
@@ -642,7 +642,7 @@ TEST(NEModule, OnlyAnNEHeaderNamesTheFormat) {
   EXPECT_FALSE(hasNEHeader(Bytes(S.File.begin(), S.File.begin() + 0x30)));
 }
 
-TEST(NEModule, IdentifyAndALoadSayNeverDDoesNotDecodeItsCode) {
+TEST(NEModule, IdentifyAndALoadSayNeverDDoesNotLiftItsCode) {
   const Sample S = sample();
   llvm::SmallString<128> Path;
   ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("ne-module", "dll", Path));
@@ -658,7 +658,7 @@ TEST(NEModule, IdentifyAndALoadSayNeverDDoesNotDecodeItsCode) {
   EXPECT_EQ(Rows[0].Row, LoadRow::NE);
   EXPECT_EQ(Rows[0].Description, "Segmented executable for Windows (NE)");
   EXPECT_FALSE(Rows[0].Loadable);
-  EXPECT_NE(Rows[0].Reason.find("does not decode 16-bit x86 code"),
+  EXPECT_NE(Rows[0].Reason.find("does not lift 16-bit x86 code"),
             std::string::npos)
       << Rows[0].Reason;
   // The bytes of 16-bit code would read as another mode's.
@@ -667,10 +667,11 @@ TEST(NEModule, IdentifyAndALoadSayNeverDDoesNotDecodeItsCode) {
   EXPECT_FALSE(Loader);
   EXPECT_NE(Refusal.find("a segmented (NE) module"), std::string::npos)
       << Refusal;
+  EXPECT_NE(Refusal.find("does not lift that code"), std::string::npos)
+      << Refusal;
 
   // Identifying a file reads its header alone: a module whose body asks
-  // past the loader's limits is still one whose code NeverD does not
-  // decode.
+  // past the loader's limits is still one whose code NeverD does not lift.
   const Bytes Large = sharedSegments(
       neverd::limits::loader::kMaxNERelocationRecords / 0xFFFF + 1, 0xFFFF);
   EXPECT_NE(failureOf(Large).find("relocation records past"),
@@ -684,7 +685,7 @@ TEST(NEModule, IdentifyAndALoadSayNeverDDoesNotDecodeItsCode) {
   llvm::sys::fs::remove(Path);
   ASSERT_FALSE(LargeRows.empty());
   EXPECT_EQ(LargeRows[0].Row, LoadRow::NE);
-  EXPECT_NE(LargeRows[0].Reason.find("does not decode 16-bit x86 code"),
+  EXPECT_NE(LargeRows[0].Reason.find("does not lift 16-bit x86 code"),
             std::string::npos)
       << LargeRows[0].Reason;
 }

@@ -288,6 +288,7 @@ extern llvm::cl::opt<unsigned> PythonFunction, PythonComponent, PythonNative;
 int runScriptRecovery();
 extern llvm::cl::SubCommand IdentifyCmd;
 extern llvm::cl::SubCommand NECmd;
+extern llvm::cl::opt<bool> NECode;
 extern llvm::cl::SubCommand OperandsCmd;
 extern llvm::cl::SubCommand SearchCmd;
 extern llvm::cl::SubCommand SectionsCmd;

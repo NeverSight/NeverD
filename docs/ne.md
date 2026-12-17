@@ -9,9 +9,11 @@ what its tables say:
 ```sh
 build-release/bin/neverd ne WINAPP.EXE
 build-release/bin/neverd ne --json LIBRARY.DLL
+build-release/bin/neverd ne --code WINAPP.EXE
 ```
 
-NeverD reads the structure only. No part of it decodes or lifts 16-bit x86
+With `--code` it lists the 16-bit x86 code of the code segments as well
+(see [The code listing](#the-code-listing)). No part of NeverD lifts that
 code, so loading an NE module (`decompile`, `info`) fails and says so, and
 `neverd identify` lists the module's row as one NeverD cannot load, instead
 of guessing a processor from its bytes.
@@ -66,3 +68,57 @@ differently.
 
 An OS/2 module's resources are its last segments, which the segment table
 lists; the reader reads the resource directory of Windows modules only.
+
+## The code listing
+
+`neverd ne --code` decodes each code segment in 16-bit mode
+(`lib/loader/NE/NECode.cpp`) and lists every instruction it reaches with
+its address (`segment:offset`), bytes and text, and the relocations whose
+locations lie in its bytes, which the loader patches: a far call's import
+shows as `far pointer of KERNEL.@91`, an internal one as its segment and
+offset. A data segment, an iterated segment (its bytes are not the
+segment's own) and a segment with a problem are not listed, with the
+reason.
+
+It decodes from these roots, in this order:
+
+| Root | Tier |
+|---|---|
+| The entry point (CS:IP) | Proven |
+| Each entry the module exports | Proven |
+| The target of a jump or call a proven instruction names, near or far through its relocation | Proven |
+| Where a proven call or interrupt returns | Proven, decoded after every root and target above |
+| An entry the module does not export, and the target of any other internal relocation | Candidate, marked `?` |
+
+A linker makes an entry for every far reference into a movable segment, to
+data as well as to code, so an entry the module does not export, like the
+target of a far pointer, may name data: such code is listed only as a
+candidate, and a candidate never holds or replaces proven code. A near
+target with a 16-bit operand size wraps within the segment's 64 KiB, and the
+operand names the wrapped target; a 32-bit one past 64 KiB is noted and not
+followed. A flow ends at a return, a jump, a halt, and `UD0`, `UD1` or
+`UD2`; an indirect jump or call is not followed.
+
+Code may enter an instruction past its first byte, as a jump into the
+immediate of `test ax, imm16` does to skip what falls through. Such an
+instruction is listed when it ends where the enclosing one ends, and marked
+as inside it. Where a call returns, the bytes may be padding after a call
+that does not return, so there the instruction may hold other code only
+behind segment, lock or repeat prefixes; a return point that holds other
+code otherwise is not listed, nor anything decoded only from it. Any other
+overlap is a conflict, which the listing states where it stops, as it does
+for bytes that do not decode or that run past the segment.
+
+The relocations check the listing. An operand's relocation lies inside its
+instruction after the first byte, and a system fixup marks the first byte
+of an x87 instruction's `WAIT` (or the `NOP` before one), which the loader
+rewrites into an emulator interrupt. Each segment's problems list the
+relocations in proven code that break this rule; counts give the locations
+in proven code, in candidate code (and how many of those break it), and in
+bytes nothing reached. A module whose listing would take more than
+`kMaxNECodeInstructions` instructions fails to list.
+
+The JSON form adds a `code` object, with the roots and, per segment, the
+instructions, decode failures, problems and location counts. The decoder
+names two 16-bit instructions after their 32-bit forms: `cwd` (`99`) as
+`cdq`, and `cbw` (`98`) as `cwde`.

@@ -207,6 +207,10 @@ cl::SubCommand IdentifyCmd("identify",
                            "dialog does");
 cl::SubCommand NECmd("ne", "List a 16-bit NE module's segments, relocations, "
                            "entry points, imports and resources");
+cl::opt<bool> NECode("code",
+                     cl::desc("List the module's 16-bit code as well, decoded "
+                              "from its entry points"),
+                     cl::sub(NECmd));
 cl::SubCommand StringsCmd("strings", "Scan binary for strings");
 cl::SubCommand XrefsCmd("xrefs", "Show cross-references for address");
 cl::SubCommand FuncsCmd("funcs", "List discovered functions");

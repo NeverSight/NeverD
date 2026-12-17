@@ -7,14 +7,16 @@
 /// `neverd ne` lists what an NE module's tables say: its segments, the
 /// relocations each segment's bytes take, its entry points and their names,
 /// the modules it imports from, and its resources, with any part the format
-/// does not allow and why.  NeverD reads no further: it does not decode or
-/// lift the module's 16-bit x86 code.
+/// does not allow and why.  With --code it lists the 16-bit code too, as
+/// NECode decodes it; no part of NeverD lifts that code.
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
 
+#include "neverd/loader/NE/NECode.h"
 #include "neverd/loader/NE/NEModule.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/FormatVariadic.h"
@@ -24,6 +26,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <string>
+#include <vector>
 
 using namespace llvm;
 
@@ -104,7 +107,7 @@ std::string resourceType(const ne::ResourceType &Type) {
                       : formatv("{0} ({1})", Name, *Type.Id).str();
 }
 
-json::Value toJSON(const ne::Module &Module) {
+json::Object toJSON(const ne::Module &Module) {
   json::Array Segments;
   for (const ne::Segment &Seg : Module.Segments) {
     json::Array Relocations;
@@ -219,10 +222,110 @@ json::Value toJSON(const ne::Module &Module) {
       {"entries", std::move(Entries)},
       {"unbound_names", std::move(Unbound)},
       {"resources", std::move(Resources)},
-      {"code_decoded", false}};
+      {"code_lifted", false}};
   if (!Module.ResourceProblem.empty())
     Root["resource_problem"] = Module.ResourceProblem;
   return Root;
+}
+
+/// Writes the listing as the value of the module's "code" key.  It is
+/// streamed: a listing holds one object per instruction.
+void writeCode(json::OStream &J, const ne::Module &Module,
+               llvm::ArrayRef<uint8_t> File, const ne::CodeListing &Code) {
+  J.attributeObject("code", [&] {
+    J.attributeArray("roots", [&] {
+      for (const ne::CodeRoot &R : Code.Roots)
+        J.object([&] {
+          J.attribute("kind", ne::rootKindName(R.Kind));
+          J.attribute("offset", R.Offset);
+          J.attribute("segment", R.Segment);
+        });
+    });
+    J.attributeArray("segments", [&] {
+      for (const ne::SegmentCode &S : Code.Segments)
+        J.object([&] {
+          if (!S.Skipped.empty()) {
+            J.attribute("segment", S.Segment);
+            J.attribute("skipped", S.Skipped);
+            return;
+          }
+          const ne::Segment &Seg = Module.Segments[S.Segment - 1];
+          J.attributeArray("decode_failures", [&] {
+            for (const ne::DecodeFailure &F : S.DecodeFailures)
+              J.object([&] {
+                if (F.Candidate)
+                  J.attribute("candidate", true);
+                J.attribute("offset", F.Offset);
+                J.attribute("why", F.Why);
+              });
+          });
+          J.attributeArray("instructions", [&] {
+            for (const ne::CodeInstruction &I : S.Instructions)
+              J.object([&] {
+                J.attribute("bytes", toHex(File.slice(uint64_t(Seg.FileOffset) +
+                                                          I.Offset,
+                                                      I.Length),
+                                           /*LowerCase=*/true));
+                if (I.Candidate)
+                  J.attribute("candidate", true);
+                J.attributeArray("fixups", [&] {
+                  for (const size_t F : I.Fixups)
+                    J.object([&] {
+                      J.attribute("additive", Seg.Relocations[F].Additive);
+                      J.attribute("source",
+                                  sourceName(Seg.Relocations[F].Source));
+                      J.attribute("target", target(Module, Seg.Relocations[F]));
+                    });
+                });
+                if (I.Inside)
+                  J.attribute("inside", *I.Inside);
+                J.attribute("length", I.Length);
+                J.attribute("mnemonic", I.Mnemonic);
+                J.attribute("offset", I.Offset);
+                J.attribute("operands", I.Operands);
+              });
+          });
+          J.attributeArray("problems", [&] {
+            for (const std::string &P : S.Problems)
+              J.value(P);
+          });
+          J.attributeObject("relocation_locations", [&] {
+            J.attribute("candidate", S.LocationsCandidate);
+            J.attribute("candidate_conflicting",
+                        S.LocationsCandidateConflicting);
+            J.attribute("listed", S.LocationsListed);
+            J.attribute("unreached", S.LocationsUnreached);
+          });
+          J.attribute("segment", S.Segment);
+        });
+    });
+  });
+}
+
+/// Writes the module's structure, and its listing where there is one, as
+/// one JSON object with its keys in order.
+void writeJSON(const ne::Module &Module, llvm::ArrayRef<uint8_t> File,
+               const ne::CodeListing *Code, raw_ostream &OS) {
+  const json::Object Root = toJSON(Module);
+  std::vector<const json::Object::value_type *> Keys;
+  for (const auto &Entry : Root)
+    Keys.push_back(&Entry);
+  llvm::sort(Keys,
+             [](const auto *A, const auto *B) { return A->first < B->first; });
+  json::OStream J(OS, /*IndentSize=*/2);
+  J.object([&] {
+    bool CodeWritten = Code == nullptr;
+    for (const auto *Entry : Keys) {
+      if (!CodeWritten && Entry->first.str() > "code") {
+        writeCode(J, Module, File, *Code);
+        CodeWritten = true;
+      }
+      J.attribute(Entry->first, Entry->second);
+    }
+    if (!CodeWritten)
+      writeCode(J, Module, File, *Code);
+  });
+  OS << "\n";
 }
 
 void printText(const ne::Module &Module, raw_ostream &OS) {
@@ -248,8 +351,8 @@ void printText(const ne::Module &Module, raw_ostream &OS) {
     OS << "Entry point " << address(Module.EntrySegment, Module.EntryOffset)
        << ", initial stack " << address(Module.StackSegment, Module.StackOffset)
        << "\n";
-  OS << "NeverD reads this structure only; it does not decode or lift the "
-        "module's 16-bit x86 code.\n";
+  OS << "NeverD lists this module's structure, and with --code its code; it "
+        "does not lift the module's 16-bit x86 code.\n";
   OS << "\nSegments (" << Module.Segments.size() << "):\n";
   for (size_t I = 0; I < Module.Segments.size(); ++I) {
     const ne::Segment &Seg = Module.Segments[I];
@@ -324,6 +427,47 @@ void printText(const ne::Module &Module, raw_ostream &OS) {
   }
 }
 
+void printCode(const ne::Module &Module, llvm::ArrayRef<uint8_t> File,
+               const ne::CodeListing &Code, raw_ostream &OS) {
+  OS << "\nCode, decoded from " << Code.Roots.size() << " roots:";
+  for (const ne::CodeRoot &R : Code.Roots)
+    OS << " " << address(R.Segment, R.Offset) << " ("
+       << ne::rootKindName(R.Kind) << ")";
+  OS << "\n";
+  for (const ne::SegmentCode &S : Code.Segments) {
+    if (!S.Skipped.empty()) {
+      OS << "\nSegment " << S.Segment << " is not listed: " << S.Skipped
+         << "\n";
+      continue;
+    }
+    const ne::Segment &Seg = Module.Segments[S.Segment - 1];
+    OS << "\nCode of segment " << S.Segment << " (" << S.Instructions.size()
+       << " instructions; relocation locations: " << S.LocationsListed
+       << " in listed code, " << S.LocationsCandidate << " in candidate code ("
+       << S.LocationsCandidateConflicting << " where the code cannot hold it), "
+       << S.LocationsUnreached << " unreached):\n";
+    for (const ne::CodeInstruction &I : S.Instructions) {
+      const std::string Bytes = toHex(
+          File.slice(uint64_t(Seg.FileOffset) + I.Offset, I.Length), true);
+      OS << (I.Candidate ? "? " : "  ") << address(S.Segment, I.Offset) << "  "
+         << left_justify(Bytes, 14) << "  " << left_justify(I.Mnemonic, 7)
+         << " " << I.Operands;
+      for (const size_t F : I.Fixups)
+        OS << "  ; " << sourceName(Seg.Relocations[F].Source)
+           << (Seg.Relocations[F].Additive ? " added to " : " of ")
+           << target(Module, Seg.Relocations[F]);
+      if (I.Inside)
+        OS << "  ; inside the instruction at " << address(S.Segment, *I.Inside);
+      OS << "\n";
+    }
+    for (const ne::DecodeFailure &F : S.DecodeFailures)
+      OS << (F.Candidate ? "? " : "  ") << address(S.Segment, F.Offset) << "  ("
+         << F.Why << ")\n";
+    for (const std::string &P : S.Problems)
+      OS << "  problem: " << P << "\n";
+  }
+}
+
 } // namespace
 
 int runNEModule() {
@@ -345,10 +489,23 @@ int runNEModule() {
                        << "\n";
     return 1;
   }
+  std::optional<ne::CodeListing> Code;
+  if (NECode) {
+    auto Listed = ne::listCode(*Module, Bytes);
+    if (!Listed) {
+      WithColor::error() << InputFile << ": " << toString(Listed.takeError())
+                         << "\n";
+      return 1;
+    }
+    Code = std::move(*Listed);
+  }
   if (JsonOutput)
-    outs() << formatv("{0:2}", toJSON(*Module)) << "\n";
-  else
+    writeJSON(*Module, Bytes, Code ? &*Code : nullptr, outs());
+  else {
     printText(*Module, outs());
+    if (Code)
+      printCode(*Module, Bytes, *Code, outs());
+  }
   return 0;
 }
 
