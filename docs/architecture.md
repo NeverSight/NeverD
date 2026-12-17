@@ -18289,7 +18289,10 @@ stack slot of a fixed kernel call is not alignment padding. A variadic
 logger also consumes incoming words when its format proves the word
 count and the complete stack prefix agrees. Bind those words to the
 caller's registers, not to the logger's cdecl positions. Pushes beyond
-that prefix are not evidence of parameters.
+that prefix are not evidence of parameters. When a split continuation
+reads from its parent's EBP, its physical input list can also contain a
+forwarded register not read locally. Keep just the proven carriers in
+regparm order before the inherited inputs; do not fill unused positions.
 A bare return can also leave EAX unchanged on just one edge. In both x86 C projections
 an unambiguous embedded DWARF C definition can establish a void return
 when the symbol, entry and extent agree. A line match alone cannot.

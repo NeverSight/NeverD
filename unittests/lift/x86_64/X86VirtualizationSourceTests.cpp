@@ -4823,6 +4823,45 @@ TEST(X86LinuxKernelSource, InheritedFrameKeepsForwardedAndStoredRegisters) {
   });
 }
 
+TEST(X86LinuxKernelSource, InheritedFrameKeepsOnlyForwardedRegparmWords) {
+  // A cold continuation supplies EAX and ECX from its parent's frame.
+  // Only EDX flows through untouched, unless the caller overwrites it.
+  for (bool Forward : {true, false}) {
+    SCOPED_TRACE(Forward);
+    std::vector<uint8_t> Code;
+    if (!Forward)
+      Code.insert(Code.end(), {0xba, 7, 0, 0, 0}); // mov edx, 7
+    Code.insert(Code.end(), {0x6a, 1, 0x8b, 0x4d, 4, 0x8b, 0x45, 0xe8, 0xe8, 4,
+                             0, 0, 0, 0x83, 0xc4, 4, 0xc3});
+    const size_t Offset = Code.size();
+    // add eax,edx; add eax,ecx; add eax,[esp+4]; ret
+    Code.insert(Code.end(), {1, 0xd0, 1, 0xc8, 3, 0x44, 0x24, 4, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Offset;
+    I.addSymbol("consume_words", Entry + Offset, 9, true).Origin =
+        NameOrigin::Stated;
+    for (va_t Extra : {InvalidVA, Entry + Offset})
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &Args = F.CallInfos.front().Args;
+            ASSERT_EQ(Args.size(), 4u) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+            ASSERT_EQ(F.Params.size(), Forward ? 2u : 1u) << C.str();
+            EXPECT_EQ(F.Params.back().RegOff, x86reg::RBP);
+            if (Forward) {
+              EXPECT_EQ(F.Params.front().RegOff, x86reg::RDX);
+              EXPECT_EQ(Args[1].RegOff, x86reg::RDX);
+            } else {
+              EXPECT_TRUE(Args[1].isConst());
+              EXPECT_EQ(Args[1].ConstVal, 7u);
+            }
+          },
+          Extra);
+  }
+}
+
 TEST(X86LinuxKernelSource, InheritedFrameKeepsPushedLoadAddresses) {
   // push [ebx+4]; push [edi]; push 1; call log_words; add esp,12
   // mov eax,[ebp-20]; ret. EBX and EDI are addresses, not saved inputs.

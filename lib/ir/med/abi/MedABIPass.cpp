@@ -6139,6 +6139,26 @@ void recoverCallAbi(
     }
   }
 
+  // Inherited i386 frames have a sparse physical order: the regparm
+  // words read locally, then the nonstandard inputs ending in EBP.
+  // A word forwarded untouched can first become visible at call binding.
+  // Merge only those proved words, without filling unused EAX/EDX slots.
+  auto &EntryOrder = Func.IntegerArgumentRegisters;
+  if (KernelRegparm && !PromoteParams.empty() && !EntryOrder.empty() &&
+      EntryOrder.back() == x86reg::RBP && !Func.ExactRegisterParameters &&
+      !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
+      Func.MaxRegisterArguments < 0) {
+    size_t Pos = 0;
+    for (uint64_t Reg : Convention->AlternateRegisterOrder) {
+      if (EntryOrder[Pos] == Reg) {
+        ++Pos;
+      } else if (PromoteParams.count(Reg)) {
+        EntryOrder.insert(EntryOrder.begin() + Pos, Reg);
+        ++Pos;
+      }
+    }
+  }
+
   // The parameters below are numbered in this function's own register
   // order, or, for a forwarder without one, in that of the call it forwards
   // registers to: a forwarder of a function with its own order takes its
