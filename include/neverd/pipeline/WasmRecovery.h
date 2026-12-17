@@ -21,6 +21,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,24 @@ struct WasmRecoveredFunction {
   va_t Entry = 0;
   /// Why it is not in the C, or empty.
   std::string Refusal;
+  /// Whether the recovery read it (WasmRecoveryOptions); a function left
+  /// unselected is named here, neither read nor refused.
+  bool Selected = true;
+  /// The size of its body in the file.
+  uint64_t BodySize = 0;
+};
+
+struct WasmRecoveryOptions {
+  /// The functions to read, by index in the module's function index space
+  /// and by the C name the recovery gives them; with neither, every
+  /// function the module defines.
+  std::vector<uint32_t> Functions;
+  std::vector<std::string> Named;
+  /// False names the functions without reading any code: no C is written.
+  bool ReadCode = true;
+  /// Polled before each function and before the C is written: true stops
+  /// the recovery, which then fails as cancelled.
+  std::function<bool()> Cancelled;
 };
 
 struct WasmRecoveryResult {
@@ -45,10 +64,12 @@ struct WasmRecoveryResult {
 };
 
 /// The C of the module \p Module holds. Fails for a module the reader
-/// refuses; a function it cannot read or lower is left out of the C and
-/// named in the result.
+/// refuses, for a selected index or name the module defines no function
+/// at, and when cancelled; a function it cannot read or lower is left out
+/// of the C and named in the result.
 llvm::Expected<WasmRecoveryResult>
-recoverWasmSource(llvm::ArrayRef<uint8_t> Module);
+recoverWasmSource(llvm::ArrayRef<uint8_t> Module,
+                  const WasmRecoveryOptions &Options = {});
 
 } // namespace neverd
 

@@ -1167,9 +1167,9 @@ TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
         if (Into == View::LLVMC)
           Arguments.push_back("--llvm");
         Arguments.insert(Arguments.end(), {"--language=c", "-o", C, Original});
-        // Code the lifter cannot take fails the request outright, as the
-        // 32-bit ARM deferreturn path Go reaches only by a recovery does:
-        // no C of it calls the runtime's entries either.
+        // Code the lifter cannot take fails a request for whole C, as the
+        // 32-bit ARM deferreturn path Go reaches only by a recovery does in
+        // the LLVM C view: no C of it calls the runtime's entries either.
         if (run(NEVERD_BINARY, Arguments, Dir, Output) != 0) {
           EXPECT_NE(Output.find("decompile failed"), std::string::npos)
               << Output;
@@ -1178,8 +1178,13 @@ TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
         auto Text = llvm::MemoryBuffer::getFile(C);
         ASSERT_TRUE(static_cast<bool>(Text));
         const std::string Source = (*Text)->getBuffer().str();
-        EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
         EXPECT_EQ(Source.find("neverd_go_"), std::string::npos) << Source;
+        // A single function's inspection view keeps the instructions of one
+        // the lifter cannot take whole as partial pseudocode, which is no C
+        // and states no flow (sdk/capi/PartialSource.cpp).
+        if (llvm::StringRef(Source).starts_with("/* Partial pseudocode"))
+          continue;
+        EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
         ++Stated;
       }
     // Each target states the reason for some function.

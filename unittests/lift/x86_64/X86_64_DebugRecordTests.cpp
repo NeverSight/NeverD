@@ -33,9 +33,10 @@ TEST_F(X86_64_DebugRecords, RecordsCCannotSpellKeepMachineTypes) {
   const std::string Source((std::istreambuf_iterator<char>(Ifs)),
                            std::istreambuf_iterator<char>());
   // The record argument arrives in two registers; each is named for the
-  // offset of the bytes it holds.
+  // member it holds, with that member's type, or else for the offset of
+  // its bytes.
   for (const char *Definition :
-       {"flags_sum(Flags* f)", "flags_mode(int64_t f, int64_t f_8)",
+       {"flags_sum(Flags* f)", "flags_mode(Flags* f_next, int64_t f_8)",
         "flags_walk("})
     EXPECT_NE(Source.find(Definition), std::string::npos) << Source;
   // The returned record keeps the recovered result type, and says why.
@@ -73,4 +74,355 @@ TEST_F(X86_64_DebugRecords, RecordsCCannotSpellKeepMachineTypes) {
     EXPECT_TRUE(Run.ok()) << "exit " << Run.exitCode << Source;
   }
 #endif
+}
+
+// A wrapper passes its `sigset_t *` on to sigsuspend's `const sigset_t *`,
+// through the PLT a dynamically linked program calls it by, and main a
+// local's address to sigemptyset, which <signal.h> declares.  C converts a
+// pointer to the parameter's own record itself; glibc's sigset_t is a
+// typedef of an untagged record, so a cast naming `struct __sigset_t` names
+// a type no declaration has.  Both writers' C compiles: LLVM C declared
+// sigsuspend again, from its types, beside <signal.h>'s declaration.
+TEST_F(X86_64_DebugRecords, APointerToTheParametersOwnRecordPassesAsItIs) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("sigset_wrapper.c");
+  std::ofstream(Program) << R"c(
+#include <signal.h>
+#include <stddef.h>
+__attribute__((noinline)) int wait_for(sigset_t *s) { return sigsuspend(s); }
+int main(int c, char **v) {
+  (void)v;
+  sigset_t s;
+  sigemptyset(&s);
+  return c > 5 ? wait_for(&s) : 0;
+}
+)c";
+  const auto Executable = tmpFile("sigset_wrapper");
+  const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
+                                              "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "sigset_wrapper_llvm.c" : "sigset_wrapper_out.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    EXPECT_EQ(Source.find("struct __sigset_t *)"), std::string::npos) << Source;
+    // Both writers write wait_for and main: LLVM C could not spell the
+    // pointer to glibc's anonymous record, and left both out.
+    EXPECT_EQ(Source.find("not-decompiled: wait_for "), std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("not-decompiled: main "), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("sigemptyset("), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+// A program passes its callback to clone, whose header types the parameter
+// `int (*)(void *)`, while LLVM C's definition of the callback types its
+// result as the machine returns it.  The callback converts to the
+// parameter's type, as HighC passes it: LLVM C passed an incompatible
+// function pointer.
+TEST_F(X86_64_DebugRecords, ACallbackTakesTheTypeItsHeaderParameterHas) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("clone_callback.c");
+  std::ofstream(Program) << R"c(
+#define _GNU_SOURCE
+#include <sched.h>
+#include <signal.h>
+static int child(void *arg) { return *(int *)arg; }
+int main(int c, char **v) {
+  (void)v;
+  static char stack[65536];
+  int x = c;
+  return clone(child, stack + sizeof stack, SIGCHLD, &x);
+}
+)c";
+  const auto Executable = tmpFile("clone_callback");
+  const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
+                                              "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "clone_callback_llvm.c" : "clone_callback_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    ASSERT_NE(Source.find("clone("), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types",
+              "-Werror=incompatible-function-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+// A position-dependent program that takes qsort's address makes its PLT
+// entry the routine's canonical address: the program defines that entry by
+// the routine's name, and the entry calls the import, which the unit then
+// names otherwise and declares from its types.  The entry's comparator
+// converts to the parameter as that declaration spells it; qsort's own
+// declaration's `const void *` made an incompatible function pointer.
+TEST_F(X86_64_DebugRecords, ARenamedImportTakesArgumentsAsItsDeclarationSays) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("canonical_plt.c");
+  std::ofstream(Program) << R"c(
+#include <stdlib.h>
+static int by_value(const void *a, const void *b) {
+  return *(const int *)a - *(const int *)b;
+}
+void (*volatile keep)(void *, size_t, size_t,
+                      int (*)(const void *, const void *));
+int main(int c, char **v) {
+  (void)v;
+  int a[4] = {c, 3, 1, 2};
+  keep = qsort;
+  keep(a, 4, sizeof a[0], by_value);
+  return a[0];
+}
+)c";
+  const auto Executable = tmpFile("canonical_plt");
+  const auto Built =
+      exec(NEVERD_TEST_CLANG, {"-O1", "-g", "-fno-pic", "-no-pie",
+                               Program.string(), "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "canonical_plt_llvm.c" : "canonical_plt_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    // The entry's own definition calls the import by another name.
+    if (!LLVM && Source.find("extern void qsort_") == std::string::npos)
+      GTEST_SKIP() << "the linker made qsort's PLT entry no canonical "
+                      "address the program defines";
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types",
+              "-Werror=incompatible-function-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+// A program calls the ten POSIX signal routines the C library's registry
+// lacked.  A unit takes each from <signal.h>, and converts its arguments
+// by what the header's parameters are; declared from their types beside
+// the header, they conflicted with it, and LLVM C assigned psignal's void.
+TEST_F(X86_64_DebugRecords, SignalRoutinesComeFromTheirHeader) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("signal_routines.c");
+  std::ofstream(Program) << R"c(
+#define _GNU_SOURCE
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+__attribute__((noinline)) int use(int c, char **v) {
+  sigset_t s, p;
+  siginfo_t info;
+  struct timespec t = {0, 1};
+  union sigval val;
+  int sig = 0, r = 0;
+  sigemptyset(&s);
+  sigaddset(&s, SIGUSR1);
+  val.sival_int = c;
+  r += sigpending(&p);
+  if (c > 100) r += sigsuspend(&s);
+  if (c > 101) r += sigwait(&s, &sig);
+  if (c > 102) r += sigwaitinfo(&s, &info);
+  if (c > 103) r += sigtimedwait(&s, &info, &t);
+  if (c > 104) r += sigqueue(getpid(), SIGUSR1, val);
+  if (c > 105) r += killpg(getpgrp(), 0);
+  if (c > 106) psignal(SIGUSR1, v[0]);
+  if (c > 107) psiginfo(&info, v[0]);
+  if (c > 108) r += siginterrupt(SIGUSR1, 1);
+  return r + sig;
+}
+int main(int c, char **v) { return use(c, v); }
+)c";
+  const auto Executable = tmpFile("signal_routines");
+  const auto Built =
+      exec(NEVERD_TEST_CLANG, {"-O1", "-g", "-Wno-deprecated-declarations",
+                               Program.string(), "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "signal_routines_llvm.c" : "signal_routines_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    for (const char *Routine :
+         {"sigsuspend(", "sigpending(", "sigwait(", "sigwaitinfo(",
+          "sigtimedwait(", "sigqueue(", "killpg(", "psignal(", "psiginfo(",
+          "siginterrupt("})
+      EXPECT_NE(Source.find(Routine), std::string::npos) << Routine;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types",
+              "-Werror=incompatible-function-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+// slot_set stores a pointer parameter whole into an integer member, which C
+// converts only by a cast; slot_move moves a 16-byte array member as one
+// value, which C neither reads nor assigns as one.  Both writers' C must be
+// C: each wrote one of them as a plain assignment.
+// struct sigaction beside sigaction() is spelled by its tag wherever it is a
+// type; LLVM C spells it so in the text it wrote, and turned the string
+// "sigaction failed" its comment quotes into "struct sigaction failed".
+TEST_F(X86_64_DebugRecords, ATagSpellingLeavesStringsAsTheyAre) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("sigaction_string.c");
+  std::ofstream(Program) << R"c(
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+__attribute__((noinline)) void fail(const char *m, int n) {
+  fwrite(m, 1, n, stderr);
+  abort();
+}
+__attribute__((noinline)) int install(int sig, const struct sigaction *sa) {
+  if (sigaction(sig, sa, 0) != 0)
+    fail("sigaction failed", 16);
+  return 0;
+}
+static void handler(int s) { (void)s; }
+int main(void) {
+  struct sigaction sa = {0};
+  sa.sa_handler = handler;
+  return install(SIGINT, &sa);
+}
+)c";
+  const auto Executable = tmpFile("sigaction_string");
+  const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
+                                              "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "sigaction_string_llvm.c" : "sigaction_string_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    EXPECT_NE(Source.find("\"sigaction failed\""), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("struct sigaction failed"), std::string::npos)
+        << Source;
+    // The parameter is the record, spelled by its tag.
+    EXPECT_NE(Source.find("struct sigaction* sa"), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+TEST_F(X86_64_DebugRecords, MembersTakeOnlyWhatCAssignsThem) {
+  ASSERT_TRUE(fs::exists(debugRecordsObj())) << debugRecordsObj();
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "debug_records_llvm.c" : "debug_records_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), debugRecordsObj().string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    ASSERT_NE(Source.find("slot_set("), std::string::npos) << Source;
+    ASSERT_NE(Source.find("slot_move("), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("= s->tag;"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("s->addr = p;"), std::string::npos) << Source;
+#if defined(__x86_64__) && !defined(_WIN32)
+    if (!hasCrossTargetClang())
+      continue;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+#endif
+  }
 }

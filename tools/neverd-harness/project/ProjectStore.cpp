@@ -103,6 +103,47 @@ QString ProjectStore::objectDirectory(const Project &project,
   return QDir(stateDirectory(project)).filePath("objects/" + object.Id);
 }
 
+QString ProjectStore::reportPath(const QString &runId,
+                                 const QString &reportId) {
+  return "reports/" + runId + "-" + reportId + ".md";
+}
+
+bool ProjectStore::verifyReport(const QString &directory, const QString &runId,
+                                const QJsonObject &pending,
+                                QString &verifiedPath, QString &error) {
+  verifiedPath.clear();
+  const auto id = pending.value("id");
+  const auto size = pending.value("bytes").toInteger(-1);
+  if (directory.isEmpty() || !validId(runId) || !validId(id) ||
+      !validHash(pending.value("sha256")) || size <= 0 ||
+      size > kMaxStateBytes) {
+    error = Text::tr("Invalid pending report.");
+    return false;
+  }
+  // Never take a filesystem path from the interrupted tool or the model.
+  const auto path = reportPath(runId, id.toString());
+  const QFileInfo file(QDir(directory).filePath(path));
+  const QFileInfo parent(file.absolutePath());
+  if (parent.isSymLink() || parent.isJunction() || file.isSymLink() ||
+      file.isJunction()) {
+    error = Text::tr("Cannot recover a linked report: %1").arg(path);
+    return false;
+  }
+  if (!file.exists())
+    return true;
+  if (!file.isFile() || file.size() != size ||
+      fingerprint(file.absoluteFilePath()).Sha256 !=
+          pending["sha256"].toString()) {
+    error =
+        Text::tr("The interrupted report does not match the saved write: %1. "
+                 "Check the file before continuing.")
+            .arg(path);
+    return false;
+  }
+  verifiedPath = path;
+  return true;
+}
+
 bool ProjectStore::readJson(const QString &path, QJsonObject &value,
                             QString &error, bool optional) {
   value = {};

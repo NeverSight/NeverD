@@ -39,9 +39,18 @@ ListView {
             const entry = items[i]
             if (!isPrompt(entry) || seen.has(entry.text)) continue
             seen.add(entry.text)
-            result.push({text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
+            result.push({id: entry.id, text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
         }
         return result
+    }
+    function jumpToPrompt(messageId) {
+        // The picker is a snapshot; the visible rows can change while open.
+        const row = messages.findIndex(entry => entry.id === messageId)
+        if (row < 0) return
+        cancelFlick()
+        followTail = false
+        positionViewAtIndex(row, ListView.Beginning)
+        followTail = atYEnd
     }
     ListModel { id: messageModel }
     function refreshMessages() {
@@ -57,9 +66,19 @@ ListView {
         }
         // Insert new messages in one batch so the view lays out once, not once per row.
         const known = messageModel.count
-        if (items.length > known) messageModel.append(items.slice(known).map(entry => ({entry: entry})))
+        if (items.length > known) {
+            const added = items.slice(known)
+            if (!followTail && added.some(entry => entry.role === "assistant" && entry.text))
+                newReply = true
+            messageModel.append(added.map(entry => ({entry: entry})))
+        }
         for (let i = 0; i < known; ++i) {
             const old = messageModel.get(i).entry
+            // A status change, a local edit or an updated usage count isn't
+            // new answer text. Count a streaming tail only while paused.
+            if (!followTail && old.status === "running" && items[i].role === "assistant"
+                    && items[i].text && old.text !== items[i].text)
+                newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
                 messageModel.setProperty(i, "entry", items[i])
@@ -78,11 +97,15 @@ ListView {
     onContentHeightChanged: scheduleFollow()
 
     property bool followTail: true
+    property bool newReply: false
     function scheduleFollow() {
         if (!editingId && followTail && !followTimer.running) followTimer.start()
     }
     onFollowTailChanged: {
-        if (!followTail) {
+        if (followTail) {
+            newReply = false
+            restoreReadingPosition = null
+        } else {
             followTimer.stop()
             tailMotion.stop()
         }
@@ -115,10 +138,46 @@ ListView {
             }
         }
     }
+    FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
+    // Wait for the layout pass: a text document reflows before the
+    // delegates above it have reported their new heights to the view.
+    property var restoreReadingPosition: null
+    Connections {
+        target: messageList.restoreReadingPosition ? messageList.Window.window : null
+        function onFrameSwapped() {
+            const restore = messageList.restoreReadingPosition
+            messageList.restoreReadingPosition = null
+            if (restore) restore()
+        }
+    }
+    // When reading history, keep the line near the top under the eye
+    // rather than preserving a pixel offset through a Markdown reflow.
+    Connections {
+        target: appearance
+        function onReadingSizeAboutToChange() {
+            if (!messageList.visible || messageList.followTail || messageList.editingId
+                    || messageList.restoreReadingPosition) return
+            const y = bodyMetrics.lineSpacing
+            const x = messageList.width / 2
+            const row = messageList.itemAt(x, messageList.contentY + y)
+                     || messageList.itemAt(x, messageList.contentY + y + messageList.spacing)
+            const body = row?.messageBody
+            if (!body) return
+            const pos = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, y).y))
+            const lineY = () => body.mapToItem(messageList, 0, body.positionToRectangle(pos).y).y
+            const before = lineY()
+            messageList.restoreReadingPosition = () => {
+                messageList.forceLayout()
+                if (!body) return
+                const top = messageList.originY
+                const end = top + Math.max(0, messageList.contentHeight - messageList.height)
+                messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + lineY() - before))
+            }
+        }
+    }
     // Mouse wheels can send a tiny pixel hint alongside an angle. A
     // trackpad, on the other hand, already includes system acceleration
     // and momentum. Apply exactly one delta, even for partial notches.
-    FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
     WheelHandler {
         id: readingWheel
         enabled: !messageList.editorHovered
@@ -166,7 +225,13 @@ ListView {
         visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
         glyph: "latest"
         round: true
+        font.pointSize: Theme.smallPointSize
+        text: messageList.newReply ? qsTr("New reply") : ""
+        leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
+        rightPadding: labelled ? Theme.spaceMedium : 7
+        width: Math.min(implicitWidth, Math.max(0, messageList.width - 2 * Theme.spaceSmall))
         hint: qsTr("Jump to latest")
+        Accessible.description: text
         onClicked: {
             messageList.cancelFlick()
             messageList.followTail = true
@@ -175,12 +240,15 @@ ListView {
         }
         background: Rectangle {
             radius: height / 2
-            color: latest.hovered || latest.down ? Theme.toolHover : Theme.menu
-            border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder : Theme.borderStrong
+            color: latest.down ? Qt.tint(Theme.menu, Theme.pressed)
+                 : latest.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
+            border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder
+                        : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
         }
     }
     delegate: Item {
         id: messageRow
+        readonly property alias messageBody: messageText
         required property var entry
         required property int index
         readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
@@ -262,8 +330,8 @@ ListView {
                             padding: Theme.spaceMedium
                             background: Rectangle {
                                 radius: Theme.controlRadius
-                                color: Theme.raised
-                                border.color: body.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                                color: Theme.composer
+                                border.color: body.activeFocus ? Theme.composerFocus : Theme.inputLine
                             }
                             Component.onCompleted: {
                                 text = messageList.editBuffer
@@ -380,12 +448,25 @@ ListView {
                     }
                 }
             }
-            // Under a message: how it ended, and while the pointer or the
-            // keyboard is on it, when it was said and what can be done with it.
+            // A long interruption notice needs the full width, especially
+            // next to elapsed time and the three actions in a side chat.
+            Label {
+                objectName: "messageStatus"
+                Layout.fillWidth: true
+                Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
+                textFormat: Text.PlainText
+                visible: !messageRow.editing && messageRow.statusText.length > 0
+                text: messageRow.statusText
+                color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap
+                horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
+            }
+            // Under a message, reveal its time and actions on hover or focus.
             RowLayout {
                 visible: !messageRow.editing
                 Layout.fillWidth: true
-                Layout.leftMargin: messageRow.fromUser ? 0 : -6
+                Layout.leftMargin: messageRow.fromUser ? 0 : -Math.min(6, messageColumn.x)
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceSmall : 0
                 layoutDirection: messageRow.fromUser ? Qt.RightToLeft : Qt.LeftToRight
                 spacing: 2
@@ -393,32 +474,21 @@ ListView {
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
                                               || editButton.hovered || editButton.activeFocus
                                               || reuseButton.hovered || reuseButton.activeFocus
-                ColumnLayout {
-                    id: summary
-                    visible: messageRow.statusText.length > 0 || !!stats.usage
-                    spacing: Theme.spaceTiny
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 6
-                    Label {
-                        Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        visible: messageRow.statusText.length > 0
-                        text: messageRow.statusText
-                        color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
-                        font.pointSize: Theme.smallPointSize
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
-                    }
-                    TurnUsageLabel {
-                        id: stats
-                        objectName: "turnUsage"
-                        Layout.fillWidth: true
-                        lineWidth: summary.width
-                        compact: messageList.compact
-                        usage: messageRow.fromUser || messageRow.entry.status === "running"
-                            ? null : messageRow.entry.turnUsage || null
-                    }
+                // Keep timing visible, and the full accounting one click
+                // away. Reserve the whole column for it, even in side chat.
+                ActionButton {
+                    id: usageToggle
+                    clipGlyph: true
+                    objectName: "usageToggle"
+                    visible: stats.elapsed.length > 0
+                    implicitHeight: Math.max(28, implicitContentHeight + 2 * Theme.spaceTiny)
+                    chip: true
+                    checkable: true
+                    glyph: "clock"
+                    text: stats.elapsed
+                    font.pointSize: Theme.smallPointSize
+                    hint: checked ? qsTr("Hide token usage") : qsTr("Show token usage")
+                    Accessible.description: stats.text
                 }
                 // Keep the actions beside the bubble, even after an edit.
                 Label {
@@ -432,8 +502,10 @@ ListView {
                     Layout.maximumWidth: messageColumn.width / 3
                     elide: Text.ElideRight
                 }
+                Item { visible: !messageRow.fromUser; Layout.fillWidth: true }
                 ActionButton {
                     id: copyButton
+                    clipGlyph: true
                     glyph: copyTimer.running ? "check" : "copy"
                     hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                     opacity: parent.shown ? 1 : 0
@@ -443,6 +515,7 @@ ListView {
                 }
                 ActionButton {
                     id: editButton
+                    clipGlyph: true
                     objectName: "editMessage:" + messageRow.entry.id
                     visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
                              && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
@@ -460,6 +533,7 @@ ListView {
                 }
                 ActionButton {
                     id: reuseButton
+                    clipGlyph: true
                     objectName: "reusePrompt"
                     visible: messageList.isPrompt(messageRow.entry)
                     glyph: "reuse"
@@ -470,6 +544,7 @@ ListView {
                 }
                 ActionButton {
                     id: quoteButton
+                    clipGlyph: true
                     visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
                     glyph: "quote"
                     hint: qsTr("Quote in the main conversation draft")
@@ -480,14 +555,25 @@ ListView {
                 Label {
                     textFormat: Text.PlainText
                     opacity: parent.shown ? 1 : 0
-                    visible: !messageRow.entry.edited || messageColumn.width >= 320
+                    visible: messageColumn.width >= 360 || (!messageRow.entry.edited && !usageToggle.visible)
+                    elide: Text.ElideRight
                     text: new Date(messageRow.entry.createdAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                     color: Theme.quiet
                     font.pointSize: Theme.smallPointSize
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
                 }
-                Item { visible: !summary.visible; Layout.fillWidth: true }
+                Item { visible: messageRow.fromUser; Layout.fillWidth: true }
+            }
+            TurnUsageLabel {
+                id: stats
+                objectName: "turnUsage"
+                visible: !messageRow.editing && usageToggle.checked && text.length > 0
+                Layout.fillWidth: true
+                lineWidth: messageColumn.width
+                compact: messageList.compact
+                usage: messageRow.fromUser || messageRow.entry.status === "running"
+                       ? null : messageRow.entry.turnUsage || null
             }
         }
     }

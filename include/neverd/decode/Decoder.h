@@ -328,6 +328,11 @@ public:
   /// lifter classifies it, or nullopt when no lifter classifies returns.
   std::optional<bool> returnsToCaller(const DecodedInsn &Insn) const;
 
+  /// Whether \p Insn ends a function's straight-line decode with a terminal
+  /// state transfer, which returns to no caller: an x86 far, interrupt or
+  /// system return, far jump or system entry (X86Lifter).
+  bool isTerminalStateTransfer(const DecodedInsn &Insn) const;
+
   /// Direct (immediate) call target of \p Insn, or InvalidVA if \p Insn is
   /// not a direct call.  Dispatches to the active architecture lifter.
   va_t directCallTarget(const DecodedInsn &Insn) const;

@@ -34,6 +34,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEdge.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -1097,11 +1098,20 @@ static bool checkSourceCallReturnReads(
     const auto Begin = End ? CallSlotBegin(*End) : std::nullopt;
     return !Begin || (*Begin < LastRead && End->Max > FirstRead);
   };
+  // Probed allocations bound the CALLs below them, and the SPs a handler of
+  // their protected scope resumes with.
+  std::optional<std::vector<ProvenStackOffsetRange>> Probed;
+  const auto ProbedAllocations =
+      [&]() -> llvm::ArrayRef<ProvenStackOffsetRange> {
+    if (!Probed)
+      Probed = x64_stack_probe::probedStackAllocations(Func, *FreshSource,
+                                                       Image, Remaining);
+    return *Probed;
+  };
   if (FreshSource && llvm::any_of(CallEnds, [&](const auto &Entry) {
         return MayReachRead(Entry.second);
       })) {
-    const auto Allocations = x64_stack_probe::probedStackAllocations(
-        Func, *FreshSource, Image, Remaining);
+    const auto Allocations = ProbedAllocations();
     if (!Remaining)
       return Exhausted();
     if (!Allocations.empty()) {
@@ -1133,8 +1143,13 @@ static bool checkSourceCallReturnReads(
   }
   if (FreshSource &&
       llvm::any_of(CallEnds, [](const auto &Entry) { return !Entry.second; })) {
-    const auto HandlerBounds = x86_seh::sourceHandlerCallStackRanges(
-        Func, *FreshSource, Image, StackPointers, BlockEntries, Remaining);
+    const auto Allocations = ProbedAllocations();
+    const auto HandlerBounds =
+        Remaining
+            ? x86_seh::sourceHandlerCallStackRanges(Func, *FreshSource, Image,
+                                                    StackPointers, BlockEntries,
+                                                    Allocations, Remaining)
+            : std::map<const MedOp *, EntryStackOffsetRange>{};
     if (!Remaining)
       return Exhausted();
     for (auto &[Call, End] : CallEnds)
@@ -1163,8 +1178,21 @@ static bool checkSourceCallReturnReads(
       // Callee facts already served the complete range query above. The
       // remaining values need a local one-sided proof; retrying the same
       // failed range with callee facts cannot establish native-width bounds.
-      const auto Bounds = entryStackOffsetUpperBounds(
-          Func, PendingStacks, Image.Arch, Image.abiFormat(), Func.EntryKind);
+      // A probed allocation lowers the stack pointer, in a loop too.
+      std::vector<ProvenStackAllocation> Lowering;
+      if (FreshSource) {
+        Lowering = x64_stack_probe::probedStackAllocationDefinitions(
+            Func, *FreshSource, Image, Remaining);
+        if (!Remaining)
+          return Exhausted();
+      }
+      const auto Bounds =
+          Lowering.empty()
+              ? entryStackOffsetUpperBounds(Func, PendingStacks, Image.Arch,
+                                            Image.abiFormat(), Func.EntryKind)
+              : entryStackOffsetUpperBoundsWithAllocations(
+                    Func, PendingStacks, Lowering, Image.Arch,
+                    Image.abiFormat(), Func.EntryKind);
       for (size_t I = 0; I < Pending.size(); ++I)
         if (Bounds[I])
           CallBelow.emplace(Pending[I], *Bounds[I]);
@@ -1545,6 +1573,17 @@ bool validateObservedCallReturnReads(
       return false;
     }
   return true;
+}
+
+size_t sourceCallReturnReadWork(const MedFunc &Func) {
+  constexpr size_t Shared = limits::ir::kSourceCallReturnReadWork;
+  constexpr size_t Each = limits::ir::kSourceCallReturnReadWorkPerOperation;
+  size_t Visited = 0;
+  for (const MedBlock &Block : Func.Blocks)
+    Visited += Block.Ops.size() + Block.Phis.size() + 1;
+  if (Visited > (std::numeric_limits<size_t>::max() - Shared) / Each)
+    return std::numeric_limits<size_t>::max();
+  return Shared + Visited * Each;
 }
 
 bool validateSourceCallReturnReads(const MedFunc &Func,

@@ -323,6 +323,13 @@ constexpr uint32_t kMaxOwnLabelTableSweepInstructions = 1u << 16;
 /// address the walk proves is such a table is data, never a CFG root.
 constexpr uint32_t kMaxOwnLabelTableBaseWalkInstructions = 32;
 
+/// Instructions one straight-line decode from the address a relocation-free
+/// `lea` takes may take to reach a function terminator. A byte on the way
+/// that decodes as no instruction shows the address is data the code reads,
+/// such as a constant table hand-written assembly keeps after its routine,
+/// never a CFG root. A decode that runs out of this allowance proves nothing.
+constexpr uint32_t kMaxCodeRefDecodeProbeInstructions = 64;
+
 /// CFG value reconstruction for target/address roles, masks and exact guard
 /// occurrences can cross many predecessors in an expanded dispatch graph.
 /// A 3-machine x64 selector reaches 65 distinct exact states before closing its

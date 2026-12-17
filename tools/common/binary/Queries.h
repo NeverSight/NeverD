@@ -59,12 +59,23 @@ private:
   reading::TemporaryNames Numbering;
   std::optional<std::size_t> BodyOffset;
   std::vector<const Tool *> Tools;
+  /// Whether this session decodes with assumed ARM/Thumb modes, once asked.
+  mutable std::optional<bool> AssumesModes;
+  /// The modes the person who loaded the image asserted, read before the
+  /// first assumption; null when none.
+  std::optional<Json> AssertedModes;
+  /// The modes the agent assumes, by entry key.
+  Json AssumedModes = Json::object();
   /// The oldest first.
   std::list<Snapshot> Snapshots;
   std::size_t CachedBytes = 0;
   std::uint64_t SnapshotSerial = 0;
 
   Json callTool(const Tool &Selected, Json Arguments);
+  /// A 32-bit ARM image NeverD loads by its own format, in a session of its
+  /// own rather than a workbench's.
+  bool offersModeAssumption() const;
+  Json assumeModes(const Json &Arguments);
   Json overview(const Json &Arguments,
                 const std::optional<std::string> &Revision);
   Json recordAt(const Json &Arguments,

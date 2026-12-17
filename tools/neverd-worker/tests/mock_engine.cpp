@@ -1100,12 +1100,129 @@ Json fixtureInstructions(neverd_va_t address, int count, bool flow, bool stack,
   }
   return result;
 }
+// The object inspector names a ".pyc" input Python; it reads no other.
+const char *neverd_object_inspector_json_v1(const char *path, const char *,
+                                            neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".pyc"))
+    return copy(Json{{"schema_version", 1}, {"status", "error"}}.dump());
+  return copy(
+      Json{{"schema_version", 1},
+           {"status", "ok"},
+           {"summary", {{"file_kind", "bytecode"}, {"format", "python"}}}}
+          .dump());
+}
+
+// A Python input: a module whose source the engine reconstructs, and a
+// function it reads as instructions only.
+const char *neverd_python_recover_json_v1(const char *path, const char *, int,
+                                          neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".pyc"))
+    return copy(
+        Json{{"status", "unsupported"}, {"functions", Json::array()}}.dump());
+  const Json module{{"id", 0},
+                    {"name", "<module>"},
+                    {"qualified_name", "<module>"},
+                    {"first_line", 1},
+                    {"status", "reconstructed_source"},
+                    {"source", "KEY = [19, 55]\ndef check(s):\n    pass\n"},
+                    {"diagnostics", Json::array()}};
+  const Json check{
+      {"id", 1},
+      {"name", "check"},
+      {"qualified_name", "check"},
+      {"first_line", 2},
+      {"status", "disassembly_only"},
+      {"instructions",
+       Json::array({{{"pc", 0}, {"opcode", "RESUME"}, {"operand", 0}},
+                    {{"pc", 2},
+                     {"opcode", "LOAD_GLOBAL"},
+                     {"operand", 1},
+                     {"argument", "KEY"},
+                     {"original_line", 3}},
+                    {{"pc", 12},
+                     {"opcode", "LOAD_CONST"},
+                     {"operand", 1},
+                     {"argument", "constants[1]"},
+                     {"original_line", 3}},
+                    {{"pc", 14},
+                     {"opcode", "POP_JUMP_IF_FALSE"},
+                     {"operand", 3},
+                     {"target", 22},
+                     {"original_line", 3}}})},
+      {"constants", Json::array({nullptr, "b'uU|:' ... (cut)"})},
+      {"names", Json::array({"KEY"})},
+      {"locals", Json::array({"s"})},
+      {"diagnostics",
+       Json::array({{{"offset", 40}, {"message", "unproved"}}})}};
+  return copy(Json{{"schema", "language-recovery-v1"},
+                   {"status", "disassembly_only"},
+                   {"diagnostics", Json::array()},
+                   {"functions", Json::array({module, check})}}
+                  .dump());
+}
+
+// A WebAssembly module: add, whose C is three lines, wide, which the C
+// leaves out, and two bytes placed at 0x400.
+const char *neverd_wasm_recover_json_v1(const char *path, const char *options,
+                                        neverd_cancel_probe_fn, void *) {
+  if (!path || !std::string(path).ends_with(".wasm"))
+    return copy(Json{{"ok", false}, {"error", "not a module"}}.dump());
+  const auto chosen =
+      options && *options ? Json::parse(options) : Json::object();
+  const bool code = chosen.value("source", true);
+  const auto named = chosen.value("functions", Json::array());
+  const auto selected = [&](const char *name) {
+    return named.empty() ||
+           std::find(named.begin(), named.end(), Json(name)) != named.end();
+  };
+  Json add{{"index", 0},
+           {"name", "add"},
+           {"code_offset", "0x24"},
+           {"body_size", 7},
+           {"entry", "0x0"}};
+  Json wide{{"index", 1},
+            {"name", "wide"},
+            {"code_offset", "0x30"},
+            {"body_size", 40},
+            {"entry", "0x10"}};
+  if (!code || !selected("add"))
+    add["selected"] = false;
+  if (!code || !selected("wide"))
+    wide["selected"] = false;
+  else
+    wide["refusal"] = "reads v128 values";
+  Json report{{"ok", true},
+              {"functions", Json::array({add, wide})},
+              {"data", Json::array({{{"file_offset", "0x8"},
+                                     {"size", 2},
+                                     {"active", true},
+                                     {"memory", 0},
+                                     {"address", "0x400"}}})}};
+  if (code)
+    report["source"] = selected("add") ? "int32_t add(int32_t a0, int32_t a1) "
+                                         "{\n    return a0 + a1;\n}\n"
+                                       : "";
+  return copy(report.dump());
+}
 const char *neverd_disasm_json(neverd_session_t s, neverd_va_t address,
                                int count) {
-  session(s)->error.clear();
-  return copy(fixtureInstructions(address, count, false, false,
-                                  session(s)->path.ends_with("local-types.bin"))
-                  .dump());
+  auto &state = *session(s);
+  state.error.clear();
+  auto rows = fixtureInstructions(address, count, false, false,
+                                  state.path.ends_with("local-types.bin"));
+  // The engine stops where no ARM or Thumb mode is known, keeps the rows
+  // before it and says why: here at the code's third instruction.
+  if (state.path.ends_with("mode-gap.bin")) {
+    Json kept = Json::array();
+    for (auto &row : rows)
+      if (std::stoull(row.at("addr").get<std::string>(), nullptr, 16) <
+          CodeBase + 5)
+        kept.push_back(std::move(row));
+    if (static_cast<int>(kept.size()) < count)
+      state.error = "unknown or conflicting instruction mode at address";
+    rows = std::move(kept);
+  }
+  return copy(rows.dump());
 }
 const char *neverd_disasm_json_ex(neverd_session_t s, neverd_va_t address,
                                   int count, unsigned options) {

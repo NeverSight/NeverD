@@ -1582,6 +1582,14 @@ private:
   /// the code itself is data: decoding it as a root is wrong.
   bool codeRefOnlyBasesOwnTables(const BinaryImage &Img, va_t Target) const;
 
+  /// Whether the bytes at \p Target, which a relocation-free `lea` of this
+  /// function takes the address of, could start code: a straight-line decode
+  /// from there meets no byte that decodes as no instruction before a
+  /// function terminator, or before limits::kMaxCodeRefDecodeProbeInstructions
+  /// ends the decode. Hand-written assembly keeps constant tables in its code
+  /// section after the routine that reads them; such an address is data.
+  bool codeRefDecodesAsCode(const BinaryImage &Img, va_t Target) const;
+
   /// Make the block beginning at Func.Entry block 0 and remap every CFG edge
   /// through the same stable permutation.  Block byte ranges are still built
   /// in address order; only their public vector/ID order is normalized.
@@ -3493,6 +3501,9 @@ private:
   /// Code references codeRefOnlyBasesOwnTables proved to be tables of this
   /// function's own code: never roots.
   std::set<va_t> OwnTableBaseCodeRefs;
+  /// Code references whose bytes codeRefDecodesAsCode refuted as code: data,
+  /// never roots, and no code address the function publishes.
+  std::set<va_t> DataCodeRefs;
   bool PreservePotentialJumpTableBranches = false;
 };
 

@@ -333,6 +333,15 @@ void CFGBuilder::exploreAddressTakenRoots(const BinaryImage &Img,
         continue;
       }
       OwnTableBaseCodeRefs.erase(Target);
+      // A constant table the routine keeps in its code after itself is data
+      // too: its bytes decode as no instruction.
+      if (!RelocationCandidates.count(Target) &&
+          Target > CurrentFuncRange->first &&
+          Target < CurrentFuncRange->second &&
+          (DataCodeRefs.count(Target) || !codeRefDecodesAsCode(Img, Target))) {
+        DataCodeRefs.insert(Target);
+        continue;
+      }
       Candidates.insert(normalizeCodeAddress(Target, Img.Arch, Img.Mode));
     }
 
@@ -716,6 +725,34 @@ bool CFGBuilder::codeRefOnlyBasesOwnTables(const BinaryImage &Img,
     }
     if (!Bases)
       return false;
+  }
+  return true;
+}
+
+bool CFGBuilder::codeRefDecodesAsCode(const BinaryImage &Img,
+                                      va_t Target) const {
+  if (Img.Arch != Arch::X64 && Img.Arch != Arch::X86)
+    return true;
+  Decoder Probe;
+  if (!Probe.init(Img))
+    return true;
+  Probe.setDetail(false);
+  va_t Cur = Target;
+  for (uint32_t Step = 0; Step < limits::kMaxCodeRefDecodeProbeInstructions;
+       ++Step) {
+    const Segment *Seg = Img.getSegmentFor(Cur);
+    if (!Seg || Cur < Seg->VA || Cur - Seg->VA >= Seg->Data.size() ||
+        !Img.hasExecutableCodeOwnerAt(Cur, ExecutableCodeOwners))
+      return true;
+    const size_t Offset = static_cast<size_t>(Cur - Seg->VA);
+    DecodedInsn Insn;
+    const int Size = Probe.decodeOneLight(Seg->Data.data() + Offset,
+                                          Seg->Data.size() - Offset, Cur, Insn);
+    if (Size <= 0 || !Insn.Raw)
+      return false;
+    if (Probe.isFunctionTerminator(Insn))
+      return true;
+    Cur += static_cast<va_t>(Size);
   }
   return true;
 }

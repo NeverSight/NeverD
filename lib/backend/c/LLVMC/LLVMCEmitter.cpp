@@ -758,14 +758,45 @@ void LLVMCWriter::noteRecordValue(TypeRef Type) const {
     MemberRecords.insert(Type->SourceName);
 }
 
+/// The first byte past the comment, string or character literal that
+/// begins at \p At in \p Text, or \p At where none does.
+static size_t pastCommentOrLiteral(llvm::StringRef Text, size_t At) {
+  if (Text.substr(At).starts_with("/*")) {
+    const size_t End = Text.find("*/", At + 2);
+    return End == llvm::StringRef::npos ? Text.size() : End + 2;
+  }
+  if (Text.substr(At).starts_with("//")) {
+    const size_t End = Text.find('\n', At + 2);
+    return End == llvm::StringRef::npos ? Text.size() : End;
+  }
+  if (Text[At] != '"' && Text[At] != '\'')
+    return At;
+  size_t I = At + 1;
+  while (I < Text.size() && Text[I] != Text[At] && Text[I] != '\n')
+    I += Text[I] == '\\' ? 2 : 1;
+  return std::min(I + 1, Text.size());
+}
+
 /// \p Text with each use of \p Tag as a type (a declaration's, a cast's)
 /// spelled with its keyword: `struct stat buf`, where a function of the
-/// same name hides the bare one.
+/// same name hides the bare one.  Comments and literals name no type: a
+/// string's "sigaction failed" keeps its words.
 static void spellTagUses(std::string &Text, llvm::StringRef Tag,
                          llvm::StringRef Keyword) {
+  if (Tag.empty())
+    return;
   const auto Identifier = [](char C) { return llvm::isAlnum(C) || C == '_'; };
-  for (size_t At = Text.find(Tag.data(), 0, Tag.size());
-       At != std::string::npos; At = Text.find(Tag.data(), At, Tag.size())) {
+  const std::string Stops = std::string("/\"'") + Tag.front();
+  for (size_t At = Text.find_first_of(Stops); At != std::string::npos;
+       At = Text.find_first_of(Stops, At)) {
+    if (const size_t Past = pastCommentOrLiteral(Text, At); Past != At) {
+      At = Past;
+      continue;
+    }
+    if (Text.compare(At, Tag.size(), Tag.data(), Tag.size()) != 0) {
+      ++At;
+      continue;
+    }
     const size_t End = At + Tag.size();
     size_t Before = At;
     while (Before > 0 && Text[Before - 1] == ' ')

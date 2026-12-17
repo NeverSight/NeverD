@@ -2534,23 +2534,25 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                     enumeratorDisplay(Member->Type, Constant->getZExtValue()))
               Value = *Name;
           // A member the unit's definitions declare takes their type, which
-          // C converts an integer or another pointer to only by a cast.
+          // C converts an integer or another pointer to only by a cast; a
+          // pointer parameter's name is a pointer, whatever the machine
+          // value it carries.
           const llvm::Type *Stored = SI->getValueOperand()->getType();
+          const bool StoredPointer =
+              Stored->isPointerTy() || ParamName != ValNames.end();
           if (Opts.RecordDefinitions && Member->Type &&
               !llvm::isa<llvm::ConstantPointerNull>(SI->getValueOperand()) &&
               !(llvm::isa<llvm::ConstantInt>(SI->getValueOperand()) &&
                 llvm::cast<llvm::ConstantInt>(SI->getValueOperand())
                     ->isZero()) &&
               ((Member->Type->Kind == NdTypeKind::Ptr &&
-                (Stored->isIntegerTy() || Stored->isPointerTy())) ||
-               (Member->Type->Kind == NdTypeKind::Int &&
-                Stored->isPointerTy())))
-            Value =
-                "(__typeof__(" + Member->Text + "))(" +
-                (Stored->isPointerTy() && Member->Type->Kind == NdTypeKind::Int
-                     ? "(uintptr_t)"
-                     : "") +
-                Value + ")";
+                (Stored->isIntegerTy() || StoredPointer)) ||
+               (Member->Type->Kind == NdTypeKind::Int && StoredPointer)))
+            Value = "(__typeof__(" + Member->Text + "))(" +
+                    (StoredPointer && Member->Type->Kind == NdTypeKind::Int
+                         ? "(uintptr_t)"
+                         : "") +
+                    Value + ")";
           OS << Member->Text << " = " << Value << ";\n";
         }
         return;
@@ -7826,8 +7828,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
           WordInteger || PointerSpelling || Operand->getType()->isPointerTy()
               ? "(uintptr_t)"
               : "";
-      const llvm::StringRef Spelled =
-          c_library::portableScalarParameterType(*SourceImport, ArgIdx);
+      const llvm::StringRef Spelled = c_library::portableScalarParameterType(
+          *SourceImport, SourceImport->Name, ArgIdx);
       std::string Projected =
           "(" + (Spelled.empty() ? declarationToC(Type, "") : Spelled.str()) +
           ")" + Bridge + "(" + Argument + ")";
@@ -7895,13 +7897,21 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     if (HeaderInteger &&
         libc::isObjectPointerParameter(Library.Name, ArgIdx, libcVariant()))
       Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
+    // A function, or a function pointer, converts to the type a header's
+    // function pointer parameter has, as HighC passes it: the unit's
+    // definition types its result and parameters as the machine passes
+    // them, which need not be the header's (clone's `int (*)(void *)`).
     else if (const auto Function =
-                 HeaderInteger ? libc::functionPointerParameter(
-                                     Library.Name, ArgIdx, libcVariant())
-                               : std::nullopt)
-      Argument = Null ? "0"
-                      : "(" + std::string(*Function) + ")(uintptr_t)(" +
-                            Argument + ")";
+                 HeaderInteger || (Library && !Library.Prototype &&
+                                   Operand->getType()->isPointerTy())
+                     ? libc::functionPointerParameter(Library.Name, ArgIdx,
+                                                      libcVariant())
+                     : std::nullopt)
+      Argument =
+          Null ? "0"
+          : Integer
+              ? "(" + std::string(*Function) + ")(uintptr_t)(" + Argument + ")"
+              : "(" + std::string(*Function) + ")(" + Argument + ")";
     // A parameter the runtime's tables type takes an integer converted to
     // its pointer, and an address converted to its integer: one the text
     // spells, or a value of pointer type (`__vfprintf_chk`'s flag, which the

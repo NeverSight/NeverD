@@ -104,8 +104,12 @@ inline constexpr int kRunAutosaveMs = 1000;
 inline constexpr int kStreamUiUpdateMs = 40;
 inline constexpr int kOutputRateSampleMs = 500;
 // A request that got no answer is sent again this many times, after a pause
-// that doubles from the first and never exceeds the last.
+// that doubles from the first and never exceeds the last. A research step,
+// which no person waits on reply by reply, is sent again more often: its
+// pauses add up to 90 seconds of a busy or failing service, a plain chat's
+// to 6.
 inline constexpr int kTransientRetries = 2;
+inline constexpr int kResearchTransientRetries = 6;
 inline constexpr int kTransientRetryDelayMs = 2000;
 inline constexpr int kTransientRetryMaxDelayMs = 30000;
 inline constexpr int kProcessExitWaitMs = 1000;

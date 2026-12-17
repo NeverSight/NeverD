@@ -2813,6 +2813,8 @@ llvm::StringRef debugCallConvAttribute(DebugCallConv CC) {
     return "__attribute__((thiscall)) ";
   case DebugCallConv::Fastcall:
     return "__fastcall ";
+  case DebugCallConv::GoRegisterABI:
+    // The unit defines a Go function as a C function: no attribute.
   case DebugCallConv::Unknown:
     return "";
   }
@@ -2858,6 +2860,31 @@ void HighCWriter::collectFieldLoadTypes(const HighFunc &Func) {
         Changed = true;
       }
     });
+  }
+}
+
+void HighCWriter::respellFieldForwards() {
+  // A forwarded field was spelled before the names of call results, the
+  // declarations and the record pointers they hold were settled: the
+  // variable it is read through could take another name, or a declaration
+  // of another record's pointer.  Each is spelled again from its load as the
+  // body will print, where that load still reads a typed member or element.
+  for (auto &[Dest, Text] : FieldForward) {
+    const auto Source = FieldForwardSources.find(Dest);
+    if (Source == FieldForwardSources.end() || !Source->second)
+      continue;
+    const HighExpr *Val = peelIntegerViewOps(Source->second);
+    if (!Val || Val->Kind != ExprKind::Load || Val->Operands.empty() ||
+        !Val->Operands[0] || Val->MemoryOrdering != NdMemoryOrdering::None)
+      continue;
+    const uint16_t AccessSize = Val->Type ? Val->Type->Size : 0;
+    if (auto Member =
+            typedMemberAccess(*Val->Operands[0], AccessSize,
+                              /*EnterNestedAtZero=*/true, accessClassOf(Val)))
+      Text = *Member;
+    else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
+                                           accessClassOf(Val)))
+      Text = Index->text();
   }
 }
 
@@ -5783,13 +5810,16 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   for (const HighParam &Param : Func.Params)
     HasRecordParamTypes |= MayBeRecord(Param.Type);
   // A bound source ABI spells its own parameters (sourceParameterType).  A
-  // function of a language with conventions of its own, such as Go, has no
-  // rules that say where its parameters arrive.
+  // function of a language with conventions of its own has no rules that say
+  // where its parameters arrive, but Go code compiled for Go's register ABI
+  // (bindDebugParams).
   const auto DebugFn = debugFunction(Func);
   if (DebugFn)
     for (const auto &Param : DebugFn->Params)
       HasRecordParamTypes |= MayBeRecord(Param.second);
-  if (!DebugFn || Func.SourceTypeHint || !DebugFn->PlatformConvention)
+  if (!DebugFn || Func.SourceTypeHint ||
+      (!DebugFn->PlatformConvention &&
+       DebugFn->CallConv != DebugCallConv::GoRegisterABI))
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {
@@ -5840,14 +5870,29 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
       ParamDebugNames[PI] = "result";
     if (B.Index < 0 || static_cast<size_t>(B.Index) >= Count)
       continue;
-    // A later piece of a value, such as a record's second register, is named
-    // after the value and where the piece starts in it.
-    const std::string &Name = DebugFn->Params[B.Index].first;
-    ParamDebugNames[PI] = Name.empty() || B.Whole || B.Offset == 0
-                              ? Name
-                              : Name + "_" + std::to_string(B.Offset);
-    if (!B.Whole)
+    // A piece of a record is named as both writers name it
+    // (debugParamName), with the type of the member it holds where it is
+    // the piece's.  Go marks the name of a parameter its source leaves
+    // unnamed (`~p0`) and of a generic function's dictionary (`.dict`); a
+    // name C cannot spell otherwise, or one of its keywords, is no name.
+    std::string Name =
+        llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
+    // GNU C also defines `unix` and `linux` as macros, which would replace
+    // the name.
+    if (Name.empty() || llvm::isDigit(Name.front()) ||
+        !llvm::all_of(Name,
+                      [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
+        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+      Name.clear();
+    const auto Member =
+        Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
+    ParamDebugNames[PI] = debugPieceName(Name, B, Member);
+    if (!B.Whole) {
+      if (Member && hasCValueLayout(Member->Type) && Func.Params[PI].Type &&
+          Func.Params[PI].Type->Size == B.Bytes)
+        EmittedParamTypes[PI] = Member->Type;
       continue;
+    }
     // A debug record's byte size alone does not describe a C type: a type C
     // cannot spell, such as a pointer to a record without a printable name or
     // validated fields, keeps the recovered machine parameter.
@@ -8089,6 +8134,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // the labels with them: one that only a jump the first pass kept asked for
   // would stand in the text with nothing to name it.
   collectLabelTargets(Func);
+  respellFieldForwards();
   // Render the body first: a name the declaration pass expected to be
   // forwarded or dead may still be printed, and it must be declared.
   std::string Body;

@@ -28,6 +28,18 @@ public sealed class Square : Shape {
 
 public delegate int Op(int a);
 
+// A value type: its values are copied, as locals, arguments, results,
+// fields and array elements.
+public struct Pair {
+  public int A;
+  public long B;
+  public Pair(int a, long b) {
+    A = a;
+    B = b;
+  }
+  public long Sum() => A + B;
+}
+
 public static class L {
   static int counter;
   static byte small;
@@ -173,6 +185,61 @@ public static class L {
     return a.Length;
   }
 
+  // A local or an argument whose address a call takes: the callee writes
+  // through it, and the caller reads what it wrote.
+  public static void AddThree(ref int x) { x += 3; }
+  public static void Twice(int v, out long x) { x = v * 2L; }
+  public static void Swap(ref byte a, ref byte b) {
+    byte t = a;
+    a = b;
+    b = t;
+  }
+  public static int RefLocal(int a) {
+    int b = a;
+    AddThree(ref b);
+    return b;
+  }
+  public static int RefArgument(int a) {
+    AddThree(ref a);
+    AddThree(ref a);
+    return a;
+  }
+  public static long OutLocal(int a) {
+    Twice(a, out long x);
+    return x;
+  }
+  public static int Swapped(int a, int b) {
+    byte x = (byte)a, y = (byte)b;
+    Swap(ref x, ref y);
+    return x * 1000 + y;
+  }
+  public static int RefCount(int n) {
+    int s = 0;
+    for (int i = 0; i < n; i++)
+      AddThree(ref s);
+    return s;
+  }
+
+  // Values of a value type, each a copy of the one it is made from.
+  public static Pair MakePair(int a) => new Pair(a, a * 3L);
+  public static long PairSum(Pair p) => p.Sum();
+  public static long Pairs(int a) {
+    var p = MakePair(a);
+    var q = p;
+    q.A = 7;
+    var arr = new Pair[2];
+    arr[1] = q;
+    arr[0].B = 5;
+    return PairSum(p) * 1000 + arr[1].A + arr[0].B;
+  }
+  // A box holds a copy; an unbox of the box gives it back.
+  public static int Boxed(int a) {
+    object o = a;
+    return o is int i ? i + 1 : -1;
+  }
+  public static long Unboxed(object o) => ((Pair)o).B;
+  public static object BoxPair(int a) => new Pair(a, -a);
+
   // What the lowering leaves out, and says why.
   public static int Guarded(int a) {
     try {
@@ -182,4 +249,18 @@ public static class L {
     }
   }
   public static T Same<T>(T x) => x;
+  // A call of a generic method's instance: a function of its own, which
+  // the C calls by its arguments' names.
+  public static int SameInt(int a) => Same(a) * 2;
+  // Narrow arguments, which a call reads from its register's low 32 bits:
+  // a bool in the first register and in the third, a short in the second.
+  public static int Sign(bool positive) => positive ? 1 : -1;
+  public static int Choose(int a, int b, bool first) => first ? a : b;
+  public static int AddShort(int a, short s) => a + s;
+  // A constrained call of a method the value's type does not override,
+  // which the value's boxed object takes.
+  public static int ModeHash(int a) => ((Mode)a).GetHashCode();
+  public static int Narrow(int a) =>
+      Sign(a > 0) * 100 + Choose(a, -a, a == 3) + Choose(7, 9, a < -1) +
+      AddShort(a, (short)(a * 1000));
 }

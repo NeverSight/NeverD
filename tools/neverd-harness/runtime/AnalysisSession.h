@@ -12,6 +12,7 @@
 #include "project/ProjectStore.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QProcess>
@@ -41,6 +42,8 @@ public:
   void cancel(qint64 id);
   bool ready() const { return Ready; }
   bool supportsReadOnly(const QString &tool) const;
+  // Whether catalog \p tools offers \p tool as a read-only tool.
+  static bool supportsReadOnlyIn(const QJsonArray &tools, const QString &tool);
   QJsonArray tools() const { return Tools; }
   QString identity() const { return Identity; }
   /// Whether the session is a workbench's that its user shares: its
@@ -64,6 +67,8 @@ private:
   QHash<qint64, QTimer *> Timers;
   QJsonArray Tools;
   QString LoadError;
+  // The tools this session reads a file it could not load with.
+  QStringList Readers;
   qint64 NextId = 0;
   int TimeoutMs = 0;
   Transport Mode = Transport::Worker;

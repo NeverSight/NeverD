@@ -2439,6 +2439,26 @@ TEST(DWARFGoSignatures, ARegisterABIResultIsTheReturnValue) {
   EXPECT_TRUE(Go.ByName.at("main.two").Params.empty());
 }
 
+// Go's register ABI is the compiler's: a routine of an assembly file, whose
+// DWARF lists none of its parameters, and an ABI0 wrapper the compiler
+// generates for assembly to call, whose inputs are on the stack, keep their
+// own conventions, as all of a unit built with the stack ABI does.  Placed
+// by Go's registers, the C entry `main` the runtime's assembly defines lost
+// argc and argv, which arrive where C passes them.
+TEST(DWARFGoSignatures, OnlyCompiledGoCodeTakesGoRegisters) {
+  const GoDWARFFunctions Go = loadGoDWARFFixture(/*RegisterABI=*/true);
+  ASSERT_NE(Go.Context, nullptr);
+  for (const char *Name : {"main.one", "main.none", "type:.eq.main.T"})
+    EXPECT_EQ(Go.ByName.at(Name).CallConv, DebugCallConv::GoRegisterABI)
+        << Name;
+  for (const char *Name : {"runtime.asm", "main.wrapped"})
+    EXPECT_NE(Go.ByName.at(Name).CallConv, DebugCallConv::GoRegisterABI)
+        << Name;
+  const GoDWARFFunctions ABI0 = loadGoDWARFFixture(/*RegisterABI=*/false);
+  ASSERT_NE(ABI0.Context, nullptr);
+  EXPECT_NE(ABI0.ByName.at("main.one").CallConv, DebugCallConv::GoRegisterABI);
+}
+
 TEST(DWARFGoSignatures, AResultListedTwiceIsOneResult) {
   // A deferring function's DWARF lists each result again for the copy its
   // deferred calls may change: Go returns it once, in its register.

@@ -244,12 +244,23 @@ Surface {
             }
         }
         SideChatView {
+            id: sideConversation
             visible: panel.activeView.kind === "chat"
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
             onContextRequested: panel.contextRequested()
             onExportRequested: sideChatId => panel.exportRequested(sideChatId)
         }
+    }
+    function findInFocusedChat() {
+        if (!sideConversation.visible) return false
+        for (let item = Window.activeFocusItem; item; item = item.parent) {
+            if (item === sideConversation) {
+                sideConversation.findInChat()
+                return true
+            }
+        }
+        return false
     }
     function syncObject() {
         objectPicker.currentIndex = objectPicker.indexOfValue(panel.backend.selectedObjectId)

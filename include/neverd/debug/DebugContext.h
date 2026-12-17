@@ -44,6 +44,9 @@ enum class DebugCallConv : uint8_t {
   Stdcall,
   Thiscall,
   Fastcall,
+  /// Go's internal register ABI, which the Go compiler builds a unit's code
+  /// for when its producer lists "regabi" (placeGoParameters).
+  GoRegisterABI,
 };
 
 struct FunctionSym {

@@ -3296,6 +3296,7 @@ add_neverd_unittest(NeverDLanguageEHTests
   language/LanguageEHRuntimeTests.cpp
   language/LanguageEHRustTests.cpp
   language/GoRuntimeEHTests.cpp
+  language/GoInterfaceMethodsTests.cpp
   language/GoRuntimeDeferTests.cpp
   language/GoRuntimeMalformedTests.cpp
   language/GoRuntimePclnTabTests.cpp

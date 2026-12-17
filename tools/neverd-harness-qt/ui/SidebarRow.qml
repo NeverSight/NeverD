@@ -40,7 +40,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Theme.toolRadius
-        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.toolHover
+        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
              : pointer.hovered ? Theme.chip : "transparent"
         Behavior on color { ColorAnimation { duration: 105 } }
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0

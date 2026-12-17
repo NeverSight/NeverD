@@ -5,6 +5,7 @@ import NeverD.Harness
 
 ColumnLayout {
     id: view
+    function findInChat() { findBar.open() }
     required property var backend
     signal contextRequested()
     signal exportRequested(string sideChatId)
@@ -36,6 +37,12 @@ ColumnLayout {
             Accessible.name: qsTr("Side chat history")
         }
         ActionButton {
+            glyph: "search"
+            hint: qsTranslate("ChatFindBar", "Find in chat")
+            visible: findBar.available
+            onClicked: findBar.open()
+        }
+        ActionButton {
             glyph: "file_produce"
             hint: qsTranslate("Main", "Export conversation…")
             enabled: !!view.chat
@@ -44,6 +51,7 @@ ColumnLayout {
         ActionButton { glyph: "plus"; hint: qsTr("New side chat from the main conversation"); onClicked: view.backend.createSideChat() }
     }
     ActionButton {
+        objectName: "toggleInherited"
         Layout.fillWidth: true
         glyph: view.showInherited ? "chevron_down" : "chevron_right"
         text: view.chat && view.chat.inheritedMessages.length > 0
@@ -59,6 +67,13 @@ ColumnLayout {
             text: view.chat && view.chat.forkedAt
                 ? qsTr("Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.").arg(new Date(view.chat.forkedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
         }
+    }
+    ChatFindBar {
+        id: findBar
+        Layout.fillWidth: true
+        transcript: messageList
+        editor: composer
+        sessionKey: composer.conversationKey
     }
     ChatTranscript {
         id: messageList
@@ -107,7 +122,7 @@ ColumnLayout {
         color: Theme.composer
         radius: Theme.radius
         border.width: 1
-        border.color: composer.activeFocus ? Theme.focusBorder : Theme.inputLine
+        border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
@@ -143,6 +158,8 @@ ColumnLayout {
                     }
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     contextUsage: view.chat ? view.chat.contextUsage : ({})
+                    chatRunning: !!view.chat && view.chat.running
+                    onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
                     onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
@@ -164,6 +181,8 @@ ColumnLayout {
                 ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}); sessionBackend: view.backend }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {
+                    primary: true
+                    round: true
                     glyph: view.chat && view.chat.running ? "clock" : "send"
                     hint: view.chat && view.chat.running
                           ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")

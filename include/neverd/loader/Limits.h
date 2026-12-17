@@ -168,6 +168,16 @@ inline constexpr uint64_t kELFProgramLinkingStringBudget = 16 * 1024 * 1024;
 /// from turning into a long walk.
 inline constexpr uint32_t kGoDeferInfoMaxLegacyDeferArguments = 64;
 
+// lib/loader/Go/GoInterfaceMethods.cpp
+/// Bounds on the Go type metadata read for interface method names: the types
+/// `typelinks` and the itabs `itablinks` list, the methods one interface
+/// declares and the bytes one name holds.  Each is far above what a real Go
+/// link produces.
+inline constexpr uint64_t kGoInterfaceMethodsMaxTypeLinks = 1u << 20;
+inline constexpr uint64_t kGoInterfaceMethodsMaxItabLinks = 1u << 18;
+inline constexpr uint64_t kGoInterfaceMethodsMaxMethods = 1u << 12;
+inline constexpr uint64_t kGoInterfaceMethodsMaxNameBytes = 1u << 12;
+
 // lib/loader/Go/GoRuntimeDetail.h
 /// Bounds.  Each is far above anything a real Go link produces and far below
 /// what would let a mis-identified table run the decoder out of time.
@@ -255,12 +265,30 @@ inline constexpr uint32_t kMaxCILTableRows = 0xFFFFFF;
 inline constexpr unsigned kMaxCILSignatureDepth = 64;
 inline constexpr uint32_t kMaxCILSignatureParams = 0xFFFF;
 inline constexpr uint32_t kMaxCILLocals = 0xFFFF;
+// lib/loader/CIL/CILReferences.cpp
+/// The most referenced assemblies one decompilation reads, and the most
+/// forwarders (ExportedType rows naming another assembly) one type reference
+/// follows to the assembly that defines its type.
+inline constexpr unsigned kMaxCILReferencedAssemblies = 1024;
+inline constexpr unsigned kMaxCILTypeForwarders = 16;
 // lib/loader/CIL/CILCode.cpp
 /// The most instructions one method's code may hold, the most targets one
 /// switch may name, and the highest its stack may grow.
 inline constexpr size_t kMaxCILInstructions = size_t(1) << 22;
 inline constexpr uint32_t kMaxCILSwitchTargets = uint32_t(1) << 20;
 inline constexpr uint32_t kMaxCILStackHeight = 0xFFFF;
+
+// lib/loader/NE/NEModule.cpp
+/// The most relocation records an NE module's segments may hold together,
+/// and the most locations their chains may patch together.  Each segment's
+/// table bounds its own records (64 Ki) and each chain its segment's bytes;
+/// these bound a module whose segments share bytes and records.
+inline constexpr uint32_t kMaxNERelocationRecords = uint32_t(1) << 20;
+inline constexpr uint32_t kMaxNEChainLocations = uint32_t(1) << 22;
+/// The most instructions a listing of an NE module's code decodes, over all
+/// of its segments (lib/loader/NE/NECode.cpp): each segment holds at most
+/// 64 KiB, but a module may hold thousands of segments.
+inline constexpr uint32_t kMaxNECodeInstructions = uint32_t(1) << 22;
 
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.

@@ -1259,6 +1259,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   LostValidatedJumpTableBranches.clear();
   OwnLabelTableReads.clear();
   OwnTableBaseCodeRefs.clear();
+  DataCodeRefs.clear();
   StackTableEvidenceIncompleteBranches.clear();
   FrameLabelTableSources.clear();
   IndexDomainEvidenceIncompleteBranches.clear();
@@ -2161,7 +2162,9 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   for (auto It = DiscoveredCodeRefs.begin(); It != DiscoveredCodeRefs.end();) {
     // A table of the function's own code that a value dispatch reads in its
     // bytes is data as well: JumpTable::SlotTableInCode carries its role.
-    bool IsJumpTableStorage = SlotTablesInCode.count(*It) != 0;
+    // So is an address whose bytes decode as no instruction.
+    bool IsJumpTableStorage =
+        SlotTablesInCode.count(*It) != 0 || DataCodeRefs.count(*It) != 0;
     for (const JumpTable &JT : Func.JumpTables)
       if (JT.ownsStorageAddress(*It)) {
         IsJumpTableStorage = true;

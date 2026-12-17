@@ -144,13 +144,18 @@ inline llvm::StringRef portableScalarDeclaration(const FunctionSym &Function,
              : llvm::StringRef();
 }
 
-/// A call conversion uses the same source spelling as its admitted prototype.
+/// A call conversion uses the same source spelling as its admitted prototype:
+/// the one the unit declares \p Function by under \p Name, the identifier
+/// the call names it by.  A unit that names an import otherwise (a
+/// canonical PLT entry the program defines takes the routine's own name)
+/// declares it from its types, whose spelling the call converts to then.
 /// The caller has already checked the operand's scalar placement and width.
 inline llvm::StringRef portableScalarParameterType(const FunctionSym &Function,
+                                                   llvm::StringRef Name,
                                                    std::size_t Index) {
   if (Function.PortableParameterTypes.size() != Function.Params.size() ||
       Index >= Function.Params.size() ||
-      portableScalarDeclaration(Function, Function.Name).empty())
+      portableScalarDeclaration(Function, Name).empty())
     return {};
   return Function.PortableParameterTypes[Index];
 }

@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace neverd {
 namespace {
@@ -360,11 +361,55 @@ BinaryImage imageOf(const wasm::Module &M, llvm::ArrayRef<uint8_t> File,
 } // namespace
 
 llvm::Expected<WasmRecoveryResult>
-recoverWasmSource(llvm::ArrayRef<uint8_t> File) {
+recoverWasmSource(llvm::ArrayRef<uint8_t> File,
+                  const WasmRecoveryOptions &Options) {
+  const auto Cancelled = [&] {
+    return Options.Cancelled && Options.Cancelled();
+  };
+  const auto CancelledError = [] {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "WebAssembly module: recovery cancelled");
+  };
   auto M = wasm::parseModule(File);
   if (!M)
     return M.takeError();
+  std::set<uint32_t> Selected(Options.Functions.begin(),
+                              Options.Functions.end());
+  for (const uint32_t F : Selected)
+    if (F < M->ImportedFunctions || F >= M->functionCount())
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "WebAssembly module: it defines no function %u", F);
   const Names N = nameModule(*M);
+  if (!Options.Named.empty()) {
+    std::map<llvm::StringRef, uint32_t> Defined;
+    for (uint32_t F = M->ImportedFunctions; F < M->functionCount(); ++F)
+      Defined.emplace(N.Functions.at(WasmLayout::functionAddress(*M, F)), F);
+    for (const std::string &Name : Options.Named) {
+      const auto It = Defined.find(Name);
+      if (It == Defined.end())
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "WebAssembly module: it defines no function named '%s'",
+            Name.c_str());
+      Selected.insert(It->second);
+    }
+  }
+  if (!Options.ReadCode) {
+    WasmRecoveryResult Listed;
+    for (uint32_t F = M->ImportedFunctions; F < M->functionCount(); ++F) {
+      const wasm::Function &Body = M->Functions[F - M->ImportedFunctions];
+      WasmRecoveredFunction Named;
+      Named.Index = F;
+      Named.CodeOffset = Body.CodeOffset;
+      Named.BodySize = Body.BodySize;
+      Named.Entry = WasmLayout::functionAddress(*M, F);
+      Named.Name = N.Functions.at(Named.Entry);
+      Named.Selected = false;
+      Listed.Functions.push_back(std::move(Named));
+    }
+    return std::move(Listed);
+  }
   // Every function's signature, which a call to it binds by.
   std::map<va_t, SourceFunctionTypeHint> Hints;
   for (uint32_t F = 0; F < M->functionCount(); ++F) {
@@ -382,8 +427,16 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File) {
     WasmRecoveredFunction Recovered;
     Recovered.Index = F;
     Recovered.CodeOffset = M->Functions[F - M->ImportedFunctions].CodeOffset;
+    Recovered.BodySize = M->Functions[F - M->ImportedFunctions].BodySize;
     Recovered.Entry = WasmLayout::functionAddress(*M, F);
     Recovered.Name = N.Functions.at(Recovered.Entry);
+    if (!Selected.empty() && !Selected.count(F)) {
+      Recovered.Selected = false;
+      Result.Functions.push_back(Recovered);
+      continue;
+    }
+    if (Cancelled())
+      return CancelledError();
     const auto Refuse = [&](llvm::Error E) {
       Recovered.Refusal = llvm::toString(std::move(E));
       Result.Functions.push_back(Recovered);
@@ -445,16 +498,18 @@ recoverWasmSource(llvm::ArrayRef<uint8_t> File) {
     Functions.push_back(High.convert(Med, Arch::AArch64));
     Result.Functions.push_back(Recovered);
   }
-  CEmitterOptions Options;
-  Options.TheArch = Arch::AArch64;
-  Options.Format = BinaryFormat::ELF;
-  Options.Image = &Img;
+  if (Cancelled())
+    return CancelledError();
+  CEmitterOptions Emit;
+  Emit.TheArch = Arch::AArch64;
+  Emit.Format = BinaryFormat::ELF;
+  Emit.Image = &Img;
   // The module is one program: a main C rejects steps aside. The carrier's
   // machine is not the program's.
-  Options.WholeProgram = true;
-  Options.PortableCarrier = true;
+  Emit.WholeProgram = true;
+  Emit.PortableCarrier = true;
   llvm::raw_string_ostream OS(Result.Source);
-  if (!HighCEmitter().emit(Functions, OS, Options))
+  if (!HighCEmitter().emit(Functions, OS, Emit))
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "WebAssembly module: C emission failed");
   OS.flush();

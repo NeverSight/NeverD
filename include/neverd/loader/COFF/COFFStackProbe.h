@@ -42,10 +42,12 @@ struct X86AllocatingStackProbeCall {
 std::optional<X86AllocatingStackProbeCall>
 getCheckedX86AllocatingStackProbeCall(const BinaryImage &Image, va_t CallVA);
 
-/// A byte-authenticated x64 page probe reached by a direct near CALL. On an
-/// uninterrupted normal return, RAX is unchanged and bounds the descending
-/// allocation. This is stronger than recognizing the helper's ABI by name.
-/// It does not model fault recovery or authorize eliding a call.
+/// A byte-authenticated x64 page probe reached by a direct near CALL: the
+/// LLVM and MinGW form, or the MSVC runtime's, which walks down from the
+/// thread's committed stack limit. On an uninterrupted normal return, RAX is
+/// unchanged and bounds the descending allocation. This is stronger than
+/// recognizing the helper's ABI by name. It does not model fault recovery or
+/// authorize eliding a call.
 struct X64StackProbeCall {
   ExceptionAddressRange Helper;
 
@@ -57,6 +59,11 @@ struct X64StackProbeCall {
 
 std::optional<X64StackProbeCall>
 getCheckedX64StackProbeCall(const BinaryImage &Image, va_t CallVA);
+
+/// The extent of the byte-authenticated x64 page probe (X64StackProbeCall)
+/// whose entry is \p Helper, whatever name, if any, states it.
+std::optional<ExceptionAddressRange>
+getCheckedX64StackProbeHelper(const BinaryImage &Image, va_t Helper);
 
 } // namespace neverd::coff_loader
 

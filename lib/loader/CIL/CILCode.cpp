@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <functional>
 
 namespace neverd::cil {
 namespace {
@@ -82,6 +83,37 @@ std::optional<size_t> MethodCode::at(uint32_t Offset) const {
   return size_t(It - Instructions.begin());
 }
 
+namespace {
+/// \p Sig with \p Arguments in place of each generic parameter of kind
+/// \p Kind (Var, a type's: !0; MVar, a method's own: !!0) its result and
+/// parameters name, at any depth (II.23.2.12); false if one names a
+/// parameter \p Arguments do not give.
+bool substitute(MethodSig &Sig, ElementType Kind,
+                llvm::ArrayRef<SigType> Arguments) {
+  std::function<bool(SigType &, unsigned)> Walk = [&](SigType &T,
+                                                      unsigned Depth) {
+    if (Depth > limits::loader::kMaxCILSignatureDepth)
+      return false;
+    if (T.Kind == Kind) {
+      if (T.Number >= Arguments.size())
+        return false;
+      T = Arguments[T.Number];
+      return true;
+    }
+    for (SigType &Arg : T.Args)
+      if (!Walk(Arg, Depth + 1))
+        return false;
+    return true;
+  };
+  if (!Walk(Sig.Return, 0))
+    return false;
+  for (SigType &P : Sig.Params)
+    if (!Walk(P, 0))
+      return false;
+  return true;
+}
+} // namespace
+
 llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token) {
   const auto Of = Table(Token >> 24);
   const uint32_t Row = Token & 0xFFFFFF;
@@ -104,13 +136,31 @@ llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token) {
     Column = 0;
     break;
   case Table::MethodSpec: {
+    // A generic method's instance: the method's signature with the
+    // instance's arguments in place of the method's parameters (!!0).
     auto Method =
         M.decode(CodedIndex::MethodDefOrRef, M.cell(Table::MethodSpec, Row, 0));
     if (!Method)
       return Method.takeError();
     if (!*Method)
       return Fail("instantiates no method");
-    return calleeSignature(M, Method->token());
+    auto Sig = calleeSignature(M, Method->token());
+    if (!Sig)
+      return Sig;
+    auto Blob = M.blob(M.cell(Table::MethodSpec, Row, 1));
+    if (!Blob)
+      return Blob.takeError();
+    auto Arguments = parseInstantiation(*Blob);
+    if (!Arguments)
+      return Arguments.takeError();
+    if (Arguments->size() != Sig->GenericParams)
+      return Fail("gives " + llvm::Twine(Arguments->size()) +
+                  " arguments to a method of " +
+                  llvm::Twine(Sig->GenericParams) + " parameters");
+    if (!substitute(*Sig, ElementType::MVar, *Arguments))
+      return Fail("names a parameter its instance does not give");
+    Sig->GenericParams = 0;
+    return Sig;
   }
   default:
     return Fail("is not a method");
@@ -120,7 +170,28 @@ llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token) {
     return Blob.takeError();
   if (!Blob->empty() && (*Blob)[0] == 0x06)
     return Fail("is a field, not a method");
-  return parseMethodSig(*Blob);
+  auto Sig = parseMethodSig(*Blob);
+  if (!Sig || Of != Table::MemberRef)
+    return Sig;
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent)
+    return Parent.takeError();
+  if (Parent->Of != Table::TypeSpec || !*Parent)
+    return Sig;
+  auto Spec = M.blob(M.cell(Table::TypeSpec, Parent->Row, 0));
+  if (!Spec)
+    return Spec.takeError();
+  auto Type = parseTypeSpec(*Spec);
+  if (!Type)
+    return Type.takeError();
+  if (Type->Kind != ElementType::GenericInst || Type->Args.empty())
+    return Sig;
+  const llvm::ArrayRef<SigType> Arguments =
+      llvm::ArrayRef(Type->Args).drop_front();
+  if (!substitute(*Sig, ElementType::Var, Arguments))
+    return Fail("names a parameter its type's instance does not give");
+  return Sig;
 }
 
 llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {

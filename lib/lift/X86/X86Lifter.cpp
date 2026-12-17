@@ -1461,19 +1461,11 @@ void fixupVexCompareId(cs_insn *I) {
 
 void X86Lifter::fixupDecodedInsn(cs_insn *I) { fixupVexCompareId(I); }
 
-bool X86Lifter::isFunctionTerminator(const cs_insn *I) {
-  if (isResumableTrap(I))
-    return true;
+bool X86Lifter::isTerminalStateTransfer(const cs_insn *I) {
   switch (I->id) {
-  case X86_INS_RET:
   case X86_INS_RETF:
   case X86_INS_RETFQ:
-  case X86_INS_JMP:
-  case X86_INS_JMPABS:
   case X86_INS_LJMP:
-  case X86_INS_UD0:
-  case X86_INS_UD1:
-  case X86_INS_UD2:
   case X86_INS_IRET:
   case X86_INS_IRETD:
   case X86_INS_IRETQ:
@@ -1486,6 +1478,22 @@ bool X86Lifter::isFunctionTerminator(const cs_insn *I) {
   case X86_INS_SYSEXITQ:
   case X86_INS_SYSENTER:
   case X86_INS_SKINIT:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool X86Lifter::isFunctionTerminator(const cs_insn *I) {
+  if (isResumableTrap(I) || isTerminalStateTransfer(I))
+    return true;
+  switch (I->id) {
+  case X86_INS_RET:
+  case X86_INS_JMP:
+  case X86_INS_JMPABS:
+  case X86_INS_UD0:
+  case X86_INS_UD1:
+  case X86_INS_UD2:
     return true;
   case X86_INS_INT:
     // Windows `int 29h` is __fastfail: it never returns (MedNoReturn agrees).

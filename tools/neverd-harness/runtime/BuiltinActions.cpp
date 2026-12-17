@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "LiteralCheck.h"
 #include "ResearchRuntime.h"
+#include "common/binary/ARMModes.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
 #include "project/EvidenceStore.h"
@@ -683,7 +684,11 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
         name == "read_decompilation" || name == "read_disassembly" ||
-        name == "read_bytes" || name == "search" || name == "solve_constraints";
+        name == "read_bytes" || name == "search" ||
+        name == "solve_constraints" ||
+        name == binary_tools::arm_modes::AssumeOperation ||
+        name == "read_wasm_source" || name == "list_wasm_module" ||
+        name == "read_python_code" || name == "list_python_code";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
@@ -1165,10 +1170,27 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
     if (!objectInScope(bound, object.Id))
       continue;
     const auto *engine = Engines.value(object.Id);
+    // Assumed ARM/Thumb modes are offered once NeverD named a function of
+    // the object it could not decode for want of one, and only by a session
+    // that offers them: a model told of them sooner assumes modes for
+    // literal pools and code NeverD reads already.
+    if (tools.contains(binary_tools::arm_modes::AssumeOperation) &&
+        !UnknownModeObjects.contains(object.Id))
+      continue;
     // Discovery shares the normal object connection. An unopened object can
-    // still advertise these tools once its analysis connection is established.
-    if (!engine || !engine->ready())
+    // still advertise these tools once its analysis connection is established,
+    // but not the readers of a WebAssembly module or Python bytecode: only
+    // its open session says whether the object is one.
+    if (!engine || !engine->ready()) {
+      static const QStringList fileReaders{
+          "read_wasm_source", "list_wasm_module", "read_python_code",
+          "list_python_code"};
+      if (std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
+            return fileReaders.contains(tool);
+          }))
+        continue;
       return true;
+    }
     if (std::all_of(tools.cbegin(), tools.cend(), [engine](const auto &tool) {
           return engine->supportsReadOnly(tool);
         }))

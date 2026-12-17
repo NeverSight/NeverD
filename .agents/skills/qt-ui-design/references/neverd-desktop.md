@@ -2034,6 +2034,9 @@ the workbench.
   Keep lookup separate from navigation between side conversations. Insert
   plain text in one edit, without resending, replaying attachments or
   replacing a draft. Check Escape, IME and a change of conversation.
+  Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
+  Resolve the newest matching message by ID, not a stale row number. Click
+  the arrow itself and verify that it never triggers the row's insertion.
 - Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
   same compact action row for both speakers. Load the raw Markdown editor
   only for the active message, separate from the composer. Check focus, IME,
@@ -2048,7 +2051,23 @@ the workbench.
   carry a tiny pixel hint. Scale its angle once by desktop lines and body
   metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
   scrolling up owns the position until reaching the end or choosing the
-  return arrow. Test this while the next chunk arrives.
+  return arrow. Test this while the next chunk arrives. Give the arrow
+  a **New reply** label only for new public reply text, not a status
+  change, an edit or an updated count. Clear it on returning to the end.
+- For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
+  while keeping the interface and saved size choices intact. Restore exact
+  fractional font sizes on reset. Check the same paragraph after reflow,
+  not the same pixel offset: the document can change before the rows
+  above it have their new heights. Test a thread longer than the row cache.
+- Keep elapsed time quiet and operable. Show token and cache details on
+  request with click or Space. Preserve the existing counts and estimate
+  markers. At 260 pixels wide, try an edited, interrupted reply with
+  hour-long timing and three actions. Give the notice and expanded details
+  their own lines; neither should compete with buttons for horizontal room.
+  Check all four themes, including the focused and expanded states.
+  Check the outer edge too: in software rendering, a cached vector glyph
+  can paint through an empty viewport clip. Isolate only the small glyph
+  and scroll it past both ends. Keep the full focus ring inside the inset.
 - Keep replies in one selectable document. Scale headings from conversation
   type; leave code size independent. Reflow quote rules and code panels with
   the document. Check adjacent fenced languages, partial streams, table
@@ -2068,7 +2087,7 @@ dense tool window; a window that holds a conversation takes these instead
 (`tools/neverd-harness-qt/ui/Theme.qml`).
 
 - Take geometry, type and spacing from the reference and every color from a
-  role of `ChromeColors.def`. Codex's desktop stylesheet (version 26.928, the
+  role of `ChromeColors.def` or `ThemeColors.def`. Codex's desktop stylesheet (version 26.928, the
   rules for its Electron window) gave: a side list 275 wide (240 to 520), rows
   30 high with 8 of padding at the sides and corners of 10, a title strip of
   44, a reading column of 768, a composer and message bubbles with corners of
@@ -2099,7 +2118,7 @@ dense tool window; a window that holds a conversation takes these instead
   application reports shows as a note over the conversation for six seconds,
   or for as long as it works.
 - Give the side list rows a list's behavior: the whole row answers the pointer
-  (`Hover`), and the one that is open carries `ToolBarHover`, a quiet gray, not
+  with a quiet fill, and the open row takes `Theme.rowSelected` rather than
   the selection blue. One row carries the fill: the open project's, until one
   of its objects is chosen. A project's folder turns into the chevron that
   folds it while the pointer or keyboard is on its row, and the row's menu
@@ -2128,24 +2147,36 @@ dense tool window; a window that holds a conversation takes these instead
   pixels. Check Chinese for a few characters stranded on a line by themselves.
 - Show who spoke by where a message stands. The person's words are in a
   bubble at the trailing edge, as wide as they are within four fifths of the
-  column, in `Window` without an outline; an answer is plain across the
-  column. A name is written only where it says more (a goal's round, a
+  column, in `Theme.userBubble` without an outline except in high contrast;
+  an answer is plain across the column. A name is written only where it says more (a goal's round, a
   message inherited from the main conversation). The time, Copy and Quote
   show under a message while the pointer or keyboard is on it. A header in
   every bubble (a dot, a name, a time, a button) read as a form.
-- Make the composer the window's main object: a floating surface (`Menu` fill,
-  `FloatingWindowBorder` outline, the focus color while typed in) with corners
-  of 20, growing from two lines to eight, its pickers quiet until hovered, and
-  Send a neutral disc (the primary action color in high contrast). A flat block in the input gray with a square
-  Send read as a form field. Inside the right panel's card, a composer is a
-  well of the conversation's `Base` in the same outline.
+- Derive neutral surfaces from the reading background and ink. Compare the
+  code panel, composer, question and navigation selection **side by side**.
+  Keep the answer the first thing to read: quiet metadata and inline code,
+  distinct syntax in fences. Don't tint every action or turn a span into a link.
+- Give the composer 20-pixel corners and room for two to eight lines. Share
+  its surface and focus outline with the side input and inline editor.
+  Scope and model pickers sit flat until hovered. Send (both panes) and
+  Save reverse ink and paper. Ordinary buttons have a fine edge; secondary
+  row actions like Cancel stay flat until hovered. Check the icon on
+  each face, not just its fill. Hover and press progress in the same
+  direction; disabled actions must not look like hovered ones. In both
+  contrast themes keep dedicated face, outline, check and focus roles.
+- Test **Ctrl/⌘F** separately from prompt recall. Find literal text in what
+  is read, not Markdown delimiters, raw events, drafts or collapsed history.
+  Try repeated hits in prose and fenced code, a tall answer, a virtualized
+  row, a streaming append and a narrow side chat. Verify wrap in both
+  directions, focus on Escape, the normal selection after a hit, and clearing
+  on session change. A search must never send or overwrite the draft.
 - Size a menu to its longest command (`ThemedMenu.fit`). At a desktop's 11
   point text a 230-pixel menu cut "Show project files in the sidebar".
 - Let a project leave the side list. **Remove project…** stands last in the
   project's menu, after a separator, and its sheet names the project in its
   title, says what the removal keeps (the folder, the conversation and the
   memory in it, and that **Open project…** brings it back), shows the folder,
-  and puts the accent on **Remove project**. Removing by itself deletes
+  and makes **Remove project** primary. Removing by itself deletes
   nothing, so the word is "remove", never "delete". The project that followed
   it opens; with none left the window shows its start page and the right
   panel closes.

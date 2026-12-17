@@ -90,12 +90,48 @@
         <translation>尚未提過問題</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  加入草稿     Esc  關閉</translation>
+        <source>Go to question</source>
+        <translation>跳至提問</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  加入草稿     %1  跳至提問</translation>
     </message>
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>排隊 %1 · 首段文字 %2 · 內文傳輸 %3 · 重試等待 %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>背景摘要</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>已使用預先準備的摘要</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未提供 · ≈ 估算 · ≥ 部分計量</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>耗時與用量</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>快取未回報</translation>
@@ -110,11 +146,35 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 耗時 %3</translation>
+        <translation>輸入 %1 · 輸出 %2 · 耗時 %3</translation>
     </message>
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>這次回覆結束後會請你確認。再次輸入 /compact 可取消預約。切換對話或關閉應用程式將清除預約。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>正在準備摘要…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>目前對話的摘要已準備好。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>未產生摘要，原始紀錄未變更。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>在背景準備摘要（實驗性）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消請求</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>匯出對話 · 複製到剪貼簿或指定檔名</translation>
@@ -129,7 +189,38 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>在對話中尋找</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一個相符項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一個相符項目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>關閉尋找</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>有新回覆</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>顯示 token 用量</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>收合 token 用量</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>編輯訊息</translation>
@@ -788,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>閱讀字級 · %1 像素</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>側邊聊天 · 有待核准的要求</translation>
@@ -2321,6 +2416,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>這則回覆已達模型輸出上限。你可以在此對話中繼續傳送訊息。</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>模型服務中途中斷了回覆，正在重試（%1/%2）</translation>
     </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>

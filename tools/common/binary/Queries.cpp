@@ -170,9 +170,87 @@ Queries::Queries(Backend &Session, bool IncludeNavigation) : Session(Session) {
 Json Queries::listTools() const {
   Json Listed = Json::array();
   for (const auto *Each : Tools)
-    if (Session.offers(Each->Operation))
+    if (Session.offers(Each->Operation) &&
+        (Each->Operation != arm_modes::AssumeOperation ||
+         offersModeAssumption()))
       Listed.push_back(Each->Listed);
   return {{"tools", std::move(Listed)}};
+}
+
+bool Queries::offersModeAssumption() const {
+  if (!AssumesModes) {
+    bool Offered = false;
+    if (!Session.attached() && Session.offers(arm_modes::AssumeOperation)) {
+      const auto Metadata =
+          Session.query("metadata", Json::object(), std::nullopt);
+      const auto &Payload = member(Metadata, "payload");
+      const auto &Loader = member(member(Payload, "load_options"), "loader");
+      Offered = succeeded(Metadata) &&
+                member(Payload, "architecture") == "arm" &&
+                member(Payload, "bitness") == 32 &&
+                (Loader.is_null() || Loader == "auto");
+    }
+    AssumesModes = Offered;
+  }
+  return *AssumesModes;
+}
+
+Json Queries::assumeModes(const Json &Arguments) {
+  const auto Respond = [&](const Json &Response) {
+    const bool Failed = !succeeded(Response);
+    return textResult(
+        compactResult(arm_modes::AssumeOperation, Arguments, Response).first,
+        Failed, Response);
+  };
+  const auto Refuse = [&](const std::string &Message) {
+    return Respond(
+        {{"status", "error"},
+         {"error", {{"code", "invalid_request"}, {"message", Message}}}});
+  };
+  if (!offersModeAssumption())
+    return Refuse("Only a 32-bit ARM image NeverD loads by its own format, "
+                  "in a session of its own, decodes with assumed modes.");
+  if (!AssertedModes) {
+    const auto Metadata =
+        Session.query("metadata", Json::object(), std::nullopt);
+    if (!succeeded(Metadata))
+      return Respond(Metadata);
+    AssertedModes = arm_modes::asserted(member(Metadata, "payload"));
+  }
+  const auto &Listed = Arguments.at("modes");
+  // An empty list drops every assumption; otherwise one adds or changes.
+  Json Assumed = Listed.empty() ? Json::object() : AssumedModes;
+  for (const auto &Entry : Listed) {
+    const auto &Address = Entry.at("address").get_ref<const std::string &>();
+    const auto Key = arm_modes::entryKey(Address);
+    if (Key.empty())
+      return Refuse("A function entry is a 32-bit address, such as 0x1874, "
+                    "not " +
+                    Address + ".");
+    const auto &Mode = Entry.at("mode");
+    if (AssertedModes->is_object() && AssertedModes->contains(Key)) {
+      // The person's word stands; an assumption cannot replace it.
+      if (AssertedModes->at(Key) != Mode)
+        return Refuse("The person who loaded the image asserted " + Key + ":" +
+                      AssertedModes->at(Key).get<std::string>() + ".");
+      Assumed.erase(Key);
+      continue;
+    }
+    Assumed[Key] = Mode;
+  }
+  Json Modes =
+      AssertedModes->is_object() ? *AssertedModes : Json(Json::object());
+  for (const auto &[Key, Mode] : Assumed.items())
+    Modes[Key] = Mode;
+  auto Response =
+      Session.query(arm_modes::AssumeOperation,
+                    {{"arm_function_modes", std::move(Modes)}}, std::nullopt);
+  if (succeeded(Response)) {
+    AssumedModes = std::move(Assumed);
+    Response["payload"] = {{"assumed", AssumedModes},
+                           {"asserted", *AssertedModes}};
+  }
+  return Respond(Response);
 }
 
 Json Queries::invoke(const Json &Name, const Json &Arguments) {
@@ -235,6 +313,8 @@ Json Queries::callTool(const Tool &Selected, Json Arguments) {
     Arguments.erase(It);
   }
   const auto &Operation = Selected.Operation;
+  if (Operation == arm_modes::AssumeOperation)
+    return assumeModes(Arguments);
   if (Operation == "decompile" && member(Arguments, "representation") == "fast")
     Arguments["function_only"] = true;
   if (Operation == "strings" && !Arguments.contains("text_limit"))
@@ -285,11 +365,14 @@ Json Queries::callTool(const Tool &Selected, Json Arguments) {
     else
       Response = Session.query(Operation, Arguments, Revision);
     if (!succeeded(Response))
-      arm_modes::rewordUnknownMode(Response, [&] {
-        const auto Metadata =
-            Session.query("metadata", Json::object(), std::nullopt);
-        return member(member(Metadata, "payload"), "architecture") == "arm";
-      });
+      arm_modes::rewordUnknownMode(
+          Response,
+          [&] {
+            const auto Metadata =
+                Session.query("metadata", Json::object(), std::nullopt);
+            return member(member(Metadata, "payload"), "architecture") == "arm";
+          },
+          [&] { return offersModeAssumption(); });
     if (Operation == "disasm" && succeeded(Response) &&
         (!Mnemonic.empty() || !Operand.empty())) {
       auto &Items = Response["payload"]["items"];

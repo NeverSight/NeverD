@@ -793,8 +793,10 @@ void returnFreedHeapPages() {
 #endif
 }
 
-/// Walk every function the loaded image lists. Each body is the default C
-/// route (`neverd_decompile`), scanned, then freed. Entries are snapshotted
+/// Walk every function the loaded image lists, once discovery has reconciled
+/// the list as the workbench and fast-decompile read it: the functions it
+/// finds are in, the boundary guesses it refutes out. Each body is the default
+/// C route (`neverd_decompile`), scanned, then freed. Entries are snapshotted
 /// first: a later call would publish recovered sizes and rebuild names for
 /// the whole list.
 int auditEveryLoadedFunction(neverd_session_t Sess) {
@@ -815,6 +817,11 @@ int auditEveryLoadedFunction(neverd_session_t Sess) {
     return 1;
   }
 
+  if (neverd_session_discover_functions(Sess) < 0) {
+    WithColor::error() << "function discovery failed: " << takeLastError(Sess)
+                       << "\n";
+    return 1;
+  }
   const int Count = neverd_func_count(Sess);
   if (Count <= 0) {
     WithColor::error() << "no loaded functions: " << takeLastError(Sess)

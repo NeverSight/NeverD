@@ -392,6 +392,11 @@ public:
       const MedVar &Delta = Op->Inputs[1 - BaseIndex];
       if (Delta.Size != AddressBytes)
         return std::nullopt;
+      // A proven allocation lowers its base by a nonnegative amount.
+      if (Subtract && BaseIndex == 0 && Allocations.count(Op)) {
+        Follow(Op->Inputs[BaseIndex], 0);
+        continue;
+      }
       const auto Displacement = scalarRange(Delta, 1);
       if (Steps > kMaxProofSteps)
         return std::nullopt;
@@ -1565,6 +1570,11 @@ private:
   size_t Steps = 0;
   const MedCallReturnRanges *CallReturns;
   const BinaryImage *RangeImage;
+
+public:
+  /// Subtractions the caller proved never raise the stack pointer
+  /// (ProvenStackAllocation). Only upperBound reads them.
+  std::set<const MedOp *> Allocations;
 };
 
 } // namespace
@@ -1857,6 +1867,24 @@ entryStackOffsetUpperBounds(const MedFunc &Func, llvm::ArrayRef<MedVar> Values,
     return Bounds;
   StackOffsetProof Proof(Func, Architecture, Format, Entry, true, {}, false, {},
                          CallReturns);
+  for (size_t I = 0; I < Values.size(); ++I)
+    Bounds[I] = Proof.upperBound(Values[I]);
+  return Bounds;
+}
+
+std::vector<std::optional<int64_t>> entryStackOffsetUpperBoundsWithAllocations(
+    const MedFunc &Func, llvm::ArrayRef<MedVar> Values,
+    llvm::ArrayRef<ProvenStackAllocation> Allocations, Arch Architecture,
+    BinaryFormat Format, StackEntryKind Entry) {
+  std::vector<std::optional<int64_t>> Bounds(Values.size());
+  const auto &TRI = getTargetRegInfo(Architecture);
+  if ((TRI.PointerSize != 4 && TRI.PointerSize != 8) || Func.Blocks.empty())
+    return Bounds;
+  StackOffsetProof Proof(Func, Architecture, Format, Entry, true);
+  for (const ProvenStackAllocation &Allocation : Allocations)
+    if (Allocation.Definition && !Allocation.Definition->Dead &&
+        Allocation.MaximumBytes <= uint64_t(INT64_MAX))
+      Proof.Allocations.insert(Allocation.Definition);
   for (size_t I = 0; I < Values.size(); ++I)
     Bounds[I] = Proof.upperBound(Values[I]);
   return Bounds;

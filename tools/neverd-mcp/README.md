@@ -120,6 +120,13 @@ Reads there fail with `instruction_mode_unknown`, and the message says who can
 supply the mode: the person who loaded the image, under ARM/Thumb function
 modes. `project_metadata` lists the modes asserted that way as
 `arm_function_modes`, since they are that person's word and not the image's.
+A session of its own on such an image, not a workbench's, also offers
+`assume_arm_modes`, `{"modes":[{"address":"0x1874","mode":"arm"}]}`: the
+engine loads the file again, read-only, with the person's modes and the
+assumed ones, and saves nothing. Each call adds to or changes the earlier
+assumptions, an empty list drops them, and one that contradicts an asserted
+mode is refused. The answer lists `assumed` apart from `asserted`, since the
+assumptions are the agent's reading and its answer should name them.
 
 An input the engine cannot load still starts a session: `project_metadata`
 gives its name, size, SHA-256 and the engine's reason as `load_error`,
@@ -127,7 +134,16 @@ gives its name, size, SHA-256 and the engine's reason as `load_error`,
 metadata. The catalog also lists the available tools that take their entire
 input in the request (`solve_constraints`, `simplify_expression` and
 `optimize_llvm_ir`). Image tools and the functions resource are omitted;
-direct image queries still answer `not_loaded` with that reason.
+direct image queries still answer `not_loaded` with that reason. A
+WebAssembly module, whose metadata says `format: WebAssembly`, also lists
+`list_wasm_module` (its functions or its data segments, each segment's
+memory address and file offset) and `read_wasm_source`, the C NeverD
+recovers from the whole module or from one function by name
+([WebAssembly decompilation](../../docs/wasm.md)). Python bytecode, which the
+object inspector names `python`, lists `list_python_code` (its code objects by
+name and id, with how far NeverD reads each) and `read_python_code`, each code
+object's reconstructed source or its instructions with what every operand
+stands for and its constants ([Python recovery](../../docs/python-recovery.md)).
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

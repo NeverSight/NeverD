@@ -90,12 +90,48 @@
         <translation>No previous prompts</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  Add to draft     Esc  Close</translation>
+        <source>Go to question</source>
+        <translation>Go to question</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  Add to draft     %1  Go to question</translation>
     </message>
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Queue %1 · First text %2 · Body %3 · Retry wait %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Answer</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Summary</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Background summary</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Prepared summary used</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— unavailable · ≈ estimated · ≥ partial</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Timing and usage</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>Cache unavailable</translation>
@@ -116,6 +152,30 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Preparing a summary…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Summary ready for this history.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>No summary prepared. The original history is unchanged.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Prepare in background (experimental)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Cancel request</translation>
+    </message>
+    <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>Export conversation · clipboard or [file]</translation>
     </message>
@@ -129,7 +189,38 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>Find in chat</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Previous match</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Next match</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Close search</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>New reply</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Show token usage</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Hide token usage</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Edit message</translation>
@@ -788,6 +879,10 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Reading size · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Side chat · Approval request pending</translation>
@@ -2321,6 +2416,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>The model reached its output limit. You can send another message here.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>The model service broke off its reply. Retrying (%1 of %2)</translation>
     </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>

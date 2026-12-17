@@ -1438,12 +1438,29 @@ page probe. `COFFStackProbe` authenticates the complete immutable helper and
 the direct CALL bytes, including unsigned loop tests, both page touches and
 register restoration. Under the ordinary uninterrupted 48/57-bit linear-address
 contract, a descending probe cannot return normally after traversing the
-noncanonical address gap. The shared CALL-slot owner binds that fact to the
-subsequent `sub rsp, rax` in the same original block, invalidates it on RAX
-writes, other calls and exceptional entries, and composes only query-local
-stack ranges. A helper name alone, a changed body, or a path bypassing the
-probe supplies no bound. This does not model exception resumption or alternate
-address-translation contracts. See the [Intel address rules](https://edc.intel.com/content/www/us/en/design/platforms/core-processor-series-3-datasheet-volume-1-of-2/001/linear-address-masking-lam/).
+noncanonical address gap. The MSVC runtime's `__chkstk` instead walks down from
+the thread's committed stack limit in the TEB; a new top that borrows becomes
+zero, and its walk touches page zero, which Windows never maps. Either form,
+once authenticated, is a stack probe however the image names it, or when it is
+unnamed (`libc::stackProbeEffect`). The shared CALL-slot owner binds that fact
+to a subsequent `sub rsp` in the same original block of RAX or a whole-register
+copy of it, made before or after the call, which the probe preserves. It
+invalidates the fact on writes to those registers, other calls and exceptional
+entries, and composes only query-local stack ranges; ranges after one probed
+allocation seed the next. A block a scope guards keeps the fact: its
+exceptional edges leave at a call, so a path that leaves at the probe never
+reaches the subtraction. A helper name alone, a changed body, or a path
+bypassing the probe supplies no bound. This does not model exception resumption
+or alternate address-translation contracts. See the [Intel address rules](https://edc.intel.com/content/www/us/en/design/platforms/core-processor-series-3-datasheet-volume-1-of-2/001/linear-address-masking-lam/).
+Where a CALL's stack position has no range, an upper bound still keeps its
+return slot below every byte above it; a probed allocation only lowers that
+bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`). A source
+`__except` handler's SP, which a protected `_alloca` makes vary, takes the
+range of every SP its scope can fault with, including those below a probed
+allocation (`sourceHandlerCallStackRanges`). The proof's work budget
+(`sourceCallReturnReadWork`) adds a share for each MedIR operation and PHI to
+the shared part, as its linear passes visit each one: a function of a hundred
+thousand vector operations otherwise spends the shared part before any proof.
 
 Dynamic stack storage includes the ABI's outgoing register home area: Win64
 places its usable dynamic object above that area at the new SP. Both C routes
@@ -1860,8 +1877,14 @@ COFF `IMAGE_SCN_CNT_CODE` is instruction-storage evidence independently of
 page execute permission. Ownership, selected pipeline entries and SDK batch
 selection share that distinction without changing the image's page flags.
 A completed SDK discovery run reconciles provisional loader boundary guesses
-against the detector result. Stated symbols and user-created or renamed
-identities remain; a later catalog rebuild cannot resurrect a refuted guess.
+against the detector result: it refutes only the guesses
+`BinaryImage::boundaryGuessFunctionStarts` counts. Stated symbols, guesses that
+debug information names, and user-created or renamed identities remain; a later
+catalog rebuild cannot resurrect a refuted guess. `decompile --check-all`
+counts that reconciled list. A start that only padding suggests is more
+padding when its first instruction is a trap, and needs a callable exit when
+its straight-line decode ends in a far, interrupt or system transfer, which
+returns to no caller (`Decoder::isTerminalStateTransfer`).
 Patch/lift output requires every explicitly selected entry to survive into
 MedIR before LLVM emission. Automatically included exception callbacks cannot
 substitute for a rejected parent. Failures retain the entry's audit disposition
@@ -5697,9 +5720,10 @@ and add a sign-extended 32-bit slot to a third, executable address. This is
 not an unsigned image RVA. `JumpTableResolverTwoLevel` proves the anchor at
 the add and composes the guarded index with the signed offsets. A RIP-relative
 LEA can cause recursive descent to decode the tables themselves when the
-function extent includes them. In that case the resolver checks overlap on
-the candidate graph with both tables' storage and the composed edges. A real
-branch or independent root into those bytes still prevents recovery.
+function extent includes them and their bytes decode as code
+(`CFGBuilder::codeRefDecodesAsCode`). In that case the resolver checks overlap
+on the candidate graph with both tables' storage and the composed edges. A
+real branch or independent root into those bytes still prevents recovery.
 
 MSVC places an i386 switch's jump table in `.text` after its function, where
 the base relocations record its slots as instruction operands. No instruction
@@ -8144,6 +8168,44 @@ reads Go's results where the unit's `DW_AT_producer` records `regabi`
 Where the DWARF states nothing, the lift's recovery decides, as it does without
 DWARF. A unit built with the stack ABI returns no register value. Results are
 never parameters.
+
+A `regabi` unit's functions take their parameters by Go's internal register
+ABI (`DebugCallConv::GoRegisterABI`). `placeGoParameters`
+(`lib/ir/SourceParameterPlacementGo.cpp`) places them as abi-internal.md says:
+each argument's scalars take the next of Go's integer and floating registers
+when all of them fit, and otherwise the whole argument goes on the stack,
+after the return address, at its alignment, and a later argument can take
+registers again; an array of more than one element is never in registers.
+The DWARF loader lays out Go's records, strings, slices and interfaces among
+them, as their members (`NdType::Fields`), leaving how a call passes them
+unknown to C's rules, so the placement reads their scalars, and it stops at a
+record whose layout it cannot read. HighC binds only the register pieces:
+MedIR numbers stack parameters after the platform's registers, not Go's. A
+string parameter `a` reads as `a_str` and `a_len`, a slice `xs` as
+`xs_array`, `xs_len` and `xs_cap`, each with its member's type. On three Go
+1.27 programs, of 17,772 parameters whose entry location Go's DWARF gives,
+17,744 are where the placement puts them, or in their spill slot where the
+DWARF locates an unused one there. Of the other 28, 6 are values of no bytes,
+which take no register, 12 are slices on the stack whose DWARF leaves out a
+piece, 1 is a spill slot past the results, which the check does not model,
+and 9 are location lists the register ABI contradicts: in 8, functions that
+swap their parameters such as math/big's `(*Int).And`, the code reads the
+value where the placement puts it, and the ninth gives two words of one
+slice the same register.
+
+An interface value is two words, its itab and its data, and the itab's `fun`
+holds the code of the interface's methods in the order its type lists them.
+`goInterfaceMethods` (`lib/loader/Go/GoInterfaceMethods.cpp`) reads each
+interface's methods from the module's type metadata: the interface each itab
+is for and the types `typelinks` lists, in the module data of Go 1.18 to the
+release that dropped `typelinks` and `itablinks`, and the itabs laid out one
+after another from `types` after it; the funcdata base the decoder confirmed
+says which layout a module has. The DWARF loader keeps the name of a Go
+interface's typedef (`main.Shape`) on its `runtime.iface` record
+(`NdType::TypedefName`). A call through `fun[k]` of the itab an interface
+parameter, an interface member of a record parameter or of a typed record,
+or what a variable is forwarded from holds prints the method's name beside
+the slot: `(*(uint64_t*)&s_tab->Fun) /* main.Shape.Area */`.
 
 A unit built with line tables only (rustc's `-Cdebuginfo=1`, the level of the
 Rust standard library; clang's `-gline-tables-only`; gcc's `-g1`) names its
@@ -16240,7 +16302,12 @@ the padding scan guessed (`scanDataFuncPointers`): MSVC enters a cold chunk
 only by a jump, so a stored pointer names a function, which no neighbour
 absorbs through its address-taken roots. A guessed entry that another function
 absorbed this way is audited as `AbsorbedFunctionChunk` rather than decompiled
-twice.
+twice. A relocation-free `lea` that takes the address of bytes in its
+function's range roots code there only when a straight-line decode from them
+meets a function terminator before a byte that decodes as no instruction
+(`CFGBuilder::codeRefDecodesAsCode`). Hand-written assembly keeps constant
+tables in its code section after the routine that reads them; such an address
+is data, and the function publishes it as no code address.
 
 In a linked x86 PE, the prologue scan's matches (`scanX86UnsymbolizedEntries`)
 and the starts the loader only guessed from padding are weak entries. A
@@ -24982,7 +25049,7 @@ rejects.
 
 The shared `SourceABI` owner distinguishes a logical by-value record from its physical address carrier. Darwin ARM64 C declarations for six or sixteen doubles keep the complete record type and use an eight-byte integer-register or naturally aligned stack carrier, independently of floating argument registers and the x8 result pointer. ABI equality and projection batching retain this distinction, calling convention and parameter roles. Partial, overlapping, incompatible or stale carriers are rejected. This declaration alone does not bind LowIR calls, project entries, emit HighC calls or authorize frame borrows: those require a separate copy-storage proof. Compiler and native ABI tests cover register exhaustion, stack packing, arbitrary floating bits, copy mutation isolation and independent indirect results; they are not a complete `setTransform:` recovery test.
 
-Debug signatures name recovered parameters by where they arrive, never by position. `SourceParameterPlacement` places each source parameter under the ordinary convention of its target: System V x86-64, Microsoft x64, AAPCS64 and i386 cdecl/stdcall, each in its own file. It returns the registers and stack slots that hold each parameter's pieces, and the hidden result pointer. HighC binds a recovered parameter to the piece at its register or entry stack offset; an i386 stack parameter's offset counts from the lowest stack parameter number, since MedABIPass numbers the stack parameters before it promotes a register parameter a call passes on. LLVM-C binds its arguments the same way, through the binding the two writers share (`bindDebugParams`, `lib/backend/c/DebugParamBinding`): the LLVM emitter records where each argument arrives in the `neverd.parameter-sites` function metadata, its register or the MedIR parameter index that numbers its stack slot. An argument of no recorded place binds by position only while every parameter before it fills one integer slot, as in every convention, and an MSVC indirect result keeps its arguments' positions in both writers. A later piece is named after its parameter and byte offset (`p_8`), and the declared type applies only where the location holds the whole value as its bytes. A DWARF pointer is as wide as its unit's addresses, four bytes on i386 and 32-bit ARM, so the parameter after it is the next slot's. An i386 function whose DWARF says its parameters enter it in registers is placed where it says (`FunctionSym::ParamEntryLocations`, `placeEnteredParameters`): GCC passes a local function's first three in EAX, EDX and ECX (regparm), clang its first two in ECX and EDX (fastcc), and the rest follow in stack slots while every parameter before has a known place. No call to such a function takes argument types by position. Unoptimized code locates parameters only in their spill slots, so it binds by cdecl's. Placement stops at the first parameter whose place the rules cannot be sure of: a record whose passing the source does not state, a scalar wider than a register, a memory record of unknown alignment, or an Apple arm64 aggregate spill without a described layout. Later parameters keep their machine names, and functions of languages with their own conventions, such as Go, bind nothing. The DWARF loader gives parameter and result types alone a passing mode and scalar layout: C records pass by value, C++ classes as `DW_AT_calling_convention` states, and `_Complex` values as complex numbers. Rust records stay unknown, because Rust's own ABI and `extern "C"` pass some records differently. PDB records follow the Microsoft C++ ABI: i386 passes them as their bytes, while x64 passes them as their bytes or as an address in the same position. Call prototypes and argument casts still come only from signatures that map by position, whose parameters are all integers or all floating values.
+Debug signatures name recovered parameters by where they arrive, never by position. `SourceParameterPlacement` places each source parameter under the ordinary convention of its target: System V x86-64, Microsoft x64, AAPCS64 and i386 cdecl/stdcall, each in its own file. It returns the registers and stack slots that hold each parameter's pieces, and the hidden result pointer. HighC binds a recovered parameter to the piece at its register or entry stack offset; an i386 stack parameter's offset counts from the lowest stack parameter number, since MedABIPass numbers the stack parameters before it promotes a register parameter a call passes on. LLVM-C binds its arguments the same way, through the binding the two writers share (`bindDebugParams`, `lib/backend/c/DebugParamBinding`): the LLVM emitter records where each argument arrives in the `neverd.parameter-sites` function metadata, its register or the MedIR parameter index that numbers its stack slot. An argument of no recorded place binds by position only while every parameter before it fills one integer slot, as in every convention, and an MSVC indirect result keeps its arguments' positions in both writers. Both writers name a piece alike (`debugParamName`): after its parameter and the record member it holds (`s_len`), or, for a later piece no one member is, after its byte offset (`p_8`); HighC also gives it that member's type. The declared type applies only where the location holds the whole value as its bytes. A DWARF pointer is as wide as its unit's addresses, four bytes on i386 and 32-bit ARM, so the parameter after it is the next slot's. An i386 function whose DWARF says its parameters enter it in registers is placed where it says (`FunctionSym::ParamEntryLocations`, `placeEnteredParameters`): GCC passes a local function's first three in EAX, EDX and ECX (regparm), clang its first two in ECX and EDX (fastcc), and the rest follow in stack slots while every parameter before has a known place. No call to such a function takes argument types by position. Unoptimized code locates parameters only in their spill slots, so it binds by cdecl's. Placement stops at the first parameter whose place the rules cannot be sure of: a record whose passing the source does not state, a scalar wider than a register, a memory record of unknown alignment, or an Apple arm64 aggregate spill without a described layout. Later parameters keep their machine names. A function of a language with conventions of its own binds nothing, but Go code built for Go's register ABI, whose parameters `placeGoParameters` places (below). The DWARF loader gives parameter and result types alone a passing mode and scalar layout: C records pass by value, C++ classes as `DW_AT_calling_convention` states, and `_Complex` values as complex numbers. Rust records stay unknown, because Rust's own ABI and `extern "C"` pass some records differently. PDB records follow the Microsoft C++ ABI: i386 passes them as their bytes, while x64 passes them as their bytes or as an address in the same position. Call prototypes and argument casts still come only from signatures that map by position, whose parameters are all integers or all floating values.
 
 On 64-bit targets, LLVM-C keeps a declared 8-, 16- or 32-bit integer parameter when it binds to one wider 32- or 64-bit argument and every use truncates or masks the value to the declared width or less. The definition and declarations for direct callers use the same signed or unsigned type. A wider observation or a stored function address keeps the machine signature. Exact LLVM-type export also retains that signature.
 
@@ -25642,6 +25709,16 @@ DarwinFiles keeps Pselect timespec/mask import and signal-state refusal in Darwi
 
 Each whole-function frame query validates its immutable CFG once and indexes protected blocks by handler. Budgets charge visited work. SEH finally callbacks retain a separate invocation stack, so an overlapping finally entry cannot establish an except body's parent SP. An SEH scope guards the instructions that start inside its range. clang-cl ends a range one byte past its last call's return address, so the instruction there is checked; an epilogue later in that block, which no scope guards, is not checked. The CFG builder ends a block after an instruction that holds such a bound, and the native SEH lowering of printed C takes a block every instruction of which starts inside a range (`emitNativeSEH`); native output, which rebuilds the table, still needs each bound at a block's edge.
 
+A source projection lets a frame-register function move SP inside a guard, as
+an `_alloca` in `__try` does, when the handler never explicitly reads the SP it
+resumes with before restoring it: faults before and after the move resume with
+different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). A conditional
+branch that constants of the handler's own path decide reaches only its
+selected successor (`LowPathConstants`), so a handler that clears a pointer and
+joins the ordinary path's test of it skips the outgoing argument stores that
+path makes. The resumed SP stays unknown in MedIR, and C prints that unknown on
+the handler's arm, which the test keeps from running.
+
 `med/X86/SEHFrame` rechecks converted SP effects and projects protected sources
 by their native operation addresses. CFG compaction and entry splitting change
 MedIR block IDs; a LowIR source ID never indexes the converted block vector.
@@ -25697,7 +25774,11 @@ before `UWOP_SET_FPREG`, which `proveLowSEHTerminationFrame`
 (`lib/ir/low/SEHEstablisherFrame.cpp`) certifies from the normalized unwind
 codes cross-checked against the decoded prologue, refusing a frame register the
 prologue does not set exactly once, a stack adjustment on any path into the
-guarded scope, or chained or incomplete unwind data. A block only a certified
+guarded scope, or chained or incomplete unwind data. The prologue may continue
+past the entry block where a shrink-wrapped test returns before the frame
+exists: each later prologue block is entered only from the one before it, and
+no path that leaves the prologue early reaches a guarded scope. The in-function
+`__except` proof shares that rule. A block only a certified
 handler's own local unwind enters joins that proof with the code of every
 termination scope, on whose frame the unwind resumes. The bytes it returns ride
 `MedFunc::SEHTerminationFrameBytes` to HighIR, where `attachSEHFinallyBodies`

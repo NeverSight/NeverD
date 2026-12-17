@@ -271,14 +271,18 @@ int main(int argc, char **argv) {
       const auto requested = args["address"].toString();
       // A function whose ARM or Thumb mode the image does not record: the
       // refusal as the tools word it for an agent.
-      if (requested == "mode_fixture") {
+      if (requested == "mode_fixture" || requested == "bare_mode_fixture") {
+        // A function the engine names, or bytes at a bare address.
+        QJsonObject error{{"code", "instruction_mode_unknown"},
+                          {"message", "unknown or conflicting instruction "
+                                      "mode at address."}};
+        if (requested == "mode_fixture") {
+          error["function"] = "0x1000";
+          error["message"] = "ARM/Thumb mode cannot be established for "
+                             "function at 0x1000.";
+        }
         const QJsonObject refusal{
-            {"revision", "1"},
-            {"status", "error"},
-            {"error",
-             QJsonObject{{"code", "instruction_mode_unknown"},
-                         {"message", "ARM/Thumb mode cannot be established "
-                                     "for function at 0x1000."}}}};
+            {"revision", "1"}, {"status", "error"}, {"error", error}};
         result = {{"content",
                    QJsonArray{QJsonObject{
                        {"type", "text"},

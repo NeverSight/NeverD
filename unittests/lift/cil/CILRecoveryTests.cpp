@@ -10,6 +10,9 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/lift/CIL/CILLowering.h"
+#include "neverd/loader/CIL/CILMetadata.h"
+#include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/pipeline/CILRecovery.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -27,9 +30,12 @@
 
 namespace {
 
-std::vector<uint8_t> fixture() {
-  const auto Path = std::filesystem::path(__FILE__).parent_path() /
-                    "../../Inputs/cil/Methods.dll";
+std::filesystem::path inputs() {
+  return std::filesystem::path(__FILE__).parent_path() / "../../Inputs/cil";
+}
+
+std::vector<uint8_t> fixture(const char *Name = "Methods.dll") {
+  const auto Path = inputs() / Name;
   auto Buffer = llvm::MemoryBuffer::getFile(Path.string(), /*IsText=*/false,
                                             /*RequiresNullTerminator=*/false);
   if (!Buffer)
@@ -215,6 +221,39 @@ void check_array_store(void *A, void *O) {
   if (O && !(!strcmp(typeOf(A), "Square[]") && !strcmp(typeOf(O), "Square")))
     raise("ArrayTypeMismatchException");
 }
+static void *boxed(const void *Value, size_t Bytes, const char *Type) {
+  void *O = allocate(Type, Bytes);
+  memcpy(O, Value, Bytes);
+  return O;
+}
+static void *unboxed(void *O, const char *Type) {
+  if (!O)
+    raise("NullReferenceException");
+  if (strcmp(typeOf(O), Type))
+    raise("InvalidCastException");
+  return O;
+}
+void *Int32__box(void *V) { return boxed(V, 4, "Int32"); }
+void *Int32__unbox(void *O) { return unboxed(O, "Int32"); }
+void *Int32__isinst(void *O) {
+  return O && !strcmp(typeOf(O), "Int32") ? O : NULL;
+}
+// Mode's box, which a constrained call of the GetHashCode Mode does not
+// override makes, and Object's, which hashes an enum as its value.
+void *Mode__box(void *V) { return boxed(V, 1, "Mode"); }
+int32_t Object__GetHashCode(void *Self) {
+  if (!Self)
+    raise("NullReferenceException");
+  if (!strcmp(typeOf(Self), "Mode"))
+    return *(uint8_t *)unboxed(Self, "Mode");
+  return 0;
+}
+void *Pair__box(void *V) { return boxed(V, 16, "Pair"); }
+void *Pair__unbox(void *O) { return unboxed(O, "Pair"); }
+void *Pair__newarr(int64_t N) { return array(N, 16, "Pair[]"); }
+// L::Same's instance for int, which the C calls: a generic method's
+// instances are the runtime's, as the C leaves the method out.
+int32_t L__Same_Int32(int32_t X) { return X; }
 void Console__WriteLine(void *Text) {
   const uint16_t *Units = Text;
   size_t N = 0;
@@ -315,6 +354,24 @@ int main(void) {
   if (!setjmp(Env)) { printf("84 %lld\n", (long long)(L__Bump(2))); } else printf("84 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("85 %lld\n", (long long)(L__StoreShape(0))); } else printf("85 x:%s\n", Thrown);
   if (!setjmp(Env)) { printf("86 %lld\n", (long long)(L__StoreShape(1))); } else printf("86 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("87 %lld\n", (long long)(L__RefLocal(-4))); } else printf("87 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("88 %lld\n", (long long)(L__RefArgument(2147483646))); } else printf("88 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("89 %lld\n", (long long)(L__OutLocal(-1073741825))); } else printf("89 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("90 %lld\n", (long long)(L__Swapped(300, 7))); } else printf("90 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("91 %lld\n", (long long)(L__RefCount(5))); } else printf("91 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("92 %lld\n", (long long)(L__RefCount(0))); } else printf("92 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("93 %lld\n", (long long)(L__Pairs(4))); } else printf("93 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("94 %lld\n", (long long)(L__Pairs(-2000000000))); } else printf("94 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("95 %lld\n", (long long)(L__Boxed(41))); } else printf("95 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("96 %lld\n", (long long)(L__Unboxed(L__BoxPair(9)))); } else printf("96 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("97 %lld\n", (long long)(L__Unboxed(NULL))); } else printf("97 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("98 %lld\n", (long long)(L__Unboxed(Counter__new()))); } else printf("98 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("99 %lld\n", (long long)(L__SameInt(21))); } else printf("99 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("100 %lld\n", (long long)(L__ModeHash(200))); } else printf("100 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("101 %lld\n", (long long)(L__ModeHash(1))); } else printf("101 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("102 %lld\n", (long long)(L__Narrow(-5))); } else printf("102 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("103 %lld\n", (long long)(L__Narrow(3))); } else printf("103 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("104 %lld\n", (long long)(L__Narrow(40))); } else printf("104 x:%s\n", Thrown);
   return 0;
 }
 )";
@@ -408,7 +465,115 @@ const char *const Expected = R"(0 -2147483648
 84 x:IndexOutOfRangeException
 85 x:ArrayTypeMismatchException
 86 1
+87 -1
+88 -2147483644
+89 -2147483650
+90 7044
+91 15
+92 0
+93 16012
+94 -7999999999988
+95 42
+96 -9
+97 x:NullReferenceException
+98 x:InvalidCastException
+99 42
+100 200
+101 1
+102 -5093
+103 3115
+104 -25427
 )";
+
+/// What the runtime provides for references/Uses.dll's C, and the calls
+/// the test makes.
+const char *const UsesProgram = R"(
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+static jmp_buf Env;
+static const char *Thrown;
+static _Noreturn void raise(const char *Name) {
+  Thrown = Name;
+  longjmp(Env, 1);
+}
+_Noreturn void throw_NullReferenceException(void) {
+  raise("NullReferenceException");
+}
+void Animal__ctor(void *Self) { (void)Self; }
+// Animal's Sound itself, which Dog's override calls (a base call), and its
+// dispatch on the object's type; Paws, which no type overrides, is one
+// function however it is called.
+int32_t Animal__Sound__nonvirtual(void *Self) { return *(int32_t *)Self + 1; }
+int32_t Animal__Paws(void *Self) { return *(int32_t *)Self * 2; }
+int32_t Animal__Sound(void *Self) {
+  if (!Self)
+    raise("NullReferenceException");
+  return Dog__Sound(Self);
+}
+void Opt_Int32__ctor(void *Self, int32_t Value) {
+  *(uint8_t *)Self = 1;
+  *(int32_t *)((char *)Self + 4) = Value;
+}
+int32_t Opt_Int32__Or(void *Self, int32_t Other) {
+  return *(uint8_t *)Self ? *(int32_t *)((char *)Self + 4) : Other;
+}
+void *Dog__new(void) {
+  void *O = calloc(1, 64);
+  if (!O)
+    raise("OutOfMemoryException");
+  Dog__ctor(O);
+  return O;
+}
+int main(void) {
+  if (!setjmp(Env)) { printf("0 %lld\n", (long long)(U__Up(255))); } else printf("0 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("1 %lld\n", (long long)(U__Up(1))); } else printf("1 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("2 %lld\n", (long long)(U__Widen(1099511627776ll))); } else printf("2 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("3 %lld\n", (long long)(U__Widen(-1))); } else printf("3 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("4 %lld\n", (long long)(U__Twice(-5))); } else printf("4 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("5 %lld\n", (long long)(U__Twice(7))); } else printf("5 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("6 %lld\n", (long long)(U__Fields(7))); } else printf("6 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("7 %lld\n", (long long)(U__Fields(300))); } else printf("7 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("8 %lld\n", (long long)(U__Legs(NULL))); } else printf("8 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("9 %lld\n", (long long)(U__Legs(Dog__new()))); } else printf("9 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("10 %lld\n", (long long)(U__Plain(4))); } else printf("10 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("11 %lld\n", (long long)(U__AreaOf(7))); } else printf("11 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("12 %lld\n", (long long)(U__Pick(5))); } else printf("12 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("13 %lld\n", (long long)(U__Pick(-5))); } else printf("13 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("14 %lld\n", (long long)(U__Woof(4))); } else printf("14 x:%s\n", Thrown);
+  if (!setjmp(Env)) { printf("15 %lld\n", (long long)(U__Walk(3))); } else printf("15 x:%s\n", Thrown);
+  return 0;
+}
+)";
+
+/// What .NET 10 prints for the same calls.
+const char *const UsesExpected = R"(0 0
+1 2
+2 1099511627777
+3 0
+4 -10
+5 14
+6 35
+7 1244
+8 x:NullReferenceException
+9 0
+10 12
+11 21
+12 105
+13 -1
+14 52
+15 7
+)";
+
+/// The refusal of \p Method of \p Result, or none for a method it does not
+/// hold.
+std::optional<std::string> refusalOf(const neverd::CILRecoveryResult &Result,
+                                     llvm::StringRef Method) {
+  for (const auto &M : Result.Methods)
+    if (M.FullName == Method)
+      return M.Refusal;
+  return std::nullopt;
+}
 
 } // namespace
 
@@ -436,7 +601,7 @@ TEST(CILRecovery, MethodsItCannotLowerAreNamedNotGuessed) {
   ASSERT_FALSE(Bytes.empty());
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  ASSERT_EQ(Result->Methods.size(), 62u);
+  ASSERT_EQ(Result->Methods.size(), 84u);
   for (const auto &M : Result->Methods) {
     SCOPED_TRACE(M.FullName);
     // The runtime provides a delegate's methods.
@@ -531,4 +696,138 @@ TEST(CILRecovery, AFileThatIsNoAssemblyFails) {
   ASSERT_FALSE(bool(Result));
   EXPECT_NE(llvm::toString(Result.takeError()).find("CLI assembly"),
             std::string::npos);
+}
+
+TEST(CILRecovery, AnotherAssemblysTypesAreAsTheAssembliesItReferencesSay) {
+  // Uses.dll names its types in Facade, whose forwarders send them to Core:
+  // Core says an enum's underlying integer, a class's fields and their
+  // offsets, its private one included.
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result = neverd::recoverCILSource(Bytes, {inputs() / "references"});
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &M : Result->Methods) {
+    SCOPED_TRACE(M.FullName);
+    EXPECT_TRUE(M.Refusal.empty()) << M.Refusal;
+  }
+  const std::string &C = Result->Source;
+  EXPECT_NE(C.find("uint8_t U__Up(uint8_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("int64_t U__Widen(int64_t a0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("int32_t U__Twice(int16_t a0)"), std::string::npos) << C;
+  // A non-virtual call calls a method a type may override as it is, and
+  // one no type overrides as a virtual call would.
+  EXPECT_NE(C.find("Animal__Sound__nonvirtual("), std::string::npos) << C;
+  EXPECT_NE(C.find("Animal__Paws("), std::string::npos) << C;
+  EXPECT_EQ(C.find("Animal__Paws__nonvirtual"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    Program P(Compiler);
+    ASSERT_TRUE(P.build(C + UsesProgram, Level)) << P.Error << "\n" << C;
+    const auto Printed = P.run();
+    ASSERT_TRUE(Printed) << P.Error;
+    EXPECT_EQ(*Printed, UsesExpected);
+  }
+}
+
+TEST(CILRecovery, WithoutItsReferencesAnotherAssemblysTypesAreLeftOut) {
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result = neverd::recoverCILSource(Bytes);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const char *Method : {"U::Up", "U::Widen", "U::Twice"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("another assembly's value type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Fields", "U::Legs"})
+    EXPECT_NE(
+        refusalOf(*Result, Method)
+            .value_or("")
+            .find("a field of another assembly's type is not lowered yet"),
+        std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Area", "U::AreaOf", "U::Pick"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("another assembly's value type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  EXPECT_EQ(refusalOf(*Result, "U::Plain"), std::string());
+}
+
+TEST(CILRecovery, AReferenceAssemblySaysEnumsButNotLayouts) {
+  // A reference assembly keeps an enum's underlying field, but not a
+  // class's private fields: the offsets it would give are not the class's.
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto Result =
+      neverd::recoverCILSource(Bytes, {inputs() / "references" / "ref"});
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const char *Method : {"U::Up", "U::Widen", "U::Twice", "U::Plain"})
+    EXPECT_EQ(refusalOf(*Result, Method), std::string()) << Method;
+  for (const char *Method : {"U::Fields", "U::Legs"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("a reference assembly's type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+  for (const char *Method : {"U::Area", "U::AreaOf", "U::Pick"})
+    EXPECT_NE(refusalOf(*Result, Method)
+                  .value_or("")
+                  .find("a reference assembly's value type"),
+              std::string::npos)
+        << Method << ": " << refusalOf(*Result, Method).value_or("(none)");
+}
+
+// constrained. T callvirt M calls what T makes of M, as the assembly that
+// defines T says: Opt<int>, another assembly's value type with an Or of its
+// own, implements Or, which the C calls through a stand-in; Animal, a
+// class, is the object the address holds; without the references, Opt's
+// methods are unknown and the call is refused.
+TEST(CILRecovery, AConstrainedCallTakesWhatItsTypeMakesOfTheMethod) {
+  using namespace neverd;
+  using cil::Table;
+  const std::vector<uint8_t> Bytes = fixture("references/Uses.dll");
+  ASSERT_FALSE(Bytes.empty());
+  auto M = cil::readMetadata(Bytes);
+  ASSERT_TRUE(bool(M)) << llvm::toString(M.takeError());
+  // The member references the fixture makes: Opt<int>::Or and Animal::Sound,
+  // with the types that own them.
+  uint32_t Or = 0, Sound = 0, Opt = 0, Animal = 0;
+  for (uint32_t R = 1; R <= M->rows(Table::MemberRef); ++R) {
+    auto Name = M->string(M->cell(Table::MemberRef, R, 1));
+    ASSERT_TRUE(bool(Name)) << llvm::toString(Name.takeError());
+    auto Parent = M->decode(cil::CodedIndex::MemberRefParent,
+                            M->cell(Table::MemberRef, R, 0));
+    ASSERT_TRUE(bool(Parent)) << llvm::toString(Parent.takeError());
+    const uint32_t Owner = (uint32_t(Parent->Of) << 24) | Parent->Row;
+    if (*Name == "Or") {
+      Or = 0x0A000000 | R;
+      Opt = Owner;
+    } else if (*Name == "Sound") {
+      Sound = 0x0A000000 | R;
+      Animal = Owner;
+    }
+  }
+  ASSERT_TRUE(Or && Sound && Opt && Animal);
+  using Kind = cil::ObjectLayouts::ConstrainedCall::Kind;
+  {
+    const cil::ObjectLayouts Unknown(*M);
+    EXPECT_EQ(Unknown.constrainedCall(Opt, Or).How, Kind::Refused);
+  }
+  cil::References Referenced({inputs() / "references"});
+  M->Referenced = &Referenced;
+  const cil::ObjectLayouts Layouts(*M);
+  const auto &Implemented = Layouts.constrainedCall(Opt, Or);
+  EXPECT_EQ(Implemented.How, Kind::Implemented) << Implemented.Why;
+  EXPECT_EQ(Implemented.Address, cil::CILLayout::constrainedAddress(0));
+  EXPECT_EQ(Layouts.constrainedCall(Animal, Sound).How, Kind::Reference);
+  // Only a method of Object, ValueType or Enum is called on the value
+  // boxed: Opt does not implement Animal's Sound, which a boxed copy would
+  // take as no call of it does, so the call is refused.
+  EXPECT_EQ(Layouts.constrainedCall(Opt, Sound).How, Kind::Refused);
 }

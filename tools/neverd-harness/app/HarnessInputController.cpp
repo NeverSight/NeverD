@@ -1,4 +1,4 @@
-//===- HarnessInputController.cpp - Queued and steering conversation input --===//
+//===- HarnessInputController.cpp - Queued and steering input -------------===//
 //
 // NeverD Decompiler
 //
@@ -60,6 +60,12 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     // The old tool calls and provider reasoning belong to the original
     // exchange. Replay only the edited, public pair, as on a model switch.
     group.remove("requiresTextOnly");
+    group.remove("pendingReport");
+    group.remove("pendingEffect");
+    if (i + 1 == groups.size()) {
+      context.remove("activePlan");
+      context.remove("investigationNotes");
+    }
     group["items"] = QJsonArray{ProviderCodec::message("user", prompt),
                                 ProviderCodec::message("assistant", answer)};
     groups[i] = group;
@@ -127,7 +133,7 @@ bool HarnessController::editMessage(const QString &id, const QString &text,
   }
   const auto session = activeSession();
   const auto *project = findProject(ActiveId);
-  const auto *runtime = Runtimes.value(session);
+  auto *runtime = Runtimes.value(session);
   if (!project || reviewBusy() || running() ||
       (runtime && runtime->reviewPending()))
     return false;
@@ -139,6 +145,8 @@ bool HarnessController::editMessage(const QString &id, const QString &text,
     return false;
   }
   Conversations[session] = value;
+  if (runtime)
+    runtime->discardCompaction();
   emit messagesChanged();
   emit workspaceChanged();
   return true;
@@ -153,6 +161,7 @@ bool SideChat::editMessage(const QString &id, const QString &text) {
       emit operationError(error);
     return false;
   }
+  Runtime.discardCompaction();
   const auto title = conversationTitle(Conversation);
   if (Title != title) {
     Title = title;
@@ -187,7 +196,7 @@ bool HarnessController::commitConversation(const SessionKey &session,
   return true;
 }
 bool HarnessController::submitRequest(const QString &objectId,
-                                    const QString &mode, bool verbatim) {
+                                      const QString &mode, bool verbatim) {
   const auto *project = findProject(ActiveId);
   if (!project || draft().trimmed().isEmpty() ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
@@ -235,6 +244,8 @@ bool HarnessController::submitRequest(const QString &objectId,
   // Explicit queued work takes precedence over an automatically scheduled goal
   // round, without cancelling the round already in progress.
   pauseSessionGoal(activeSession());
+  if (running())
+    Runtimes[activeSession()]->discardCompaction();
   return running() || dispatchQueuedInput(activeSession());
 }
 bool HarnessController::dispatchQueuedInput(const SessionKey &session) {

@@ -36,6 +36,16 @@ struct QueryError {
   std::string Message;
 };
 
+/// The operation a WebAssembly input's C is read with, which only the file
+/// backend of such an input answers.
+inline constexpr char WasmSourceOperation[] = "wasm_source";
+/// The operation that lists such an input's functions and data segments.
+inline constexpr char WasmModuleOperation[] = "wasm_module";
+/// The operations that read a Python bytecode input's code objects, and
+/// list them, which only the file backend of such an input answers.
+inline constexpr char PythonCodeOperation[] = "python_code";
+inline constexpr char PythonListOperation[] = "python_code_list";
+
 struct Tool {
   /// The worker operation the tool runs.
   std::string Operation;

@@ -932,7 +932,7 @@ std::vector<HighFunc> otherLanguageCaller() {
        callStatement("-[NSString length]", 0x2030),
        callStatement("foo.constprop.0", 0x2040),
        callStatement("_Z3foov", 0x2050), callStatement("foo", 0x2060),
-       callStatement("int", 0x2070)})};
+       callStatement("int", 0x2070), callStatement("__func__", 0x2080)})};
 }
 
 TEST(CSymbolNames, OtherLanguagesReadByTheirPathsAndLinkByTheirSymbols) {
@@ -969,6 +969,10 @@ TEST(CSymbolNames, OtherLanguagesReadByTheirPathsAndLinkByTheirSymbols) {
       << Source;
   EXPECT_NE(Source.find("extern int foo();"), NotFound) << Source;
   EXPECT_NE(Source.find("nd_int() __asm__(\"int\");\n"), NotFound) << Source;
+  // As does one C predefines in every function, which no declaration can
+  // name.
+  EXPECT_NE(Source.find("nd___func__() __asm__(\"__func__\");\n"), NotFound)
+      << Source;
   // No byte of a name is escaped.
   EXPECT_EQ(Source.find("_x2E_"), NotFound) << Source;
 }
@@ -1362,7 +1366,8 @@ DEFINE(clone, "foo.constprop.0", 16)
 DEFINE(cxx_foo, "_Z3foov", 32)
 DEFINE(c_foo, "foo", 64)
 DEFINE(keyword, "int", 128)
-int main(void) { main_main(); return called == 255 ? 0 : 1; }
+DEFINE(predefined, "__func__", 256)
+int main(void) { main_main(); return called == 511 ? 0 : 1; }
 )";
   const std::string Source =
       emitHighC(otherLanguageCaller(), BinaryFormat::ELF, Arch::X64);

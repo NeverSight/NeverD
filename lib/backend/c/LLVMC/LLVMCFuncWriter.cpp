@@ -3701,7 +3701,7 @@ void LLVMCWriter::bindDebugArguments(const llvm::Function &Fn) {
   // every argument keeps its machine name then.
   std::set<std::string> Spelled;
   for (const DebugParamBinding &Binding : ArgDebugBindings) {
-    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding));
+    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding, Dbg));
     if (!ArgDebugNames.back().empty() &&
         !Spelled.insert(ArgDebugNames.back()).second) {
       ArgDebugNames.assign(ArgDebugBindings.size(), {});
@@ -3847,7 +3847,12 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
     const bool Record = Type->Pointee->Kind == NdTypeKind::Struct &&
                         !Type->Pointee->SourceName.empty() &&
                         !cNamedTypeSpelling(Type->Pointee->SourceName).empty();
-    if (ProgramMain || Record || SameWidth(Type, Arg.getType()))
+    // A pointer C cannot spell, as one to a record its debug information
+    // names by a typedef alone and describes only by its size here, keeps
+    // the machine's type, as the result does: spelling it failed the whole
+    // function.
+    if ((ProgramMain || Record || SameWidth(Type, Arg.getType())) &&
+        hasCSpelling(Type))
       Types.Parameters[Arg.getArgNo()] = Project(Type, Arg.getType());
   }
   if (!Selected)

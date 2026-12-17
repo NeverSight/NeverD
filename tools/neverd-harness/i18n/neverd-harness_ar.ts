@@ -90,12 +90,48 @@
         <translation>لا توجد أسئلة سابقة</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  إضافة إلى المسودة     Esc  إغلاق</translation>
+        <source>Go to question</source>
+        <translation>الانتقال إلى السؤال</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  إضافة إلى المسودة     %1  الانتقال إلى السؤال</translation>
     </message>
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>الانتظار %1 · أول نص %2 · نقل النص %3 · انتظار إعادة المحاولة %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>الإجابة</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>الملخص</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>ملخص في الخلفية</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>استُخدم الملخص المعدّ مسبقًا</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— غير متاح · ≈ تقديري · ≥ جزئي</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>الوقت والاستخدام</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>بيانات التخزين المؤقت غير متاحة</translation>
@@ -116,6 +152,30 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>سنطلب تأكيدك بعد هذا الرد. استخدم ‎/compact مجددًا للإلغاء. يُلغى الطلب عند تبديل المحادثة أو إغلاق التطبيق.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>جارٍ إعداد الملخص…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>الملخص جاهز لهذا السجل.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>لم يُعدّ ملخص. بقي السجل الأصلي كما هو.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>إعداد في الخلفية (تجريبي)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>إلغاء الطلب</translation>
+    </message>
+    <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>تصدير المحادثة · الحافظة أو [ملف]</translation>
     </message>
@@ -129,7 +189,38 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>البحث في المحادثة</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>النتيجة السابقة</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>النتيجة التالية</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>إغلاق البحث</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>رد جديد</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>عرض استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>إخفاء استخدام الرموز</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>تعديل الرسالة</translation>
@@ -788,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>حجم خط القراءة · %1 بكسل</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>الدردشة الجانبية · طلب موافقة معلّق</translation>
@@ -2321,6 +2416,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>بلغ النموذج حد الإخراج. يمكنك إرسال رسالة أخرى هنا.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>قطعت خدمة النموذج ردّها. إعادة المحاولة (%1 من %2)</translation>
     </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>

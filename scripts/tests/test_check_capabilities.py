@@ -3287,7 +3287,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
             "analysis.cil-source-recovery": no_surfaces,
-            "analysis.wasm-source-recovery": no_surfaces,
+            "analysis.wasm-source-recovery": {
+                "c": ["neverd_wasm_recover_json_v1"],
+                "python": [],
+                "cli": [],
+                "json": ["neverd_wasm_recover_json_v1"],
+            },
             "analysis.object-inspector": {
                 "c": [
                     "neverd_object_inspector_json_v1",

@@ -67,7 +67,7 @@ TEST_F(X86_64_DebugParams, ParametersAreNamedWhereTheConventionPassesThem) {
                            std::istreambuf_iterator<char>());
   for (const char *Definition :
        {"double dp_scale(int32_t n, double x)",
-        "int64_t dp_pair_sum(int64_t p, int64_t p_8, int64_t k)",
+        "int64_t dp_pair_sum(int64_t p_a, int64_t p_b, int64_t k)",
         "double dp_complex_mix(int32_t n, double z, double z_8)",
         "int64_t dp_stack_tail(int64_t a, int64_t b, int64_t c, int64_t d, "
         "int64_t e, int64_t f, int64_t g, int64_t h)"})
@@ -97,7 +97,7 @@ TEST_F(X86_64_DebugParams, ParametersAreNamedWhereTheConventionPassesThem) {
 TEST_F(X86_64_DebugParams, LLVMCNamesArgumentsWhereTheConventionPassesThem) {
   // The lifted functions record where each argument arrives, and LLVM-C binds
   // the debug signature by those places as HighC does: n before x, the
-  // record's second register p_8 rather than k, and g and h on the stack.
+  // record's second register p_b rather than k, and g and h on the stack.
   // dp_scale sits at address zero, as an object's first function does.
   ASSERT_TRUE(fs::exists(debugParamsObj())) << debugParamsObj();
   const auto CFile = tmpFile("debug_params_llvm.c");
@@ -119,7 +119,7 @@ TEST_F(X86_64_DebugParams, LLVMCNamesArgumentsWhereTheConventionPassesThem) {
   EXPECT_NE(Scale.find("(uint32_t n, "), std::string::npos) << Source;
   EXPECT_NE(Scale.find(" x)"), std::string::npos) << Source;
   EXPECT_NE(
-      Signature("dp_pair_sum").find("(uint64_t p, uint64_t p_8, uint64_t k)"),
+      Signature("dp_pair_sum").find("(uint64_t p_a, uint64_t p_b, uint64_t k)"),
       std::string::npos)
       << Source;
   const std::string Mix = Signature("dp_complex_mix");

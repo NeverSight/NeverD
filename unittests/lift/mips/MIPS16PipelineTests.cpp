@@ -613,14 +613,14 @@ TEST_P(MIPS16Pipeline, DoubleParameterNamesDistinguishWholeFromPhysicalWords) {
   const auto Whole = Bind({{mipsreg::r(4), 0, 8}});
   ASSERT_EQ(Whole.Params.size(), 1u);
   EXPECT_TRUE(Whole.Params[0].Whole);
-  EXPECT_EQ(debugParamName(Signature, Whole.Params[0]), "value");
+  EXPECT_EQ(debugParamName(Signature, Whole.Params[0], nullptr), "value");
   const auto Split = Bind({{mipsreg::r(4), 0, 4}, {mipsreg::r(5), 1, 4}});
   ASSERT_EQ(Split.Params.size(), 2u);
   EXPECT_FALSE(Split.Params[0].Whole);
   EXPECT_FALSE(Split.Params[1].Whole);
-  EXPECT_EQ(debugParamName(Signature, Split.Params[0]),
+  EXPECT_EQ(debugParamName(Signature, Split.Params[0], nullptr),
             Little ? "value" : "value_4");
-  EXPECT_EQ(debugParamName(Signature, Split.Params[1]),
+  EXPECT_EQ(debugParamName(Signature, Split.Params[1], nullptr),
             Little ? "value_4" : "value");
   const auto Overlapping = Bind({{mipsreg::r(4), 0, 8}, {mipsreg::r(5), 1, 4}});
   EXPECT_FALSE(Overlapping.Params[0].Whole);

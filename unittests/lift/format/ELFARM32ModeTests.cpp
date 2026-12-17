@@ -29,6 +29,7 @@
 
 #include <cstring>
 #include <string_view>
+#include <tuple>
 
 namespace {
 
@@ -2975,6 +2976,84 @@ anchor:
         Anchor = Exp.Addr;
     ASSERT_NE(Anchor, InvalidVA);
     if (std::string_view(Name) == "startup") {
+      EXPECT_EQ(Image->instructionModeAt(Anchor + 4), InstructionMode::ARM);
+      EXPECT_EQ(Image->instructionModeAt(Anchor + 16), InstructionMode::ARM);
+    } else {
+      EXPECT_FALSE(Image->instructionModeAt(Anchor + 4));
+      EXPECT_FALSE(Image->instructionModeAt(Anchor + 16));
+    }
+    EXPECT_FALSE(Image->instructionModeAt(Anchor + 20));
+  }
+}
+
+// An ARM entry finds the GOT from the PC and passes main in the register its
+// start routine takes it in: r2 for bionic's __libc_init, r0 for glibc's
+// __libc_start_main. Only that argument, loaded from the GOT, is main.
+TEST_F(ELFARM32ModeTest, ARMStartupPassesMainInTheRoutinesOwnRegister) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const auto Load = [&](const std::string &Name, const std::string &Pass) {
+    return loadStrippedSharedAssembly(Name, R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+  ldr r12, .Lbase
+.Lpc:
+  add r12, pc, r12
+  ldr r3, .Lindex
+  mov r0, sp
+  mov r1, #0
+)" + Pass + R"(
+  udf #0
+.p2align 2
+.Lbase:
+  .word .Lslots - (.Lpc + 8)
+.Lindex:
+  .word 4
+.globl anchor
+.type anchor,%function
+anchor:
+  .fnstart
+  bx lr
+  .cantunwind
+  .fnend
+.Lmain:
+  push {r4, lr}
+  bl .Lcallee
+  pop {r4, pc}
+.Lcallee:
+  bx lr
+.Lother:
+  bx lr
+.section .got,"aw",%progbits
+.p2align 2
+.Lslots:
+  .word .Lother, .Lmain
+)",
+                                      false, true);
+  };
+  for (const auto &[Name, Pass, Found] :
+       {std::tuple{"bionic", "  ldr r2, [r12, r3]\n  bl __libc_init", true},
+        std::tuple{"glibc", "  ldr r0, [r12, r3]\n  bl __libc_start_main",
+                   true},
+        std::tuple{"wrong-register", "  ldr r0, [r12, r3]\n  bl __libc_init",
+                   false},
+        std::tuple{"clobber",
+                   "  ldr r2, [r12, r3]\n  mov r2, #0\n  bl __libc_init",
+                   false},
+        std::tuple{"unrelated", "  ldr r2, [r12, r3]\n  bl other", false}}) {
+    SCOPED_TRACE(Name);
+    auto Image = Load(std::string("arm-start-") + Name, Pass);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    va_t Anchor = InvalidVA;
+    for (const auto &Exp : Image->Exports)
+      if (Exp.Name == "anchor")
+        Anchor = Exp.Addr;
+    ASSERT_NE(Anchor, InvalidVA);
+    if (Found) {
       EXPECT_EQ(Image->instructionModeAt(Anchor + 4), InstructionMode::ARM);
       EXPECT_EQ(Image->instructionModeAt(Anchor + 16), InstructionMode::ARM);
     } else {

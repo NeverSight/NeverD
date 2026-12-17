@@ -57,6 +57,7 @@ add_neverd_tool(neverd
   cmd/NeverDCmdJavaRecovery.cpp
   cmd/NeverDCmdScriptRecovery.cpp
   cmd/NeverDCmdInfo.cpp
+  cmd/NeverDCmdNE.cpp
   cmd/NeverDCmdObjectInspector.cpp
   cmd/NeverDCmdTables.cpp
   cmd/NeverDCmdAnalysisSections.cpp

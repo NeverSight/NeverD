@@ -76,9 +76,18 @@ unavailable view carries its own error.
 
 Project and object conversations start with common analysis and delivery tools.
 The native worker makes `inspect_binary_overview`, `search`,
-`read_disassembly` and `read_bytes` available from the first request.
-Instructions and mapped bytes are what a doubtful decompilation is checked
-against, so a conversation never has to discover them first. An explicitly
+`read_disassembly`, `read_bytes` and `solve_constraints` available from the
+first request, and `assume_arm_modes` once NeverD named a function of a
+32-bit ARM object it could not decode for want of a mode. Once an object's
+session says it is a WebAssembly module the native loader does not read,
+`list_wasm_module` and `read_wasm_source` are available too: its functions and
+data segments, and the C NeverD recovers from them. Python bytecode likewise
+offers `list_python_code` and `read_python_code`. The first look at such an
+object (`inspect_binary_overview`) names these readers, and so does the
+refusal of an image tool. Instructions and mapped bytes are what a doubtful decompilation is
+checked against, and a model that does not know of the solver searches a
+constraint system by brute force instead, so a conversation never has to
+discover them first. An explicitly
 requested capability can also load its tool with the first request.
 `tool_search` searches additional tools by name or specialty. A complete
 alias such as `stack frame` takes priority over incidental word matches.
@@ -345,15 +354,38 @@ copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. A mouse wheel scrolls in steps
 scaled to the conversation font and system settings. Precision gestures keep
 their pixel distances. Scroll up to pause following a reply, then scroll to
-the end or choose **Jump to latest** to resume.
+the end or choose **Jump to latest** to resume. While paused, the arrow
+says **New reply** when new answer text arrives. A status or usage update
+alone does not change it.
+
+Use **Ctrl++** or **Ctrl+=** to enlarge the text in both chats and
+**Ctrl+-** to reduce it (**⌘** instead of **Ctrl** on macOS). **Ctrl+0**
+resets the reading size. Prose, code and draft text change together without
+resizing the interface or rewriting saved font settings. This adjustment
+lasts until you reset it, save a different reading size or close the window.
+
+Send and Save use the same high-emphasis face. Scope and model controls
+stay flat until hovered. High-contrast themes keep explicit button and
+keyboard focus outlines.
+
+Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
+side chat to find text in the displayed questions, replies and code. The
+search is literal and case-insensitive. **Enter** or **Ctrl+G** (**⌘G**)
+moves to the next match; hold **Shift** to go back. Navigation wraps.
+**Esc** returns to the composer without changing the draft or sending
+anything. Inherited messages are searchable when expanded. Searching is
+unavailable during inline editing.
 
 Press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
 questions in this conversation. Type words in any order. **↑/↓** moves
 between matches; **Enter**, **Tab** or a click appends the original text
-to the draft for editing. **Esc** cancels. The **Add to draft** action under
-a question does the same without searching. Neither path sends anything
-or restores old attachments. Pending messages, goals and inherited turns
-are excluded.
+to the draft for editing. To read the answer instead, click the arrow at the
+end of a result or press **Ctrl+Enter** (**⌘Enter**) to jump to the question
+without changing the draft. Identical questions lead to the most recent
+occurrence. **Esc** cancels. **Add to draft** under a question inserts the
+same text without searching. None of these actions sends a message or
+restores old attachments. Pending messages, goals and inherited turns are
+excluded.
 
 In the main or a side chat, hover or tab to **Edit message** under a question
 or answer. Edit the original Markdown in place. **Enter** adds a line;
@@ -384,8 +416,14 @@ commands or requests to the model.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
   conversation as Markdown or saves it to a file. **`/compact`** asks for
   confirmation before spending model tokens on a summary of earlier messages.
-  It works in an idle text conversation, without project objects, a workbench
-  attachment, queued messages or an active goal. It never sends the command
+  During an ordinary text reply it records a single request and asks again
+  when the reply finishes successfully. Repeating the command lets you
+  cancel that request. No model call starts until you confirm. Stopping the
+  reply, queuing another message, changing conversation or model, editing
+  history or closing the app clears the request. An old confirmation cannot
+  authorize a different turn. Compaction runs only in an idle text chat,
+  without project objects, a workbench attachment, queued messages or an
+  active goal. It never sends the command
   as a question, adds a chat bubble or deletes messages. If even the smallest
   valid checkpoint with the retained turns cannot reduce the request estimate,
   Harness shows a notice without calling the model. A cancelled, invalid or
@@ -1064,8 +1102,13 @@ file is being hashed.
 A 32-bit ARM image may not record whether a function is ARM or Thumb code, and
 NeverD refuses to decode such a function instead of guessing. A tool answers
 that with `instruction_mode_unknown`, and the model can still read the bytes.
-An answer given after such a refusal is asked, once, to name the entries and
-modes the model inferred, so its notes say what to assert. Right-click the
+Once a read names such a function, NeverD's own worker also offers the model
+`assume_arm_modes`: after reading the entry's bytes it may assume the entry's
+mode for its own session, and NeverD decodes the file again with that mode,
+read-only, without saving it. A listing that fails at a bare address does not
+offer it, since those bytes can as well be a literal pool. An answer given after a refusal is asked, once,
+to name the entries and modes the model inferred, and one given after an
+assumption to name each mode it assumed, so its notes say what to assert. Right-click the
 object and choose **ARM/Thumb function modes…** to assert the modes, as
 `0x1874:arm, 0x1880:thumb`. NeverD
 decodes as told and checks an assertion only as far as one instruction
@@ -1474,7 +1517,7 @@ truncation leaves the last accepted checkpoint intact.
 
 Truncated data is discarded. For required or manually requested checkpoints,
 transient service errors use the model's backoff policy and at most two retries
-shared across all segments. Work resumes at the last accepted offset,
+(six in a research run) shared across all segments. Work resumes at the last accepted offset,
 using the transcript if a native-prefix request failed. Optional history-cost
 checkpoints still fall back to the original history. Neither path replays
 tools or resets the caller's run deadline or token budget.
@@ -1509,9 +1552,45 @@ read-only batch does not force a disk write on every step. If a model or
 summary request needs a network retry, Harness first saves any unsaved
 completed reads alongside the last accepted checkpoint. A failed save
 stops the turn. Reopening with the same profile and asking to continue
-can therefore reuse the receipts, including exact report paths. This
-does not restart the old process, replay tools or guarantee recovery of
-an effect if the process died before the batch finished.
+can therefore reuse the receipts, including exact report paths.
+
+For `write_report`, Harness also saves an intent **before** creating the
+Markdown file. It identifies the run, call and report, and records the
+expected byte count and SHA-256, not a successful result. If the process
+dies before the batch is saved, the next turn checks that one project file
+before contacting the model. A match restores the original path and byte
+count and records `report_recovered` in the new run, without invoking the
+tool or changing the old audit log.
+
+Two other writes use the same batch checkpoint:
+
+- `update_research_plan` saves fingerprints of the previous plan and the
+  validated replacement, including its run and unique write ID. Recovery
+  checks this conversation's plan. A match restores the active steps,
+  including any blockers. If the original is still in place the update
+  is reported as `not_applied`, not successful. An unrelated change stops
+  recovery rather than overwriting the plan.
+- `update_evidence_notes` saves the merged findings, questions and source
+  labels atomically with the interrupted batch. Restoring a label does
+  not count as observing its evidence in the new run. The model still has
+  to read a record before citing it.
+
+When a saved update is verified, the new run records `update_recovered`
+and restores `saved: true` to the matching call. Earlier results stay
+paired. Remaining report, plan, note and project-file or plan read calls
+are marked `not_started` **at the checkpoint**. On continuation the model
+can request the unfinished work in order. Harness never executes a tool
+from saved arguments on its own. Other interrupted calls, including
+approval requests, have no inferred outcome. A confirmed write allows
+`submit_result` on the first resumed tool-enabled request. Active plan
+and note state does not carry over to a new task after completion or
+to a forked side conversation.
+
+A missing file is reported as interrupted, not successful. A changed,
+partial or linked report stops recovery for inspection. Harness does not
+automatically recreate the file or deduplicate future requests by title.
+This recovery applies to saved conversations, not unsaved subtasks or
+arbitrary external effects.
 
 The composer ring shows **current context tokens / compaction threshold**, not
 cumulative billed usage. Hover for occupied tokens and the remaining distance
@@ -1524,6 +1603,29 @@ retained turns and earlier requests. For text chat it also previews the
 checkpoint objective and shows current-run summary input/output and reasoning
 tokens when reported. These are subsets, not additional charges to add to
 the input/output totals. No summary is scheduled just because a chat is idle.
+
+### Experimental background summary
+
+After an ordinary DeepSeek reply, choose **/compact → Prepare in background
+(experimental)** to spend tokens on one preview. It is off by default, not a
+saved preference. The same option is available in a side chat. Only public
+chat history is eligible. No tools, automatic retries or multi-request
+summaries run in this experiment. A failed or cancelled preview leaves the
+original history intact. The chat remains available for typing and sending.
+
+The preview lives only in memory. Check the context ring for status and
+usage. Open **/compact** again to cancel it or confirm compaction. The next
+ordinary reply can also reuse it **if compaction is already due**. Reuse
+requires an identical saved context, model settings and retained messages.
+The new question still has to fit. Otherwise normal compaction rules apply.
+Foreground work never waits for an unfinished preview. Starting a new turn
+consumes or discards the preview; edits, model changes, switching chats and
+closing the app invalidate it. A discarded request may still be billable.
+
+Keep the option experimental until matched provider runs show lower P95
+waiting time, intact user constraints and no increase in cost per successful
+reply, including unused previews. Loopback timings and synthetic token
+counts cannot establish those production outcomes.
 
 ### Progress and token usage
 
@@ -1555,7 +1657,11 @@ New replies without execution records omit the empty log; older conversations
 keep their existing log access.
 
 Each finished reply in the desktop app saves its own input and output token
-counts and elapsed time. This includes calls for subtasks and compaction.
+counts and elapsed time. Click the clock below the reply or focus it and
+press **Space** to show or hide token and cache details. An interruption
+notice stays visible even when these details are hidden.
+
+The totals include calls for subtasks and compaction.
 Parallel work counts once toward the elapsed time. Side chats and individual
 goal rounds have separate totals. An estimate carries ≈. If a request ends
 without reporting usage, ≥ marks the known subtotal and — means unavailable.
@@ -1566,6 +1672,23 @@ can report usage on the last choice before `[DONE]`. A valid finish reason
 and that marker settle the reply once, without waiting for the HTTP connection
 to close. The counters alone do not make an incomplete stream successful.
 Older replies without these records have no usage line.
+
+In either chat, expand **Timing and usage** on a reply (click, or Tab and
+Space/Enter). **Queue** is the sum of observed request waits until the first
+generation event, or until completion for a non-streaming reply or a request
+with no generation. It includes network latency, not just provider queuing.
+Queue comments are not generation. **First text** is elapsed time from the
+start of the turn until the first visible answer text, not reasoning.
+**Body** measures streaming from first text to completion and is unavailable
+for a non-streaming reply. **Retry wait** is actual time spent waiting, even
+if cancelled. These durations overlap; do not sum them.
+
+Answer, independent summary and retry rows show disjoint request counts,
+times and input/output tokens. A summary retry is counted in the retry row.
+A prepared background summary is separate from foreground totals. The context
+ring also shows manual summary usage. Missing counters are not zero and a
+token count is not a monetary charge. Workspace clients receive this data in
+`turnUsage.phases`; older transcripts keep their original display.
 
 The cache count is the number of input tokens served from the model
 provider's cache. The hit rate divides their sum by all input tokens for
@@ -1580,8 +1703,10 @@ all calls in a question and its subtasks. Estimated usage is marked with ≈.
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
 503, 504 or 529 is sent again
-up to two more times. Local backoff starts at two seconds and doubles, up to
-thirty seconds. For both ordinary replies and summaries, a longer
+up to two more times for a plain chat reply and up to six more times for a
+research step, which no one waits on reply by reply. Local backoff starts at
+two seconds and doubles, up to thirty seconds: 6 seconds of a busy or failing
+service for a chat reply, 90 for a research step. For both ordinary replies and summaries, a longer
 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 is a minimum, not subject to this cap. The service may give whole seconds or
 a GMT date. Harness uses the response's `Date` when available to avoid clock
@@ -1590,7 +1715,13 @@ the timer range stops the retry rather than shortening it. You can cancel
 while waiting. This applies to [DeepSeek rate limits and service overload](https://api-docs.deepseek.com/quick_start/error_codes/)
 as well as other providers that send this header. A rejected
 request, a refused key, a partial JSON body on timeout or a stream that has
-already produced model output does not trigger this retry. Completed tool
+already produced model output does not trigger this retry. The exception is
+a research step, not a chat reply, whose stream the provider broke off after
+it began: an error event or failed response in the stream, or a connection
+failure, before the response completed. None of that step ran or entered the
+history, so it is sent again within the same retries. A chat reply keeps
+its visible draft instead, and a stream that timed out, reached a limit or
+closed without completing is not sent again. Completed tool
 calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.
@@ -1946,9 +2077,9 @@ refused and must be registered explicitly as another object/version.
 ## Verification
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers 84 earlier fault and control
-scenarios plus 12 cases for retention, cache samples, fresh history and
-restart safety. It checks request contents and counts, visible status, drafts,
+Python 3.10+ (standard library only). It covers 96 earlier fault and control
+scenarios plus 25 for timings and accounting, deferred confirmation, and
+background summary reuse and invalidation. It checks request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
 ```sh

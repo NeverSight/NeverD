@@ -53,6 +53,10 @@ public:
                const QString &key, const QString &session, bool side,
                QString &error);
   bool compactOnly() const { return Root && Root->CompactOnly; }
+  bool deferCompaction();
+  bool awaitingConfirmation() const { return CompactIntent && !Running; }
+  bool prepareSummary(const ModelProfile &profile, const QString &key);
+  bool discardCompaction();
   QString rejectedPrompt() const {
     return Root ? Root->RejectedPrompt : QString{};
   }
@@ -162,6 +166,11 @@ private:
   /// The objects whose reads NeverD refused in this run for want of an ARM
   /// or Thumb mode, and whether the answer was asked to name the modes.
   QStringList ModeRefusals;
+  /// The ARM/Thumb modes the model assumes, by object name.
+  QMap<QString, QJsonObject> AssumedModes;
+  /// Objects with a function NeverD named but could not decode for want of
+  /// a mode: only they are offered assumed modes.
+  QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;
@@ -172,6 +181,11 @@ private:
   QList<Subtask> Subtasks;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
+  bool PlainTurn = false, CompactIntent = false;
+  QPointer<HarnessLoop> Preview;
+  PreparedChat Prepared;
+  QJsonObject BackgroundUsage;
+  bool canPrepare() const;
   QFile AuditFile;
   ExecutionTrace Trace;
   QMap<qsizetype, QString> ActiveTools;

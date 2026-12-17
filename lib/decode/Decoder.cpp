@@ -762,6 +762,10 @@ bool Decoder::isAlignmentNop(const DecodedInsn &Insn) const {
                             currentMode()) == Insn.Size;
 }
 
+bool Decoder::isTerminalStateTransfer(const DecodedInsn &Insn) const {
+  return X86 && Insn.Raw && X86Lifter::isTerminalStateTransfer(Insn.Raw);
+}
+
 std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
   if (!Insn.Raw || ((AArch64 || Insn.AArch64Occurrence) &&
                     !hasAArch64DecodeOccurrence(Insn)))

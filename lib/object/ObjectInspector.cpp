@@ -14,6 +14,7 @@
 #include "neverd/evm/bytecode/EVMBytecode.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
+#include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/object/Limits.h"
 #include "neverd/support/FilePath.h"
@@ -928,6 +929,13 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
   }
   if (InputKind == "sbf")
     return failure("invalid_selection", "Expected an SBF ELF artifact");
+  // A segmented (NE) module begins with a DOS stub as a PE image does, and
+  // neither LLVM's readers nor this inspector read the rest.
+  if (ne::hasNEHeader(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "A segmented (NE) module for 16-bit Windows or OS/2: "
+                   "neverd ne lists its structure and 16-bit code; the "
+                   "object inspector does not read it");
   auto Binary = createBinary(Buffer);
   if (!Binary) {
     return failure(Magic == file_magic::unknown ? "unsupported_input"

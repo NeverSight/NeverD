@@ -3552,12 +3552,20 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               Defined && Expected->Kind != NdTypeKind::Array
                   ? declaredTypedef(Expected)
                   : std::nullopt;
-          if (!Defined)
-            if (const auto Portable =
-                    c_library::portableScalarParameterType(*Callee, I);
+          // A direct call converts to the declaration the unit gives its
+          // callee under the identifier it calls (portableExternDeclaration);
+          // a call through a pointer has none of its own, and converts to
+          // its callee's portable declaration.
+          const llvm::StringRef Declared = CalleeIsTarget
+                                               ? llvm::StringRef(Callee->Name)
+                                               : llvm::StringRef(Name);
+          if (!Defined &&
+              (CalleeIsTarget ||
+               !portableExternDeclaration(*Callee, Declared).empty()))
+            if (const auto Portable = c_library::portableScalarParameterType(
+                    *Callee, Declared, I);
                 !Portable.empty())
               Spelled = Portable.str();
-          std::string Text = exprStrAsTypedArg(*Op, Expected, Spelled);
           // A selected source declaration can spell an integer pointee as
           // long while the machine carrier and local fields use int32_t.
           // Equal widths do not make those C pointer types compatible. The
@@ -3568,9 +3576,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               Expected->Pointee && Expected->Pointee->Kind == NdTypeKind::Int &&
               llvm::StringRef(Expected->Pointee->SourceName)
                   .starts_with("__typeof__(__builtin_choose_expr(") &&
-              !c_library::portableScalarDeclaration(*Callee, Name).empty();
-          if (((Header && Typedef) || PointerUnion || PortablePointer) &&
-              Text != "0" && !llvm::StringRef(Text).starts_with("(void*)"))
+              !portableExternDeclaration(*Callee, Name).empty();
+          // Those declarations convert as they say; any other the unit
+          // declares takes an object pointer of another type by a cast to
+          // its parameter's.
+          const bool OwnConversion =
+              (Header && Typedef) || PointerUnion || PortablePointer;
+          std::string Text = exprStrAsTypedArg(*Op, Expected, Spelled,
+                                               /*Declared=*/!OwnConversion);
+          if (OwnConversion && Text != "0" &&
+              !llvm::StringRef(Text).starts_with("(void*)"))
             Text =
                 "(void*)" +
                 std::string(printsAsInteger(*Op, Text) ? "(uintptr_t)" : "") +
@@ -5936,10 +5951,28 @@ HighCWriter::floatArgumentText(const HighExpr &Arg, const TypeRef &Expected) {
 
 std::string
 HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
-                               const std::optional<std::string> &Spelled) {
+                               const std::optional<std::string> &Spelled,
+                               bool Declared) {
   std::string Text = typedArgumentText(E, Expected, Spelled);
   // The type a conversion names, as the declaration spells the parameter.
   auto Parameter = [&] { return Spelled ? *Spelled : typeToC(Expected); };
+  // A local the function declares floating, passed to an integer or pointer
+  // parameter its callee's declaration gives, passes its bits, as the
+  // integer register that carries it holds them: Go passes a value's words
+  // so, whatever a caller's typed local makes of them.
+  if (Declared && Expected &&
+      (Expected->Kind == NdTypeKind::Ptr ||
+       (Expected->Kind == NdTypeKind::Int && !Expected->IsEnum)))
+    if (const TypeRef Held = declaredTypeNamed(Text);
+        Held && Held->Kind == NdTypeKind::Float &&
+        (Held->Size == 4 || Held->Size == 8) &&
+        (Expected->Kind == NdTypeKind::Ptr
+             ? Held->Size == pointerBytes(Opts.TheArch)
+             : Expected->Size == Held->Size))
+      return "(" + Parameter() + ")" +
+             (Expected->Kind == NdTypeKind::Ptr ? "(uintptr_t)" : "") +
+             "__builtin_bit_cast(" +
+             (Held->Size == 8 ? "uint64_t" : "uint32_t") + ", " + Text + ")";
   // A pointer converts to an integer parameter, which C does not do itself:
   // an address, or a value printed as a pointer, as Go's removefinalizer
   // takes an eface's data word.
@@ -5993,6 +6026,114 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
         Held->Pointee->SourceName != Expected->Pointee->SourceName &&
         declaredAs(Held, "") != Parameter())
       return "(" + Parameter() + ")" + castOperand(Text);
+  // And one to a parameter its callee's declaration points to a value of
+  // another type, as Go passes a note's first member, `&n.key`, the note's
+  // own address: C converts between object pointers implicitly only through
+  // void *.
+  auto ObjectPointer = [](const TypeRef &Type) {
+    return Type && Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+           Type->Pointee->Kind != NdTypeKind::Void &&
+           Type->Pointee->Kind != NdTypeKind::Func;
+  };
+  if (Declared && ObjectPointer(Expected)) {
+    // The pointer type the argument's text has: a name's, a member's it
+    // loads (`f->file`), as the value or the definition it is forwarded
+    // from, or a member's it is the address of (`&o->m`).
+    TypeRef Held = declaredTypeNamed(Text);
+    if (!Held)
+      Held = printedPointerType(E);
+    if (!Held)
+      if (const HighExpr *Source = printedPointerSource(E))
+        Held = printedPointerType(*Source);
+    if (!Held && llvm::StringRef(Text).starts_with("&")) {
+      const HighExpr *Inner = peelIntegerViewOps(&E);
+      if (!Inner)
+        Inner = &E;
+      for (unsigned Follow = 0;
+           Follow < limits::kMaxIntegerViewUnwrapDepth &&
+           (Inner->Kind == ExprKind::Var || Inner->Kind == ExprKind::Phi);
+           ++Follow) {
+        const auto Forward =
+            ValueForward.find(copyForwardName(varName(Inner->Var)));
+        if (Forward == ValueForward.end() || !Forward->second)
+          break;
+        Inner = peelIntegerViewOps(Forward->second);
+        if (!Inner)
+          Inner = Forward->second;
+      }
+      // The address of a member, the outermost at its offset or one nested
+      // at that member's start, which typedArgumentText chose.
+      if (Inner->Kind != ExprKind::Var && Inner->Kind != ExprKind::Phi &&
+          Inner->Kind != ExprKind::Load && typedMemberAccess(*Inner))
+        if (const auto Peeled = typedPointerOffset(*Inner))
+          if (const TypeRef Record = declaredRecordPointee(*Peeled->first)) {
+            const std::string Wanted = typeToC(Expected->Pointee);
+            TypeRef Outermost;
+            bool Matches = false;
+            TypeRef Level = Record;
+            uint64_t Offset = Peeled->second;
+            for (unsigned Depth = 0;
+                 Level && Depth < limits::kMaxIntegerViewUnwrapDepth &&
+                 !Matches;
+                 ++Depth) {
+              if (Dbg)
+                Dbg->completeType(Level);
+              TypeRef Next;
+              uint64_t NextOffset = 0;
+              for (size_t K = 0; K < Level->FieldDisplayOffsets.size() &&
+                                 K < Level->FieldDisplayTypes.size();
+                   ++K) {
+                const TypeRef &Member = Level->FieldDisplayTypes[K];
+                const uint64_t Start = Level->FieldDisplayOffsets[K];
+                if (!Member || Start > Offset || Offset >= Start + Member->Size)
+                  continue;
+                if (Start == Offset) {
+                  if (!Outermost)
+                    Outermost = Member;
+                  if (typeToC(Member) == Wanted)
+                    Matches = true;
+                }
+                if (Member->Kind == NdTypeKind::Struct && !Next) {
+                  Next = Member;
+                  NextOffset = Offset - Start;
+                }
+              }
+              Level = Next;
+              Offset = NextOffset;
+            }
+            // The text names the outermost member as typedMemberAccess
+            // spells it without entering a nested one; a nested one of the
+            // parameter's type where it names another.
+            const auto Outer =
+                typedMemberAccess(*Inner, 0, /*EnterNestedAtZero=*/false);
+            const bool NamesOutermost =
+                Outer && llvm::StringRef(Text).drop_front() == *Outer;
+            if (NamesOutermost ? Outermost && typeToC(Outermost) == Wanted
+                               : Matches)
+              return Text;
+            if (Outermost)
+              Held = NdType::makePtr(Outermost);
+          }
+    }
+    // A pointer to the same record, whatever its qualifiers, converts as C
+    // converts it, as does one to the type the machine gives the
+    // parameter's pointee, to which C adds the declaration's qualifiers
+    // itself (`char *` to stat's `const char *`).  One to another type
+    // converts by a cast to the parameter as the callee's declaration spells
+    // it (debugExternPrototype): `struct T` names no type where a header's T
+    // is a typedef of an untagged record.
+    const std::string Wanted =
+        Spelled ? *Spelled : declarationToC(Expected, "");
+    const bool SameRecord =
+        ObjectPointer(Held) && Held->Pointee->Kind == NdTypeKind::Struct &&
+        Expected->Pointee->Kind == NdTypeKind::Struct &&
+        !Held->Pointee->SourceName.empty() &&
+        Held->Pointee->SourceName == Expected->Pointee->SourceName;
+    if (ObjectPointer(Held) && !SameRecord &&
+        declaredAs(Held, "") != declarationToC(Expected, "") &&
+        declaredAs(Held, "") != Wanted)
+      return "(" + Wanted + ")" + castOperand(Text);
+  }
   return Text;
 }
 
@@ -6395,15 +6536,23 @@ int HighCWriter::debugSymRichness(const FunctionSym &FS) const {
   return Score;
 }
 
+llvm::StringRef
+HighCWriter::portableExternDeclaration(const FunctionSym &FS,
+                                       llvm::StringRef Identifier) const {
+  const auto Declaration = c_library::portableScalarDeclaration(FS, Identifier);
+  return !Declaration.empty() && positionalDebugSignature(FS)
+             ? Declaration
+             : llvm::StringRef();
+}
+
 std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
                                               const std::string &Identifier,
                                               llvm::StringRef ExternName,
                                               bool PairResult) const {
   const std::string HeaderPrefix =
       "extern " + c_library::headerConvention(FS, Opts.TheArch).str();
-  if (const auto Declaration =
-          c_library::portableScalarDeclaration(FS, Identifier);
-      !Declaration.empty() && positionalDebugSignature(FS))
+  if (const auto Declaration = portableExternDeclaration(FS, Identifier);
+      !Declaration.empty())
     return HeaderPrefix + Declaration.str();
   if (const auto Floating =
           libc::floatingCallArguments(FS, Opts.TheArch, Opts.Format, Dbg);
@@ -6938,8 +7087,27 @@ HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
       !PtrTy->Pointee || PtrTy->Pointee->Size == 0 ||
       PtrTy->Pointee->Size != Stride)
     return std::nullopt;
+  // A variable whose own type is not that pointer, as one that holds the
+  // pointer a member it loads has (`v = list->List.array`) can be, indexes
+  // as the pointer its value is: its declaration is its own type's.
+  if (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi) {
+    TypeRef Own = statedVariableType(Base->Var);
+    if (!Own)
+      Own = Base->Type;
+    if (BasePath == copyForwardName(varName(Base->Var)) &&
+        (!Own || Own->Kind != NdTypeKind::Ptr ||
+         typeToC(Own) != typeToC(PtrTy)))
+      BasePath = "((" + typeToC(PtrTy) + ")(uintptr_t)" + BasePath + ")";
+  }
   completeDisplayRecord(Dbg, PtrTy);
   completeDisplayRecord(Dbg, PtrTy->Pointee);
+  // A record element is read by its definition, which the unit holds or
+  // asks for (wantRecord), as a member of one is (typedMemberAccess).
+  if (PtrTy->Pointee->Kind == NdTypeKind::Struct && !PtrTy->Pointee->IsEnum &&
+      !definesRecord(PtrTy->Pointee)) {
+    wantRecord(PtrTy->Pointee);
+    return std::nullopt;
+  }
   TypedIndexAccess Out;
   Out.ElemType = PtrTy->Pointee;
   // An access narrower than the element reads the member at its start of
@@ -7371,6 +7539,21 @@ HighCWriter::typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize,
   if (!Path)
     return std::nullopt;
   auto Access = recordMemberAccess(*Base, *Path);
+  // A local the unit declares a pointer to another record, as Go's itab
+  // and its type share an interface's first word, reads this record's
+  // member through a pointer to it: its declaration does not have it.
+  if (Access && (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi)) {
+    const std::string Name = copyForwardName(varName(Base->Var));
+    const auto Declared = DeclaredCTypes.find(Name);
+    if (Declared != DeclaredCTypes.end() && Declared->second &&
+        Declared->second->Kind == NdTypeKind::Ptr &&
+        Declared->second->Pointee &&
+        Declared->second->Pointee->Kind == NdTypeKind::Struct &&
+        Declared->second->Pointee->SourceName != Record->SourceName &&
+        llvm::StringRef(*Access).starts_with(Name + "->"))
+      Access = "((" + typeToC(NdType::makePtr(Record)) + ")(uintptr_t)" + Name +
+               ")" + Access->substr(Name.size());
+  }
   // An array read or written whole as one scalar, as Go copies a `sigset`
   // ([2]uint32) in one word: C assigns no array, and an array read as a
   // value is its address.  The access goes through a scalar of its width
@@ -7581,8 +7764,11 @@ HighCWriter::loadedMemberAccess(const HighExpr &Load) const {
           typedMemberAccess(Addr, Load.Type ? Load.Type->Size : 0,
                             /*EnterNestedAtZero=*/true, accessClassOf(&Load)))
     return Member;
+  // Nor is a record or an array that no scalar of the load's width reads
+  // the value: C reads no array as one, and an array read is its address.
   if (const TypeRef Type = typedMemberType(Addr);
-      Type && Type->Kind == NdTypeKind::Struct && !Type->IsEnum)
+      Type && ((Type->Kind == NdTypeKind::Struct && !Type->IsEnum) ||
+               Type->Kind == NdTypeKind::Array))
     return std::nullopt;
   return typedMemberAccess(Addr);
 }
@@ -7766,8 +7952,13 @@ std::string HighCWriter::unknownValueText(const HighExpr &E,
   const llvm::StringRef Reason = Kind == "register"
                                      ? "incoming register has no definition"
                                      : "no recovered semantics";
-  const std::string Text =
-      "(__builtin_trap(), 0 " + failClosedComment(Reason, EmittingAddr) + ")";
+  const std::string Comment = failClosedComment(Reason, EmittingAddr);
+  // A record's unknown value is a value of the record, as its members are
+  // read from it (`.field_0`): an int would have none.
+  if (E.Type && E.Type->Kind == NdTypeKind::Struct && !E.Type->IsEnum &&
+      hasCValueLayout(E.Type))
+    return "(__builtin_trap(), (" + typeToC(E.Type) + "){0} " + Comment + ")";
+  const std::string Text = "(__builtin_trap(), 0 " + Comment + ")";
   if (E.Type && E.Type->Kind == NdTypeKind::Ptr)
     return "(" + typeToC(E.Type) + ")(uintptr_t)" + Text;
   return Text;
@@ -8039,6 +8230,9 @@ types::CallingConvention declaredConvention(DebugCallConv Convention) {
     return types::CallingConvention::Thiscall;
   case DebugCallConv::Fastcall:
     return types::CallingConvention::Fastcall;
+  case DebugCallConv::GoRegisterABI:
+    // The unit defines a Go function as a C function, whose convention its
+    // calls take too.
   case DebugCallConv::Unknown:
     break;
   }
@@ -8085,6 +8279,92 @@ HighCWriter::authenticatedCalleeStr(const HighExpr &E,
   return aarch64PAuthAuthenticatedCalleeC(
       FunctionPointerType, exprStr(*E.Operands[0]), exprStr(*E.Operands[1]),
       exprStr(*E.Operands[2]));
+}
+
+std::string HighCWriter::goInterfaceOfTab(const HighExpr &Value,
+                                          unsigned Depth) {
+  if (Depth > limits::kMaxCopyForwardAliasDepth)
+    return {};
+  const unsigned Word = getTargetRegInfo(Opts.TheArch).PointerSize;
+  // An interface is two words, its itab's and its data's.
+  const uint16_t InterfaceBytes = static_cast<uint16_t>(2 * Word);
+  // The interface whose first word is at \p Offset of \p Record: the record
+  // itself, or its member there.
+  const auto At = [&](const TypeRef &Record, uint64_t Offset) -> std::string {
+    if (!Record)
+      return {};
+    if (Offset == 0 && !Record->TypedefName.empty())
+      return Record->TypedefName;
+    if (Record->Kind != NdTypeKind::Struct || Record->IsEnum)
+      return {};
+    if (Dbg)
+      Dbg->completeType(Record);
+    const TypeRef Member = Record->displayFieldTypeAt(Offset, InterfaceBytes,
+                                                      /*ArrayElements=*/true);
+    return Member && Member->Size == InterfaceBytes ? Member->TypedefName
+                                                    : std::string();
+  };
+  const HighExpr *Tab = peelIntegerViewOps(&Value);
+  if (!Tab)
+    return {};
+  if (Tab->Kind == ExprKind::Var || Tab->Kind == ExprKind::Phi) {
+    // A parameter's word: of an interface parameter, or of an interface
+    // member of a record parameter.
+    if (Tab->Var.Kind == MedVar::Param && Tab->Var.Id >= 0) {
+      const DebugParamBinding B =
+          debugParamBinding(*CurrentFunc, static_cast<size_t>(Tab->Var.Id));
+      const auto &FS = resolvedFunction(*CurrentFunc);
+      if (B.Index < 0 || !FS ||
+          static_cast<size_t>(B.Index) >= FS->Params.size())
+        return {};
+      return At(FS->Params[B.Index].second, B.Offset);
+    }
+    // A variable, as what it is forwarded from.
+    const std::string Name = copyForwardName(varName(Tab->Var));
+    if (const auto Forward = ValueForward.find(Name);
+        Forward != ValueForward.end() && Forward->second &&
+        Forward->second != Tab)
+      return goInterfaceOfTab(*Forward->second, Depth + 1);
+    if (const auto Source = FieldForwardSources.find(Name);
+        Source != FieldForwardSources.end() && Source->second &&
+        Source->second != Tab)
+      return goInterfaceOfTab(*Source->second, Depth + 1);
+    return {};
+  }
+  // A load of a typed record's member: the interface member it opens.
+  if (Tab->Kind == ExprKind::Load && !Tab->Operands.empty() && Tab->Operands[0])
+    if (const auto Peeled = typedPointerOffset(*Tab->Operands[0]))
+      return At(declaredRecordPointee(*Peeled->first), Peeled->second);
+  return {};
+}
+
+std::optional<std::string>
+HighCWriter::goInterfaceMethodCalled(const HighExpr &SlotAddr) {
+  // internal/abi.ITab: the interface, the type, the hash and its padding,
+  // then `fun`, a word for each method.
+  const unsigned Word = getTargetRegInfo(Opts.TheArch).PointerSize;
+  const uint64_t Fun = 3 * uint64_t(Word);
+  if (!Opts.Image || !CurrentFunc || Word != 8 ||
+      SlotAddr.Kind != ExprKind::BinOp || SlotAddr.Op != NdOp::INT_ADD ||
+      SlotAddr.Operands.size() != 2 || !SlotAddr.Operands[0] ||
+      !SlotAddr.Operands[1] || SlotAddr.Operands[1]->Kind != ExprKind::Const ||
+      SlotAddr.Operands[1]->ConstVal < Fun ||
+      (SlotAddr.Operands[1]->ConstVal - Fun) % Word)
+    return std::nullopt;
+  const uint64_t Index = (SlotAddr.Operands[1]->ConstVal - Fun) / Word;
+  const std::string Named = goInterfaceOfTab(*SlotAddr.Operands[0], 0);
+  if (Named.empty())
+    return std::nullopt;
+  if (!GoInterfaces)
+    GoInterfaces = goInterfaceMethods(*Opts.Image);
+  const auto Interface = GoInterfaces->find(Named);
+  if (Interface == GoInterfaces->end() || Index >= Interface->second.size())
+    return std::nullopt;
+  const std::string Name = Interface->first + "." + Interface->second[Index];
+  // A comment holds the name only while the name closes no comment.
+  if (Name.find("*/") != std::string::npos)
+    return std::nullopt;
+  return Name;
 }
 
 std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
@@ -8140,8 +8420,13 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
     if (Slot && !Slot->Operands.empty() && Slot->Operands[0])
       if (const HighExpr *SlotAddr =
               peelIntegerViewOps(Slot->Operands[0].get()))
-        if (auto Member = typedMemberAccess(*SlotAddr, PtrSize))
-          return UntypedCallee("(" + *Member + ")");
+        if (auto Member = typedMemberAccess(*SlotAddr, PtrSize)) {
+          // A Go interface's method, which an itab's `fun` holds.
+          const std::optional<std::string> Method =
+              goInterfaceMethodCalled(*SlotAddr);
+          return UntypedCallee("(" + *Member +
+                               (Method ? " /* " + *Method + " */" : "") + ")");
+        }
   }
   // Slot load of `*(vtbl + imm)` where `vtbl` is `*obj` (MSVC vfptr at 0).
   // Keep the inner vfptr load; `obj + imm` would name a field, not a method.
@@ -8200,8 +8485,12 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
         } else {
           SlotBase = pointerObjectStr(*Ptr);
         }
+        // A Go interface's method, which an itab's `fun` holds.
+        const std::optional<std::string> Method =
+            goInterfaceMethodCalled(*Addr);
         return UntypedCallee("(*(void **)((uintptr_t)(" + SlotBase + ") + " +
-                             constStr(Off->ConstVal) + "))");
+                             constStr(Off->ConstVal) + "))" +
+                             (Method ? " /* " + *Method + " */" : ""));
       }
     }
   }

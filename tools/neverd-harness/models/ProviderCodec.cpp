@@ -118,28 +118,60 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
   return result;
 }
 
+namespace {
+QJsonObject toolResult(ModelProtocol protocol, const QString &id,
+                       const QJsonObject &result) {
+  const QString text =
+      QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+  if (protocol == ModelProtocol::Responses)
+    return {
+        {"type", "function_call_output"}, {"call_id", id}, {"output", text}};
+  if (protocol == ModelProtocol::ChatCompletions)
+    return {{"role", "tool"}, {"tool_call_id", id}, {"content", text}};
+  return {{"type", "tool_result"},
+          {"tool_use_id", id},
+          {"content", text},
+          {"is_error", result["error"].isString()}};
+}
+} // namespace
+
 void ProviderCodec::toolResults(ModelProtocol protocol, QJsonArray &history,
                                 const QList<ModelToolCall> &calls,
                                 const QList<QJsonObject> &results) {
   QJsonArray blocks;
-  for (qsizetype i = 0; i < calls.size(); ++i) {
-    const QString text = QString::fromUtf8(
-        QJsonDocument(results[i]).toJson(QJsonDocument::Compact));
-    if (protocol == ModelProtocol::Responses)
-      history.append(QJsonObject{{"type", "function_call_output"},
-                                 {"call_id", calls[i].Id},
-                                 {"output", text}});
-    else if (protocol == ModelProtocol::ChatCompletions)
-      history.append(QJsonObject{
-          {"role", "tool"}, {"tool_call_id", calls[i].Id}, {"content", text}});
-    else
-      blocks.append(QJsonObject{{"type", "tool_result"},
-                                {"tool_use_id", calls[i].Id},
-                                {"content", text},
-                                {"is_error", results[i]["error"].isString()}});
-  }
+  auto &outputs = protocol == ModelProtocol::Messages ? blocks : history;
+  for (qsizetype i = 0; i < calls.size(); ++i)
+    outputs.append(toolResult(protocol, calls[i].Id, results[i]));
   if (!blocks.isEmpty())
     history.append(QJsonObject{{"role", "user"}, {"content", blocks}});
+}
+
+bool ProviderCodec::replaceToolResult(ModelProtocol protocol,
+                                      QJsonArray &history, const QString &id,
+                                      const QJsonObject &before,
+                                      const QJsonObject &after) {
+  if (history.isEmpty())
+    return false;
+  const bool nested = protocol == ModelProtocol::Messages;
+  auto last = history.last().toObject();
+  auto blocks = nested ? last.value("content").toArray() : QJsonArray{};
+  auto &outputs = nested ? blocks : history;
+  const auto expected = toolResult(protocol, id, before);
+  for (qsizetype i = outputs.size(); i > 0; --i) {
+    const auto item = outputs.at(i - 1).toObject();
+    if (!nested && item["role"] != "tool" &&
+        item["type"] != "function_call_output")
+      break;
+    if (item != expected)
+      continue;
+    outputs[i - 1] = toolResult(protocol, id, after);
+    if (nested) {
+      last["content"] = blocks;
+      history.replace(history.size() - 1, last);
+    }
+    return true;
+  }
+  return false;
 }
 
 bool ProviderCodec::exceed(qint64 limit) {
@@ -217,6 +249,7 @@ bool ProviderCodec::event(const QByteArray &data,
     Final = obj;
     Error =
         obj["error"].toObject()["message"].toString("Model returned an error.");
+    ProviderFailed = true;
     return false;
   }
   if (Protocol == ModelProtocol::Responses) {
@@ -250,12 +283,15 @@ bool ProviderCodec::event(const QByteArray &data,
           Final["incomplete_details"].toObject()["reason"].toString();
       if (type == "response.incomplete")
         StopReason = reason;
+      else
+        ProviderFailed = true;
       Error = Final["error"].toObject()["message"].toString(
           "Model response incomplete (" + reason +
           "); no tool calls were executed.");
     } else if (type == "error") {
       Final["error"] = obj;
       Error = obj["message"].toString("Model stream error.");
+      ProviderFailed = true;
     }
   } else if (Protocol == ModelProtocol::ChatCompletions) {
     if (obj["usage"].isObject())

@@ -31,7 +31,8 @@ namespace neverd::x86_seh {
 std::map<const MedOp *, EntryStackOffsetRange> sourceHandlerCallStackRanges(
     const MedFunc &Func, const LowFunc &Source, const BinaryImage &Image,
     const std::map<const MedOp *, MedVar> &Stacks,
-    const std::map<int, MedVar> &BlockEntries, size_t &Remaining) {
+    const std::map<int, MedVar> &BlockEntries,
+    llvm::ArrayRef<ProvenStackOffsetRange> Allocations, size_t &Remaining) {
   if (Image.Arch != Arch::X64 || Func.Entry != Source.Entry ||
       !Source.ExceptionMetadata || !Source.ExceptionMetadata->SEH ||
       !Func.HasUnresolvedSEHFrame)
@@ -156,7 +157,9 @@ std::map<const MedOp *, EntryStackOffsetRange> sourceHandlerCallStackRanges(
   // A later handler can be protected by an earlier one. Publish a bound only
   // when all of its sources are already proven; cycles without a seed stay
   // unknown. These bounds never become executable values or memory facts.
-  std::vector<ProvenStackOffsetRange> Seeds;
+  std::vector<ProvenStackOffsetRange> Seeds(Allocations.begin(),
+                                            Allocations.end());
+  const size_t Given = Seeds.size();
   bool Changed = true;
   while (Changed) {
     Changed = false;
@@ -181,7 +184,7 @@ std::map<const MedOp *, EntryStackOffsetRange> sourceHandlerCallStackRanges(
       Changed = true;
     }
   }
-  if (Seeds.empty() || !Charge(Stacks.size()))
+  if (Seeds.size() == Given || !Charge(Stacks.size()))
     return {};
   std::vector<MedVar> Values;
   for (const auto &[Call, Stack] : Stacks)

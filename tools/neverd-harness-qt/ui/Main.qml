@@ -149,6 +149,20 @@ ApplicationWindow {
     }
     onClosing: close => { close.accepted = backend.prepareClose() }
 
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !settingsDialog.visible
+        onActivated: {
+            if (!details.findInFocusedChat()) mainChat.findInChat()
+        }
+    }
+    function zoomReading(step) {
+        zoomNotice.pixels = appearance.adjustReadingSize(step)
+        zoomNotice.restart()
+    }
+    Shortcut { enabled: !settingsDialog.visible; sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.zoomReading(1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+-"; onActivated: window.zoomReading(-1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
@@ -323,6 +337,12 @@ ApplicationWindow {
                         spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
                         ActionButton {
+                            visible: mainChat.canFind
+                            glyph: "search"
+                            hint: qsTranslate("ChatFindBar", "Find in chat")
+                            onClicked: mainChat.findInChat()
+                        }
+                        ActionButton {
                             visible: titleActions.inProject
                             text: window.width >= 1000 ? qsTr("Goal") : ""
                             glyph: "bookmark"
@@ -390,6 +410,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Conversation {
+                            id: mainChat
                             anchors.fill: parent
                             backend: controller
                             onCreateRequested: createDialog.open()
@@ -407,7 +428,13 @@ ApplicationWindow {
                         // what an action just did: a note that leaves again.
                         Rectangle {
                             id: notice
-                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…") : window.noticeText
+                            Timer {
+                                id: zoomNotice
+                                property int pixels: 0
+                                interval: 1500
+                            }
+                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…")
+                                : zoomNotice.running ? qsTr("Reading size · %1 px").arg(zoomNotice.pixels) : window.noticeText
                             visible: message.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top

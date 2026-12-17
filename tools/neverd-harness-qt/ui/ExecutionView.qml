@@ -36,7 +36,12 @@ ColumnLayout {
             required property var modelData
             Layout.fillWidth: true
             spacing: 10
-            Icon { name: "file"; Layout.preferredWidth: 14; Layout.preferredHeight: 14; color: Theme.quiet }
+            Icon {
+                name: "file"
+                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                color: Theme.quiet
+            }
             Label {
                 textFormat: Text.PlainText
                 text: modelData.label
@@ -114,6 +119,7 @@ ColumnLayout {
         }
         ActionButton {
             objectName: "executionToggle"
+            clipGlyph: true
             visible: !trace.active || trace.revision > 0
             Layout.fillWidth: !trace.active
             Layout.minimumWidth: trace.active ? implicitHeight : 0

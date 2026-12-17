@@ -90,12 +90,48 @@
         <translation>Noch keine Fragen</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Eingabe  Zum Entwurf hinzufügen     Esc  Schließen</translation>
+        <source>Go to question</source>
+        <translation>Zur Frage springen</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Eingabe  Zum Entwurf hinzufügen     %1  Zur Frage springen</translation>
     </message>
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Wartezeit %1 · Erster Text %2 · Übertragung %3 · Wiederholung nach %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Antwort</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Zusammenfassung</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Wiederholung</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Hintergrundzusammenfassung</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Vorbereitete Zusammenfassung verwendet</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— unbekannt · ≈ geschätzt · ≥ unvollständig</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Zeit und Verbrauch</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>Keine Cache-Daten</translation>
@@ -110,11 +146,35 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · Dauer %3</translation>
+        <translation>Eingabe %1 · Ausgabe %2 · Dauer %3</translation>
     </message>
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>Nach dieser Antwort bitten wir um Bestätigung. Erneut /compact eingeben zum Abbrechen. Beim Chatwechsel oder Schließen der App verfällt die Anfrage.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Zusammenfassung wird vorbereitet…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Die Zusammenfassung für diesen Verlauf ist bereit.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>Keine Zusammenfassung erstellt. Der Verlauf blieb unverändert.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Im Hintergrund vorbereiten (experimentell)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Anfrage abbrechen</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>Unterhaltung exportieren · Zwischenablage oder [Datei]</translation>
@@ -129,7 +189,38 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>Im Chat suchen</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Vorheriger Treffer</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Nächster Treffer</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Suche schließen</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Neue Antwort</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Tokenverbrauch anzeigen</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Tokenverbrauch ausblenden</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>Nachricht bearbeiten</translation>
@@ -788,6 +879,10 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Leseschriftgröße · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Nebenchat · Genehmigungsanfrage ausstehend</translation>
@@ -2321,6 +2416,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Das Modell hat sein Ausgabelimit erreicht. Sie können hier eine weitere Nachricht senden.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>Der Modelldienst hat seine Antwort abgebrochen. Neuer Versuch (%1 von %2)</translation>
     </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>

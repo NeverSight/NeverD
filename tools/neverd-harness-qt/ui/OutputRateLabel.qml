@@ -59,7 +59,7 @@ Label {
         return (reading.estimated ? "≈" : "") + number + " TPS"
     }
     visible: text.length > 0
-    color: Theme.secondary
+    color: Theme.quiet
     font.family: "JetBrains Mono NL"
     font.pointSize: Theme.smallPointSize
     Accessible.description: hint

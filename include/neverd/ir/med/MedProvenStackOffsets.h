@@ -48,6 +48,22 @@ std::vector<std::optional<int64_t>> entryStackOffsetsFromProvenDefinitions(
     llvm::ArrayRef<ProvenStackOffset> Seeds, Arch Architecture,
     BinaryFormat Format, StackEntryKind Entry);
 
+/// A subtraction from the stack pointer, at this exact current operation,
+/// whose subtracted value the caller proved to lie in [0, MaximumBytes]: a
+/// probed dynamic allocation. It lowers the pointer and never raises it.
+struct ProvenStackAllocation {
+  const MedOp *Definition = nullptr;
+  uint64_t MaximumBytes = 0;
+};
+
+/// entryStackOffsetUpperBounds where each of \p Allocations passes its base's
+/// bound on unchanged, as a loop that allocates on every pass leaves the
+/// stack pointer no higher than it entered.
+std::vector<std::optional<int64_t>> entryStackOffsetUpperBoundsWithAllocations(
+    const MedFunc &Func, llvm::ArrayRef<MedVar> Values,
+    llvm::ArrayRef<ProvenStackAllocation> Allocations, Arch Architecture,
+    BinaryFormat Format, StackEntryKind Entry);
+
 /// Offsets from one current definition, with no implicit entry-SP or runtime
 /// frame roots. Mixing another origin into a join cannot establish a result.
 std::vector<std::optional<int64_t>> stackOffsetsRelativeToDefinition(

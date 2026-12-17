@@ -18,6 +18,7 @@
 #include "neverd/ir/NdTypes.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/CIL/CILNames.h"
+#include "neverd/loader/CIL/CILReferences.h"
 #include "neverd/loader/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -35,6 +36,12 @@ namespace {
 
 using Kinds = std::vector<StackKind>;
 
+/// A value type's values take StackKind::Value plus the type's number
+/// among the method's (Lowering::ValueTypes): a stack's kinds then say
+/// which value type each holds.
+bool isValueKind(StackKind K) {
+  return static_cast<uint8_t>(K) >= static_cast<uint8_t>(StackKind::Value);
+}
 uint16_t bytesOf(StackKind K) {
   return K == StackKind::I4 || K == StackKind::F4 ? 4 : 8;
 }
@@ -42,7 +49,7 @@ bool isFloat(StackKind K) { return K == StackKind::F4 || K == StackKind::F8; }
 const char *kindName(StackKind K) {
   static const char *const Names[] = {"int32",   "int64",   "native int",
                                       "float32", "float64", "reference"};
-  return Names[static_cast<uint8_t>(K)];
+  return isValueKind(K) ? "a value type" : Names[static_cast<uint8_t>(K)];
 }
 
 SigType objectType() {
@@ -168,10 +175,18 @@ llvm::Error failure(const llvm::Twine &Why) {
 /// Where a call's arguments (`this` first) and its result live on the
 /// carrier, with their declared types.
 struct Carrier {
+  /// The parameters, `this` first, an enum's its underlying type and a
+  /// value type's itself, which the carrier passes the address of a copy
+  /// of (Params holds that address's place).
   std::vector<SigType> ParamTypes;
   std::vector<SourceABIValueLocation> Params;
   std::optional<SigType> ResultType;
   std::optional<SourceABIValueLocation> Result;
+  /// A result of a value type: the caller's storage, whose address the
+  /// carrier passes before the parameters (ResultAddress). ResultType and
+  /// Result are then none.
+  std::optional<SigType> IndirectResult;
+  std::optional<SourceABIValueLocation> ResultAddress;
 };
 
 llvm::Expected<Carrier> carrierOf(const Metadata &M, const MethodSig &Sig) {
@@ -188,8 +203,32 @@ llvm::Expected<Carrier> carrierOf(const Metadata &M, const MethodSig &Sig) {
     C.ParamTypes.push_back(underlyingType(M, P));
   unsigned Integers = 0, Floats = 0;
   int64_t Stack = 0;
+  // An address the carrier passes: the next integer register, else a
+  // stack slot.
+  const auto Address = [&] {
+    SourceABIValueLocation L;
+    L.ValueBytes = 8;
+    if (Integers < 8) {
+      L.Kind = SourceABICarrierKind::IntegerRegister;
+      L.RegisterOffset = a64reg::X0 + 8 * Integers++;
+    } else {
+      L.Kind = SourceABICarrierKind::Stack;
+      L.EntryStackOffset = Stack;
+      Stack += 8;
+    }
+    return L;
+  };
+  if (Sig.Return.Kind != ElementType::Void &&
+      isValueTypeSignature(underlyingType(M, Sig.Return))) {
+    C.IndirectResult = underlyingType(M, Sig.Return);
+    C.ResultAddress = Address();
+  }
   for (const SigType &T : C.ParamTypes) {
     const auto K = stackKind(T);
+    if (!K && isValueTypeSignature(T)) {
+      C.Params.push_back(Address());
+      continue;
+    }
     if (!K)
       return failure("a parameter of type " + typeName(M, T) +
                      " has no carrier yet");
@@ -208,7 +247,7 @@ llvm::Expected<Carrier> carrierOf(const Metadata &M, const MethodSig &Sig) {
     }
     C.Params.push_back(L);
   }
-  if (Sig.Return.Kind != ElementType::Void) {
+  if (Sig.Return.Kind != ElementType::Void && !C.IndirectResult) {
     const SigType Return = underlyingType(M, Sig.Return);
     const auto K = stackKind(Return);
     if (!K)
@@ -279,7 +318,7 @@ NdVar floatConstant(double Value, uint16_t Bytes) {
 }
 
 constexpr uint32_t MethodVirtual = 0x0040, MethodFinal = 0x0020,
-                   FieldStatic = 0x0010;
+                   MethodStatic = 0x0010, FieldStatic = 0x0010;
 
 /// How a compare-and-branch instruction tests (III.3.5-3.13): the compare
 /// instruction (0xFE01-0xFE05) it branches on for integers and for floats,
@@ -332,6 +371,10 @@ private:
   va_t PC = 0;
   uint64_t NextTemp = 0;
   uint64_t Frame = 0;
+  /// The frame offset of each argument and local whose address the code
+  /// takes (ldarga, ldloca): it lives in that slot of the frame, not in a
+  /// variable, so the address reaches what it holds.
+  std::map<uint32_t, uint64_t> ArgSlots, LocalSlots;
   Kinds Stack;
   struct Live {
     NdVar Value;
@@ -369,9 +412,43 @@ private:
     return NdVar::tmp(LocalBase + 16 * uint64_t(I), declaredBytes(Locals[I]));
   }
   NdVar stackVar(uint32_t H, StackKind K) const {
-    return NdVar::tmp(StackBase + 128 * uint64_t(H) +
-                          16 * static_cast<uint8_t>(K),
-                      bytesOf(K));
+    return NdVar::tmp(
+        StackBase + 128 * uint64_t(H) +
+            16 * static_cast<uint8_t>(isValueKind(K) ? StackKind::Value : K),
+        bytesOf(K));
+  }
+  /// The value types the method's stack holds, in the order the typing met
+  /// them: StackKind::Value + n is the n-th one's.
+  mutable std::vector<const ValueLayout *> ValueTypes;
+  /// The kind a value of type \p T takes on the stack: a value type's own,
+  /// or stackKind's; an error for a type none carries.
+  llvm::Expected<StackKind> kindOf(const SigType &T, uint64_t Offset) const {
+    if (const auto K = stackKind(T))
+      return *K;
+    if (!isValueTypeSignature(T))
+      return fail(Offset,
+                  "a value of type " + typeName(M, T) + " is not lowered yet");
+    return kindOf(Layouts.valueLayout(T), Offset);
+  }
+  llvm::Expected<StackKind> kindOf(const ValueLayout &L,
+                                   uint64_t Offset) const {
+    if (!L.Why.empty())
+      return fail(Offset, "a value of type " + L.Name + ", " + L.Why +
+                              ", is not lowered yet");
+    auto It = llvm::find(ValueTypes, &L);
+    if (It == ValueTypes.end()) {
+      if (static_cast<uint8_t>(StackKind::Value) + ValueTypes.size() > 0xFF)
+        return fail(Offset, "more value types than the stack's kinds tell");
+      ValueTypes.push_back(&L);
+      It = ValueTypes.end() - 1;
+    }
+    return StackKind(static_cast<uint8_t>(StackKind::Value) +
+                     (It - ValueTypes.begin()));
+  }
+  /// The layout of a value type's kind.
+  const ValueLayout &valueTypeOf(StackKind K) const {
+    return *ValueTypes[static_cast<uint8_t>(K) -
+                       static_cast<uint8_t>(StackKind::Value)];
   }
   NdVar temp(uint16_t Bytes) {
     const NdVar V = NdVar::tmp(NextTemp, Bytes);
@@ -554,6 +631,49 @@ private:
     emit(NdOp::INT_ADD, A, {SP, NdVar::scalar(uint64_t(Offset), 8)});
     return A;
   }
+  /// The frame offset of the value type value each instruction that makes
+  /// one pushes, by the instruction's offset.
+  std::map<uint64_t, uint64_t> ValueSlots;
+  /// \p Base plus \p Offset bytes.
+  NdVar offsetAddress(const NdVar &Base, uint64_t Offset) {
+    if (!Offset)
+      return Base;
+    const NdVar A = temp(8);
+    emit(NdOp::INT_ADD, A, {Base, NdVar::scalar(Offset, 8)});
+    return A;
+  }
+  /// Copies \p Bytes bytes to address \p To from address \p From, a value
+  /// type's value, eight bytes at a time where they fill them.
+  void copyBytes(const NdVar &To, const NdVar &From, uint32_t Bytes) {
+    for (uint32_t At = 0; At < Bytes;) {
+      const uint16_t Piece = Bytes - At >= 8   ? 8
+                             : Bytes - At >= 4 ? 4
+                             : Bytes - At >= 2 ? 2
+                                               : 1;
+      const NdVar V = temp(Piece);
+      emit(NdOp::LOAD, V, {offsetAddress(From, At)});
+      emit(NdOp::STORE, {}, {offsetAddress(To, At), V});
+      At += Piece;
+    }
+  }
+  /// Zeroes \p Bytes bytes at address \p To.
+  void zeroBytes(const NdVar &To, uint32_t Bytes) {
+    for (uint32_t At = 0; At < Bytes;) {
+      const uint16_t Piece = Bytes - At >= 8   ? 8
+                             : Bytes - At >= 4 ? 4
+                             : Bytes - At >= 2 ? 2
+                                               : 1;
+      emit(NdOp::STORE, {}, {offsetAddress(To, At), NdVar::scalar(0, Piece)});
+      At += Piece;
+    }
+  }
+  /// Pushes a copy of the value of kind \p K at address \p From, in the
+  /// frame slot of the instruction at \p Offset.
+  void pushValueCopy(StackKind K, const NdVar &From, uint64_t Offset) {
+    const NdVar To = slotAddress(int64_t(ValueSlots.at(Offset)));
+    copyBytes(To, From, valueTypeOf(K).Size);
+    push(K, To, true);
+  }
 
   /// \p V of kind \p From as kind \p To: an int32 widened by its sign, or
   /// by zero for an unsigned operation, a wider integer narrowed, a float
@@ -599,10 +719,17 @@ private:
     return R;
   }
 
+  /// The address of the caller's storage a value type's result goes to,
+  /// which the caller passes before the parameters.
+  NdVar resultAddress() const {
+    return NdVar::tmp(ArgBase + 16 * uint64_t(Sig.ParamTypes.size()), 8);
+  }
   void ret() {
     if (Sig.Result)
       emit(NdOp::COPY, location(*Sig.Result),
            {toDeclared(operand(0), kindAt(0), *Sig.ResultType)});
+    if (Sig.IndirectResult)
+      copyBytes(resultAddress(), operand(0), valueTypeOf(kindAt(0)).Size);
     emit(NdOp::INT_ADD, SP, {SP, NdVar::scalar(Frame, 8)});
     emit(NdOp::RETURN, {}, {});
     Reachable = false;
@@ -614,17 +741,153 @@ private:
       return fail(I.Offset, llvm::toString(Target.takeError()));
     return Target;
   }
+  /// The value type whose method the call or newobj \p I names, as a type
+  /// of this assembly's signatures; none for a class's.
+  /// Whether a non-virtual call of another assembly's instance method, the
+  /// MemberRef \p Row, may call other code than a virtual call of it: the
+  /// method is virtual and not final, and its type not sealed, as the
+  /// assembly that defines it says; so is one whose assembly is not among
+  /// the references, or no method of its name and arity there.
+  bool overridable(uint32_t Row) const {
+    const auto Unknown = [](llvm::Error E) {
+      llvm::consumeError(std::move(E));
+      return true;
+    };
+    auto Parent =
+        M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+    if (!Parent)
+      return Unknown(Parent.takeError());
+    RowRef Type = *Parent;
+    if (Type.Of == Table::TypeSpec) {
+      // A generic type's instance: the type it instantiates.
+      auto Blob = M.blob(M.cell(Table::TypeSpec, Type.Row, 0));
+      if (!Blob)
+        return Unknown(Blob.takeError());
+      auto Spec = parseTypeSpec(*Blob);
+      if (!Spec)
+        return Unknown(Spec.takeError());
+      if (Spec->Kind != ElementType::GenericInst || Spec->Args.empty())
+        return true;
+      Type = Spec->Args.front().Type;
+    }
+    std::optional<DefinedType> Defined;
+    if (Type.Of == Table::TypeDef && Type.Row &&
+        Type.Row <= M.rows(Table::TypeDef))
+      Defined = DefinedType{&M, Type.Row};
+    else if (Type.Of == Table::TypeRef && M.Referenced)
+      Defined = M.Referenced->resolve(M, Type.Row);
+    if (!Defined)
+      return true;
+    const Metadata &A = *Defined->Assembly;
+    constexpr uint32_t Sealed = 0x100, Virtual = 0x40, Final = 0x20;
+    if (A.cell(Table::TypeDef, Defined->TypeDef, 0) & Sealed)
+      return false;
+    auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
+    if (!Name)
+      return Unknown(Name.takeError());
+    auto Called = calleeSignature(M, 0x0A000000 | Row);
+    if (!Called)
+      return Unknown(Called.takeError());
+    bool Found = false;
+    const auto [Begin, End] = A.ownedRange(Table::TypeDef, Defined->TypeDef, 5);
+    for (uint32_t R = Begin; R < End; ++R) {
+      auto Method = A.string(A.cell(Table::MethodDef, R, 3));
+      if (!Method)
+        return Unknown(Method.takeError());
+      if (*Method != *Name)
+        continue;
+      // An overload of another arity is another method.
+      auto Blob = A.blob(A.cell(Table::MethodDef, R, 4));
+      if (!Blob)
+        return Unknown(Blob.takeError());
+      auto Sig = parseMethodSig(*Blob);
+      if (!Sig)
+        return Unknown(Sig.takeError());
+      if (Sig->Params.size() != Called->Params.size())
+        continue;
+      Found = true;
+      const uint32_t Flags = A.cell(Table::MethodDef, R, 2);
+      if ((Flags & Virtual) && !(Flags & Final))
+        return true;
+    }
+    return !Found;
+  }
+  std::optional<SigType> methodValueType(const Instruction &I) const {
+    const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
+    RowRef Owner;
+    if (Of == uint32_t(Table::MethodDef)) {
+      if (const auto Type = owningType(M, Table::MethodDef, Row))
+        Owner = RowRef{Table::TypeDef, *Type};
+    } else if (Of == uint32_t(Table::MemberRef) && Row &&
+               Row <= M.rows(Table::MemberRef)) {
+      auto Parent = M.decode(CodedIndex::MemberRefParent,
+                             M.cell(Table::MemberRef, Row, 0));
+      if (!Parent) {
+        llvm::consumeError(Parent.takeError());
+        return std::nullopt;
+      }
+      Owner = *Parent;
+    }
+    if (!Owner)
+      return std::nullopt;
+    if (Owner.Of == Table::TypeSpec) {
+      auto Blob = M.blob(M.cell(Table::TypeSpec, Owner.Row, 0));
+      if (!Blob) {
+        llvm::consumeError(Blob.takeError());
+        return std::nullopt;
+      }
+      auto Spec = parseTypeSpec(*Blob);
+      if (!Spec) {
+        llvm::consumeError(Spec.takeError());
+        return std::nullopt;
+      }
+      if (isValueTypeSignature(*Spec))
+        return *Spec;
+      return std::nullopt;
+    }
+    if ((Owner.Of != Table::TypeDef && Owner.Of != Table::TypeRef) ||
+        Layouts.isValueType(Owner) != true)
+      return std::nullopt;
+    SigType Value;
+    Value.Kind = ElementType::ValueType;
+    Value.Type = Owner;
+    return Value;
+  }
   /// A static field's type and the address of its storage.
   struct StaticField {
     SigType Type;
     va_t Address = 0;
   };
   llvm::Expected<StaticField> staticField(const Instruction &I) const;
-  /// An instance field's type and its offset in its class's objects.
+  /// An instance field's type and its offset in its class's objects, or
+  /// in its value type's values.
   struct InstanceField {
     SigType Type;
+    /// A field of a value type: that type's layout (Type is then unused).
+    const ValueLayout *Value = nullptr;
     uint32_t Offset = 0;
+    /// The value type the field is of, whose value's address the
+    /// instruction takes (a managed pointer, or a value on the stack); none
+    /// for a class's field, which an object reference reaches.
+    const ValueLayout *Of = nullptr;
   };
+  /// The field \p Name of value type \p Of, as InstanceField.
+  llvm::Expected<InstanceField> valueField(const Instruction &I,
+                                           const ValueLayout &Of,
+                                           llvm::StringRef Name) const {
+    if (!Of.Why.empty())
+      return fail(I.Offset, "a field of " + Of.Name + ", " + Of.Why +
+                                ", is not lowered yet");
+    const auto It = Of.Fields.find(Name.str());
+    if (It == Of.Fields.end())
+      return fail(I.Offset, Of.Name + " has no instance field " + Name);
+    InstanceField Field;
+    Field.Type = It->second.Scalar;
+    Field.Value = It->second.Value;
+    Field.Offset = It->second.Offset;
+    Field.Of = &Of;
+    return Field;
+  }
   llvm::Expected<InstanceField> instanceField(const Instruction &I) const;
   /// The bytes `sizeof` of the type \p Token names gives: a built-in
   /// value type's (I.8.2.2), a native integer's or a pointer's 8, as the
@@ -663,6 +926,13 @@ llvm::Expected<uint32_t> Lowering::sizeOf(const Instruction &I) const {
     return fail(I.Offset, "sizeof " + typeName(M, *Resolved) +
                               " in an assembly that runs only in a 32-bit "
                               "process is not lowered yet");
+  if (isValueTypeSignature(*Resolved)) {
+    const ValueLayout &Layout = Layouts.valueLayout(*Resolved);
+    if (!Layout.Why.empty())
+      return fail(I.Offset, "sizeof " + Layout.Name + ", " + Layout.Why +
+                                ", is not lowered yet");
+    return Layout.Size;
+  }
   switch (Resolved->Kind) {
   case ElementType::ValueType:
   case ElementType::GenericInst:
@@ -727,7 +997,11 @@ llvm::Expected<SigType> Lowering::elementType(const Instruction &I) const {
   auto Named = tokenType(I);
   if (!Named)
     return Named.takeError();
-  if (!stackKind(*Named))
+  // An element of a value type is its value, as wide as its layout, which
+  // an element's offset multiplies.
+  if (!stackKind(*Named) && !(isValueTypeSignature(*Named) &&
+                              Layouts.valueLayout(*Named).Why.empty() &&
+                              Layouts.valueLayout(*Named).Size <= 0xFFFF))
     return fail(I.Offset,
                 "an array of " + typeName(M, *Named) + " is not lowered yet");
   return Named;
@@ -800,9 +1074,71 @@ llvm::Expected<SigType> Lowering::tokenType(const Instruction &I) const {
 llvm::Expected<Lowering::InstanceField>
 Lowering::instanceField(const Instruction &I) const {
   const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
-  if (Of == uint32_t(Table::MemberRef))
-    return fail(I.Offset, "a field of another assembly's type is not "
-                          "lowered yet");
+  // A field of a value type: of one this assembly defines, or of one a
+  // reference or a generic instance names.
+  if (Of == uint32_t(Table::Field) && Row && Row <= M.rows(Table::Field) &&
+      !(M.cell(Table::Field, Row, 0) & FieldStatic))
+    if (const auto Owner = owningType(M, Table::Field, Row);
+        Owner && Layouts.isValueType(RowRef{Table::TypeDef, *Owner}) == true) {
+      SigType Value;
+      Value.Kind = ElementType::ValueType;
+      Value.Type = RowRef{Table::TypeDef, *Owner};
+      auto Name = M.string(M.cell(Table::Field, Row, 1));
+      if (!Name)
+        return fail(I.Offset, llvm::toString(Name.takeError()));
+      return valueField(I, Layouts.valueLayout(Value), *Name);
+    }
+  if (Of == uint32_t(Table::MemberRef) && Row &&
+      Row <= M.rows(Table::MemberRef)) {
+    auto Parent =
+        M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+    if (!Parent)
+      return fail(I.Offset, llvm::toString(Parent.takeError()));
+    std::optional<SigType> Value;
+    if (Parent->Of == Table::TypeSpec && *Parent) {
+      auto Blob = M.blob(M.cell(Table::TypeSpec, Parent->Row, 0));
+      if (!Blob)
+        return fail(I.Offset, llvm::toString(Blob.takeError()));
+      auto Spec = parseTypeSpec(*Blob);
+      if (!Spec)
+        return fail(I.Offset, llvm::toString(Spec.takeError()));
+      if (isValueTypeSignature(*Spec))
+        Value = *Spec;
+    } else if ((Parent->Of == Table::TypeRef || Parent->Of == Table::TypeDef) &&
+               Layouts.isValueType(*Parent) == true) {
+      Value.emplace();
+      Value->Kind = ElementType::ValueType;
+      Value->Type = *Parent;
+    }
+    if (Value) {
+      auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
+      if (!Name)
+        return fail(I.Offset, llvm::toString(Name.takeError()));
+      return valueField(I, Layouts.valueLayout(*Value), *Name);
+    }
+  }
+  if (Of == uint32_t(Table::MemberRef) && Row &&
+      Row <= M.rows(Table::MemberRef)) {
+    // Another assembly's field, at the offset its assembly lays it out at.
+    const ObjectLayouts::ResolvedField Resolved = Layouts.resolveField(Row);
+    if (!Resolved.Why.empty())
+      return fail(I.Offset, Resolved.Why + " (" + tokenName(M, I.Token) + ")");
+    auto Blob = M.blob(M.cell(Table::MemberRef, Row, 2));
+    if (!Blob)
+      return fail(I.Offset, llvm::toString(Blob.takeError()));
+    auto Type = parseFieldSig(*Blob);
+    if (!Type)
+      return fail(I.Offset, llvm::toString(Type.takeError()));
+    InstanceField Field;
+    Field.Type = underlyingType(M, *Type);
+    Field.Offset = Resolved.Offset;
+    if (!stackKind(Field.Type) && isValueTypeSignature(Field.Type))
+      Field.Value = &Layouts.valueLayout(Field.Type);
+    else if (!stackKind(Field.Type))
+      return fail(I.Offset, "a field of type " + typeName(M, *Type) +
+                                " is not lowered yet");
+    return std::move(Field);
+  }
   if (Of != uint32_t(Table::Field) || !Row || Row > M.rows(Table::Field))
     return fail(I.Offset,
                 "token 0x" + llvm::utohexstr(I.Token) + " names no field");
@@ -829,6 +1165,8 @@ Lowering::instanceField(const Instruction &I) const {
   InstanceField Field;
   Field.Type = underlyingType(M, *Type);
   Field.Offset = Layout.Offsets.at(Row);
+  if (!stackKind(Field.Type) && isValueTypeSignature(Field.Type))
+    Field.Value = &Layouts.valueLayout(Field.Type);
   return std::move(Field);
 }
 
@@ -882,18 +1220,18 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     if (N < 0 || size_t(N) >= Sig.ParamTypes.size())
       return fail(I.Offset, "argument " + llvm::Twine(N) + " of " +
                                 llvm::Twine(Sig.ParamTypes.size()));
-    return *stackKind(Sig.ParamTypes[size_t(N)]);
+    return kindOf(Sig.ParamTypes[size_t(N)], I.Offset);
   };
   const auto Local = [&](int64_t N) -> llvm::Expected<StackKind> {
     if (N < 0 || size_t(N) >= Locals.size())
       return fail(I.Offset, "local " + llvm::Twine(N) + " of " +
                                 llvm::Twine(Locals.size()));
-    const auto K = stackKind(Locals[size_t(N)]);
-    if (!K)
+    if (!stackKind(Locals[size_t(N)]) &&
+        !isValueTypeSignature(Locals[size_t(N)]))
       return fail(I.Offset, "a local of type " +
                                 typeName(M, Locals[size_t(N)]) +
                                 " is not lowered yet");
-    return *K;
+    return kindOf(Locals[size_t(N)], I.Offset);
   };
   const auto Push = [&](llvm::Expected<StackKind> K) -> llvm::Error {
     if (!K)
@@ -940,6 +1278,22 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
   case 0x10:
   case 0xFE0B:
     return Put(Arg(I.Integer), "an argument");
+  case 0x0F:
+  case 0xFE0A: { // ldarga: the argument's address
+    auto K = Arg(I.Integer);
+    if (!K)
+      return K.takeError();
+    S.push_back(StackKind::Ref);
+    return llvm::Error::success();
+  }
+  case 0x12:
+  case 0xFE0D: { // ldloca: the local's address
+    auto K = Local(I.Integer);
+    if (!K)
+      return K.takeError();
+    S.push_back(StackKind::Ref);
+    return llvm::Error::success();
+  }
   case 0x14: // ldnull
   case 0x72: // ldstr
     S.push_back(StackKind::Ref);
@@ -1036,7 +1390,10 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     auto Element = elementType(I);
     if (!Element)
       return Element.takeError();
-    const StackKind K = *stackKind(*Element);
+    auto Kind = kindOf(*Element, I.Offset);
+    if (!Kind)
+      return Kind.takeError();
+    const StackKind K = *Kind;
     const bool Store = (C >= 0x9B && C <= 0xA2) || C == 0xA4;
     // ldelema of a reference's element would check the array's exact type
     // (III.4.9).
@@ -1124,6 +1481,9 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     if (Sig.ResultType)
       if (auto E = Store(*stackKind(*Sig.ResultType), "the result"))
         return E;
+    if (Sig.IndirectResult)
+      if (auto E = Put(kindOf(*Sig.IndirectResult, I.Offset), "the result"))
+        return E;
     if (!S.empty())
       return fail(I.Offset, "returns with values left on the stack");
     return llvm::Error::success();
@@ -1142,8 +1502,12 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
       return Target.takeError();
     MethodSig Called = *Target;
     if (C == 0x73) {
+      // newobj gives the object, or the value type's value the
+      // constructor initializes.
       Called.HasThis = false;
       Called.Return = objectType();
+      if (const auto Value = methodValueType(I))
+        Called.Return = *Value;
     }
     auto Carried = carrierOf(M, Called);
     if (!Carried)
@@ -1153,15 +1517,19 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
       return E;
     for (size_t K = 0; K < N; ++K) {
       const StackKind From = S[S.size() - N + K];
-      const StackKind To = *stackKind(Carried->ParamTypes[K]);
-      if (!assignable(From, To))
+      auto To = kindOf(Carried->ParamTypes[K], I.Offset);
+      if (!To)
+        return To.takeError();
+      if (!assignable(From, *To))
         return fail(I.Offset, "passes " + llvm::Twine(kindName(From)) +
                                   " as argument " + llvm::Twine(K) + " of " +
-                                  kindName(To));
+                                  kindName(*To));
     }
     S.resize(S.size() - N);
     if (Carried->ResultType)
       S.push_back(*stackKind(*Carried->ResultType));
+    if (Carried->IndirectResult)
+      return Push(kindOf(*Carried->IndirectResult, I.Offset));
     return llvm::Error::success();
   }
   case 0x7B:   // ldfld
@@ -1170,25 +1538,33 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
     auto Field = instanceField(I);
     if (!Field)
       return Field.takeError();
-    const StackKind K = *stackKind(Field->Type);
+    auto K = Field->Value ? kindOf(*Field->Value, I.Offset)
+                          : kindOf(Field->Type, I.Offset);
+    if (!K)
+      return K.takeError();
     if (C == 0x7D) {
       if (auto E = Need(2))
         return E;
-      if (!assignable(S.back(), K))
+      if (!assignable(S.back(), *K))
         return fail(I.Offset, "stores " + llvm::Twine(kindName(S.back())) +
-                                  " to a field of " + kindName(K));
+                                  " to a field of " + kindName(*K));
       S.pop_back();
     } else if (auto E = Need(1)) {
       return E;
     }
-    // The object: a reference to it (a value type's fields are refused
-    // with its layout).
-    if (S.back() != StackKind::Ref)
-      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
-                                kindName(S.back()) + ", not an object");
+    // The object: a reference to it, or the address of a value type's
+    // value; ldfld also reads the field of a value on the stack.
+    bool Reaches = S.back() == StackKind::Ref;
+    if (Field->Of && C == 0x7B && isValueKind(S.back()))
+      Reaches = &valueTypeOf(S.back()) == Field->Of;
+    if (!Reaches)
+      return fail(I.Offset,
+                  llvm::Twine(opcodeName(C)) + " of " + kindName(S.back()) +
+                      ", not " +
+                      (Field->Of ? "its value's address" : "an object"));
     S.pop_back();
     if (C == 0x7B)
-      S.push_back(K);
+      S.push_back(*K);
     else if (C == 0x7C)
       S.push_back(StackKind::Ref);
     return llvm::Error::success();
@@ -1225,9 +1601,71 @@ llvm::Error Lowering::step(const Instruction &I, Kinds &S) const {
   case 0x66: { // not
     if (auto E = Need(1))
       return E;
-    if (S.back() == StackKind::Ref || (C == 0x66 && isFloat(S.back())))
+    if (S.back() == StackKind::Ref || isValueKind(S.back()) ||
+        (C == 0x66 && isFloat(S.back())))
       return fail(I.Offset,
                   llvm::Twine(opcodeName(C)) + " of " + kindName(S.back()));
+    return llvm::Error::success();
+  }
+  case 0x8C:   // box
+  case 0x79:   // unbox
+  case 0xA5: { // unbox.any
+    auto Type = tokenType(I);
+    if (!Type)
+      return Type.takeError();
+    auto K = kindOf(*Type, I.Offset);
+    if (!K)
+      return K.takeError();
+    // A reference type's box is the object itself, its unbox.any a cast:
+    // generic code makes them, which the lowering does not read.
+    if (*K == StackKind::Ref)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) +
+                                " of a reference type is not lowered yet");
+    if (auto E = Need(1))
+      return E;
+    if (C == 0x8C) {
+      if (!assignable(S.back(), *K))
+        return fail(I.Offset, "box of " + llvm::Twine(kindName(S.back())) +
+                                  " as " + kindName(*K));
+      S.back() = StackKind::Ref;
+      return llvm::Error::success();
+    }
+    if (S.back() != StackKind::Ref)
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " of " +
+                                kindName(S.back()) + ", not an object");
+    S.back() = C == 0x79 ? StackKind::Ref : *K;
+    return llvm::Error::success();
+  }
+  case 0xFE15: // initobj
+  case 0x71:   // ldobj
+  case 0x81:   // stobj
+  case 0x70: { // cpobj
+    auto Type = tokenType(I);
+    if (!Type)
+      return Type.takeError();
+    auto K = kindOf(*Type, I.Offset);
+    if (!K)
+      return K.takeError();
+    // An address: a managed pointer, or an unmanaged one.
+    const auto Address = [](StackKind A) {
+      return A == StackKind::Ref || A == StackKind::I;
+    };
+    if (C == 0x81 || C == 0x70) {
+      if (auto E = Need(2))
+        return E;
+      if (C == 0x81 ? !assignable(S.back(), *K) : !Address(S.back()))
+        return fail(I.Offset,
+                    llvm::Twine(opcodeName(C)) + " of " + kindName(S.back()));
+      S.pop_back();
+    } else if (auto E = Need(1)) {
+      return E;
+    }
+    if (!Address(S.back()))
+      return fail(I.Offset, llvm::Twine(opcodeName(C)) + " through " +
+                                kindName(S.back()) + ", not an address");
+    S.pop_back();
+    if (C == 0x71)
+      S.push_back(*K);
     return llvm::Error::success();
   }
   default:
@@ -1519,76 +1957,164 @@ llvm::Error Lowering::call(const Instruction &I) {
   if (!Target)
     return Target.takeError();
   const bool New = I.Code == 0x73, Virtual = I.Code == 0x6F;
+  // newobj of a value type: its constructor initializes the instruction's
+  // slot, zeroed first, which it gets the address of as `this`.
+  const std::optional<SigType> NewValue =
+      New ? methodValueType(I) : std::nullopt;
   MethodSig Called = *Target;
-  if (New) {
+  if (New && !NewValue) {
     Called.HasThis = false;
     Called.Return = objectType();
   }
   auto Carried = carrierOf(M, Called);
   if (!Carried)
     return fail(I.Offset, llvm::toString(Carried.takeError()));
-  if (I.Constrained)
-    return fail(I.Offset, "a constrained call is not lowered yet");
   const uint32_t Of = I.Token >> 24, Row = I.Token & 0xFFFFFF;
   va_t Address = 0;
-  if (New)
+  if (New && !NewValue)
     Address = CILLayout::newAddress(I.Token);
   else if (Of == uint32_t(Table::MethodDef))
     Address = CILLayout::methodAddress(Row);
   else if (Of == uint32_t(Table::MemberRef))
     Address = CILLayout::memberRefAddress(Row);
+  else if (Of == uint32_t(Table::MethodSpec) && !Virtual)
+    Address = CILLayout::methodSpecAddress(Row);
   else
-    return fail(I.Offset,
-                "a call of a generic method's instance is not lowered yet");
+    return fail(I.Offset, "a virtual call of a generic method's instance is "
+                          "not lowered yet");
   const size_t N = Carried->ParamTypes.size();
   if (Virtual && !Target->HasThis)
     return fail(I.Offset, "callvirt of a static method");
-  if (Virtual && Of == uint32_t(Table::MethodDef)) {
+  // constrained. Type callvirt (III.2.1), whose `this` is a pointer: the
+  // call ObjectLayouts::constrainedCall says, of the object a reference
+  // type's pointer holds, of a value type's own implementation with the
+  // pointer, or of the value boxed.
+  std::optional<NdVar> ConstrainedThis;
+  bool Implementation = false;
+  if (I.Constrained) {
+    if (!Virtual)
+      return fail(I.Offset, "constrained. before " + opcodeName(I.Code));
+    const auto &Plan = Layouts.constrainedCall(I.Constrained, I.Token);
+    const unsigned Depth = unsigned(N - 1);
+    const NdVar Pointer =
+        convertKind(operand(Depth), kindAt(Depth), StackKind::I);
+    using Kind = ObjectLayouts::ConstrainedCall::Kind;
+    switch (Plan.How) {
+    case Kind::Refused:
+      return fail(I.Offset, Plan.Why);
+    case Kind::Reference: {
+      const NdVar Object = temp(8);
+      emit(NdOp::LOAD, Object, {Pointer});
+      ConstrainedThis = Object;
+      break;
+    }
+    case Kind::Own:
+      Address = CILLayout::methodAddress(Plan.Method);
+      ConstrainedThis = Pointer;
+      Implementation = true;
+      break;
+    case Kind::Implemented:
+      Address = Plan.Address;
+      ConstrainedThis = Pointer;
+      Implementation = true;
+      break;
+    case Kind::Boxed: {
+      emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {Pointer});
+      emit(NdOp::CALL, {},
+           {NdVar::cst(CILLayout::boxAddress(I.Constrained, false), 8)});
+      const NdVar Object = temp(8);
+      emit(NdOp::COPY, Object, {NdVar::reg(a64reg::X0, 8)});
+      ConstrainedThis = Object;
+      break;
+    }
+    }
+  }
+  if (Virtual && !Implementation && Of == uint32_t(Table::MethodDef)) {
     const uint32_t Flags = M.cell(Table::MethodDef, Row, 2);
     // A method a derived type may override: the dispatch the runtime makes
     // on the object's type, which checks the object first.
     if ((Flags & MethodVirtual) && !(Flags & MethodFinal))
       Address = CILLayout::dispatchAddress(Row);
   }
-  if (Virtual && Of == uint32_t(Table::MethodDef) &&
+  if (Virtual && !Implementation && Of == uint32_t(Table::MethodDef) &&
       Address == CILLayout::methodAddress(Row)) {
     // callvirt of a method no type overrides: the call, after the check for
     // a null object callvirt makes (III.4.2).
     const unsigned Depth = unsigned(N - 1);
     const NdVar Null = temp(1);
     emit(NdOp::INT_EQUAL, Null,
-         {convertKind(operand(Depth), kindAt(Depth), StackKind::Ref),
+         {ConstrainedThis
+              ? *ConstrainedThis
+              : convertKind(operand(Depth), kindAt(Depth), StackKind::Ref),
           NdVar::scalar(0, 8)});
     throwIf(Null, CILHelper::ThrowNullReference);
   }
-  if (!New && !Virtual && Target->HasThis && Of == uint32_t(Table::MemberRef)) {
+  if (!New && !Virtual && Target->HasThis && Of == uint32_t(Table::MemberRef) &&
+      !methodValueType(I)) {
     // Another assembly's instance method called as it is, not as the
-    // object's type overrides it: only for a constructor, which no type
-    // overrides, is the stand-in the same for both.
+    // object's type overrides it, as a base call does: the method itself,
+    // where a type may override it; but a constructor, which no type
+    // overrides, a value type's method, which no type derives from to
+    // override, and a method that is not virtual call what a virtual call
+    // of them calls.
     auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
     if (!Name)
       return fail(I.Offset, llvm::toString(Name.takeError()));
-    if (*Name != ".ctor")
-      return fail(I.Offset, "a non-virtual call of another assembly's "
-                            "instance method is not lowered yet");
+    if (*Name != ".ctor" && overridable(Row))
+      Address = CILLayout::nonVirtualAddress(Row);
   }
-  for (size_t K = 0; K < N; ++K) {
-    const unsigned Depth = unsigned(N - 1 - K);
-    const NdVar V =
-        toDeclared(operand(Depth), kindAt(Depth), Carried->ParamTypes[K]);
-    const SourceABIValueLocation &L = Carried->Params[K];
+  const auto Pass = [&](const SourceABIValueLocation &L, const NdVar &V,
+                        bool Signed = false) {
     if (L.Kind == SourceABICarrierKind::Stack) {
       // The callee's entry stack pointer is this frame's bottom.
       emit(NdOp::STORE, {}, {slotAddress(L.EntryStackOffset), V});
-      continue;
+      return;
+    }
+    // AArch64 writes 32 or 64 bits of a register, never fewer, and a call
+    // reads a narrower argument from the 32: its value extended there.
+    if (L.Kind == SourceABICarrierKind::IntegerRegister && L.ValueBytes < 4) {
+      emit(Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT,
+           NdVar::reg(L.RegisterOffset, 4), {V});
+      return;
     }
     emit(NdOp::COPY, location(L), {V});
+  };
+  // The value newobj makes, or the storage a value type's result goes to.
+  std::optional<StackKind> Made;
+  NdVar Storage;
+  if (NewValue || Carried->IndirectResult) {
+    auto K = kindOf(NewValue ? *NewValue : *Carried->IndirectResult, I.Offset);
+    if (!K)
+      return K.takeError();
+    Made = *K;
+    Storage = slotAddress(int64_t(ValueSlots.at(I.Offset)));
+    if (NewValue)
+      zeroBytes(Storage, valueTypeOf(*K).Size);
+    else
+      Pass(*Carried->ResultAddress, Storage);
   }
-  pop(unsigned(N));
+  // The arguments on the stack: all but `this` for a value type's newobj.
+  const size_t First = NewValue ? 1 : 0;
+  if (NewValue)
+    Pass(Carried->Params[0], Storage);
+  for (size_t K = First; K < N; ++K) {
+    const unsigned Depth = unsigned(N - 1 - K);
+    // A value type's argument: the address of its value, which is the
+    // stack's own copy.
+    const NdVar V =
+        K == 0 && ConstrainedThis ? *ConstrainedThis
+        : isValueKind(kindAt(Depth))
+            ? operand(Depth)
+            : toDeclared(operand(Depth), kindAt(Depth), Carried->ParamTypes[K]);
+    Pass(Carried->Params[K], V, declaredSigned(Carried->ParamTypes[K]));
+  }
+  pop(unsigned(N - First));
   emit(NdOp::CALL, {}, {NdVar::cst(Address, 8)});
   if (Carried->Result)
     push(*stackKind(*Carried->ResultType),
          fromDeclared(location(*Carried->Result), *Carried->ResultType));
+  if (Made)
+    push(*Made, slotAddress(int64_t(ValueSlots.at(I.Offset))), true);
   return llvm::Error::success();
 }
 
@@ -2032,17 +2558,60 @@ llvm::Error Lowering::conversion(const Instruction &I) {
 
 llvm::Error Lowering::lower(const Instruction &I) {
   const Opcode C = I.Code;
+  // A variable whose address the code takes is read and written in its
+  // frame slot.
+  const auto Load = [&](const NdVar &Var, const SigType &T,
+                        std::optional<uint64_t> Slot) {
+    if (!Slot) {
+      push(*stackKind(T), fromDeclared(Var, T));
+      return;
+    }
+    const NdVar V = temp(declaredBytes(T));
+    emit(NdOp::LOAD, V, {slotAddress(int64_t(*Slot))});
+    push(*stackKind(T), fromDeclared(V, T));
+  };
+  const auto Store = [&](const NdVar &Var, const SigType &T,
+                         std::optional<uint64_t> Slot) {
+    const NdVar V = toDeclared(operand(0), kindAt(0), T);
+    if (Slot)
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(*Slot)), V});
+    else
+      emit(NdOp::COPY, Var, {V});
+    pop(1);
+  };
+  const auto SlotOf = [](const std::map<uint32_t, uint64_t> &Slots,
+                         uint32_t N) -> std::optional<uint64_t> {
+    const auto It = Slots.find(N);
+    return It == Slots.end() ? std::nullopt : std::optional(It->second);
+  };
+  // A value type's argument is the address of the caller's copy, its local
+  // a slot of the frame: a load copies the value, a store copies to it.
+  const auto ValueKind = [&](const SigType &T) -> std::optional<StackKind> {
+    if (stackKind(T) || !isValueTypeSignature(T))
+      return std::nullopt;
+    return *kindOf(T, I.Offset);
+  };
   const auto LoadArg = [&](uint32_t N) {
-    push(*stackKind(Sig.ParamTypes[N]),
-         fromDeclared(argVar(N), Sig.ParamTypes[N]));
+    if (const auto K = ValueKind(Sig.ParamTypes[N]))
+      pushValueCopy(*K, argVar(N), I.Offset);
+    else
+      Load(argVar(N), Sig.ParamTypes[N], SlotOf(ArgSlots, N));
   };
   const auto LoadLocal = [&](uint32_t N) {
-    push(*stackKind(Locals[N]), fromDeclared(localVar(N), Locals[N]));
+    if (const auto K = ValueKind(Locals[N]))
+      pushValueCopy(*K, slotAddress(int64_t(LocalSlots.at(N))), I.Offset);
+    else
+      Load(localVar(N), Locals[N], SlotOf(LocalSlots, N));
+  };
+  const auto StoreValue = [&](const NdVar &To) {
+    copyBytes(To, operand(0), valueTypeOf(kindAt(0)).Size);
+    pop(1);
   };
   const auto StoreLocal = [&](uint32_t N) {
-    emit(NdOp::COPY, localVar(N),
-         {toDeclared(operand(0), kindAt(0), Locals[N])});
-    pop(1);
+    if (ValueKind(Locals[N]))
+      StoreValue(slotAddress(int64_t(LocalSlots.at(N))));
+    else
+      Store(localVar(N), Locals[N], SlotOf(LocalSlots, N));
   };
   switch (C) {
   case 0x00: // nop
@@ -2080,11 +2649,30 @@ llvm::Error Lowering::lower(const Instruction &I) {
   case 0x10:
   case 0xFE0B: {
     const uint32_t N = uint32_t(I.Integer);
-    emit(NdOp::COPY, argVar(N),
-         {toDeclared(operand(0), kindAt(0), Sig.ParamTypes[N])});
-    pop(1);
+    if (ValueKind(Sig.ParamTypes[N]))
+      StoreValue(argVar(N));
+    else
+      Store(argVar(N), Sig.ParamTypes[N], SlotOf(ArgSlots, N));
     return llvm::Error::success();
   }
+  case 0x0F:
+  case 0xFE0A: { // ldarga
+    const uint32_t N = uint32_t(I.Integer);
+    // A value type's argument is at the address the caller passes.
+    if (ValueKind(Sig.ParamTypes[N])) {
+      const NdVar V = temp(8);
+      emit(NdOp::COPY, V, {argVar(N)});
+      push(StackKind::Ref, V, true);
+    } else {
+      push(StackKind::Ref, slotAddress(int64_t(ArgSlots.at(N))), true);
+    }
+    return llvm::Error::success();
+  }
+  case 0x12:
+  case 0xFE0D: // ldloca
+    push(StackKind::Ref,
+         slotAddress(int64_t(LocalSlots.at(uint32_t(I.Integer)))), true);
+    return llvm::Error::success();
   case 0x14:
     pushNew(StackKind::Ref, NdVar::scalar(0, 8));
     return llvm::Error::success();
@@ -2118,6 +2706,60 @@ llvm::Error Lowering::lower(const Instruction &I) {
     if (!Size)
       return Size.takeError();
     pushNew(StackKind::I4, NdVar::scalar(*Size, 4));
+    return llvm::Error::success();
+  }
+  case 0xFE15: // initobj
+  case 0x71:   // ldobj
+  case 0x81:   // stobj
+  case 0x70: { // cpobj
+    auto Type = tokenType(I);
+    if (!Type)
+      return Type.takeError();
+    auto K = kindOf(*Type, I.Offset);
+    if (!K)
+      return K.takeError();
+    // The address each reads or writes through, which raises
+    // NullReferenceException when null, as ldind's does.
+    const auto Checked = [&](unsigned Depth) {
+      if (!nonNull(Depth)) {
+        const NdVar Null = temp(1);
+        emit(NdOp::INT_EQUAL, Null, {operand(Depth), NdVar::scalar(0, 8)});
+        throwIf(Null, CILHelper::ThrowNullReference);
+      }
+      return operand(Depth);
+    };
+    const bool Value = isValueKind(*K);
+    const uint32_t Bytes = Value ? valueTypeOf(*K).Size : declaredBytes(*Type);
+    if (C == 0xFE15) {
+      const NdVar To = Checked(0);
+      if (Value)
+        zeroBytes(To, Bytes);
+      else
+        emit(NdOp::STORE, {}, {To, NdVar::scalar(0, uint16_t(Bytes))});
+      pop(1);
+    } else if (C == 0x71) {
+      const NdVar From = Checked(0);
+      pop(1);
+      if (Value) {
+        pushValueCopy(*K, From, I.Offset);
+      } else {
+        const NdVar V = temp(uint16_t(Bytes));
+        emit(NdOp::LOAD, V, {From});
+        push(*K, fromDeclared(V, *Type));
+      }
+    } else if (C == 0x81) {
+      const NdVar To = Checked(1);
+      if (Value)
+        copyBytes(To, operand(0), Bytes);
+      else
+        emit(NdOp::STORE, {}, {To, toDeclared(operand(0), kindAt(0), *Type)});
+      pop(2);
+    } else {
+      const NdVar To = Checked(1);
+      const NdVar From = Checked(0);
+      copyBytes(To, From, Bytes);
+      pop(2);
+    }
     return llvm::Error::success();
   }
   case 0x46:
@@ -2207,10 +2849,17 @@ llvm::Error Lowering::lower(const Instruction &I) {
     auto Element = elementType(I);
     if (!Element)
       return Element.takeError();
-    const NdVar Address = element(1, 0, declaredBytes(*Element));
+    const ValueLayout *Value =
+        !stackKind(*Element) ? &Layouts.valueLayout(*Element) : nullptr;
+    const NdVar Address =
+        element(1, 0, Value ? uint16_t(Value->Size) : declaredBytes(*Element));
     pop(2);
     if (C == 0x8F) {
       push(StackKind::Ref, Address, true);
+      return llvm::Error::success();
+    }
+    if (Value) {
+      pushValueCopy(*kindOf(*Value, I.Offset), Address, I.Offset);
       return llvm::Error::success();
     }
     const NdVar V = temp(declaredBytes(*Element));
@@ -2230,6 +2879,13 @@ llvm::Error Lowering::lower(const Instruction &I) {
     auto Element = elementType(I);
     if (!Element)
       return Element.takeError();
+    if (!stackKind(*Element)) {
+      const ValueLayout &Value = Layouts.valueLayout(*Element);
+      const NdVar Address = element(2, 1, uint16_t(Value.Size));
+      copyBytes(Address, operand(0), Value.Size);
+      pop(3);
+      return llvm::Error::success();
+    }
     const NdVar Address = element(2, 1, declaredBytes(*Element));
     const NdVar V = toDeclared(operand(0), kindAt(0), *Element);
     // A reference stored to an array of references: the runtime checks the
@@ -2242,6 +2898,48 @@ llvm::Error Lowering::lower(const Instruction &I) {
     }
     emit(NdOp::STORE, {}, {Address, V});
     pop(3);
+    return llvm::Error::success();
+  }
+  case 0x8C: { // box: the runtime's object holding a copy of the value
+    auto Type = tokenType(I);
+    if (!Type)
+      return Type.takeError();
+    NdVar Value = operand(0);
+    if (!isValueKind(kindAt(0))) {
+      const NdVar Slot = slotAddress(int64_t(ValueSlots.at(I.Offset)));
+      emit(NdOp::STORE, {}, {Slot, toDeclared(operand(0), kindAt(0), *Type)});
+      Value = Slot;
+    }
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {Value});
+    pop(1);
+    emit(NdOp::CALL, {},
+         {NdVar::cst(CILLayout::boxAddress(I.Token, false), 8)});
+    push(StackKind::Ref, fromDeclared(NdVar::reg(a64reg::X0, 8), objectType()),
+         true);
+    return llvm::Error::success();
+  }
+  case 0x79:   // unbox: the address of the value an object holds
+  case 0xA5: { // unbox.any: the value
+    auto Type = tokenType(I);
+    if (!Type)
+      return Type.takeError();
+    auto K = kindOf(*Type, I.Offset);
+    if (!K)
+      return K.takeError();
+    emit(NdOp::COPY, NdVar::reg(a64reg::X0, 8), {operand(0)});
+    pop(1);
+    emit(NdOp::CALL, {}, {NdVar::cst(CILLayout::boxAddress(I.Token, true), 8)});
+    const NdVar Address = temp(8);
+    emit(NdOp::COPY, Address, {NdVar::reg(a64reg::X0, 8)});
+    if (C == 0x79) {
+      push(StackKind::Ref, Address, true);
+    } else if (isValueKind(*K)) {
+      pushValueCopy(*K, Address, I.Offset);
+    } else {
+      const NdVar V = temp(declaredBytes(*Type));
+      emit(NdOp::LOAD, V, {Address});
+      push(*K, fromDeclared(V, *Type));
+    }
     return llvm::Error::success();
   }
   case 0x74:
@@ -2267,6 +2965,11 @@ llvm::Error Lowering::lower(const Instruction &I) {
     return llvm::Error::success();
   case 0x25: { // dup
     const StackKind K = kindAt(0);
+    // A value type's value is copied: each copy is its own.
+    if (isValueKind(K)) {
+      pushValueCopy(K, operand(0), I.Offset);
+      return llvm::Error::success();
+    }
     const bool Checked = nonNull(0);
     const NdVar V = temp(bytesOf(K));
     emit(NdOp::COPY, V, {operand(0)});
@@ -2296,17 +2999,34 @@ llvm::Error Lowering::lower(const Instruction &I) {
     if (!Field)
       return Field.takeError();
     // The object, which CIL raises NullReferenceException for when null
-    // (III.4.10, III.4.28).
+    // (III.4.10, III.4.28): an object reference or a value type's address,
+    // which a value on the stack, a local's or an argument's is not.
     const unsigned Depth = C == 0x7D ? 1 : 0;
-    const NdVar Null = temp(1);
-    emit(NdOp::INT_EQUAL, Null, {operand(Depth), NdVar::scalar(0, 8)});
-    throwIf(Null, CILHelper::ThrowNullReference);
+    if (!isValueKind(kindAt(Depth)) && !nonNull(Depth)) {
+      const NdVar Null = temp(1);
+      emit(NdOp::INT_EQUAL, Null, {operand(Depth), NdVar::scalar(0, 8)});
+      throwIf(Null, CILHelper::ThrowNullReference);
+    }
     const NdVar Address = temp(8);
     emit(NdOp::INT_ADD, Address,
          {operand(Depth), NdVar::scalar(Field->Offset, 8)});
     if (C == 0x7C) {
       pop(1);
       push(StackKind::Ref, Address, true);
+      return llvm::Error::success();
+    }
+    // A field of a value type is the bytes of its value.
+    if (Field->Value) {
+      auto K = kindOf(*Field->Value, I.Offset);
+      if (!K)
+        return K.takeError();
+      if (C == 0x7B) {
+        pop(1);
+        pushValueCopy(*K, Address, I.Offset);
+      } else {
+        copyBytes(Address, operand(0), Field->Value->Size);
+        pop(2);
+      }
       return llvm::Error::success();
     }
     if (C == 0x7B) {
@@ -2495,7 +3215,9 @@ llvm::Expected<LowFunc> Lowering::run() {
       llvm::consumeError(Target.takeError());
       continue;
     }
-    if (I.Code == 0x73)
+    // newobj of a class calls the allocation with the arguments, of a
+    // value type the constructor with `this` too.
+    if (I.Code == 0x73 && !methodValueType(I))
       Target->HasThis = false;
     auto Carried = carrierOf(M, *Target);
     if (!Carried) {
@@ -2505,8 +3227,69 @@ llvm::Expected<LowFunc> Lowering::run() {
     for (const SourceABIValueLocation &L : Carried->Params)
       if (L.Kind == SourceABICarrierKind::Stack)
         Outgoing = std::max<uint64_t>(Outgoing, L.EntryStackOffset + 8);
+    if (Carried->ResultAddress &&
+        Carried->ResultAddress->Kind == SourceABICarrierKind::Stack)
+      Outgoing = std::max<uint64_t>(
+          Outgoing, Carried->ResultAddress->EntryStackOffset + 8);
   }
-  Frame = std::max<uint64_t>(16, (Outgoing + 15) & ~uint64_t(15));
+  // A slot above the outgoing arguments for each variable whose address the
+  // code takes, and for each local of a value type, as wide as its value;
+  // an argument of one is at the address the caller passes.
+  uint64_t Slots = (Outgoing + 7) & ~uint64_t(7);
+  const auto Reserve = [&](uint32_t Bytes, uint32_t Align) {
+    const uint64_t Alignment = std::clamp<uint64_t>(Align, 8, 16);
+    Slots = (Slots + Alignment - 1) / Alignment * Alignment;
+    const uint64_t At = Slots;
+    Slots += (uint64_t(Bytes) + 7) & ~uint64_t(7);
+    return At;
+  };
+  for (uint32_t K = 0; K < Locals.size(); ++K)
+    if (!stackKind(Locals[K]) && isValueTypeSignature(Locals[K])) {
+      const ValueLayout &Layout = Layouts.valueLayout(Locals[K]);
+      LocalSlots.emplace(K, Reserve(Layout.Size, Layout.Align));
+    }
+  for (size_t Index = 0; Index < Code.Instructions.size(); ++Index) {
+    const Instruction &I = Code.Instructions[Index];
+    const bool Argument = I.Code == 0x0F || I.Code == 0xFE0A;
+    const bool Local = I.Code == 0x12 || I.Code == 0xFE0D;
+    if (!Entry[Index] || (!Argument && !Local))
+      continue;
+    const uint32_t N = uint32_t(I.Integer);
+    if (Argument && N < Sig.ParamTypes.size() && !stackKind(Sig.ParamTypes[N]))
+      continue;
+    if (!(Argument ? ArgSlots : LocalSlots).count(N))
+      (Argument ? ArgSlots : LocalSlots).emplace(N, Reserve(8, 8));
+  }
+  // A slot for the value type's value each instruction that makes one
+  // pushes: control comes back to an instruction only once the stack it
+  // pushed to is empty again, so one slot holds each.
+  for (size_t Index = 0; Index < Code.Instructions.size(); ++Index) {
+    const Instruction &I = Code.Instructions[Index];
+    if (!Entry[Index])
+      continue;
+    const Opcode C = I.Code;
+    const bool Makes = (C >= 0x02 && C <= 0x09) || C == 0x0E || C == 0xFE09 ||
+                       C == 0x11 || C == 0xFE0C || C == 0x7B || C == 0x71 ||
+                       C == 0x28 || C == 0x6F || C == 0x73 || C == 0x25 ||
+                       C == 0x7E || C == 0xA3 || C == 0xA5;
+    // The box of a built-in type's value takes its address: the value goes
+    // to a slot first.
+    if (C == 0x8C && !Entry[Index]->empty() &&
+        !isValueKind(Entry[Index]->back())) {
+      ValueSlots.emplace(I.Offset, Reserve(8, 8));
+      continue;
+    }
+    if (!Makes)
+      continue;
+    Kinds After = *Entry[Index];
+    if (auto E = step(I, After))
+      return std::move(E);
+    if (!After.empty() && isValueKind(After.back())) {
+      const ValueLayout &Layout = valueTypeOf(After.back());
+      ValueSlots.emplace(I.Offset, Reserve(Layout.Size, Layout.Align));
+    }
+  }
+  Frame = std::max<uint64_t>(16, (Slots + 15) & ~uint64_t(15));
   SideBase = CILLayout::codeAddress(Code.Method, Code.CodeSize);
   Current = newBlock(F.Entry);
   PC = F.Entry;
@@ -2514,6 +3297,16 @@ llvm::Expected<LowFunc> Lowering::run() {
   // zeroes them when the method asks (localsinit), and leaves them
   // unspecified when it does not, which zero is one value of.
   emit(NdOp::INT_SUB, SP, {SP, NdVar::scalar(Frame, 8)});
+  if (Sig.ResultAddress) {
+    const SourceABIValueLocation &L = *Sig.ResultAddress;
+    if (L.Kind == SourceABICarrierKind::Stack) {
+      const NdVar V = temp(8);
+      emit(NdOp::LOAD, V, {slotAddress(int64_t(Frame) + L.EntryStackOffset)});
+      emit(NdOp::COPY, resultAddress(), {V});
+    } else {
+      emit(NdOp::COPY, resultAddress(), {location(L)});
+    }
+  }
   for (uint32_t K = 0; K < Sig.ParamTypes.size(); ++K) {
     const SourceABIValueLocation &L = Sig.Params[K];
     if (L.Kind == SourceABICarrierKind::Stack) {
@@ -2521,14 +3314,25 @@ llvm::Expected<LowFunc> Lowering::run() {
       const NdVar V = temp(L.ValueBytes);
       emit(NdOp::LOAD, V, {slotAddress(int64_t(Frame) + L.EntryStackOffset)});
       emit(NdOp::COPY, argVar(K), {V});
+    } else {
+      emit(NdOp::COPY, argVar(K), {location(L)});
+    }
+    if (const auto Slot = ArgSlots.find(K); Slot != ArgSlots.end())
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(Slot->second)), argVar(K)});
+  }
+  for (uint32_t K = 0; K < Locals.size(); ++K) {
+    if (!stackKind(Locals[K])) {
+      if (const auto Slot = LocalSlots.find(K); Slot != LocalSlots.end())
+        zeroBytes(slotAddress(int64_t(Slot->second)),
+                  Layouts.valueLayout(Locals[K]).Size);
       continue;
     }
-    emit(NdOp::COPY, argVar(K), {location(L)});
+    const NdVar Zero = NdVar::scalar(0, declaredBytes(Locals[K]));
+    if (const auto Slot = LocalSlots.find(K); Slot != LocalSlots.end())
+      emit(NdOp::STORE, {}, {slotAddress(int64_t(Slot->second)), Zero});
+    else
+      emit(NdOp::COPY, localVar(K), {Zero});
   }
-  for (uint32_t K = 0; K < Locals.size(); ++K)
-    if (stackKind(Locals[K]))
-      emit(NdOp::COPY, localVar(K),
-           {NdVar::scalar(0, declaredBytes(Locals[K]))});
   // The arguments, the locals and the stack slots (and the one above the
   // stack a switch tests from) are variables of the whole method, a range
   // at most 0xFFF0 bytes at a time.
@@ -2537,7 +3341,7 @@ llvm::Expected<LowFunc> Lowering::run() {
       F.FunctionTemporaries.push_back(
           {Base + At, uint16_t(std::min<uint64_t>(0xFFF0, Bytes - At))});
   };
-  Whole(ArgBase, std::max<uint64_t>(16, 16 * Sig.ParamTypes.size()));
+  Whole(ArgBase, 16 * (uint64_t(Sig.ParamTypes.size()) + 1));
   Whole(LocalBase, std::max<uint64_t>(16, 16 * Locals.size()));
   Whole(StackBase, 128 * (uint64_t(MaxHeight) + 1));
   for (size_t Index = 0; Index < Code.Instructions.size(); ++Index) {
@@ -2643,6 +3447,465 @@ uint16_t variableBytes(const SigType &T) { return declaredBytes(T); }
 
 const ObjectLayout &ObjectLayouts::of(uint32_t TypeDef) const {
   return compute(TypeDef, 0);
+}
+
+const ObjectLayouts &ObjectLayouts::of(const Metadata &Other) const {
+  if (&Other == &M)
+    return *this;
+  std::unique_ptr<ObjectLayouts> &Layouts = Others[&Other];
+  if (!Layouts)
+    Layouts = std::make_unique<ObjectLayouts>(Other);
+  return *Layouts;
+}
+
+ObjectLayouts::ResolvedField ObjectLayouts::resolveField(uint32_t Row) const {
+  ResolvedField Field;
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent) {
+    Field.Why = llvm::toString(Parent.takeError());
+    return Field;
+  }
+  if (Parent->Of == Table::TypeSpec) {
+    Field.Why = "a field of a generic type's instance is not lowered yet";
+    return Field;
+  }
+  if (Parent->Of != Table::TypeRef || !M.Referenced) {
+    Field.Why = "a field of another assembly's type is not lowered yet";
+    return Field;
+  }
+  const auto Defined = M.Referenced->resolve(M, Parent->Row);
+  if (!Defined) {
+    Field.Why = "a field of another assembly's type, which the references "
+                "given do not define, is not lowered yet";
+    return Field;
+  }
+  const Metadata &A = *Defined->Assembly;
+  if (M.Referenced->isReferenceAssembly(A)) {
+    Field.Why = "a field of a reference assembly's type, which keeps no "
+                "private fields, is not lowered yet";
+    return Field;
+  }
+  // The field of that name and signature its type declares.
+  auto Name = M.string(M.cell(Table::MemberRef, Row, 1));
+  auto Signature = M.blob(M.cell(Table::MemberRef, Row, 2));
+  if (!Name || !Signature) {
+    llvm::consumeError(Name.takeError());
+    llvm::consumeError(Signature.takeError());
+    Field.Why = "a field reference that does not read";
+    return Field;
+  }
+  auto Wanted = parseFieldSig(*Signature);
+  if (!Wanted) {
+    Field.Why = llvm::toString(Wanted.takeError());
+    return Field;
+  }
+  const auto [First, End] = A.ownedRange(Table::TypeDef, Defined->TypeDef, 4);
+  for (uint32_t F = First; F < End; ++F) {
+    auto Declared = A.string(A.cell(Table::Field, F, 1));
+    if (!Declared) {
+      llvm::consumeError(Declared.takeError());
+      continue;
+    }
+    if (*Declared != *Name)
+      continue;
+    auto Blob = A.blob(A.cell(Table::Field, F, 2));
+    auto Type =
+        Blob ? parseFieldSig(*Blob) : llvm::Expected<SigType>(Blob.takeError());
+    if (!Type) {
+      llvm::consumeError(Type.takeError());
+      continue;
+    }
+    // Its type in its own assembly is the reference's: an enum's
+    // underlying type, a built-in type itself.
+    if (stackKind(underlyingType(A, *Type)) !=
+            stackKind(underlyingType(M, *Wanted)) ||
+        declaredBytes(underlyingType(A, *Type)) !=
+            declaredBytes(underlyingType(M, *Wanted))) {
+      Field.Why = "a field whose type its assembly declares otherwise";
+      return Field;
+    }
+    const ObjectLayout &Layout = of(A).of(Defined->TypeDef);
+    if (!Layout.Why.empty()) {
+      Field.Why = "a field of " +
+                  rowTypeName(A, RowRef{Table::TypeDef, Defined->TypeDef}) +
+                  ", " + Layout.Why;
+      return Field;
+    }
+    if (const auto Unplaced = Layout.Unplaced.find(F);
+        Unplaced != Layout.Unplaced.end()) {
+      Field.Why = Unplaced->second;
+      return Field;
+    }
+    const auto Offset = Layout.Offsets.find(F);
+    if (Offset == Layout.Offsets.end()) {
+      Field.Why = "a static field as an instance one";
+      return Field;
+    }
+    Field.Offset = Offset->second;
+    return Field;
+  }
+  Field.Why = "a field its type's assembly does not declare";
+  return Field;
+}
+
+bool isValueTypeSignature(const SigType &T) {
+  return T.Kind == ElementType::ValueType ||
+         (T.Kind == ElementType::GenericInst && !T.Args.empty() &&
+          T.Args.front().Kind == ElementType::ValueType);
+}
+
+namespace {
+/// The full name of the type that owns the MemberRef \p Row, or empty for
+/// a parent that is no type.
+std::string memberRefOwnerName(const Metadata &M, uint32_t Row) {
+  auto Parent =
+      M.decode(CodedIndex::MemberRefParent, M.cell(Table::MemberRef, Row, 0));
+  if (!Parent) {
+    llvm::consumeError(Parent.takeError());
+    return {};
+  }
+  if (Parent->Of != Table::TypeRef && Parent->Of != Table::TypeDef)
+    return {};
+  return rowTypeName(M, *Parent);
+}
+
+/// Whether the signature types \p A, of \p MA, and \p B, of \p MB, are
+/// one type, as two assemblies name it; a parameter of B's type (!0) is the
+/// argument \p Arguments, of \p MA, give it.
+bool sameType(const Metadata &MA, const SigType &A, const Metadata &MB,
+              const SigType &B, llvm::ArrayRef<SigType> Arguments,
+              unsigned Depth = 0) {
+  if (Depth > limits::loader::kMaxCILSignatureDepth)
+    return false;
+  if (B.Kind == ElementType::Var && B.Number < Arguments.size())
+    return sameType(MA, A, MA, Arguments[B.Number], {}, Depth + 1);
+  if (A.Kind != B.Kind || A.Number != B.Number ||
+      A.Args.size() != B.Args.size())
+    return false;
+  if ((A.Kind == ElementType::Class || A.Kind == ElementType::ValueType) &&
+      rowTypeName(MA, A.Type) != rowTypeName(MB, B.Type))
+    return false;
+  for (size_t I = 0; I < A.Args.size(); ++I)
+    if (!sameType(MA, A.Args[I], MB, B.Args[I], Arguments, Depth + 1))
+      return false;
+  return true;
+}
+} // namespace
+
+const ObjectLayouts::ConstrainedCall &
+ObjectLayouts::constrainedCall(uint32_t TypeToken, uint32_t MethodToken) const {
+  auto [It, Added] = Constrained.try_emplace(std::pair(TypeToken, MethodToken));
+  ConstrainedCall &C = It->second;
+  if (!Added)
+    return C;
+  using Kind = ConstrainedCall::Kind;
+  const auto Refuse = [&](std::string Why) -> const ConstrainedCall & {
+    C.How = Kind::Refused;
+    C.Why = std::move(Why);
+    return C;
+  };
+  const auto Failed = [&](llvm::Error E) -> const ConstrainedCall & {
+    return Refuse(llvm::toString(std::move(E)));
+  };
+  // The type the prefix names, of a generic type's instance the type it
+  // instantiates.
+  RowRef Type{Table(TypeToken >> 24), TypeToken & 0xFFFFFF};
+  std::optional<bool> Value;
+  // A generic type's instance's arguments, which its methods' signatures
+  // name as its parameters (!0).
+  std::vector<SigType> Arguments;
+  if (Type.Of == Table::TypeSpec) {
+    auto Blob = M.blob(M.cell(Table::TypeSpec, Type.Row, 0));
+    if (!Blob)
+      return Failed(Blob.takeError());
+    auto Spec = parseTypeSpec(*Blob);
+    if (!Spec)
+      return Failed(Spec.takeError());
+    if (Spec->Kind != ElementType::GenericInst || Spec->Args.empty())
+      return Refuse("a constrained call on " + typeName(M, *Spec) +
+                    " is not lowered yet");
+    Value = isValueTypeSignature(*Spec);
+    Type = Spec->Args.front().Type;
+    Arguments.assign(Spec->Args.begin() + 1, Spec->Args.end());
+  }
+  if (Type.Of != Table::TypeDef && Type.Of != Table::TypeRef)
+    return Refuse("a constrained call names no type");
+  // The assembly that defines the type, and its row there.
+  const Metadata *Defining = nullptr;
+  uint32_t Row = 0;
+  if (Type.Of == Table::TypeDef && Type.Row &&
+      Type.Row <= M.rows(Table::TypeDef)) {
+    Defining = &M;
+    Row = Type.Row;
+  } else if (Type.Of == Table::TypeRef && M.Referenced) {
+    if (const auto Defined = M.Referenced->resolve(M, Type.Row)) {
+      Defining = Defined->Assembly;
+      Row = Defined->TypeDef;
+    }
+  }
+  if (!Value)
+    Value = isValueType(Type);
+  if (!Value && Defining) {
+    auto Base = Defining->decode(CodedIndex::TypeDefOrRef,
+                                 Defining->cell(Table::TypeDef, Row, 3));
+    if (!Base)
+      return Failed(Base.takeError());
+    const std::string Name = *Base ? rowTypeName(*Defining, *Base) : "";
+    Value = Name == "System.ValueType" || Name == "System.Enum";
+  }
+  if (!Value)
+    return Refuse("a constrained call on another assembly's type, which "
+                  "its references do not give, is not lowered yet");
+  // A reference type's pointer holds the object the method is called on.
+  if (!*Value) {
+    C.How = Kind::Reference;
+    return C;
+  }
+  if (!Defining)
+    return Refuse("a constrained call on another assembly's value type, "
+                  "whose methods its references do not give, is not "
+                  "lowered yet");
+  // The method the call names, by its name and its parameters.
+  const uint32_t Of = MethodToken >> 24, MethodRow = MethodToken & 0xFFFFFF;
+  if (Of != uint32_t(Table::MemberRef) && Of != uint32_t(Table::MethodDef))
+    return Refuse("a constrained call of a generic method's instance is not "
+                  "lowered yet");
+  auto Name = M.string(
+      M.cell(Table(Of), MethodRow, Of == uint32_t(Table::MemberRef) ? 1 : 3));
+  if (!Name)
+    return Failed(Name.takeError());
+  auto Called = calleeSignature(M, MethodToken);
+  if (!Called)
+    return Failed(Called.takeError());
+  // The value type's own instance method of that name and those parameters,
+  // or its explicit implementation (`System.IDisposable.Dispose`),
+  // implements it; a method its type does not have is its base type's,
+  // which the call makes on the value boxed.
+  std::vector<uint32_t> Found;
+  const auto [Begin, End] = Defining->ownedRange(Table::TypeDef, Row, 5);
+  for (uint32_t R = Begin; R < End; ++R) {
+    auto Method = Defining->string(Defining->cell(Table::MethodDef, R, 3));
+    if (!Method)
+      return Failed(Method.takeError());
+    if (*Method != *Name && !Method->ends_with(("." + *Name).str()))
+      continue;
+    if (Defining->cell(Table::MethodDef, R, 2) & MethodStatic)
+      continue;
+    auto Blob = Defining->blob(Defining->cell(Table::MethodDef, R, 4));
+    if (!Blob)
+      return Failed(Blob.takeError());
+    auto Sig = parseMethodSig(*Blob);
+    if (!Sig)
+      return Failed(Sig.takeError());
+    if (Sig->Params.size() != Called->Params.size() ||
+        !sameType(M, Called->Return, *Defining, Sig->Return, Arguments))
+      continue;
+    bool Same = true;
+    for (size_t I = 0; Same && I < Sig->Params.size(); ++I)
+      Same =
+          sameType(M, Called->Params[I], *Defining, Sig->Params[I], Arguments);
+    if (Same)
+      Found.push_back(R);
+  }
+  if (Found.empty()) {
+    // Only a method System.Object, System.ValueType or System.Enum defines
+    // and the value type does not override is called on the value boxed
+    // (III.2.1): any other the value type must implement, so a method not
+    // found among its own is not guessed at, as a boxed copy would take a
+    // change the method makes.
+    const std::string Owner = Of == uint32_t(Table::MemberRef)
+                                  ? memberRefOwnerName(M, MethodRow)
+                                  : std::string();
+    if (Owner != "System.Object" && Owner != "System.ValueType" &&
+        Owner != "System.Enum")
+      return Refuse("a constrained call of a method its value type does not "
+                    "implement is not lowered yet");
+    C.How = Kind::Boxed;
+    return C;
+  }
+  if (Found.size() > 1)
+    return Refuse("a constrained call whose value type implements the "
+                  "method more than once is not lowered yet");
+  if (Defining == &M) {
+    C.How = Kind::Own;
+    C.Method = Found.front();
+    return C;
+  }
+  C.How = Kind::Implemented;
+  C.Address = CILLayout::constrainedAddress(ConstrainedStandIns++);
+  return C;
+}
+
+const ValueLayout &ObjectLayouts::valueLayout(const SigType &T) const {
+  return valueLayout(M, T, {}, 0);
+}
+
+const ValueLayout &
+ObjectLayouts::valueLayout(const Metadata &A, const SigType &T,
+                           const std::vector<ValueLayout::Field> &Arguments,
+                           unsigned Depth) const {
+  const auto Refused = [&](std::string Key,
+                           const std::string &Why) -> const ValueLayout & {
+    std::unique_ptr<ValueLayout> &Made = Values[Key];
+    if (!Made) {
+      Made = std::make_unique<ValueLayout>();
+      Made->Name = typeName(A, T);
+      Made->Why = Why;
+    }
+    return *Made;
+  };
+  if (Depth > limits::loader::kMaxCILSignatureDepth)
+    return Refused("?deep", "a value type nested too deep");
+  // The type's definition, in its assembly, and the instance's arguments.
+  RowRef Row = T.Kind == ElementType::GenericInst && !T.Args.empty()
+                   ? T.Args.front().Type
+                   : T.Type;
+  const Metadata *Defining = &A;
+  if (Row.Of == Table::TypeRef) {
+    const auto Defined =
+        A.Referenced ? A.Referenced->resolve(A, Row.Row) : std::nullopt;
+    if (!Defined)
+      return Refused("?ref " + typeName(A, T),
+                     A.Referenced ? "another assembly's value type, which the "
+                                    "references given do not define"
+                                  : "another assembly's value type");
+    if (A.Referenced->isReferenceAssembly(*Defined->Assembly))
+      return Refused("?refasm " + typeName(A, T),
+                     "a reference assembly's value type, which keeps no "
+                     "private fields");
+    Defining = Defined->Assembly;
+    Row = RowRef{Table::TypeDef, Defined->TypeDef};
+  }
+  if (Row.Of != Table::TypeDef || !Row.Row ||
+      Row.Row > Defining->rows(Table::TypeDef))
+    return Refused("?row " + typeName(A, T), "a value type no row defines");
+  const Metadata &D = *Defining;
+  // What a field of type \p F of the definition is: its generic
+  // parameters are the instance's arguments.
+  std::vector<ValueLayout::Field> Instance;
+  if (T.Kind == ElementType::GenericInst)
+    for (size_t K = 1; K < T.Args.size(); ++K) {
+      ValueLayout::Field Arg;
+      const SigType &Type = T.Args[K];
+      if (Type.Kind == ElementType::Var && Type.Number < Arguments.size())
+        Arg = Arguments[Type.Number];
+      else if (isValueTypeSignature(underlyingType(A, Type)))
+        Arg.Value =
+            &valueLayout(A, underlyingType(A, Type), Arguments, Depth + 1);
+      else if (stackKind(underlyingType(A, Type)))
+        Arg.Scalar = underlyingType(A, Type);
+      else
+        return Refused("?arg " + typeName(A, T),
+                       "a generic argument of type " + typeName(A, Type));
+      if (Arg.Value && !Arg.Value->Why.empty())
+        return Refused("?arg " + typeName(A, T), Arg.Value->Why);
+      if (!Arg.Value && (Arg.Scalar.Kind == ElementType::Class ||
+                         Arg.Scalar.Kind == ElementType::String ||
+                         Arg.Scalar.Kind == ElementType::SzArray ||
+                         Arg.Scalar.Kind == ElementType::Array ||
+                         Arg.Scalar.Kind == ElementType::GenericInst))
+        Arg.Scalar = SigType{ElementType::Object};
+      Instance.push_back(std::move(Arg));
+    }
+  std::string Key =
+      llvm::utohexstr(uintptr_t(&D)) + "#" + llvm::utostr(Row.Row) + "<";
+  for (const ValueLayout::Field &Arg : Instance)
+    Key += (Arg.Value ? Arg.Value->Name
+                      : "#" + llvm::utostr(unsigned(Arg.Scalar.Kind))) +
+           ",";
+  Key += ">";
+  if (const auto It = Values.find(Key); It != Values.end() && It->second)
+    return *It->second;
+  auto Made = std::make_unique<ValueLayout>();
+  ValueLayout &Layout = *Made;
+  Layout.Name = typeName(A, T);
+  const auto Done = [&]() -> const ValueLayout & {
+    std::unique_ptr<ValueLayout> &Slot = Values[Key];
+    Slot = std::move(Made);
+    return *Slot;
+  };
+  constexpr uint32_t LayoutMask = 0x18, Explicit = 0x10;
+  if ((D.cell(Table::TypeDef, Row.Row, 0) & LayoutMask) == Explicit) {
+    Layout.Why = "a value type whose fields have explicit offsets";
+    return Done();
+  }
+  // A packing or a size the type states (ClassLayout) lays it out another
+  // way.
+  for (uint32_t R = 1; R <= D.rows(Table::ClassLayout); ++R)
+    if (D.cell(Table::ClassLayout, R, 2) == Row.Row &&
+        (D.cell(Table::ClassLayout, R, 0) ||
+         D.cell(Table::ClassLayout, R, 1))) {
+      Layout.Why = "a value type of a stated packing or size";
+      return Done();
+    }
+  // A generic definition used as itself has parameters nothing gives.
+  if (T.Kind != ElementType::GenericInst)
+    for (uint32_t R = 1; R <= D.rows(Table::GenericParam); ++R) {
+      auto Owner = D.decode(CodedIndex::TypeOrMethodDef,
+                            D.cell(Table::GenericParam, R, 2));
+      if (!Owner) {
+        llvm::consumeError(Owner.takeError());
+        continue;
+      }
+      if (Owner->Of == Table::TypeDef && Owner->Row == Row.Row) {
+        Layout.Why = "a generic value type without its arguments";
+        return Done();
+      }
+    }
+  Layout.Size = 0;
+  constexpr uint32_t FieldStaticFlag = 0x0010;
+  const auto [First, End] = D.ownedRange(Table::TypeDef, Row.Row, 4);
+  for (uint32_t F = First; F < End; ++F) {
+    if (D.cell(Table::Field, F, 0) & FieldStaticFlag)
+      continue;
+    auto Blob = D.blob(D.cell(Table::Field, F, 2));
+    auto Name = D.string(D.cell(Table::Field, F, 1));
+    if (!Blob || !Name) {
+      llvm::consumeError(Blob.takeError());
+      llvm::consumeError(Name.takeError());
+      Layout.Why = "a field that does not read";
+      return Done();
+    }
+    auto Type = parseFieldSig(*Blob);
+    if (!Type) {
+      Layout.Why = llvm::toString(Type.takeError());
+      return Done();
+    }
+    ValueLayout::Field Field;
+    const SigType Held = underlyingType(D, *Type);
+    if (Held.Kind == ElementType::Var && Held.Number < Instance.size())
+      Field = Instance[Held.Number];
+    else if (isValueTypeSignature(Held))
+      Field.Value = &valueLayout(D, Held, Instance, Depth + 1);
+    else if (stackKind(Held))
+      Field.Scalar = Held;
+    else {
+      Layout.Why = "a field of type " + typeName(D, *Type);
+      return Done();
+    }
+    if (Field.Value && !Field.Value->Why.empty()) {
+      Layout.Why =
+          "a field of type " + Field.Value->Name + ", " + Field.Value->Why;
+      return Done();
+    }
+    if (!Field.Value && *stackKind(Field.Scalar) == StackKind::Ref)
+      Field.Scalar = SigType{ElementType::Object};
+    const uint32_t Bytes =
+        Field.Value ? Field.Value->Size : declaredBytes(Field.Scalar);
+    const uint32_t Align = Field.Value ? Field.Value->Align : Bytes;
+    Layout.Size = (Layout.Size + Align - 1) / Align * Align;
+    Field.Offset = Layout.Size;
+    Layout.Size += Bytes;
+    Layout.Align = std::max(Layout.Align, Align);
+    if (!Layout.Fields.emplace(Name->str(), std::move(Field)).second) {
+      Layout.Why = "two fields of one name";
+      return Done();
+    }
+  }
+  Layout.Size = std::max<uint32_t>(1, (Layout.Size + Layout.Align - 1) /
+                                          Layout.Align * Layout.Align);
+  return Done();
 }
 
 std::optional<bool> ObjectLayouts::isValueType(RowRef Row) const {
@@ -2787,9 +4050,27 @@ const ObjectLayout &ObjectLayouts::compute(uint32_t TypeDef,
       Layout.Offsets = Inner.Offsets;
       Layout.Unplaced = Inner.Unplaced;
     } else if (Name != "System.Object") {
-      // Another assembly's class: its fields come first, in a size the C
-      // does not know.
-      Layout.Whole = false;
+      // Another assembly's class: its fields come first, in the size its
+      // assembly lays them out in, where the caller gave it and it is the
+      // assembly itself, not a reference assembly, whose types keep only
+      // their public members; else in a size the C does not know.
+      const auto Defined = M.Referenced && Base->Of == Table::TypeRef
+                               ? M.Referenced->resolve(M, Base->Row)
+                               : std::nullopt;
+      if (Defined && !M.Referenced->isReferenceAssembly(*Defined->Assembly)) {
+        const ObjectLayout &Inner =
+            of(*Defined->Assembly).compute(Defined->TypeDef, Depth + 1);
+        if (!Inner.Why.empty()) {
+          Layout.Why =
+              "whose base class " + Name + " has no layout: " + Inner.Why;
+          return Done();
+        }
+        Layout.Size = Inner.Size;
+        Layout.Align = Inner.Align;
+        Layout.Whole = Inner.Whole;
+      } else {
+        Layout.Whole = false;
+      }
     }
   }
   // A field after fields of a size the C does not know has no offset the C
@@ -2819,18 +4100,23 @@ const ObjectLayout &ObjectLayouts::compute(uint32_t TypeDef,
       Layout.Unplaced.emplace(Field, After);
       continue;
     }
-    if (!stackKind(Held)) {
+    // A field of a value type holds its value, as wide as its layout.
+    const ValueLayout *Value = !stackKind(Held) && isValueTypeSignature(Held)
+                                   ? &valueLayout(Held)
+                                   : nullptr;
+    if (!stackKind(Held) && (!Value || !Value->Why.empty())) {
       Unknown.push_back(Field);
       Layout.Unplaced.emplace(Field, "a field of type " + typeName(M, *Type) +
                                          ", whose size the C does not know, "
                                          "is not lowered yet");
       continue;
     }
-    const uint32_t Bytes = declaredBytes(Held);
-    Layout.Size = (Layout.Size + Bytes - 1) & ~(Bytes - 1);
+    const uint32_t Bytes = Value ? Value->Size : declaredBytes(Held);
+    const uint32_t Align = Value ? Value->Align : Bytes;
+    Layout.Size = (Layout.Size + Align - 1) & ~(Align - 1);
     Layout.Offsets.emplace(Field, Layout.Size);
     Layout.Size += Bytes;
-    Layout.Align = std::max(Layout.Align, Bytes);
+    Layout.Align = std::max(Layout.Align, Align);
   }
   Layout.Size = (Layout.Size + Layout.Align - 1) & ~(Layout.Align - 1);
   // The fields of a size the C does not know follow the rest, so that the
@@ -2853,6 +4139,15 @@ llvm::Expected<SourceFunctionTypeHint> carrierSignature(const Metadata &M,
                                        : NdType::makeVoid();
   if (Carried->Result)
     ABI.ReturnLocation = *Carried->Result;
+  // A value type's result is written to the storage whose address comes
+  // first.
+  if (Carried->ResultAddress) {
+    SourceParameterTypeHint P;
+    P.Name = "result";
+    P.Type = NdType::makePtr(NdType::makeVoid());
+    P.Location = *Carried->ResultAddress;
+    ABI.Parameters.push_back(std::move(P));
+  }
   const bool HasThis = Sig.HasThis && !Sig.ExplicitThis;
   for (size_t K = 0; K < Carried->Params.size(); ++K) {
     SourceParameterTypeHint P;

@@ -375,6 +375,29 @@ TEST_F(ObjectInspector, RegisteredLoaderRowsHaveAnInspectorDisposition) {
   }
 }
 
+TEST_F(ObjectInspector, AnNEModuleIsLeftToItsCommand) {
+  // A DOS stub whose new header is NE: what a segmented module begins with.
+  std::string Module(0x80, '\0');
+  Module[0] = 'M';
+  Module[1] = 'Z';
+  Module[0x3C] = 0x40;
+  Module[0x40] = 'N';
+  Module[0x41] = 'E';
+  write("module.exe", Module);
+  const auto Report = query("module.exe", json::Object{});
+  EXPECT_EQ(Report.getString("status"), "error");
+  EXPECT_EQ(code(Report), "unsupported_input");
+  ASSERT_TRUE(Report.getObject("diagnostic"));
+  EXPECT_TRUE(Report.getObject("diagnostic")
+                  ->getString("message")
+                  .value_or("")
+                  .contains("neverd ne"))
+      << Report.getObject("diagnostic")
+             ->getString("message")
+             .value_or("")
+             .str();
+}
+
 TEST_F(ObjectInspector, SBFProfilesUseTheirLoaderLayouts) {
   for (const auto Version :
        {sbf::Version::V0, sbf::Version::V1, sbf::Version::V2, sbf::Version::V3,

@@ -68,6 +68,9 @@ HarnessController::HarnessController(QString directory, QObject *parent)
     : QObject(parent), DataDirectory(std::move(directory)) {
   connect(this, &HarnessController::conversationChanged, this,
           &HarnessController::messagesChanged);
+  // Also emitted when the main conversation or project changes.
+  connect(this, &HarnessController::sideChatChanged, this,
+          [this] { discardInactiveCompactions(false); });
   StreamTimer.setSingleShot(true);
   StreamTimer.setInterval(model_limits::kStreamUiUpdateMs);
   connect(&StreamTimer, &QTimer::timeout, this,
@@ -372,6 +375,7 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  discardInactiveCompactions(true);
   cancelModelContext();
   cancelModelList();
   MemoryTimer.stop();

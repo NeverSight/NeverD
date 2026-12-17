@@ -90,6 +90,8 @@ def run(executable):
         assert stale["error"]["code"] == "stale_project", stale
 
         unloadable(executable, root, clients)
+        wasm(executable, root, clients)
+        python(executable, root, clients)
 
 
 def mock_identity(data):
@@ -118,6 +120,7 @@ def unloadable(executable, root, clients):
     assert metadata["path"] == "bad-input.dat" and metadata["file_size"] == str(len(data)), metadata
     assert metadata["load_error"] == "mock load failure", metadata
     assert listed["load_error"] == metadata["load_error"], listed
+    assert "readers" not in listed and "readers" not in metadata, listed
     read = json.loads(tool(client, "read_file_bytes", {"file_offset": "0x4", "size": 2}))
     assert read["data"] == data[4:6].hex() and read["bytes_read"] == 2, read
     overview = json.loads(tool(client, "inspect_binary_overview"))
@@ -130,6 +133,106 @@ def unloadable(executable, root, clients):
     solved = ok(client, "analysis_tool_call",
                 {"name": "solve_constraints", "arguments": {"expression": "x == 1"}})
     assert "not_loaded" not in json.dumps(solved), solved
+
+
+def wasm(executable, root, clients):
+    """A WebAssembly module the engine cannot load as an image lists its
+    functions and data, and reads as the C the engine recovers from it:
+    page by page, whole or one function at a time."""
+    data = b"\0asm\x01\0\0\0 a module"
+    path = root / "bad-input.wasm"
+    path.write_bytes(data)
+    client = Client(executable)
+    clients.callback(client.close)
+    listed = ok(client, "analysis_tools_open", {"path": str(path), "sha256": mock_identity(data)})
+    names = {entry["name"] for entry in listed["tools"]}
+    assert {"read_wasm_source", "list_wasm_module"} <= names, listed
+    # The open answer names the readers beside the reason it has no image.
+    assert listed["readers"] == ["list_wasm_module", "read_wasm_source"], listed
+    metadata = json.loads(tool(client, "project_metadata"))
+    assert metadata["format"] == "WebAssembly", metadata
+    assert metadata["readers"] == ["list_wasm_module", "read_wasm_source"], metadata
+    overview = json.loads(tool(client, "inspect_binary_overview"))
+    assert overview["metadata"]["readers"] == metadata["readers"], overview
+    functions = json.loads(tool(client, "list_wasm_module"))
+    assert functions["part"] == "functions" and functions["total"] == 2, functions
+    assert functions["columns"] == ["index", "name", "body_size", "code_offset"], functions
+    assert functions["rows"][1] == [1, "wide", 40, "0x30"], functions
+    filtered = json.loads(tool(client, "list_wasm_module", {"filter": "ad"}))
+    assert [row[1] for row in filtered["rows"]] == ["add"], filtered
+    segments = json.loads(tool(client, "list_wasm_module", {"part": "data"}))
+    assert segments["rows"] == [[0, "0x400", 2, "0x8", data[8:10].hex()]], segments
+    first = tool(client, "read_wasm_source", {"limit": 2})
+    header, text = first.split("\n", 1)
+    header = json.loads(header)
+    assert header["total_lines"] == 3 and header["next_offset"] == 2 and not header["complete"], header
+    assert header["left_out"] == [{"name": "wide", "index": 1, "refusal": "reads v128 values"}], header
+    assert text == "int32_t add(int32_t a0, int32_t a1) {\n    return a0 + a1;\n", text
+    header, text = tool(client, "read_wasm_source", {"offset": 2}).split("\n", 1)
+    header = json.loads(header)
+    assert header["complete"] and "left_out" not in header, header
+    assert text == "}\n", text
+    header, text = tool(client, "read_wasm_source", {"function": "add"}).split("\n", 1)
+    header = json.loads(header)
+    assert header["function"] == "add" and header["total_lines"] == 3 and "left_out" not in header, header
+    missing = ok(client, "analysis_tool_call",
+                 {"name": "read_wasm_source", "arguments": {"function": "mul"}})
+    said = missing["content"][0]["text"]
+    assert missing.get("isError") and "not_found" in said and "list_wasm_module" in said, missing
+    refused = ok(client, "analysis_tool_call",
+                 {"name": "read_disassembly", "arguments": {"address": "0x0"}})
+    said = refused["content"][0]["text"]
+    assert "read_wasm_source" in said and "list_wasm_module" in said, refused
+    # A module that changed since it was opened is not read as if it had not.
+    path.write_bytes(data + b"more")
+    changed = ok(client, "analysis_tool_call",
+                 {"name": "read_wasm_source", "arguments": {"function": "wide"}})
+    assert changed.get("isError") and "input_changed" in changed["content"][0]["text"], changed
+
+
+def python(executable, root, clients):
+    """Python bytecode the engine cannot load as an image lists its code
+    objects and reads as their source or instructions, operands named."""
+    data = b"\xf3\x0d\x0d\x0a\0\0\0\0 bytecode"
+    path = root / "bad-input.pyc"
+    path.write_bytes(data)
+    client = Client(executable)
+    clients.callback(client.close)
+    listed = ok(client, "analysis_tools_open", {"path": str(path), "sha256": mock_identity(data)})
+    names = {entry["name"] for entry in listed["tools"]}
+    assert {"read_python_code", "list_python_code"} <= names, listed
+    assert not {"read_wasm_source", "list_wasm_module"} & names, listed
+    assert listed["readers"] == ["list_python_code", "read_python_code"], listed
+    metadata = json.loads(tool(client, "project_metadata"))
+    assert metadata["format"] == "Python bytecode", metadata
+    listing = json.loads(tool(client, "list_python_code"))
+    assert listing["columns"] == ["id", "name", "first_line", "status", "instructions"], listing
+    assert listing["rows"] == [["0", "<module>", 1, "reconstructed_source", 0],
+                               ["1", "check", 2, "disassembly_only", 4]], listing
+    header, text = tool(client, "read_python_code").split("\n", 1)
+    header = json.loads(header)
+    assert header["status"] == "disassembly_only" and header["complete"], header
+    lines = text.splitlines()
+    assert lines[0] == "# <module>, code object 0, line 1, reconstructed_source", lines
+    assert lines[1] == "KEY = [19, 55]", lines
+    assert "# check, code object 1, line 2, disassembly_only" in lines, lines
+    assert "     2     3  LOAD_GLOBAL 1 (KEY)" in lines, lines
+    assert "    14     3  POP_JUMP_IF_FALSE 3 -> 22" in lines, lines
+    assert "     0        RESUME" in lines, lines
+    assert "  [0] (not shown: constant text budget)" in lines, lines
+    assert "  [1] b'uU|:' ... (cut)" in lines, lines
+    assert "! unproved at offset 40" in lines, lines
+    header, text = tool(client, "read_python_code", {"function": "1", "limit": 2}).split("\n", 1)
+    header = json.loads(header)
+    assert header["function"] == "1" and header["next_offset"] == 2 and "status" not in header, header
+    assert text.splitlines()[0].startswith("# check,"), text
+    missing = ok(client, "analysis_tool_call",
+                 {"name": "read_python_code", "arguments": {"function": "nope"}})
+    assert missing.get("isError") and "not_found" in missing["content"][0]["text"], missing
+    refused = ok(client, "analysis_tool_call",
+                 {"name": "read_disassembly", "arguments": {"address": "0x0"}})
+    said = refused["content"][0]["text"]
+    assert "read_python_code" in said and "list_python_code" in said, refused
 
 
 if __name__ == "__main__":

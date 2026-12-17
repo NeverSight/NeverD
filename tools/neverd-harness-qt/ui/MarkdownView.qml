@@ -161,7 +161,7 @@ TextEdit {
         model: view.panelData.length
         delegate: ActionButton {
             id: copyCode
-            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+            clipGlyph: true
             objectName: "copyCodeButton"
             required property int index
             readonly property var modelData: view.panelData[index]

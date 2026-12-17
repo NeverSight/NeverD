@@ -90,12 +90,48 @@
         <translation>まだ質問がありません</translation>
     </message>
     <message>
-        <source>Enter  Add to draft     Esc  Close</source>
-        <translation>Enter  下書きに追加     Esc  閉じる</translation>
+        <source>Go to question</source>
+        <translation>質問に移動</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  下書きに追加     %1  質問に移動</translation>
     </message>
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>待機 %1 · 最初の本文 %2 · 本文転送 %3 · 再試行待ち %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>要約</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>バックグラウンド要約</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>準備済みの要約を使用</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未報告 · ≈ 推定 · ≥ 一部のみ</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>時間と使用量</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>キャッシュ情報なし</translation>
@@ -110,11 +146,35 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 所要時間 %3</translation>
+        <translation>入力 %1 · 出力 %2 · 所要時間 %3</translation>
     </message>
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>この返信の後に確認します。/compact を再度入力すると予約を取り消せます。チャットを切り替えるかアプリを閉じると予約が解除されます。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>要約を準備中…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>この履歴の要約を準備しました。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>要約は作成されませんでした。元の履歴はそのままです。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>バックグラウンドで準備（試験機能）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>予約を取り消す</translation>
+    </message>
     <message>
         <source>Export conversation · clipboard or [file]</source>
         <translation>会話をエクスポート · クリップボードまたは [ファイル]</translation>
@@ -129,7 +189,38 @@
     </message>
 </context>
 <context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>チャット内を検索</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致項目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>検索を閉じる</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>新しい返信</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>トークン使用量を表示</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>トークン使用量を隠す</translation>
+    </message>
     <message>
         <source>Edit message</source>
         <translation>メッセージを編集</translation>
@@ -788,6 +879,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>文字サイズ · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>サイドチャット · 承認待ちのリクエストあり</translation>
@@ -2321,6 +2416,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>モデルの出力上限に達しました。この会話で引き続きメッセージを送信できます。</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>モデルサービスが応答を途中で打ち切りました。再試行中（%1/%2）</translation>
     </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>

@@ -60,6 +60,8 @@ struct Job {
   std::optional<unsigned> Root;
   size_t Objects = 0, Instructions = 0, CodeObjects = 0, Text = 0, Expanded = 0,
          Comparisons = 0;
+  // Bytes of constant text the function rows show (attachOperandTables).
+  size_t ConstantTable = 0;
   void check(size_t Offset) const;
   void charge(size_t &Used, size_t Amount, size_t Max, size_t Offset);
   unsigned component(llvm::StringRef Name, llvm::StringRef Bytes,

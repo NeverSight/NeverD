@@ -43,6 +43,12 @@ Popup {
         prompts = []
         search.clear()
     }
+    readonly property string jumpShortcut: Qt.platform.os === "osx" ? "⌘↵" : "Ctrl+↵"
+    function jump(prompt) {
+        close()
+        editor.forceActiveFocus()
+        editor.transcript.jumpToPrompt(prompt.id)
+    }
     function choose(text) {
         close()
         editor.insertPrompt(text)
@@ -50,7 +56,7 @@ Popup {
     background: Rectangle {
         radius: Theme.radius
         color: Theme.menu
-        border.color: Theme.highContrast ? Theme.focusBorder : Theme.borderStrong
+        border.color: Theme.highContrast ? Theme.focusBorder : Theme.inputLine
     }
     contentItem: ColumnLayout {
         spacing: Theme.spaceTiny
@@ -70,8 +76,15 @@ Popup {
                 placeholderText: qsTr("Search prompts in this chat")
                 Accessible.name: placeholderText
                 Keys.onPressed: event => {
-                    if (inputMethodComposing || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+                    if (inputMethodComposing) return
+                    const modifiers = event.modifiers & ~Qt.KeypadModifier
+                    if (modifiers === Qt.ControlModifier && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                        event.accepted = true
+                        if (rows.currentIndex >= 0 && !event.isAutoRepeat)
+                            history.jump(history.matches[rows.currentIndex])
                         return
+                    }
+                    if (modifiers !== Qt.NoModifier) return
                     if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                         if (rows.count) {
                             const step = event.key === Qt.Key_Up ? -1 : 1
@@ -146,15 +159,31 @@ Popup {
                         text: row.modelData.text.trim().replace(/\s+/g, " ")
                         elide: Text.ElideRight
                         color: row.highlighted ? Theme.rowSelectedText : Theme.menuText
-                        ThemedToolTip { visible: row.hovered && parent.truncated; text: row.modelData.text }
+                        ThemedToolTip { visible: row.hovered && !jumpButton.hovered && parent.truncated; text: row.modelData.text }
                     }
                     Label {
                         visible: text.length > 0 && implicitWidth * 3 <= row.width
                         font.pointSize: Theme.smallPointSize
                         textFormat: Text.PlainText
-                        text: row.modelData.createdAt
-                              ? new Date(row.modelData.createdAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+                        text: {
+                            if (!row.modelData.createdAt) return ""
+                            const time = new Date(row.modelData.createdAt)
+                            return time.toDateString() === new Date().toDateString()
+                                ? time.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                                : time.toLocaleString(Qt.locale(), Locale.ShortFormat)
+                        }
                         color: row.highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.quiet
+                    }
+                    ActionButton {
+                        id: jumpButton
+                        clipGlyph: true
+                        objectName: "jumpToPrompt:" + row.modelData.id
+                        glyph: "forward"
+                        hint: qsTr("Go to question") + " · " + history.jumpShortcut
+                        opacity: row.highlighted || row.hovered || hovered ? 1 : 0
+                        focusPolicy: Qt.NoFocus
+                        implicitHeight: 28
+                        onClicked: history.jump(row.modelData)
                     }
                 }
             }
@@ -164,7 +193,7 @@ Popup {
             visible: history.matchCount > 0 && implicitWidth + Theme.spaceMedium <= history.availableWidth
             Layout.leftMargin: Theme.spaceSmall
             textFormat: Text.PlainText
-            text: qsTr("Enter  Add to draft     Esc  Close")
+            text: qsTr("Enter  Add to draft     %1  Go to question").arg(history.jumpShortcut)
             color: Theme.quiet
             font.pointSize: Theme.smallPointSize
         }

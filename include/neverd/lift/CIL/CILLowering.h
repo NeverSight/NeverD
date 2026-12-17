@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -76,9 +77,40 @@ struct CILLayout {
   /// its length (8 bytes) and then its elements.
   static constexpr va_t NewArrayBase = (va_t(1) << 56) + (va_t(1) << 51);
   static constexpr uint64_t ArrayLengthBytes = 8;
+  /// The box of a value type's value at BoxBase plus the type token's table
+  /// shifted by 40 and 32 times its row, and its unbox 16 bytes on: the
+  /// runtime's object holding a copy of the value at the address it is
+  /// given, and the address of the value an object holds.
+  static constexpr va_t BoxBase = (va_t(1) << 56) + (va_t(1) << 50);
+  static va_t boxAddress(uint32_t TypeToken, bool Unbox) {
+    return BoxBase + (va_t(TypeToken >> 24) << 40) +
+           32 * va_t(TypeToken & 0xFFFFFF) + (Unbox ? 16 : 0);
+  }
   static va_t newArrayAddress(uint32_t TypeToken) {
     return NewArrayBase + (va_t(TypeToken >> 24) << 40) +
            16 * va_t(TypeToken & 0xFFFFFF);
+  }
+  /// A non-virtual call (`call`) of another assembly's instance method,
+  /// which calls that method itself rather than the object's type's
+  /// override of it, as a base call does, at NonVirtualBase plus 16 times
+  /// its MemberRef row.
+  static constexpr va_t NonVirtualBase = (va_t(1) << 56) + (va_t(1) << 49);
+  static va_t nonVirtualAddress(uint32_t MemberRef) {
+    return NonVirtualBase + 16 * va_t(MemberRef);
+  }
+  /// A generic method's instance, a MethodSpec row, at MethodSpecBase
+  /// plus 16 times its row: a function of its own for each instance.
+  static constexpr va_t MethodSpecBase = (va_t(1) << 56) + (va_t(1) << 48);
+  static va_t methodSpecAddress(uint32_t Row) {
+    return MethodSpecBase + 16 * va_t(Row);
+  }
+  /// Another assembly's value type's own implementation of the method a
+  /// constrained call names (ObjectLayouts::constrainedCall), which takes
+  /// the value's address as `this`, at ConstrainedBase plus 16 times its
+  /// index among them.
+  static constexpr va_t ConstrainedBase = (va_t(1) << 56) + (va_t(1) << 47);
+  static va_t constrainedAddress(uint32_t Index) {
+    return ConstrainedBase + 16 * va_t(Index);
   }
   static va_t dispatchAddress(uint32_t Method) {
     return DispatchBase + 16 * va_t(Method);
@@ -124,8 +156,9 @@ bool helperFromCLibrary(CILHelper H);
 
 /// The value kinds of the evaluation stack (III.1.1), as the carrier keeps
 /// them: 32- and 64-bit integers, native integers and pointers, the two
-/// floating widths, and object references.
-enum class StackKind : uint8_t { I4, I8, I, F4, F8, Ref };
+/// floating widths, object references, and a value type's value, which the
+/// carrier keeps in the method's frame and the stack holds the address of.
+enum class StackKind : uint8_t { I4, I8, I, F4, F8, Ref, Value };
 
 /// The kind a value of type \p T takes on the stack, or none for one the
 /// lowering does not carry yet (a value type, a generic parameter).
@@ -162,22 +195,95 @@ struct ObjectLayout {
   std::string Why;
 };
 
+/// The carrier's layout of a value type (II.13): its instance fields in
+/// their order, each at the next offset its alignment divides, and the
+/// whole rounded up to the largest alignment, one byte at least. A generic
+/// value type's instance lays out its arguments' types where its fields
+/// name its parameters.
+struct ValueLayout {
+  /// The type as C# names it.
+  std::string Name;
+  uint32_t Size = 1;
+  uint32_t Align = 1;
+  struct Field {
+    uint32_t Offset = 0;
+    /// A field of a built-in type or a reference, as a type no assembly's
+    /// tables name (System.Object for any reference).
+    SigType Scalar;
+    /// A field of a value type: that type's layout.
+    const ValueLayout *Value = nullptr;
+  };
+  /// Each instance field by its name.
+  std::map<std::string, Field> Fields;
+  /// Why the C has no layout of the type, or empty.
+  std::string Why;
+};
+
+/// Whether \p T is a value type the layouts read (ValueLayout): a value
+/// type or a generic value type's instance, which an enum is not.
+bool isValueTypeSignature(const SigType &T);
+
 /// The layouts of an assembly's classes, each computed once, and what its
 /// signatures say of other assemblies' types.
 class ObjectLayouts {
 public:
   explicit ObjectLayouts(const Metadata &M) : M(M) {}
   const ObjectLayout &of(uint32_t TypeDef) const;
+  /// The layouts of another assembly \p M's references gave
+  /// (Metadata::Referenced), made once.
+  const ObjectLayouts &of(const Metadata &Other) const;
+  /// The type, the offset and the layout facts of the instance field the
+  /// MemberRef \p Row names, of a class of another assembly: the field of
+  /// that name and signature its type declares, where the caller gave the
+  /// assembly; else why not.
+  struct ResolvedField {
+    uint32_t Offset = 0;
+    std::string Why;
+  };
+  ResolvedField resolveField(uint32_t Row) const;
   /// Whether the type \p Row names is a value type, as a signature of the
   /// assembly tags it (II.23.2.12: CLASS or VALUETYPE), or none when no
   /// signature does and the assembly does not define it.
   std::optional<bool> isValueType(RowRef Row) const;
+  /// The layout of the value type \p T, a type of this assembly's
+  /// signatures, computed once.
+  const ValueLayout &valueLayout(const SigType &T) const;
+
+  /// What `constrained. Type callvirt Method` calls (III.2.1): for a
+  /// reference type, the method on the object the pointer holds; for a
+  /// value type that implements the method, that implementation with the
+  /// pointer as `this`, this assembly's method or another's stand-in; for
+  /// one that does not, the method on the value boxed.
+  struct ConstrainedCall {
+    enum class Kind { Refused, Reference, Own, Implemented, Boxed };
+    Kind How = Kind::Refused;
+    /// Own: this assembly's MethodDef row.
+    uint32_t Method = 0;
+    /// Implemented: the stand-in's address (CILLayout::constrainedAddress).
+    va_t Address = 0;
+    /// Refused: why.
+    std::string Why;
+  };
+  const ConstrainedCall &constrainedCall(uint32_t TypeToken,
+                                         uint32_t MethodToken) const;
 
 private:
   const ObjectLayout &compute(uint32_t TypeDef, unsigned Depth) const;
+  /// The layout of value type \p T of assembly \p A, whose generic
+  /// parameters \p Arguments stand for (each a layout, or a scalar).
+  const ValueLayout &
+  valueLayout(const Metadata &A, const SigType &T,
+              const std::vector<ValueLayout::Field> &Arguments,
+              unsigned Depth) const;
+  /// The layouts made, by the name of each type with its arguments; a
+  /// layout's address stays as long as the layouts do.
+  mutable std::map<std::string, std::unique_ptr<ValueLayout>> Values;
   const Metadata &M;
   mutable std::map<uint32_t, ObjectLayout> Layouts;
   mutable std::optional<std::map<std::pair<uint8_t, uint32_t>, bool>> Tagged;
+  mutable std::map<const Metadata *, std::unique_ptr<ObjectLayouts>> Others;
+  mutable std::map<std::pair<uint32_t, uint32_t>, ConstrainedCall> Constrained;
+  mutable uint32_t ConstrainedStandIns = 0;
 };
 
 /// The LowIR of the method \p Code holds. \p Layouts gives the objects'
