@@ -6116,9 +6116,12 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
           }
     }
     // A pointer to the same record, whatever its qualifiers, converts as C
-    // converts it; one to another type by a cast to the parameter as the
-    // callee's declaration spells it (debugExternPrototype): `struct T`
-    // names no type where a header's T is a typedef of an untagged record.
+    // converts it, as does one to the type the machine gives the
+    // parameter's pointee, to which C adds the declaration's qualifiers
+    // itself (`char *` to stat's `const char *`).  One to another type
+    // converts by a cast to the parameter as the callee's declaration spells
+    // it (debugExternPrototype): `struct T` names no type where a header's T
+    // is a typedef of an untagged record.
     const std::string Wanted =
         Spelled ? *Spelled : declarationToC(Expected, "");
     const bool SameRecord =
@@ -6126,7 +6129,9 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
         Expected->Pointee->Kind == NdTypeKind::Struct &&
         !Held->Pointee->SourceName.empty() &&
         Held->Pointee->SourceName == Expected->Pointee->SourceName;
-    if (ObjectPointer(Held) && !SameRecord && declaredAs(Held, "") != Wanted)
+    if (ObjectPointer(Held) && !SameRecord &&
+        declaredAs(Held, "") != declarationToC(Expected, "") &&
+        declaredAs(Held, "") != Wanted)
       return "(" + Wanted + ")" + castOperand(Text);
   }
   return Text;
