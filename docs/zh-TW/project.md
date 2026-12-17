@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center">
 
@@ -208,6 +208,11 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 實驗性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二進位檔 | 重寫機器碼 |
+
+若某條指令導致無法完整提升，`decompile --func`（預設輸出 C）以及工作台的 C 和
+LLVM 轉 C 頁面仍會保留部分檢視，供查閱。檢視逐條顯示虛擬碼，以行內組合語言和位址標出
+無法處理的指令。遇到長度未知的指令時，只有目前的路徑停止，其他已知基本區塊仍會顯示。
+這份清單無法重新編譯為 C 程式。`--check-all`、整個單元的輸出和原生提升仍會回報原先的失敗原因。
 
 ```bash
 # 以程式自身的語言輸出虛擬碼（C++、Rust、Go 或 C）

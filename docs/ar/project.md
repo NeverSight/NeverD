@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center" dir="rtl">
 
@@ -208,6 +208,13 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
+
+إذا حالت تعليمة دون تحويل الشيفرة كاملةً إلى التمثيل الوسيط، يحتفظ الأمر
+`decompile --func` (بلغة C افتراضيًا) وصفحتا C والتحويل من LLVM إلى C في بيئة العمل
+بعرض جزئي للفحص. يعرض شيفرة زائفة لكل تعليمة ويبيّن مواضع التعليمات المرفوضة
+بلغة التجميع المضمّنة مع عناوينها. إذا كان طول التعليمة مجهولًا، يتوقف المسار المعني وحده
+وتستمر معالجة الكتل المعروفة الأخرى. لا يمكن إعادة ترجمة هذا العرض كبرنامج بلغة C.
+يظلّ `--check-all` وإخراج الوحدة بأكملها والتحويل الأصلي يبلّغون عن سبب الرفض الأول.
 
 ```bash
 # شيفرة زائفة بلغة البرنامج نفسه (C++ أو Rust أو Go أو C)

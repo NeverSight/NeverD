@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center">
 
@@ -208,6 +208,15 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Recupero del sorgente Lua, LuaJIT e Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Sperimentale: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Riscrive il codice macchina |
+
+Quando un’istruzione impedisce la traduzione completa in rappresentazione intermedia,
+`decompile --func` (C per impostazione predefinita) e le pagine C e da LLVM a C
+dell’ambiente di lavoro mantengono una vista parziale per l’ispezione. La vista
+mostra lo pseudocodice per ogni istruzione e indica quelle rifiutate con il relativo
+indirizzo e il codice assembly in linea. Una lunghezza sconosciuta interrompe solo
+il percorso interessato. Gli altri blocchi noti rimangono visibili. Il listato non si
+può ricompilare come C. `--check-all`, l’output dell’intera unità e la traduzione
+nativa continuano a segnalare il motivo del rifiuto originale.
 
 ```bash
 # Pseudocodice nel linguaggio del programma stesso (C++, Rust, Go o C)

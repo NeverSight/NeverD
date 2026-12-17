@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center">
 
@@ -208,6 +208,13 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 実験的：[Android](android.md)、[iOS](ios.md) |
 | `patch` | バイナリ | 機械語を書き換え |
+
+ある命令が原因で全体をリフトできない場合でも、`decompile --func`（既定では C）と
+ワークベンチの C および LLVM から C への変換ページには、調査用の部分表示が残ります。
+命令ごとの擬似コードを表示し、処理できなかった箇所をインラインアセンブリとアドレスで示します。
+命令長が不明な場合はその経路だけを停止し、既知の他のブロックの処理は続けます。
+この出力は C として再コンパイルできません。`--check-all`、単位全体の出力、
+ネイティブリフトでは、従来どおり処理できなかった理由を報告します。
 
 ```bash
 # プログラム自身の言語による擬似コード（C++、Rust、Go、C）

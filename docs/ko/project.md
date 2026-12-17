@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center">
 
@@ -208,6 +208,13 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 실험적: [Android](android.md), [iOS](ios.md) |
 | `patch` | 바이너리 | 기계어 재작성 |
+
+특정 명령어로 인해 전체 리프팅이 불가능해도 `decompile --func`(기본 출력은 C)와
+워크벤치의 C 및 LLVM에서 C로 변환하는 페이지에는 검토용 부분 보기가 남습니다.
+명령어별 의사 코드를 표시하고 처리할 수 없는 위치에는 인라인 어셈블리와 주소를 표시합니다.
+명령어 길이를 알 수 없으면 해당 경로만 중단하고 이미 알려진 다른 블록은 계속 처리합니다.
+이 출력은 C 코드로 다시 컴파일할 수 없습니다. `--check-all`, 전체 단위 출력 및
+네이티브 리프팅에서는 여전히 원래의 거부 사유를 보고합니다.
 
 ```bash
 # 프로그램 자체 언어로 된 의사 코드(C++, Rust, Go 또는 C)

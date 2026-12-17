@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
 
 <div align="center">
 
@@ -208,6 +208,11 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 与 Luau 源码恢复](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 实验性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二进制文件 | 重写机器码 |
+
+如果某条指令导致无法完整提升，`decompile --func`（默认输出 C）以及工作台的 C 和
+LLVM 转 C 页面仍会保留部分视图，供查阅。视图逐条显示伪代码，用内联汇编和地址标出
+无法处理的指令。遇到长度未知的指令时，只有当前路径停止，其他已知基本块仍会显示。
+这份清单无法重新编译为 C 程序。`--check-all`、整单元输出和原生提升仍会报告原先的失败原因。
 
 ```bash
 # 以程序自身语言输出伪代码（C++、Rust、Go 或 C）
