@@ -4273,6 +4273,10 @@ TEST(X86LinuxKernelSource,
                                        Code.size() - After);
     };
     const auto First = Call();
+    // ECX is scratch. Once the relay's arity is known the recovered
+    // register count must describe only the operands that survived.
+    if (!Guard && !Overwrite)
+      Code.insert(Code.end(), {0xb9, 3, 0, 0, 0});   // mov ecx,3
     Code.insert(Code.end(), {0xba, 0x45, 0x23, 0, 0, // mov edx,0x2345
                              0xb8, 7, 0, 0, 0});     // mov eax,7
     const auto Second = Call();
@@ -4329,6 +4333,7 @@ TEST(X86LinuxKernelSource,
       });
       ASSERT_NE(It, F.CallInfos.end()) << C.str();
       EXPECT_EQ(It->Args.size(), Overwrite ? 1u : 2u) << C.str();
+      EXPECT_EQ(It->IntegerRegisterArgCount, Overwrite ? 1 : 2) << C.str();
       EXPECT_EQ(C.contains("0x2345") || C.contains("9029"), !Overwrite)
           << C.str();
     });

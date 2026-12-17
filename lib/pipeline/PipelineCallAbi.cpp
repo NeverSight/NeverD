@@ -1530,10 +1530,9 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
     return;
   if (Call.Args.size() == Bound.Parameters)
     return;
-  if (!Bound.X87Parameters.empty() && !Call.Args.empty()) {
-    if (Call.Args.size() > Bound.Parameters)
-      Call.Args.erase(Call.Args.begin() + Bound.Parameters - 1,
-                      Call.Args.end() - 1);
+  if (Call.Args.size() < Bound.Parameters) {
+    if (Bound.X87Parameters.empty() || Call.Args.empty())
+      return;
     // A missing ordinary value cannot move the x87 argument into its slot.
     // Keep the missing value explicit for source views and native refusal.
     while (Call.Args.size() < Bound.Parameters) {
@@ -1541,9 +1540,26 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
       Call.Args.insert(Call.Args.end() - 1,
                        MedVar::makeUnspecified(Param.Size, Param.TheArch));
     }
-  } else if (Call.Args.size() > Bound.Parameters) {
-    Call.Args.resize(Bound.Parameters);
+    return;
   }
+
+  // The x87 input sits outside the integer, floating and stack runs.
+  // Bound those runs in argument order too: a scratch register removed
+  // from Args cannot count as an input during later ABI binding.
+  const size_t Tail = Bound.X87Parameters.empty() ? 0 : 1;
+  size_t Remaining = Bound.Parameters - Tail;
+  Call.Args.erase(Call.Args.begin() + Remaining, Call.Args.end() - Tail);
+  if (Call.ArgReadBytes.size() > Remaining)
+    Call.ArgReadBytes.resize(Remaining);
+  if (Call.IntegerRegisterArgCount < 0 || Call.FloatingRegisterArgCount < 0)
+    return;
+  for (int *Count :
+       {&Call.IntegerRegisterArgCount, &Call.FloatingRegisterArgCount}) {
+    *Count = std::min<size_t>(*Count, Remaining);
+    Remaining -= *Count;
+  }
+  if (Call.StackArgumentOffsets.size() > Remaining)
+    Call.StackArgumentOffsets.resize(Remaining);
 }
 
 void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {
