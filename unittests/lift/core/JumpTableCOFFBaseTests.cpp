@@ -19,6 +19,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -54,6 +55,8 @@ struct Fixture {
   BinaryImage Image;
   std::vector<va_t> Targets;
   va_t Branch = InvalidVA;
+  /// signedTwoLevel's signed offsets and then its index bytes.
+  std::pair<va_t, va_t> Tables{InvalidVA, InvalidVA};
 };
 
 BinaryImage textImage(const std::vector<uint8_t> &Code, size_t FunctionEnd) {
@@ -85,7 +88,11 @@ BinaryImage textImage(const std::vector<uint8_t> &Code, size_t FunctionEnd) {
 // Three separate RIP-relative LEAs: byte selectors, signed displacements,
 // and a code anchor in the middle of the cases. Both tables are among the
 // code, with the function's recorded end partway through the index bytes.
-Fixture signedTwoLevel(const std::string &Variant) {
+// Slot zero begins with 1e (invalid in long mode), so the LEA of the offsets
+// takes them as data (CFGBuilder::codeRefDecodesAsCode). With RetFirstSlot
+// the last case moves until slot zero begins with c3 (`ret`): that LEA then
+// roots code among the offsets, which only a proved dispatch removes.
+Fixture signedTwoLevel(const std::string &Variant, bool RetFirstSlot = false) {
   Writer W;
   W.put({0x85, 0xd2, 0x0f, 0x85}); // test edx, edx; jne default
   const size_t Side = W.u32(0);
@@ -110,6 +117,8 @@ Fixture signedTwoLevel(const std::string &Variant) {
   W.put({0xff, 0xe0}); // jmp rax
   std::vector<va_t> Cases;
   for (unsigned I = 0; I < 6; ++I) {
+    if (RetFirstSlot && I == 5)
+      W.Code.resize(Cases[2] - Entry + 0xc3, 0xcc);
     Cases.push_back(Entry + W.Code.size());
     W.put({0xb8});
     W.u32(10 + I);
@@ -120,8 +129,6 @@ Fixture signedTwoLevel(const std::string &Variant) {
   const size_t Default = W.Code.size();
   W.branch(Above, Default);
   W.put({0x31, 0xc0, 0xc3});
-  // Slot zero begins with 1e (invalid in long mode). Its decode failure
-  // disappears only after the dispatch proves the bytes are table storage.
   const size_t Table = W.Code.size();
   W.branch(TableRef, Table);
   for (auto It = Cases.rbegin(); It != Cases.rend(); ++It)
@@ -138,7 +145,19 @@ Fixture signedTwoLevel(const std::string &Variant) {
   auto Image = textImage(W.Code, W.Code.size() - 1);
   if (Variant == "relocated")
     Image.DataPtrRelocSlots.insert(Entry + Table);
-  return {std::move(Image), std::move(Cases), Branch};
+  return {std::move(Image),
+          std::move(Cases),
+          Branch,
+          {Entry + Table, Entry + W.Code.size()}};
+}
+
+// Whether an instruction \p Low decodes begins in [Range.first, Range.second).
+bool decodesIn(const LowFunc &Low, std::pair<va_t, va_t> Range) {
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Insn : Block.InstructionBoundaries)
+      if (Insn.Address >= Range.first && Insn.Address < Range.second)
+        return true;
+  return false;
 }
 
 Fixture makeFixture(unsigned FillerBlocks, const std::string &Variant) {
@@ -322,37 +341,57 @@ TEST(COFFTableBase, KeepsOtherRelativeAnchors) {
 }
 
 TEST(COFFTableBase, SignedTwoLevelUsesCodeAnchorAndKeepsTablesOutOfCode) {
-  const auto F = signedTwoLevel("signed");
-  const auto Low = recover(F);
-  ASSERT_NO_FATAL_FAILURE(expectExact(F, Low));
-  const auto &Table = Low.JumpTables.front();
-  EXPECT_TRUE(Table.TwoLevelIndex);
-  EXPECT_TRUE(Table.IsRelative);
-  EXPECT_TRUE(Table.IsSigned);
-  EXPECT_FALSE(Table.IsPEImageRelativeRVA);
-  EXPECT_TRUE(Table.HasTargetBase);
-  EXPECT_EQ(Table.TargetBase, F.Targets[2]);
-  ASSERT_TRUE(Table.TwoLevelIndexRange);
-  EXPECT_EQ(Table.TwoLevelIndexRange->PhysicalSlotCount, 6u);
-  for (const auto &Block : Low.Blocks)
-    for (const auto &Insn : Block.InstructionBoundaries)
-      EXPECT_FALSE(Table.ownsStorageAddress(Insn.Address));
-  for (va_t Address : Low.CodeRefTargets)
-    EXPECT_FALSE(Table.ownsStorageAddress(Address));
-  EXPECT_TRUE(Low.TruncatedPathAddresses.empty());
-  const auto Repeated = signedTwoLevel("repeated");
-  expectExact(Repeated, recover(Repeated));
-  EXPECT_TRUE(recover(F, size_t{0}).JumpTables.empty());
+  for (bool RetFirstSlot : {false, true}) {
+    SCOPED_TRACE(RetFirstSlot ? "c3 first" : "1e first");
+    const auto F = signedTwoLevel("signed", RetFirstSlot);
+    const auto Low = recover(F);
+    ASSERT_NO_FATAL_FAILURE(expectExact(F, Low));
+    const auto &Table = Low.JumpTables.front();
+    EXPECT_TRUE(Table.TwoLevelIndex);
+    EXPECT_TRUE(Table.IsRelative);
+    EXPECT_TRUE(Table.IsSigned);
+    EXPECT_FALSE(Table.IsPEImageRelativeRVA);
+    EXPECT_TRUE(Table.HasTargetBase);
+    EXPECT_EQ(Table.TargetBase, F.Targets[2]);
+    ASSERT_TRUE(Table.TwoLevelIndexRange);
+    EXPECT_EQ(Table.TwoLevelIndexRange->PhysicalSlotCount, 6u);
+    for (const auto &Block : Low.Blocks)
+      for (const auto &Insn : Block.InstructionBoundaries)
+        EXPECT_FALSE(Table.ownsStorageAddress(Insn.Address));
+    for (va_t Address : Low.CodeRefTargets)
+      EXPECT_FALSE(Table.ownsStorageAddress(Address));
+    EXPECT_FALSE(decodesIn(Low, F.Tables));
+    EXPECT_TRUE(Low.TruncatedPathAddresses.empty());
+    const auto Repeated = signedTwoLevel("repeated", RetFirstSlot);
+    expectExact(Repeated, recover(Repeated));
+    EXPECT_TRUE(recover(F, size_t{0}).JumpTables.empty());
+  }
 }
 
 TEST(COFFTableBase, SignedTwoLevelRequiresExactTargetsAndDisjointCode) {
-  for (const std::string Variant :
-       {"unsigned", "bad-index", "signed-guard", "edge", "relocated"}) {
-    SCOPED_TRACE(Variant);
-    const auto Low = recover(signedTwoLevel(Variant));
-    EXPECT_TRUE(Low.JumpTables.empty());
-    EXPECT_FALSE(Low.DecodeFailureAddresses.empty());
-  }
+  for (bool RetFirstSlot : {false, true})
+    for (const std::string Variant :
+         {"unsigned", "bad-index", "signed-guard", "edge", "relocated"}) {
+      SCOPED_TRACE(Variant + (RetFirstSlot ? ", c3 first" : ", 1e first"));
+      const auto F = signedTwoLevel(Variant, RetFirstSlot);
+      const auto Low = recover(F);
+      EXPECT_TRUE(Low.JumpTables.empty());
+      EXPECT_EQ(Low.EverPublishedJumpTableBranchAddresses.count(F.Branch), 0u);
+      if (Variant == "edge") {
+        // A real branch decodes the index bytes, which end mid-instruction.
+        EXPECT_FALSE(Low.DecodeFailureAddresses.empty());
+        for (va_t Address : Low.DecodeFailureAddresses) {
+          EXPECT_GE(Address, F.Tables.first);
+          EXPECT_LT(Address, F.Tables.second);
+        }
+        continue;
+      }
+      // A refused dispatch claims no table bytes. The LEA of the offsets
+      // roots code in them when slot zero decodes as `ret`, and leaves them
+      // data when it decodes as no instruction.
+      EXPECT_EQ(decodesIn(Low, F.Tables), RetFirstSlot);
+      EXPECT_TRUE(Low.DecodeFailureAddresses.empty());
+    }
 }
 
 TEST(COFFTableBase, ExhaustionCannotPublishAPartialTable) {

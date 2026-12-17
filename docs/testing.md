@@ -13948,6 +13948,10 @@ inside the function extent with the anchor between cases. It checks negative
 offsets, repeated selectors and the absence of table bytes from the final
 code. A zero-extended slot, an out-of-range index, a signed upper-bound
 check, a relocation or a real branch into the table prevents recovery.
+Each case runs twice. In the first run slot zero decodes as no instruction,
+so the offsets stay data whether or not the dispatch is proved. In the second
+it decodes as `ret`, so the LEA of the offsets roots code in them: a proved
+dispatch removes that code and a refused one keeps it.
 The CLI fixture also recompiles and runs both C views for all six selectors
 when the test compiler is available.
 `COFFNarrowGuard.*` checks RVA tables whose selector is extended to 64 bits

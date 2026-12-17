@@ -5720,9 +5720,10 @@ and add a sign-extended 32-bit slot to a third, executable address. This is
 not an unsigned image RVA. `JumpTableResolverTwoLevel` proves the anchor at
 the add and composes the guarded index with the signed offsets. A RIP-relative
 LEA can cause recursive descent to decode the tables themselves when the
-function extent includes them. In that case the resolver checks overlap on
-the candidate graph with both tables' storage and the composed edges. A real
-branch or independent root into those bytes still prevents recovery.
+function extent includes them and their bytes decode as code
+(`CFGBuilder::codeRefDecodesAsCode`). In that case the resolver checks overlap
+on the candidate graph with both tables' storage and the composed edges. A
+real branch or independent root into those bytes still prevents recovery.
 
 MSVC places an i386 switch's jump table in `.text` after its function, where
 the base relocations record its slots as instruction operands. No instruction
