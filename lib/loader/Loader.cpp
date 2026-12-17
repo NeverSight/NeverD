@@ -23,6 +23,7 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/MachO/MachOLoader.h"
+#include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/ObjectFileUtils.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/Limits.h"
@@ -30,6 +31,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/Magic.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -174,6 +176,9 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
   bool Headerless = false;
   bool SharedCache = false;
   bool BootImage = false;
+  // An NE header states 16-bit x86 code, which no other mode's reading of
+  // the bytes describes.
+  bool SixteenBit = false;
   if (Buffer) {
     // The loaders Loader::create picks for the file, in its order.
     const llvm::MemoryBufferRef Ref = (*Buffer)->getMemBufferRef();
@@ -190,6 +195,31 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
     } else if (linux_arm64::flatBootEntry(
                    llvm::arrayRefFromStringRef(Ref.getBuffer()))) {
       BootImage = true;
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               ne::hasNEHeader(Bytes)) {
+      // Its header names its format, which no loader of NeverD lifts: the
+      // bytes of its 16-bit code would read as some other mode's.
+      SixteenBit = true;
+      LoadCandidate Row;
+      Row.Row = LoadRow::NE;
+      Row.TheArch = Arch::X86;
+      Row.Bits = 16;
+      Row.First = true;
+      // The header names the system; identifying the file reads the rest
+      // of the module no further.
+      auto System = ne::readTargetSystem(Bytes);
+      Row.Description =
+          llvm::formatv(getLoadRowText(LoadRow::NE).data(),
+                        System ? ne::targetSystemName(*System)
+                               : llvm::StringRef("an unknown system"))
+              .str();
+      Row.Reason =
+          System
+              ? getLoadReasonText(LoadReason::SixteenBit).str()
+              : llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                              llvm::toString(System.takeError()))
+                    .str();
+      Rows.push_back(std::move(Row));
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -233,7 +263,7 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
     Binary.Bits = 64;
   }
   // When no header names a processor NeverD reads, only the bytes can.
-  if (Buffer && !SharedCache &&
+  if (Buffer && !SharedCache && !SixteenBit &&
       (Headerless || llvm::none_of(Rows, [](const LoadCandidate &Row) {
          return Row.Loadable;
        })))
@@ -290,6 +320,14 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
 }
 
 std::string Loader::describeRefusal(const std::filesystem::path &Path) {
+  if (auto Buffer = llvm::MemoryBuffer::getFile(
+          pathToUTF8(Path), /*IsText=*/false, /*RequiresNullTerminator=*/false);
+      Buffer &&
+      ne::hasNEHeader(llvm::arrayRefFromStringRef((*Buffer)->getBuffer())))
+    return pathToUTF8(Path) +
+           ": a segmented (NE) module for 16-bit Windows or OS/2; NeverD "
+           "reads its structure (neverd ne) but does not decode or lift its "
+           "16-bit x86 code";
   if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Name)
     return pathToUTF8(Path) +
            ": only its name ties it to EVM bytecode, a name other tools give "

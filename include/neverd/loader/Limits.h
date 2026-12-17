@@ -278,6 +278,14 @@ inline constexpr size_t kMaxCILInstructions = size_t(1) << 22;
 inline constexpr uint32_t kMaxCILSwitchTargets = uint32_t(1) << 20;
 inline constexpr uint32_t kMaxCILStackHeight = 0xFFFF;
 
+// lib/loader/NE/NEModule.cpp
+/// The most relocation records an NE module's segments may hold together,
+/// and the most locations their chains may patch together.  Each segment's
+/// table bounds its own records (64 Ki) and each chain its segment's bytes;
+/// these bound a module whose segments share bytes and records.
+inline constexpr uint32_t kMaxNERelocationRecords = uint32_t(1) << 20;
+inline constexpr uint32_t kMaxNEChainLocations = uint32_t(1) << 22;
+
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.
 inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;

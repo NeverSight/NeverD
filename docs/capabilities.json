@@ -15031,6 +15031,123 @@
       }
     },
     {
+      "id": "analysis.ne-module-structure",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory"
+      ],
+      "docs": [
+        "docs/ne.md"
+      ],
+      "limitations": [
+        "NeverD does not decode or lift 16-bit x86 code: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "A part the format does not allow (a segment's bytes past the file's end, a relocation's unknown kind or target, a chain that leaves its segment or repeats) is listed with its problem, not refused: whoever uses the part refuses it.",
+        "An OS/2 module's resources are its last segments; the reader reads the resource directory of Windows modules only.",
+        "Chains of more than one location, and low-byte, 48-bit and 32-bit relocations, are read as the format states them: no linker the reader was compared on writes them."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ReadsEveryTableOfALibrary",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.MalformedModulesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.PartsTheFormatDoesNotAllowKeepAProblem",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ModuleWideLimitsBoundWhatSharedSegmentsAsk",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ModuleWideLimitsBoundTheLocationsChainsPatch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.AnAutomaticDataSegmentPastTheTableNamesNone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.OnlyAnNEHeaderNamesTheFormat",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotDecodeItsCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [
+          "neverd ne",
+          "neverd ne --json"
+        ],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.cil-source-recovery",
       "kind": "analysis",
       "status": "experimental",
