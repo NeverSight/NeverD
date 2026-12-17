@@ -18237,7 +18237,11 @@ For linked i386 and amd64 Linux kernel ELFs, the loader indexes verified
 BUGFLAG_WARNING resumes at the next instruction. The warning still executes
 UD2; both source routes retain the file relocation, line and flags (or the
 compact record), with a memory clobber. A fatal BUG or unmarked UD2 remains
-terminal. A hard function boundary conflicting with a WARN is incomplete.
+terminal. Only a fatal entry with unchanged instruction and record bytes
+can justify a no-return marker on UD2. To rule out a return into adjacent
+cold code, the callee proof must cover every reachable path. A bare UD2 or
+an adjacent symbol alone does not prove the call cannot return.
+A hard function boundary conflicting with a WARN is incomplete.
 When successive conditions read the same word through the same SSA base
 and displacement and the second guards a BUG or WARN, both routes retain the
 two machine reads as volatile accesses. In particular, a flag tested by
@@ -18279,6 +18283,44 @@ needs its old high bits only if a use reads them. In HighIR a void return
 does not itself read result bits, but still evaluates observable operands.
 A null check on an indirect target does not identify the first argument
 of the call.
+
+For i386 regparm, a word pushed from a live-in register into a required
+stack slot of a fixed kernel call is not alignment padding. A variadic
+logger also consumes incoming words when its format proves the word
+count and the complete stack prefix agrees. Bind those words to the
+caller's registers, not to the logger's cdecl positions. Pushes beyond
+that prefix are not evidence of parameters. When a split continuation
+reads from its parent's EBP, its physical input list can also contain a
+forwarded register not read locally. Keep just the proven carriers in
+regparm order before the inherited inputs; do not fill unused positions.
+A bare return can also leave EAX unchanged on just one edge. In both x86 C projections
+an unambiguous embedded DWARF C definition can establish a void return
+when the symbol, entry and extent agree. A line match alone cannot.
+Such a definition outranks a libc name match, including when the last
+transfer is a tail jump. Explicit prototypes retain priority.
+A void exit does not observe a dead EAX merge. Calls that feed the merge
+still execute.
+
+For amd64, a typed BTF member can be a callback taking no arguments.
+A resumed WARN or a locked bit or logic update preserves the register
+holding the table pointer, not the contents of the table. A conflicting
+register write on either incoming edge invalidates the proof. String
+operations must also preserve the specific register being traced. A stack
+argument read in a loop needs a consistent entry offset on every backedge.
+Use the same proof to reserve space down to the deepest push, even in a
+branch laid out after an epilogue. A relative call offset alone is not
+an entry offset.
+
+The amd64 exception entry sequence has no CALL return PC at the top of
+the interrupted stack. When the vector, register save and stack switch
+agree, the call to `error_entry` consumes the error code or pushed
+sentinel, IP and CS after the six register arguments. A matching Xen
+pop/pop/jump shim first restores RCX and R11. An IRQ shim instead pushes
+the vector. These facts hold whether the jump is expanded or the vector
+is a separate function. At a verified transfer to `error_return`, read
+the saved words from the current frame after the handler, not from the
+original interrupted stack. This models the transfer, not all effects of
+the eventual exception return.
 
 On linked x86 XSTATE paths, the exception table and the instruction
 must agree. A plain EX_TYPE_IMM_REG writes a signed error to the recorded

@@ -34,6 +34,8 @@ class DWARFContext;
 
 namespace neverd {
 
+struct BinaryImage;
+
 enum class DWARFLoadTrust {
   InImage,
   UnauthenticatedCompanion,
@@ -122,6 +124,12 @@ bool hasDWARFUnits(const std::filesystem::path &Path);
 class DWARFDebugContext : public DebugContext {
 public:
   ~DWARFDebugContext() override;
+
+  /// Subset of the sorted entries with an unambiguous, signature-bearing
+  /// C definition matching a stated function in the same linked image.
+  static std::vector<va_t>
+  embeddedVoidDefinitions(const BinaryImage &Image,
+                          std::span<const va_t> Entries);
 
   /// \p RequiredArch picks the slice of a universal file, a .dSYM's among
   /// them, and refuses an object of another architecture.

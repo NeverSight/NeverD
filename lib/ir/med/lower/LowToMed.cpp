@@ -37,7 +37,6 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
-#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -2186,13 +2185,13 @@ MedFunc LowToMedConverter::convertFunction(
       MOp.IsTailCall = TailCall && (MOp.Opcode == NdOp::CALL ||
                                     MOp.Opcode == NdOp::INDIR_CALL ||
                                     MOp.Opcode == NdOp::RETURN);
-      if (MOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
-          LOp.Inputs[0].isConst() && LOp.Inputs[1].isConst() &&
-          canMarkTerminalTrap(static_cast<Intrinsic>(LOp.Inputs[0].Offset),
-                              LOp.Inputs[1].Offset) &&
+      // The verified LowIR boundary owns the image-specific proof. Only
+      // its terminal operation inherits it, not any materialized inputs.
+      if (MOp.Opcode == NdOp::INTRINSIC &&
           BoundaryIndex < LB.InstructionBoundaries.size()) {
         const auto &Boundary = LB.InstructionBoundaries[BoundaryIndex];
-        if (Boundary.FirstOp <= LowOpIndex &&
+        if (Boundary.Control == LowInstructionControl::Terminator &&
+            Boundary.FirstOp <= LowOpIndex &&
             LowOpIndex - Boundary.FirstOp + 1 == Boundary.OpCount)
           MOp.DoesNotReturn = isUnconditionalNoReturn(Boundary);
       }
@@ -2715,7 +2714,9 @@ MedFunc LowToMedConverter::convertFunction(
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
-          } else if (!TailCall && Image && TheArch == Arch::X64) {
+          } else if (Image && TheArch == Arch::X64 &&
+                     (!TailCall || Target == LinuxCalls->ExceptionReturn ||
+                      LinuxCalls->ExceptionFrames.contains(Func.Entry))) {
             // The selector can be copied or scheduled before unrelated
             // stores. Prove the complete AX value at the original occurrence
             // once per function, not from the bytes adjacent to each call.
@@ -2732,7 +2733,11 @@ MedFunc LowToMedConverter::convertFunction(
               if (auto It = XenSelectors->find(&LOp); It != XenSelectors->end())
                 Selector = It->second;
             }
-            if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector))
+            const bool SourceSite = SourceReturnProjectionEnabled &&
+                                    (!SourceEntryTypeHints ||
+                                     !SourceEntryTypeHints->contains(Target));
+            if (auto ABI =
+                    LinuxCalls->siteCall(Func, MB, MOp, Selector, SourceSite))
               BindKernel(*ABI);
           }
         } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {

@@ -55,6 +55,19 @@ inline bool hasValidMedIntrinsicId(const MedOp &Op) {
          Op.NumInputs <= Op.Inputs.size() && Op.Inputs.front().isConst();
 }
 
+/// Shape of a trap carrying an explicit no-return proof. Do not infer
+/// termination from the shape itself: unmarked UD2 has no such proof.
+inline bool hasTerminalTrapShape(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || Op.Output.Size ||
+      !Op.IntrinsicOutputs.empty())
+    return false;
+  if (Op.NumInputs == 1)
+    return Op.Inputs[0].ConstVal == unsigned(Intrinsic::Ud2);
+  return Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+         canMarkTerminalTrap(static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
+                             Op.Inputs[1].ConstVal);
+}
+
 inline bool powerPCFixedPointMedShapeIsValid(const MedOp &Op, Arch A,
                                              const ppc::FixedPoint &D) {
   return hasValidMedIntrinsicId(Op) && Op.NumInputs == 3 &&

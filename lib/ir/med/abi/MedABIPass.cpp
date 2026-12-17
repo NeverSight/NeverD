@@ -4085,6 +4085,18 @@ void recoverCallAbi(
       if (MaterializedJoin)
         StackDeltas.invalidate();
 
+      const bool MayForwardRegparm =
+          KernelRegparm && EntryBlock && !Func.ExactRegisterParameters &&
+          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
+          !Func.SkippedSSA;
+      const auto RegparmInput = [&](const MedVar &V) {
+        if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
+            !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
+          return false;
+        const auto Site = DefSites.find(V);
+        return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
+               med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff);
+      };
       // A call that takes every argument from the stack is passed nothing by
       // what a scratch register held at entry where this function takes no
       // parameter in it: the alignment `push eax` above a call's arguments
@@ -4109,11 +4121,21 @@ void recoverCallAbi(
                    V.RegOff < P.RegOff + std::max<uint16_t>(P.Size, 1);
           });
         };
+        // In a regparm kernel an incoming register may have no use except
+        // its push for an asmlinkage call. Keep a complete word only where
+        // the fixed callee consumes the slot. Forward below then binds the
+        // original entry register, not the outgoing cdecl position.
+        const auto ForwardedWord = [&](int K, const MedVar &V) {
+          return KernelStackPrefix && K < CalleeArgs && !HeaderVariadic &&
+                 !OpenVariadicArity && V.Size == TRI.PointerSize &&
+                 LocalRegparm && MayForwardRegparm && RegparmInput(V);
+        };
         bool OnTop = true;
         for (int K = MaxArgs - 1; K >= 0; --K) {
           if (!FoundMask[K] || !FromStackScan[K])
             continue;
-          if ((LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
+          if (ForwardedWord(K, Found[K]) ||
+              (LoggerWords && static_cast<size_t>(K) < *LoggerWords &&
                Found[K].Size == 4) ||
               !unsetIncoming(Found[K])) {
             OnTop = false;
@@ -5632,14 +5654,41 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
+      bool CompleteLogger = false;
+      // Discard adjacent locals only after the entire proved argument
+      // run is present. Wide conversions never supply this word bound.
+      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
+          *LoggerWords <= StackPart.size() &&
+          StackPartOffsets.size() == StackPart.size()) {
+        size_t I = 0;
+        while (I < *LoggerWords && StackPart[I].Size == 4 &&
+               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
+          ++I;
+        if (I == *LoggerWords) {
+          CompleteLogger = true;
+          StackPart.resize(I);
+          StackPartOffsets.resize(I);
+          // cdecl reaches the format through stack stores, not through
+          // LowToMed's register binder. Carry the same exact operands
+          // into HighC and LLVM only after proving every stack position.
+          if (LoggerPointers && I <= limits::kMaxBoundSourceCallArgs &&
+              Op.NumInputs == 1 && !Op.SourceCallHint &&
+              !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+              CI.Args.empty()) {
+            for (const auto &Word : StackPart)
+              Op.addInput(Word);
+            Op.ExactArguments = true;
+            Op.ExactPointerInputs = LoggerPointers;
+          }
+        }
+      }
       // i386 can move EDX:EAX to ECX:EDX or push an incoming word for
       // a later stack argument. Bind the original entry identity, not the
       // outgoing position. An unused register or a push around a call is
       // not an argument: require a consumed slot or an explicit setup
       // for a call without a summary.
-      if (LocalRegparm && EntryBlock && !Func.ExactRegisterParameters &&
-          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
-          !Func.SkippedSSA && FoundFP.empty()) {
+      if (MayForwardRegparm && FoundFP.empty() &&
+          (LocalRegparm || CompleteLogger)) {
         auto Forward = [&](MedVar V) {
           if (V.Size != TRI.PointerSize)
             return;
@@ -5655,12 +5704,7 @@ void recoverCallAbi(
             if (V.Size != 1 && V.Size != 2)
               return;
           }
-          if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-              !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
-            return;
-          const auto Site = DefSites.find(V);
-          if (!Site.Op || Site.Ambiguous || Site.Block != EntryBlock ||
-              !med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff))
+          if (!RegparmInput(V))
             return;
           // A subsequent slot may already have required a positional
           // placeholder. Fill that hole instead of adding a second
@@ -5687,8 +5731,13 @@ void recoverCallAbi(
                RegparmSetup[Slot] >= 0))
             Forward(IntPart[I]);
         }
-        if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
-            IntPart.size() == static_cast<size_t>(CalleeRegArgs))
+        // The variadic callee takes no registers, but the caller may
+        // have pushed its own regparm inputs into these proved slots.
+        if (CompleteLogger) {
+          for (const auto &Word : StackPart)
+            Forward(Word);
+        } else if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
+                   IntPart.size() == static_cast<size_t>(CalleeRegArgs))
           for (size_t I = 0;
                I < StackPart.size() && I < size_t(CalleeArgs - CalleeRegArgs);
                ++I)
@@ -5742,32 +5791,6 @@ void recoverCallAbi(
               CallLaneOps.push_back(std::move(Load));
               FoundFP.clear();
             }
-          }
-        }
-      }
-      // Discard adjacent locals only after the entire proved argument
-      // run is present. Wide conversions never supply this word bound.
-      if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
-          *LoggerWords <= StackPart.size() &&
-          StackPartOffsets.size() == StackPart.size()) {
-        size_t I = 0;
-        while (I < *LoggerWords && StackPart[I].Size == 4 &&
-               StackPartOffsets[I] == static_cast<int64_t>(4 * I))
-          ++I;
-        if (I == *LoggerWords) {
-          StackPart.resize(I);
-          StackPartOffsets.resize(I);
-          // cdecl reaches the format through stack stores, not through
-          // LowToMed's register binder. Carry the same exact operands
-          // into HighC and LLVM only after proving every stack position.
-          if (LoggerPointers && I <= limits::kMaxBoundSourceCallArgs &&
-              Op.NumInputs == 1 && !Op.SourceCallHint &&
-              !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
-              CI.Args.empty()) {
-            for (const auto &Word : StackPart)
-              Op.addInput(Word);
-            Op.ExactArguments = true;
-            Op.ExactPointerInputs = LoggerPointers;
           }
         }
       }
@@ -6113,6 +6136,26 @@ void recoverCallAbi(
       P.Size = DefaultIntegerLayout.SlotBytes;
       P.TheArch = TheArch;
       Func.Params.insert(ordinaryParameterEnd(), P);
+    }
+  }
+
+  // Inherited i386 frames have a sparse physical order: the regparm
+  // words read locally, then the nonstandard inputs ending in EBP.
+  // A word forwarded untouched can first become visible at call binding.
+  // Merge only those proved words, without filling unused EAX/EDX slots.
+  auto &EntryOrder = Func.IntegerArgumentRegisters;
+  if (KernelRegparm && !PromoteParams.empty() && !EntryOrder.empty() &&
+      EntryOrder.back() == x86reg::RBP && !Func.ExactRegisterParameters &&
+      !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
+      Func.MaxRegisterArguments < 0) {
+    size_t Pos = 0;
+    for (uint64_t Reg : Convention->AlternateRegisterOrder) {
+      if (EntryOrder[Pos] == Reg) {
+        ++Pos;
+      } else if (PromoteParams.count(Reg)) {
+        EntryOrder.insert(EntryOrder.begin() + Pos, Reg);
+        ++Pos;
+      }
     }
   }
 

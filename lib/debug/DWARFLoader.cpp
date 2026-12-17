@@ -19,6 +19,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/types/DWARFCallingConvention.h"
 
@@ -28,8 +29,12 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/DebugInfo/DWARF/DWARFAbbreviationDeclaration.h"
+#include "llvm/DebugInfo/DWARF/DWARFCompileUnit.h"
 #include "llvm/DebugInfo/DWARF/DWARFContext.h"
+#include "llvm/DebugInfo/DWARF/DWARFDataExtractor.h"
+#include "llvm/DebugInfo/DWARF/DWARFDebugArangeSet.h"
 #include "llvm/DebugInfo/DWARF/DWARFDie.h"
 #include "llvm/DebugInfo/DWARF/DWARFFormValue.h"
 #include "llvm/DebugInfo/DWARF/DWARFLocationExpression.h"
@@ -435,7 +440,7 @@ struct DWARFDebugContext::Impl {
   /// covering location is memory the frame base or ESP addresses; else none.
   SourceABIValueLocation parameterEntryLocation(llvm::DWARFDie Param,
                                                 va_t Entry) const;
-  DeclaredTypeResolution resolveDeclaredType(llvm::DWARFDie Die) const;
+  static DeclaredTypeResolution resolveDeclaredType(llvm::DWARFDie Die);
   llvm::DWARFDie declaredTypeDie(llvm::DWARFDie Die) const;
   AuthenticatedReturnValueState classifyReturnValue(llvm::DWARFDie Die,
                                                     int Depth = 0) const;
@@ -1829,7 +1834,7 @@ DWARFDebugContext::Impl::signatureType(llvm::DWARFDie Die,
 }
 
 DWARFDebugContext::Impl::DeclaredTypeResolution
-DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) const {
+DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) {
   using Resolution = DeclaredTypeResolution;
   std::vector<llvm::DWARFDie> Active;
   std::function<Resolution(llvm::DWARFDie, unsigned)> Resolve =
@@ -1906,6 +1911,129 @@ DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) const {
     return Result;
   };
   return Resolve(Die, 0);
+}
+
+// A linked image can carry the only evidence that a scratch return register
+// is not a result. Use the CU address index, not a full debug import: a
+// selection of one function should not materialize every DIE in a kernel.
+std::vector<va_t>
+DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
+                                           std::span<const va_t> Entries) {
+  if (Entries.empty() || !Image.isELF() || Image.IsRelocatable ||
+      Image.Raw.empty() || !Image.BytePatchRanges.empty())
+    return {};
+
+  llvm::DenseMap<va_t, const Symbol *> Symbols;
+  for (va_t Entry : Entries)
+    Symbols.try_emplace(Entry, nullptr);
+  for (const Symbol &S : Image.Symbols) {
+    if (!S.IsFunc || S.IsSection || S.IsBoundaryGuess ||
+        S.Origin != NameOrigin::Stated)
+      continue;
+    auto It = Symbols.find(S.Addr);
+    if (It == Symbols.end())
+      continue;
+    const Symbol *Old = It->second;
+    if (!S.Size || S.Name.empty() || !Image.isCodeRange(S.Addr, S.Size) ||
+        (Old && (S.Name != Old->Name || S.Size != Old->Size)))
+      Symbols.erase(It);
+    else
+      It->second = &S;
+  }
+  if (Symbols.empty())
+    return {};
+
+  llvm::StringMap<std::unique_ptr<llvm::MemoryBuffer>> Sections;
+  for (const Section &S : Image.Sections) {
+    llvm::StringRef Name(S.Name);
+    if (!Name.consume_front(".") || !Name.starts_with("debug_"))
+      continue;
+    if (!S.FileSz || S.FileOff > Image.Raw.size() ||
+        S.FileSz > Image.Raw.size() - S.FileOff || Sections.count(Name))
+      return {};
+    const auto Data =
+        llvm::ArrayRef<uint8_t>(Image.Raw).slice(S.FileOff, S.FileSz);
+    Sections[Name] =
+        llvm::MemoryBuffer::getMemBuffer(llvm::toStringRef(Data), Name, false);
+  }
+  if (!Sections.count("debug_info") || !Sections.count("debug_abbrev") ||
+      !Sections.count("debug_aranges"))
+    return {};
+
+  const uint8_t Width = Image.is64Bit() ? 8 : 4;
+  const bool Little = archLittleEndian(Image.Arch);
+  bool Failed = false;
+  auto Report = [&](llvm::Error E) {
+    Failed = true;
+    llvm::consumeError(std::move(E));
+  };
+  const auto Bytes = Sections["debug_aranges"]->getBuffer();
+  llvm::DWARFDataExtractor Data(Bytes, Little, Width);
+  llvm::DenseSet<uint64_t> Units;
+  llvm::DWARFDebugArangeSet Set;
+  for (uint64_t Off = 0; Off < Bytes.size();) {
+    if (auto E = Set.extract(Data, &Off, Report)) {
+      Report(std::move(E));
+      return {};
+    }
+    if (Failed || Set.getHeader().AddrSize != Width || Set.getHeader().SegSize)
+      return {};
+    for (const auto &Range : Set.descriptors()) {
+      auto It = llvm::lower_bound(Entries, Range.Address);
+      if (It != Entries.end() && *It - Range.Address < Range.Length) {
+        Units.insert(Set.getCompileUnitDIEOffset());
+        break;
+      }
+    }
+  }
+
+  auto Reader =
+      llvm::DWARFContext::create(Sections, Width, Little, Report, Report);
+  dwarf_loader_detail::SubprogramExtentRegistry Extents;
+  std::vector<va_t> Voids;
+  for (uint64_t Offset : Units) {
+    auto *Unit = Reader->getCompileUnitForOffset(Offset);
+    if (!Unit || Unit->getOffset() != Offset ||
+        Unit->getAddressByteSize() != Width)
+      return {};
+    if (auto E = Unit->tryExtractDIEsIfNeeded(false)) {
+      Report(std::move(E));
+      return {};
+    }
+    const auto Root = Unit->getUnitDIE();
+    if (Failed || !Root)
+      return {};
+    const auto Lang = Root.getLanguage();
+    if (!Lang ||
+        !llvm::dwarf::isC(static_cast<llvm::dwarf::SourceLanguage>(*Lang)))
+      continue;
+    for (auto Die : Root.children()) {
+      if (Die.getTag() != llvm::dwarf::DW_TAG_subprogram)
+        continue;
+      uint64_t Low, High, SectionIndex;
+      if (!Die.getLowAndHighPC(Low, High, SectionIndex) || Low >= High)
+        continue;
+      const dwarf_loader_detail::SubprogramRange Extent{Low, High};
+      Extents.insert(Low, {&Extent, 1});
+      const Symbol *S = Symbols.lookup(Low);
+      if (!S || S->Size != High - Low ||
+          Die.find(llvm::dwarf::DW_AT_declaration) ||
+          Die.find(llvm::dwarf::DW_AT_ranges) ||
+          Die.find(llvm::dwarf::DW_AT_entry_pc) ||
+          Impl::resolveDeclaredType(Die).TheStatus !=
+              Impl::DeclaredTypeResolution::Status::Absent ||
+          !describesOwnSignature(Die))
+        continue;
+      const char *Name = Die.getName(llvm::DINameKind::ShortName);
+      if (Name && Name == S->Name)
+        Voids.push_back(Low);
+    }
+  }
+  if (Failed)
+    return {};
+  Extents.finalize();
+  std::erase_if(Voids, [&](va_t Entry) { return Extents.isAmbiguous(Entry); });
+  return Voids;
 }
 
 llvm::DWARFDie

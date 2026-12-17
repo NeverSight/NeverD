@@ -64,10 +64,21 @@ struct X86LinuxCalls {
   llvm::DenseMap<va_t, X86LinuxCall> Direct;
   llvm::DenseSet<va_t> Pairs;
   std::optional<va_t> XenTrampoline;
+  std::optional<va_t> ExceptionReturn;
+  // idtentry_body and the Xen pop/pop/jump shim have no return PC.
+  struct ExceptionFrame {
+    va_t Site;
+    va_t Target;
+    unsigned Words;
+    bool Tail;
+  };
+  llvm::DenseMap<va_t, ExceptionFrame> ExceptionFrames;
+  const ExceptionFrame *exceptionTransfer(va_t Entry, const MedOp &Op) const;
   llvm::DenseSet<va_t> TaskPrinters;
-  std::optional<X86LinuxCall>
-  siteCall(const MedFunc &Caller, const MedBlock &Block, const MedOp &Call,
-           std::optional<uint64_t> XenSelector) const;
+  std::optional<X86LinuxCall> siteCall(const MedFunc &Caller,
+                                       const MedBlock &Block, const MedOp &Call,
+                                       std::optional<uint64_t> XenSelector,
+                                       bool Source) const;
   /// A selector carried through a preserved register can become an
   /// exact integer only after SSA copy and constant propagation.
   void refineXenArguments(MedFunc &Func) const;
