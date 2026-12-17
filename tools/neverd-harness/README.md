@@ -392,6 +392,19 @@ same text without searching. None of these actions sends a message or
 restores old attachments. Pending messages, goals and inherited turns are
 excluded.
 
+Select text in a question, reply or code block. **Quote** attaches the
+passage to the current draft without replacing what you typed. **Ask in
+side chat** opens a new side draft about it, leaving the main draft alone.
+In a side chat, you can quote or copy, not open a nested chat. Nothing is
+sent until you send the draft. **Tab** moves to the actions and **Esc**
+dismisses them. If the selection fills the pane, use the right-click menu.
+
+The chips above the composer show a snippet of each selection. Click a chip
+to read the captured text, including its original spacing and line breaks.
+**JSON** switches to the full reference and back. File references also
+open as text. Other references show their full records. The **×** on a chip
+removes only that reference. Scroll the chips if there are more than two rows.
+
 In the main or a side chat, hover or tab to **Edit message** under a question
 or answer. Edit the original Markdown in place. **Enter** adds a line;
 **Save** or **Ctrl+Enter** (**⌘Enter** on macOS) saves, and **Cancel** or

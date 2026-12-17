@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
+#include <QJsonDocument>
 #include <QLocale>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -1471,6 +1472,177 @@ ColumnLayout {
     QTRY_VERIFY(query() && query()->property("text").toString().isEmpty());
     item->setProperty("session", "second");
     QTRY_VERIFY(!query());
+  }
+
+  void actionsForSelectedText() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 480; height: 280
+    property string attached: ""
+    property string followUp: ""
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        function attachSelection(text, title, side) { list.attached = (side ? "side:" : "main:") + text }
+        function createSideChatFromSelection(text) { list.followUp = text }
+    }
+    messages: [
+        {id:"a", role:"assistant", text:"First **passage** here.\n\nSecond line.", status:"succeeded"},
+        {id:"b", role:"assistant", text:"More text.\n\n".repeat(30), status:"succeeded"}
+    ]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("SelectionTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(480, 280);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto eval = [list](const QString &exp) {
+      return QQmlExpression(qmlContext(list), list, exp).evaluate();
+    };
+    QTRY_VERIFY(eval("count == 2 && atYEnd").toBool());
+    eval("jumpToPrompt('a')");
+    QTRY_VERIFY(eval("atYBeginning").toBool());
+    auto *body = eval("itemAtIndex(0).messageBody").value<QQuickItem *>();
+    QVERIFY(body);
+    const auto find = [&](const char *id) { return visibleItem(list, id); };
+    const auto point = [&](int position) {
+      QRectF rect;
+      QMetaObject::invokeMethod(body, "positionToRectangle",
+                                Q_RETURN_ARG(QRectF, rect),
+                                Q_ARG(int, position));
+      return body->mapToScene(rect.center()).toPoint();
+    };
+    // Find also selects a passage. It must not spawn the pointer actions.
+    body->forceActiveFocus();
+    eval("itemAtIndex(0).messageBody.select(0, 5)");
+    QCOMPARE(body->property("selectedText").toString(), "First");
+    QVERIFY(!find("selectionActions"));
+    const auto start = point(6);
+    const auto end = point(13);
+    QVERIFY(end.x() > start.x());
+    const auto drag = [&](QPoint from, QPoint to) {
+      QTest::mousePress(&window, Qt::LeftButton, {}, from);
+      QTest::mouseMove(&window, (from + to) / 2);
+      QTest::mouseMove(&window, to);
+      QVERIFY(!find("selectionActions"));
+      QTest::mouseRelease(&window, Qt::LeftButton, {}, to);
+    };
+    drag(start, end);
+    QTRY_COMPARE(body->property("selectedText").toString(), "passage");
+    QTRY_VERIFY(find("copySelected") && find("askSelected"));
+    auto *bar = find("selectionActions");
+    QTRY_VERIFY(bar->width() > 0);
+    QVERIFY(bar->x() >= 0 && bar->x() + bar->width() <= list->width());
+    QVERIFY(bar->y() > start.y() && bar->y() + bar->height() <= list->height());
+    const auto click = [&](const char *id) {
+      auto *button = find(id);
+      QVERIFY(button);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    click("copySelected");
+    QTRY_COMPARE(QGuiApplication::clipboard()->text(), "passage");
+    QVERIFY(body->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!bar->isVisible());
+    QCOMPARE(body->property("selectedText").toString(), "passage");
+    drag(end, start);
+    QTRY_VERIFY(bar->isVisible());
+    click("askSelected");
+    QTRY_COMPARE(list->property("followUp").toString(), "passage");
+    QVERIFY(list->property("attached").toString().isEmpty());
+
+    drag(start, end);
+    QTRY_VERIFY(bar->isVisible());
+    QTest::keyClick(&window, Qt::Key_Tab);
+    QTRY_VERIFY(find("quoteSelected") &&
+                find("quoteSelected")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_COMPARE(list->property("attached").toString(), "main:passage");
+    QVERIFY(!bar->isVisible());
+    list->setProperty("sideContext", true);
+    list->setWidth(224);
+    QTRY_VERIFY(eval("atYBeginning").toBool());
+    drag(start, end);
+    QTRY_VERIFY(find("quoteSelected"));
+    QVERIFY(!find("askSelected"));
+    QTRY_VERIFY(bar->x() >= 0 && bar->x() + bar->width() <= list->width());
+    click("quoteSelected");
+    QTRY_COMPARE(list->property("attached").toString(), "side:passage");
+    drag(start, end);
+    QTRY_VERIFY(bar->isVisible());
+    eval("contentY += 20");
+    QTRY_VERIFY(!bar->isVisible());
+  }
+
+  void referencePreviewKeepsOriginalText() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/ContextChips.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *chips = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(480, 380);
+    chips->setWidth(225);
+    chips->setParentItem(window.contentItem());
+    const auto find = [&](const char *id) {
+      return visibleItem(window.contentItem(), id);
+    };
+    const QString excerpt = "<b>text</b>   remains\n   literal";
+    const QVariantMap first{
+        {"kind", "selection"}, {"title", "Passage"}, {"text", excerpt}};
+    const QVariantMap second{
+        {"kind", "selection"}, {"title", "Passage"}, {"text", "Other line"}};
+    chips->setProperty("references",
+                       QVariantList{first, second, first, second});
+    QSignalSpy removed(chips, SIGNAL(removeRequested(int)));
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTRY_VERIFY(find("reference:0") && find("reference:1"));
+    QTRY_VERIFY(chips->height() > 0 &&
+                chips->property("contentHeight").toReal() > chips->height());
+    QCOMPARE(find("reference:0")->property("text").toString(),
+             "<b>text</b> remains literal");
+    QCOMPARE(find("reference:1")->property("text").toString(), "Other line");
+    QVERIFY(QMetaObject::invokeMethod(find("reference:0"), "click"));
+    QTRY_VERIFY(find("referenceText") && find("referenceJson"));
+    QCOMPARE(find("referenceText")->property("text").toString(), excerpt);
+    QVERIFY(QMetaObject::invokeMethod(find("referenceJson"), "click"));
+    QTRY_COMPARE(
+        QJsonDocument::fromJson(
+            find("referenceText")->property("text").toString().toUtf8())
+            .toVariant()
+            .toMap(),
+        first);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!find("referenceText"));
+    QVERIFY(removed.isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(find("removeReference:1"), "click"));
+    QCOMPARE(removed.size(), 1);
+    QCOMPARE(removed[0][0].toInt(), 1);
   }
 
   void editMessagesInline() {

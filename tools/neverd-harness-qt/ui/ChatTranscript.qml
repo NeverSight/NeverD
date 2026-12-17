@@ -25,6 +25,7 @@ ListView {
         followTail = atYEnd
     }
     signal linkRequested(string link)
+    signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
     function isPrompt(entry) {
@@ -87,7 +88,7 @@ ListView {
     }
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
-    onHeightChanged: scheduleFollow()
+    onHeightChanged: { selection.dismiss(); scheduleFollow() }
     // A conversation of several turns is laid out from its first message, so
     // the end is found by going there again as the content is measured.
     // The messages near the end have to outlive those moves: one created
@@ -208,7 +209,7 @@ ListView {
     onMovementEnded: followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
-    onWidthChanged: scheduleFollow()
+    onWidthChanged: { selection.dismiss(); scheduleFollow() }
     model: messageModel
     ScrollBar.vertical: ThemedScrollBar {
         active: readingWheel.active || pressed || hovered || messageList.moving
@@ -246,6 +247,11 @@ ListView {
                         : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
         }
     }
+    SelectionActions {
+        id: selection
+        parent: messageList
+    }
+    onContentYChanged: if (selection.visible) selection.dismiss()
     delegate: Item {
         id: messageRow
         readonly property alias messageBody: messageText
@@ -346,8 +352,8 @@ ListView {
                                 wrapMode: TextEdit.Wrap
                                 font.pointSize: Theme.bodyPointSize
                                 color: Theme.text
-                                selectionColor: Theme.selection
-                                selectedTextColor: Theme.selectionText
+                                selectionColor: Theme.passageSelection
+                                selectedTextColor: Theme.passageSelectionText
                                 padding: 0
                                 leftPadding: editPanel.padding
                                 rightPadding: editPanel.padding
@@ -458,7 +464,31 @@ ListView {
                         visible: messageRow.fromUser || source.length > 0
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
-                        onReferenceRequested: text => messageList.backend.attachSelection(text, qsTr("Conversation selection"), messageList.sideContext)
+                        onReferenceRequested: text => {
+                            messageList.backend.attachSelection(text, qsTr("Conversation selection"), messageList.sideContext)
+                            messageList.focusComposerRequested()
+                        }
+                        // TextEdit finalizes the selection on release. Wait for it,
+                        // and never treat a find hit or stream reflow as a gesture.
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: {
+                                if (active) selection.dismiss()
+                                else Qt.callLater(selection.showFor, messageText)
+                            }
+                        }
+                        Keys.onReleased: event => {
+                            if (event.modifiers & Qt.ShiftModifier || event.matches(StandardKey.SelectAll))
+                                Qt.callLater(selection.showFor, messageText)
+                        }
+                        Keys.onTabPressed: event => {
+                            event.accepted = selection.source === messageText
+                            if (event.accepted) selection.focusFirst()
+                        }
+                        Keys.onEscapePressed: event => {
+                            event.accepted = selection.source === messageText
+                            if (event.accepted) selection.dismiss()
+                        }
                         onSideQuestionRequested: text => messageList.backend.createSideChatFromSelection(text)
                         streaming: messageRow.entry.status === "running"
                         onLinkRequested: link => messageList.linkRequested(link)

@@ -1790,6 +1790,17 @@ During analysis, you can ask for renames, comments or refined types.</source>
     </message>
 </context>
 <context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Цитировать</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Спросить в боковом чате</translation>
+    </message>
+</context>
+<context>
     <name>SideChatView</name>
     <message>
         <source>%1 · Waiting for approval</source>

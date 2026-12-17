@@ -5,6 +5,8 @@ import NeverD.Harness
 
 TextArea {
     id: composer
+    selectionColor: Theme.passageSelection
+    selectedTextColor: Theme.passageSelectionText
     property var commands: []
     property Item commandAnchor: composer
     readonly property var exportCommand: ({

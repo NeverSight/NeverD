@@ -2037,6 +2037,28 @@ the workbench.
   Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
   Resolve the newest matching message by ID, not a stale row number. Click
   the arrow itself and verify that it never triggers the row's insertion.
+- Do not turn every answer into a toolbar. After the reader selects a
+  passage, offer **Quote**, **Ask in side chat** and **Copy** beside it.
+  In a side chat, omit the nested chat action. Share the existing menu
+  handlers. A find result, a stream refresh and whitespace alone are not
+  requests for actions. Leave the document focused for copying; support
+  Tab and Escape. Test a drag in both directions, including release:
+  a Qt Quick PointHandler can see the release before TextEdit has finished
+  updating its selection. Keep the strip inside its own viewport and off
+  the selected lines. If just the last wrapped line would be covered, use
+  the space below it when possible. Drop labels before reducing targets,
+  and dismiss the strip when the passage scrolls away. Preserve the
+  right-click menu.
+- A reference needs to be recognizable **before** sending. Put an excerpt,
+  its type glyph and a separate remove target on a single chip. Fold
+  whitespace only on the chip, never in the captured text. Let long lists
+  scroll within two rows. Check two clips with the same title, exact spaces
+  and line breaks in the plain-text preview, the original JSON toggle,
+  removal by index and the unchanged draft in both chats. Do not render
+  captured markup. Quoting or opening a side draft must not submit it.
+- Use the paired passage-selection roles for conversation text, its editors
+  and the reference preview. Test them over code and bubbles. Preserve the
+  high-contrast highlight pair and the independent find marker.
 - Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
   same compact action row for both speakers. Load the raw Markdown editor
   only for the active message, separate from the composer. Check focus, IME,

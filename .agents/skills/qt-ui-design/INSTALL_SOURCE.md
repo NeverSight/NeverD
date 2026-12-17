@@ -148,3 +148,8 @@ Its actions keep NeverD's local edit behavior: Save does not send a message.
 Question navigation, live-edge labels and expandable usage were designed and
 checked against NeverD's own Qt conversation views. They reuse existing
 Codicons and theme roles; no third-party code or assets were imported.
+
+The passage actions and draft reference previews are local Harness designs.
+The comparison used the [desktop commands](https://learn.chatgpt.com/docs/app/commands)
+for side chat and find. The strip reuses NeverD's existing context-menu
+actions and bundled Codicons. No external assets or source were added.

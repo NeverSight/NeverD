@@ -1790,6 +1790,17 @@ Pendant l’analyse, vous pouvez demander des renommages, des commentaires ou de
     </message>
 </context>
 <context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Citer</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Demander dans le chat latéral</translation>
+    </message>
+</context>
+<context>
     <name>SideChatView</name>
     <message>
         <source>%1 · Waiting for approval</source>

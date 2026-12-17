@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.50"
+  version: "1.51"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Place matched actions inside the message bubble and keep them visible as long edits scroll."
+  changelog: "Surface actions at a deliberate text selection and make draft references recognizable before sending."
 ---
 # Qt UI Design
 
@@ -31,7 +31,10 @@ actual surface. Inspect the whole edit bubble, not just its buttons. Match
 the visible right and bottom gutters. Test a long translation and a draft
 that scrolls without moving Save and Cancel. Test keyboard
 focus after editing and when reopening a side draft. Keep finding text and
-recalling a prompt separate.
+recalling a prompt separate. Select real text with the pointer in both
+transcripts. Compare quoting it, asking in a side chat and copying it with
+finding the same words. Preview two references with the same title and
+confirm which one will be removed before clicking.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

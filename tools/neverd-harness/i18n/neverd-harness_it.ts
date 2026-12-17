@@ -1790,6 +1790,17 @@ Durante l’analisi puoi chiedere ridenominazioni, commenti o tipi più precisi.
     </message>
 </context>
 <context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Cita</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Chiedi nella chat laterale</translation>
+    </message>
+</context>
+<context>
     <name>SideChatView</name>
     <message>
         <source>%1 · Waiting for approval</source>

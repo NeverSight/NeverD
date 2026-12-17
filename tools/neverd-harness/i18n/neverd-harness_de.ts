@@ -1790,6 +1790,17 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
     </message>
 </context>
 <context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Zitieren</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Im Seitenchat fragen</translation>
+    </message>
+</context>
+<context>
     <name>SideChatView</name>
     <message>
         <source>%1 · Waiting for approval</source>

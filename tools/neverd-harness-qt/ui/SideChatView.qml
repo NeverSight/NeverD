@@ -79,6 +79,7 @@ ColumnLayout {
     ChatTranscript {
         id: messageList
         onReuseRequested: prompt => composer.insertPrompt(prompt)
+        onFocusComposerRequested: composer.forceActiveFocus()
         backend: view.backend
         sideContext: true
         Layout.fillWidth: true; Layout.fillHeight: true

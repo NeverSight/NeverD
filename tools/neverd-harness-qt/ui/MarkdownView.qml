@@ -18,8 +18,8 @@ TextEdit {
     persistentSelection: true
     wrapMode: TextEdit.Wrap
     color: markdown ? Theme.prose : Theme.text
-    selectedTextColor: Theme.selectionText
-    selectionColor: Theme.selection
+    selectedTextColor: Theme.passageSelectionText
+    selectionColor: Theme.passageSelection
     readonly property real codePointSize: Theme.codePointSize
     font.pointSize: markdown ? Theme.bodyPointSize : codePointSize
     font.hintingPreference: Font.PreferNoHinting
@@ -50,6 +50,8 @@ TextEdit {
             select(backwards ? end : start, backwards ? start : end)
         }
     }
+    function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n")) }
+    function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
     function copyMessage() { renderer.copySource() }
     // The workspace batches deltas already. Show the first chunk now
     // instead of putting another timer between it and the document.
@@ -195,7 +197,7 @@ TextEdit {
         ThemedMenuItem { text: qsTr("Copy code block"); enabled: renderer.hasCodeAt(messageMenu.codePosition); onTriggered: renderer.copyCodeAt(messageMenu.codePosition) }
         ThemedMenuItem { text: qsTr("Copy original text"); onTriggered: view.copyMessage() }
         ThemedSeparator { visible: view.canReference || view.canAskSide }
-        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.referenceRequested(view.selectedText.replace(/\u2029/g, "\n")) }
-        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.sideQuestionRequested(view.selectedText.replace(/\u2029/g, "\n")) }
+        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.attachSelection() }
+        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.askAboutSelection() }
     }
 }

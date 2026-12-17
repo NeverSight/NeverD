@@ -1790,6 +1790,17 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
     </message>
 </context>
 <context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Citar</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Preguntar en el chat lateral</translation>
+    </message>
+</context>
+<context>
     <name>SideChatView</name>
     <message>
         <source>%1 · Waiting for approval</source>

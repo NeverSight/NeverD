@@ -96,6 +96,10 @@ QtObject {
     readonly property color selectedText: chrome("ListSelectionText")
     readonly property color selection: chrome("Highlight")
     readonly property color selectionText: chrome("HighlightedText")
+    // Softer, opaque selection across bubbles, prose and code. In contrast
+    // modes keep the platform's paired highlight colors, including the ink.
+    readonly property color passageSelection: highContrast ? selection : Qt.tint(content, tint(focusBorder, light ? 0.30 : 0.52))
+    readonly property color passageSelectionText: highContrast ? selectionText : emphasis
     // A search hit isn't a user selection. Reuse the workbench's warm
     // listing match without changing the user's selection or code palette.
     readonly property color findMark: highContrast ? selection : appearance.themeColor("ListingHighlight", mode)

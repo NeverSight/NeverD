@@ -155,6 +155,7 @@ Surface {
             Layout.leftMargin: -readingInset
             Layout.rightMargin: -readingInset
             onReuseRequested: prompt => composer.insertPrompt(prompt)
+            onFocusComposerRequested: composer.forceActiveFocus()
             backend: conversation.backend
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
             Layout.fillWidth: true
