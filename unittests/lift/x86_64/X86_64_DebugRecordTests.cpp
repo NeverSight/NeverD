@@ -130,6 +130,60 @@ int main(int c, char **v) {
 #endif
 }
 
+// A program passes its callback to clone, whose header types the parameter
+// `int (*)(void *)`, while LLVM C's definition of the callback types its
+// result as the machine returns it.  The callback converts to the
+// parameter's type, as HighC passes it: LLVM C passed an incompatible
+// function pointer.
+TEST_F(X86_64_DebugRecords, ACallbackTakesTheTypeItsHeaderParameterHas) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("clone_callback.c");
+  std::ofstream(Program) << R"c(
+#define _GNU_SOURCE
+#include <sched.h>
+#include <signal.h>
+static int child(void *arg) { return *(int *)arg; }
+int main(int c, char **v) {
+  (void)v;
+  static char stack[65536];
+  int x = c;
+  return clone(child, stack + sizeof stack, SIGCHLD, &x);
+}
+)c";
+  const auto Executable = tmpFile("clone_callback");
+  const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
+                                              "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "clone_callback_llvm.c" : "clone_callback_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    ASSERT_NE(Source.find("clone("), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types",
+              "-Werror=incompatible-function-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
 // A position-dependent program that takes qsort's address makes its PLT
 // entry the routine's canonical address: the program defines that entry by
 // the routine's name, and the entry calls the import, which the unit then

@@ -7897,13 +7897,21 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     if (HeaderInteger &&
         libc::isObjectPointerParameter(Library.Name, ArgIdx, libcVariant()))
       Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
+    // A function, or a function pointer, converts to the type a header's
+    // function pointer parameter has, as HighC passes it: the unit's
+    // definition types its result and parameters as the machine passes
+    // them, which need not be the header's (clone's `int (*)(void *)`).
     else if (const auto Function =
-                 HeaderInteger ? libc::functionPointerParameter(
-                                     Library.Name, ArgIdx, libcVariant())
-                               : std::nullopt)
-      Argument = Null ? "0"
-                      : "(" + std::string(*Function) + ")(uintptr_t)(" +
-                            Argument + ")";
+                 HeaderInteger || (Library && !Library.Prototype &&
+                                   Operand->getType()->isPointerTy())
+                     ? libc::functionPointerParameter(Library.Name, ArgIdx,
+                                                      libcVariant())
+                     : std::nullopt)
+      Argument =
+          Null ? "0"
+          : Integer
+              ? "(" + std::string(*Function) + ")(uintptr_t)(" + Argument + ")"
+              : "(" + std::string(*Function) + ")(" + Argument + ")";
     // A parameter the runtime's tables type takes an integer converted to
     // its pointer, and an address converted to its integer: one the text
     // spells, or a value of pointer type (`__vfprintf_chk`'s flag, which the
