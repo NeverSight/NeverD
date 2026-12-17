@@ -331,6 +331,69 @@ int main(int c, char **v) { return use(c, v); }
 // converts only by a cast; slot_move moves a 16-byte array member as one
 // value, which C neither reads nor assigns as one.  Both writers' C must be
 // C: each wrote one of them as a plain assignment.
+// struct sigaction beside sigaction() is spelled by its tag wherever it is a
+// type; LLVM C spells it so in the text it wrote, and turned the string
+// "sigaction failed" its comment quotes into "struct sigaction failed".
+TEST_F(X86_64_DebugRecords, ATagSpellingLeavesStringsAsTheyAre) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("sigaction_string.c");
+  std::ofstream(Program) << R"c(
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+__attribute__((noinline)) void fail(const char *m, int n) {
+  fwrite(m, 1, n, stderr);
+  abort();
+}
+__attribute__((noinline)) int install(int sig, const struct sigaction *sa) {
+  if (sigaction(sig, sa, 0) != 0)
+    fail("sigaction failed", 16);
+  return 0;
+}
+static void handler(int s) { (void)s; }
+int main(void) {
+  struct sigaction sa = {0};
+  sa.sa_handler = handler;
+  return install(SIGINT, &sa);
+}
+)c";
+  const auto Executable = tmpFile("sigaction_string");
+  const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
+                                              "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "sigaction_string_llvm.c" : "sigaction_string_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    EXPECT_NE(Source.find("\"sigaction failed\""), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("struct sigaction failed"), std::string::npos)
+        << Source;
+    // The parameter is the record, spelled by its tag.
+    EXPECT_NE(Source.find("struct sigaction* sa"), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
 TEST_F(X86_64_DebugRecords, MembersTakeOnlyWhatCAssignsThem) {
   ASSERT_TRUE(fs::exists(debugRecordsObj())) << debugRecordsObj();
   for (const bool LLVM : {false, true}) {
