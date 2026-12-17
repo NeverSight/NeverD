@@ -3280,6 +3280,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.data-pointer-scan": "experimental",
                 "analysis.ir-view.instruction-anchors": "experimental",
                 "analysis.materialized-image-sections": "experimental",
+                "analysis.ne-module-structure": "experimental",
                 "analysis.object-inspector": "experimental",
                 "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
@@ -3330,6 +3331,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "python": [],
                 "cli": [],
                 "json": ["neverd_wasm_recover_json_v1"],
+            },
+            "analysis.ne-module-structure": {
+                "c": [],
+                "python": [],
+                "cli": ["neverd ne", "neverd ne --json", "neverd ne --code"],
+                "json": [],
             },
             "analysis.object-inspector": {
                 "c": [
