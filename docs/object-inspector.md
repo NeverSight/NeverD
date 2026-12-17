@@ -157,6 +157,7 @@ enabled. The executable reports availability for its own build.
 | native | dyld-cache / shared-cache | arm64e | cache | Yes | — | — | — | Main cache and subcache coordinates |
 | native | firmware / extracted-members | selected | image | Yes | — | — | — | Select the extracted image or raw mapping |
 | native | firmware / outer-container | selected | container | — | — | — | — | No common outer writer or container reader |
+| native | ne / windows,os2 | x86-16 | image | — | — | — | — | Structure and 16-bit code listed by neverd ne |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |
