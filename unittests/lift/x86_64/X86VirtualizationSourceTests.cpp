@@ -4255,11 +4255,13 @@ TEST(X86LinuxKernelSource,
   using limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
   struct Case {
     bool Guard, Overwrite, Wrapper;
+    bool Shift = false;
   };
-  for (auto [Guard, Overwrite, Wrapper] :
+  for (auto [Guard, Overwrite, Wrapper, Shift] :
        {Case{false, false, false}, Case{true, false, false},
         Case{false, true, false}, Case{true, true, false},
-        Case{true, false, true}}) {
+        Case{true, false, true}, Case{true, false, false, true}}) {
+    SCOPED_TRACE(Shift);
     SCOPED_TRACE(Wrapper);
     SCOPED_TRACE(Guard);
     SCOPED_TRACE(Overwrite);
@@ -4273,6 +4275,7 @@ TEST(X86LinuxKernelSource,
                                        Code.size() - After);
     };
     const auto First = Call();
+    const auto Sibling = Shift ? Call() : 0;
     // ECX is scratch. Once the relay's arity is known the recovered
     // register count must describe only the operands that survived.
     if (!Guard && !Overwrite)
@@ -4292,6 +4295,17 @@ TEST(X86LinuxKernelSource,
       Bind(After);
       Code.insert(Code.end(), {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
     }
+    const auto MoveToThird = [&] {
+      Code.insert(Code.end(), {0x89, 0xd1,         // mov ecx,edx
+                               0xba, 1, 0, 0, 0}); // mov edx,1
+    };
+    const auto Alternate = Code.size();
+    if (Shift) {
+      Bind(Sibling);
+      MoveToThird();
+      Call();
+      Code.push_back(0xc3);
+    }
     const auto Relay = Code.size();
     Bind(Second);
     // The initial local prefix is either empty or just EAX.
@@ -4302,12 +4316,26 @@ TEST(X86LinuxKernelSource,
       Code.insert(Code.end(), {0xba, 9, 0, 0, 0});
     if (Wrapper)
       Code.insert(Code.end(), {0x89, 0xd0}); // mov eax,edx
+    if (Shift)
+      MoveToThird();
     const auto Last = Call();
     if (Guard)
       Code[Branch - 1] = Code.size() - Branch;
     Code.push_back(0xc3);
     const auto Inner = Code.size();
     Bind(Last);
+    if (Shift) {
+      // Two callers hand off a third word. Only the first two register
+      // words are read locally; the third moves to another consumer.
+      Bind(Relay - 1);
+      Code.insert(Code.end(), {0x01, 0xd0,   // add eax,edx
+                               0x74, 9,      // je ret
+                               0x89, 0xc8,   // mov eax,ecx
+                               0x31, 0xc9}); // xor ecx,ecx
+      const auto Next = Call();
+      Code.push_back(0xc3);
+      Bind(Next);
+    }
     if (Wrapper) {
       // This extra body forwards EAX but never reads it locally. Treating
       // its empty prefix as an arity of zero loses the caller's EDX.
@@ -4324,7 +4352,9 @@ TEST(X86LinuxKernelSource,
     for (size_t K = 0; K < Calls.size(); ++K)
       I.addSymbol("leaf_" + std::to_string(K), Entry + Leaves + 3 * K, 3, true);
     I.addSymbol("relay", Entry + Relay, Inner - Relay, true);
-    if (Wrapper)
+    if (Shift)
+      I.addSymbol("alternate", Entry + Alternate, Relay - Alternate, true);
+    if (Wrapper || Shift)
       I.addSymbol("wrapper", Entry + Inner, Consumer - Inner, true);
     I.addSymbol("inner", Entry + Consumer, 3, true);
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {

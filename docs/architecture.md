@@ -18290,16 +18290,19 @@ ordinary breadth-first reads run out, keep at most one queued consumer
 per direct callee: the first non-preserving direct call before a write to
 the next register. These reads still share the descendant operation limit
 and never expand the queue. Only publish a body whose local register
-prefix covers the missing word and which does not itself need another
-such read. A second wrapper's empty prefix would otherwise suppress
+prefix covers the missing word and any higher argument register written
+before that call, without requiring another such read. A reshuffle such
+as moving the second word to the third register is not evidence that
+two registers suffice. A partial prefix would otherwise suppress
 unrelated callers' setup. Only ABI recovery can prove that a consumer
 needs the word and the incoming value reaches it. Do not infer arguments
 from the extra read itself.
 
 An untyped amd64 ELF callback cannot acquire an argument from a merge
 of call clobbers and unbound entry scratch. When the target is loaded
-in the call block, a trailing register with no setup there needs a
-value on every path. Preserve declared inputs and actual writes. HighC
+in the call block, each register in the trailing run with no setup there
+needs a value on every path. Preserve declared inputs, actual writes
+and the positions of gaps before later established arguments. HighC
 carries the predecessor setup's SSA identity through its argument scan
 so a loop merging only clobbers cannot regrow an input rejected by MedIR.
 This scan stops at a preceding ordinary call: a predicate leaving its

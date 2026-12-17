@@ -1253,29 +1253,42 @@ bool hasRegparmPrefix(const MedFunc &F, llvm::ArrayRef<uint64_t> Order,
   return true;
 }
 
+struct RegparmConsumer {
+  va_t Target;
+  size_t RequiredWords;
+};
+
 /// An omitted regparm callee may forward words it never reads locally.
 /// Its initial register prefix (possibly empty) then gives only a lower
 /// bound. Request the first consumer's body, not an extra argument: normal
 /// call recovery must still prove both register demand and reaching value.
-std::optional<va_t> regparmForwardingTarget(const MedFunc &F,
-                                            llvm::ArrayRef<uint64_t> Order) {
+std::optional<RegparmConsumer>
+regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   if (F.Params.size() >= Order.size() ||
       !hasRegparmPrefix(F, Order, F.Params.size()))
     return std::nullopt;
   const uint64_t Next = Order[F.Params.size()];
+  size_t Words = F.Params.size() + 1;
   for (const MedBlock &B : F.Blocks)
     for (const MedOp &Op : B.Ops) {
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         if (Op.PreservesCallerSaved)
           continue;
         if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
-          return Op.Inputs[0].ConstVal;
+          return RegparmConsumer{Op.Inputs[0].ConstVal, Words};
         return std::nullopt;
       }
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == Next &&
-          Op.Output.Size &&
-          !med_calling_conv_detail::isEntryLiveInCopy(Op, Next))
+      if (Op.Output.Kind != MedVar::Reg || !Op.Output.Size ||
+          med_calling_conv_detail::isEntryLiveInCopy(Op, Op.Output.RegOff))
+        continue;
+      if (Op.Output.RegOff == Next)
         return std::nullopt;
+      // A wrapper can forward EAX while moving EDX to ECX. Accepting a
+      // two-word consumer there would discard the moved argument, even
+      // for other callers of the same target.
+      for (size_t I = Words; I < Order.size(); ++I)
+        if (Op.Output.RegOff == Order[I])
+          Words = I + 1;
     }
   return std::nullopt;
 }
@@ -1415,8 +1428,8 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         const MedFunc &F = *Signatures[I];
         if (auto T = regparmForwardingTarget(
                 F, Convention->AlternateRegisterOrder)) {
-          auto &Words = RequiredPrefix[*T];
-          Words = std::max(Words, F.Params.size() + 1);
+          auto &Words = RequiredPrefix[T->Target];
+          Words = std::max(Words, T->RequiredWords);
         }
       }
       std::erase_if(Pending,

@@ -5294,6 +5294,23 @@ void recoverCallAbi(
                   fixedArityCalleeName(*Img, FuncNames, RelocationSymbols, Op));
               Found != ArityBounds->end())
             ArityBound = Found->second;
+        // For a locally loaded SysV callback, find the entire suffix
+        // lacking setup on some path. A later established argument still
+        // fixes the positions of all preceding slots. Targets selected
+        // on different incoming edges need not have the same signature.
+        size_t PartialTail = IntPart.size();
+        if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+            TargetLoadBase && Op.NumInputs == 1 &&
+            DefSites.find(Op.Inputs[0]).Block == &Blk) {
+          while (PartialTail) {
+            const int Slot = IntPartSlots[PartialTail - 1];
+            if (Slot <= 0 || Slot < Known || SetInBlock[Slot] ||
+                !PartialCallbackRegister(IntPart[PartialTail - 1],
+                                         IntParamRegs[Slot]))
+              break;
+            --PartialTail;
+          }
+        }
         for (size_t I = 0; I < IntPart.size(); ++I) {
           if (IntPartSlots[I] < Known)
             continue;
@@ -5303,21 +5320,12 @@ void recoverCallAbi(
           // PHI. A clobber on one arm cannot establish a trailing argument
           // of an untyped callback. An explicit write (including a W view)
           // or a declared input still owns its slot.
-          // A SysV callback loaded at this call cannot establish a trailing
-          // argument from a PHI that carries a call kill on one path. Keep
-          // explicit setups, positional gaps before later writes, and
-          // declared arguments. A target chosen on different incoming
-          // edges need not have the same signature.
-          const bool LoadedCallbackTail =
-              TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
-              TargetLoadBase && IntPartSlots[I] > 0 &&
-              I + 1 == IntPart.size() && Op.NumInputs == 1 &&
-              DefSites.find(Op.Inputs[0]).Block == &Blk;
           const bool PartialSetup =
-              (TheArch == Arch::AArch64 || LoadedCallbackTail ||
-               (TheArch == Arch::ARM && IntPartSlots[I] > 0)) &&
-              !SetInBlock[IntPartSlots[I]] &&
-              PartialCallbackRegister(Argument, Register);
+              I >= PartialTail ||
+              ((TheArch == Arch::AArch64 ||
+                (TheArch == Arch::ARM && IntPartSlots[I] > 0)) &&
+               !SetInBlock[IntPartSlots[I]] &&
+               PartialCallbackRegister(Argument, Register));
           const bool LeftByCall =
               PartialSetup ||
               callLeftovers().containsForRegister(Argument, Register);
