@@ -3552,9 +3552,18 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               Defined && Expected->Kind != NdTypeKind::Array
                   ? declaredTypedef(Expected)
                   : std::nullopt;
-          if (!Defined)
-            if (const auto Portable =
-                    c_library::portableScalarParameterType(*Callee, I);
+          // A direct call converts to the declaration the unit gives its
+          // callee under the identifier it calls (portableExternDeclaration);
+          // a call through a pointer has none of its own, and converts to
+          // its callee's portable declaration.
+          const llvm::StringRef Declared = CalleeIsTarget
+                                               ? llvm::StringRef(Callee->Name)
+                                               : llvm::StringRef(Name);
+          if (!Defined &&
+              (CalleeIsTarget ||
+               !portableExternDeclaration(*Callee, Declared).empty()))
+            if (const auto Portable = c_library::portableScalarParameterType(
+                    *Callee, Declared, I);
                 !Portable.empty())
               Spelled = Portable.str();
           // A selected source declaration can spell an integer pointee as
@@ -3567,7 +3576,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
               Expected->Pointee && Expected->Pointee->Kind == NdTypeKind::Int &&
               llvm::StringRef(Expected->Pointee->SourceName)
                   .starts_with("__typeof__(__builtin_choose_expr(") &&
-              !c_library::portableScalarDeclaration(*Callee, Name).empty();
+              !portableExternDeclaration(*Callee, Name).empty();
           // Those declarations convert as they say; any other the unit
           // declares takes an object pointer of another type by a cast to
           // its parameter's.
@@ -6522,15 +6531,23 @@ int HighCWriter::debugSymRichness(const FunctionSym &FS) const {
   return Score;
 }
 
+llvm::StringRef
+HighCWriter::portableExternDeclaration(const FunctionSym &FS,
+                                       llvm::StringRef Identifier) const {
+  const auto Declaration = c_library::portableScalarDeclaration(FS, Identifier);
+  return !Declaration.empty() && positionalDebugSignature(FS)
+             ? Declaration
+             : llvm::StringRef();
+}
+
 std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
                                               const std::string &Identifier,
                                               llvm::StringRef ExternName,
                                               bool PairResult) const {
   const std::string HeaderPrefix =
       "extern " + c_library::headerConvention(FS, Opts.TheArch).str();
-  if (const auto Declaration =
-          c_library::portableScalarDeclaration(FS, Identifier);
-      !Declaration.empty() && positionalDebugSignature(FS))
+  if (const auto Declaration = portableExternDeclaration(FS, Identifier);
+      !Declaration.empty())
     return HeaderPrefix + Declaration.str();
   if (const auto Floating =
           libc::floatingCallArguments(FS, Opts.TheArch, Opts.Format, Dbg);

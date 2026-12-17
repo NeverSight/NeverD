@@ -870,6 +870,11 @@ public:
   /// first, so another signature cannot type them by position.
   bool positionalDebugSignature(const FunctionSym &FS,
                                 const HighExpr *Call = nullptr) const;
+  /// The portable declaration the unit declares \p FS by under
+  /// \p Identifier (debugExternPrototype), whose parameters' spellings a
+  /// call's arguments convert to, or empty.
+  llvm::StringRef portableExternDeclaration(const FunctionSym &FS,
+                                            llvm::StringRef Identifier) const;
   TypeRef debugParamType(const MedVar &V) const;
   TypeRef declaredRecordPointee(const HighExpr &Base) const;
   std::optional<std::pair<const HighExpr *, uint64_t>>

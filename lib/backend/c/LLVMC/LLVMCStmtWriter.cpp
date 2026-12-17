@@ -7828,8 +7828,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
           WordInteger || PointerSpelling || Operand->getType()->isPointerTy()
               ? "(uintptr_t)"
               : "";
-      const llvm::StringRef Spelled =
-          c_library::portableScalarParameterType(*SourceImport, ArgIdx);
+      const llvm::StringRef Spelled = c_library::portableScalarParameterType(
+          *SourceImport, SourceImport->Name, ArgIdx);
       std::string Projected =
           "(" + (Spelled.empty() ? declarationToC(Type, "") : Spelled.str()) +
           ")" + Bridge + "(" + Argument + ")";
