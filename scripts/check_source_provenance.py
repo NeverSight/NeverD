@@ -425,6 +425,17 @@ class HistoryAllowance:
 
 HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
+        path="THIRD_PARTY_NOTICES.md",
+        rule="provenance-phrase",
+        commits=frozenset({"390f97e2f3e25a5afa2b792cab3725e979e01336"}),
+        line="include model identifiers and numeric limits adapted from",
+        reason=(
+            "The replaced CLIProxyAPI attribution is followed by the registry "
+            "permalink at 88bc4f757c09e2604cd84a1215f2c0dc0d5ff461. The notice "
+            "retains the link, copyright and MIT license."
+        ),
+    ),
+    HistoryAllowance(
         path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",
         rule="private-path",
         commits=frozenset({

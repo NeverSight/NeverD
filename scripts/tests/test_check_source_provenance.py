@@ -379,6 +379,26 @@ class ProvenanceScanTests(unittest.TestCase):
         )
 
 
+class ReviewedModelNoticeTests(unittest.TestCase):
+    def test_only_the_replaced_attribution_in_the_notice_patch_is_allowed(self) -> None:
+        path = "THIRD_PARTY_NOTICES.md"
+        line = "include model identifiers and numeric limits adapted from"
+        commit = "390f97e2f3e25a5afa2b792cab3725e979e01336"
+        self.assertEqual(provenance._scan_text(
+            path, line, provenance.RULES, history_commit=commit), [])
+        for name, text, revision in (
+            (path, line, None),
+            (path, line, "0" * 40),
+            (path, line + " elsewhere", commit),
+            ("other.md", line, commit),
+        ):
+            with self.subTest(name=name, text=text, revision=revision):
+                findings = provenance._scan_text(
+                    name, text, provenance.RULES, history_commit=revision)
+                self.assertEqual(len(findings), 1)
+                self.assertIn("provenance-phrase", findings[0])
+
+
 class ReviewedRunnerHistoryTests(unittest.TestCase):
     PATH = "scripts/tests/test_first_fatal_snapshots.py"
     ADDED = "db077ee2cb8a5fbb8d9431a3e385fbebfc47e4f1"
