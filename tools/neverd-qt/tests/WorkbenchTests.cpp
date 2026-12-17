@@ -124,7 +124,6 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
-#include <QThread>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -136,6 +135,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QThread>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
