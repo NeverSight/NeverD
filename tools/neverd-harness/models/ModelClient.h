@@ -47,6 +47,9 @@ public:
                     const QJsonObject &body);
   void cancel();
   bool running() const { return !Reply.isNull(); }
+  bool streamingText() const {
+    return running() && Streaming && Codec->plainTextStream();
+  }
   bool awaitingOutput() const {
     return running() && Streaming && Codec->progressEvents() == 0;
   }

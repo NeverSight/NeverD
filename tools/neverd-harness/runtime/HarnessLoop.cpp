@@ -378,6 +378,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // A preflight summary counts towards usage but is not the first reply
     // to the user. Consume eligibility only on a non-summary response.
     const bool firstChatReply = std::exchange(AllowTextContinuation, false);
+    const bool shortAnswer = firstChatReply && RequestedShorterReply;
     const bool chatReply =
         PendingSteers.isEmpty() &&
         (firstChatReply || RecoveringOverflow || !ContinuationPrefix.isEmpty());
@@ -385,7 +386,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // remember the wire contract, never the discarded reasoning itself.
     if (chatReply && turn.TextOnly &&
         Profile.Protocol == ModelProtocol::ChatCompletions &&
-        (turn.OutputLimited || !ContinuationPrefix.isEmpty() ||
+        (turn.OutputLimited || shortAnswer || !ContinuationPrefix.isEmpty() ||
          turn.Interrupted != ModelTurn::Interruption::None) &&
         !turn.Output.isEmpty() &&
         turn.Output.first().toObject()["reasoning_content"].isString())
@@ -412,7 +413,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       complete({}, reason, true, visibleDraft());
       return;
     }
-    if (!ContinuationPrefix.isEmpty() && !acceptContinuation(turn))
+    if ((shortAnswer || !ContinuationPrefix.isEmpty()) &&
+        !acceptContinuation(turn))
       return;
     // An explicit input rejection is not an output cutoff. Only the first,
     // untouched chat request may be retried, and only after a smaller
@@ -502,11 +504,16 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
               QTimer::singleShot(0, this, &HarnessLoop::next);
             return;
           }
+          // Reasoning exhausted the allowance before any public prose.
+          // This is still the user's first text answer, but the one
+          // length recovery is spent. Keep its hint out of Current.
+          AllowTextContinuation = true;
+          VisibleTools = {};
         }
         RequestedShorterReply = true;
-        if (!StreamedText.isEmpty() && !OutputSchema)
+        if (!AllowTextContinuation && !StreamedText.isEmpty() && !OutputSchema)
           emit textDelta("\n\n");
-        if (PendingSteers.isEmpty())
+        if (!AllowTextContinuation && PendingSteers.isEmpty())
           Current.append(ProviderCodec::message(
               "user", "The previous reply reached the output limit before it "
                       "finished, so none of it was used. Reason briefly, then "
@@ -541,7 +548,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // The isolated completion did not see the full session or tool schemas.
     // Charge both calls, but don't calibrate the next chat to that smaller
     // input.
-    if (ContinuationPrefix.isEmpty())
+    if (ContinuationPrefix.isEmpty() && !shortAnswer)
       Usage.observe(Profile.Protocol, turn.Usage, nextRequest,
                     PlainChat ? RequestEstimate : 0);
     else
@@ -647,13 +654,18 @@ bool HarnessLoop::needsTextOnlyHistory(const QJsonArray &groups) const {
 }
 
 QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
-  QJsonArray input{
-      ProviderCodec::message("user", Prompt),
-      ProviderCodec::message("assistant", ContinuationPrefix),
-      ProviderCodec::message(
-          "user", "Continue exactly where the text stopped. Return only the "
-                  "missing text, without repeating the opening or calling "
-                  "tools. Finish concisely in this reply.")};
+  QJsonArray input{ProviderCodec::message("user", Prompt)};
+  if (ContinuationPrefix.isEmpty()) {
+    input.append(ProviderCodec::message(
+        "user", "The previous reply reached the output limit. Reason briefly "
+                "and give a shorter reply in plain text."));
+  } else {
+    input.append(ProviderCodec::message("assistant", ContinuationPrefix));
+    input.append(ProviderCodec::message(
+        "user", "Continue exactly where the text stopped. Return only the "
+                "missing text, without repeating the opening or calling "
+                "tools. Finish concisely in this reply."));
+  }
   // Rebuild recent public pairs only. Reusing native items here could
   // expose reasoning, an attached file, or a partial tool exchange.
   auto available = (Profile.ContextTokens - Profile.OutputTokens -
@@ -706,7 +718,11 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   const auto skip = replayLength(ContinuationPrefix, turn.Text);
   const auto suffix = QStringView(turn.Text).mid(skip);
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
-    finishOutputLimit(turn.TextOnly ? turn.Text : QString{}, turn.TextOnly);
+    // A shorter retry can end with public prose and an incomplete call.
+    // Show the prose once, but never merge or persist that mixed response.
+    const bool show =
+        turn.TextOnly || (turn.OutputLimited && ContinuationPrefix.isEmpty());
+    finishOutputLimit(show ? turn.Text : QString{}, turn.TextOnly);
     return false;
   }
   turn.Text.replace(0, skip, ContinuationPrefix);
@@ -1544,7 +1560,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
   }
   QJsonObject previous;
   if (!SessionPath.isEmpty() &&
-      !ProjectStore::readJson(SessionPath, previous, error, true)) {
+      !ProjectStore::readJson(SessionPath, previous, error, true,
+                              AllowTextContinuation ? &ChatBase : nullptr)) {
     complete({}, error);
     return;
   }
@@ -1919,7 +1936,8 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
-  if (!ContinuationPrefix.isEmpty() || RecoveringOverflow) {
+  const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
+  if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     const auto input = RecoveringOverflow
                            ? history(Checkpoint, PastGroups, Current)
@@ -2887,7 +2905,18 @@ bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
   const auto snapshot = contextSnapshot(answer, items);
   Usage.TextOnlyHistory =
       snapshot["usage"].toObject()["textOnlyHistory"].toBool();
-  return ProjectStore::writeJson(SessionPath, snapshot, error);
+  return ProjectStore::writeJson(
+      SessionPath, snapshot, error,
+      PlainChat && !Completing && !CompactOnly ? &ChatBase : nullptr);
+}
+std::optional<QByteArray> HarnessLoop::streamingChatBase() const {
+  if (!PlainChat || Completing || Cancelling || Usage.Compacting ||
+      (!AllowTextContinuation && !RecoveringOverflow &&
+       ContinuationPrefix.isEmpty()) ||
+      Current.size() != 1 || !PendingSteers.isEmpty() ||
+      !Client.streamingText())
+    return std::nullopt;
+  return ChatBase;
 }
 void HarnessLoop::recordOperation(const ModelToolCall &call) {
   // Updating the checklist or retrying delivery is not a new observation.
@@ -3236,15 +3265,21 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
     PublicReply = !Cancelling && !QStringView(draft).trimmed().isEmpty();
   if (!SessionPath.isEmpty() && !Current.isEmpty()) {
     QString summary = text;
-    if (!error.isEmpty())
-      summary = PublicReply ? "Unfinished reply:\n" + draft
-                            : text + "\nUnfinished task: " + error;
     QJsonArray items = Current;
-    if (!error.isEmpty() && !Calls.isEmpty())
-      ProviderCodec::toolResults(Profile.Protocol, items, Calls,
-                                 interruptedResults());
-    if (!error.isEmpty())
-      items.append(ProviderCodec::message("assistant", summary));
+    if (!error.isEmpty()) {
+      if (PlainChat && !PublicReply && items.size() == 1 && Calls.isEmpty()) {
+        // Keep the checkpoint and usage, not a synthetic assistant error
+        // or a lone question saved during preflight.
+        items = {};
+      } else {
+        summary = PublicReply ? "Unfinished reply:\n" + draft
+                              : text + "\nUnfinished task: " + error;
+        if (!Calls.isEmpty())
+          ProviderCodec::toolResults(Profile.Protocol, items, Calls,
+                                     interruptedResults());
+        items.append(ProviderCodec::message("assistant", summary));
+      }
+    }
     QString storageError;
     if (!persist(summary, items, storageError)) {
       interrupted = false;

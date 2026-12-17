@@ -278,6 +278,10 @@
         <translation>停止済み</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>中断しました。この下書きはモデルのコンテキストに追加されませんでした。再利用する部分をコピーしてください。</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>このターンは中断されました。自動では再開されません。</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</source>
         <translation>解析の証拠を保存できません：%1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>中断された調査の更新が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>中断されたツール呼び出しのバッチが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>中断されたツール呼び出しの識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>保留中のツール呼び出しが無効です。</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>復元できる会話プランがありません。</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>チェックポイントの保存後に調査プランが変更されました。</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>保存済みの Harness コンテキストが無効です。</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>解析対象はもう存在しません。</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>リンクされたレポートを復元できません：%1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>保留中のレポートが無効です。</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>中断されたレポートが保存済みの書き込み記録と一致しません：%1。続行する前にファイルを確認してください。</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

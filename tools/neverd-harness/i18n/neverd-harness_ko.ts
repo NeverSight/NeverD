@@ -278,6 +278,10 @@
         <translation>중지됨</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>중단되었습니다. 이 초안은 모델 컨텍스트에 추가되지 않았습니다. 다시 사용할 내용을 복사하세요.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>이번 응답이 중단되었습니다. 자동으로 재개되지 않습니다.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</source>
         <translation>분석 증거를 저장할 수 없습니다: %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>중단된 조사 업데이트가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>중단된 도구 호출 묶음이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>중단된 도구 호출 식별자가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>대기 중인 도구 호출이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>복구할 대화 계획이 없습니다.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>체크포인트를 저장한 후 조사 계획이 변경되었습니다.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>저장된 에이전트 컨텍스트가 잘못되었습니다.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>분석 대상이 더 이상 존재하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>연결된 보고서를 복구할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>대기 중인 보고서가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>중단된 보고서가 저장된 쓰기 기록과 일치하지 않습니다: %1. 계속하기 전에 파일을 확인하세요.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

@@ -177,7 +177,9 @@ bool HarnessController::commitConversation(const SessionKey &session,
   const auto *project = findProject(session.ProjectId);
   if (!project)
     return false;
-  if (!ProjectStore::saveConversation(*project, value, error, session.Id)) {
+  if (!ProjectStore::saveConversation(
+          *project, ResearchRuntime::autosave(value, Runtimes.value(session)),
+          error, session.Id)) {
     emit operationError(error);
     return false;
   }

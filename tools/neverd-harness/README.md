@@ -1533,6 +1533,10 @@ useful checkpoint, Harness can answer with the original history. A malformed
 HTTP 200 JSON response or empty Chat Completions choices array on this
 preflight uses the same single correction as an invalid checkpoint. If that
 fails, the original history and last committed checkpoint remain intact.
+An empty JSON object, a Chat stream ending with `[DONE]` without a finish
+reason, or an explicit in-stream `server_error` supplies no checkpoint to
+correct. On an optional preflight Harness checks whether it can send the
+original question directly, without another summary request.
 Fallback requires a measured baseline, space for the full output and safety
 margin, and a local estimate that fits. Harness does not retry compaction on
 that question. If there is not enough room or the provider then rejects the
@@ -1775,14 +1779,30 @@ disabled for drafts containing code fences. Ordinary repeated lines and
 partial matches are not trimmed. Both requests count toward usage. Stop
 cancels the continuation.
 
-If the continuation hits the limit again or the service is unavailable,
+If thinking consumes the output allowance before any answer is visible,
+the same one recovery request asks for a shorter text answer instead. It
+uses the same public history, without a partial assistant message. Neither
+the short-answer instruction nor the continuation instruction becomes a
+user turn in the conversation.
+
+If either recovery hits the limit again or the service is unavailable,
 the next message can pick up from the saved public text, even after reopening
 the chat. This also applies when a plain text stream ends without its final
-event, times out, disconnects or exceeds a byte limit. Harness labels the
-saved text as unfinished, without sending the
-diagnostic or the temporary continuation instruction back as part of the
-answer. The original message still shows its interrupted or failed status.
-No extra request is made to recover the draft.
+event (including an early `[DONE]`), reports an in-stream `server_error`,
+times out, disconnects or exceeds a byte limit. Harness labels the saved
+text as unfinished. Failures without usable text do not insert a synthetic
+assistant error into future requests. The transcript still shows the
+interrupted or failed status.
+
+After an unexpected exit, reopening a main or side chat sends no request.
+Harness can restore an autosaved, unfinished public text reply and its
+question once, without changing a newer composer draft. It checks the
+session, run, saved messages and preceding context before doing so. A newer
+commit takes precedence. If the records no longer match or the context is
+unreadable, the transcript identifies the skipped draft so you can copy
+what you need. Text that had not reached autosave cannot be recovered.
+This does not resume cancelled work, replay operations or reconstruct
+private reasoning.
 
 DeepSeek's `aborted` and `insufficient_system_resource` stops leave an
 interrupted reply with a service-specific explanation. They do not trigger
@@ -1795,7 +1815,7 @@ partial operation. The context meter explains when this affects the current
 history. Choose **New conversation** there to start with clean history; the
 original chat remains available.
 
-For other requests, including an empty response at the limit, Harness asks
+For other requests that reach the output limit, Harness asks
 once for a shorter reply instead. Both recovery paths use the short-reply
 policy without switching thinking back on. If the limit is reached again, the chat
 marks the reply **interrupted**, not failed or complete. Public text stays
@@ -2077,15 +2097,15 @@ refused and must be registered explicitly as another object/version.
 ## Verification
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers 96 earlier fault and control
-scenarios plus 25 for timings and accounting, deferred confirmation, and
-background summary reuse and invalidation. It checks request contents and counts, visible status, drafts,
+Python 3.10+ (standard library only). It covers the previous 121 fault and
+control scenarios plus 56 for public text recovery, optional summary
+failures and interrupted autosaves. It checks request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
 ```sh
 ctest --test-dir build-harness -C Release -R '^NeverDHarness\.ChatReplay$' --output-on-failure
 # Focus on one group, for example:
-python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group quality
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
 ```
 
 `deepSeekCompressionMeasurements` in the model tests compares four fixed

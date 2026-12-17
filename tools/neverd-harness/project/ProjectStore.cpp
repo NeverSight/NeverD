@@ -145,8 +145,10 @@ bool ProjectStore::verifyReport(const QString &directory, const QString &runId,
 }
 
 bool ProjectStore::readJson(const QString &path, QJsonObject &value,
-                            QString &error, bool optional) {
+                            QString &error, bool optional, QByteArray *digest) {
   value = {};
+  if (digest)
+    digest->clear();
   if (optional && !QFileInfo::exists(path))
     return true;
   QFile file(path);
@@ -161,18 +163,21 @@ bool ProjectStore::readJson(const QString &path, QJsonObject &value,
     return false;
   }
   QJsonParseError parse;
-  const auto document = QJsonDocument::fromJson(file.readAll(), &parse);
+  const auto bytes = file.readAll();
+  const auto document = QJsonDocument::fromJson(bytes, &parse);
   if (parse.error != QJsonParseError::NoError || !document.isObject()) {
     error = Text::tr("Invalid JSON state file %1: %2")
                 .arg(path, parse.errorString());
     return false;
   }
   value = document.object();
+  if (digest)
+    *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   return true;
 }
 
 bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
-                             QString &error) {
+                             QString &error, QByteArray *digest) {
   const QByteArray bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
   if (bytes.size() > kMaxStateBytes) {
     error = Text::tr("State exceeds %1 bytes; the existing file was not "
@@ -191,6 +196,8 @@ bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
     error = Text::tr("Cannot save %1: %2").arg(path, file.errorString());
     return false;
   }
+  if (digest)
+    *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   return true;
 }
 
@@ -623,6 +630,8 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
         (message["status"] == "partial" && message["role"] != "assistant") ||
         (message.contains("inherited") && !message["inherited"].isBool()) ||
         (message.contains("edited") && !message["edited"].isBool()) ||
+        (message.contains("contextSkipped") &&
+         !message["contextSkipped"].isBool()) ||
         !message.value("objectId").isString() ||
         !QDateTime::fromString(message.value("createdAt").toString(),
                                Qt::ISODateWithMs)

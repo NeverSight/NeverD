@@ -278,6 +278,10 @@
         <translation>Остановлено</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Ответ прерван. Этот черновик не добавлен в контекст модели. Скопируйте текст, который хотите использовать повторно.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>Текущий запрос прерван. Он не возобновится автоматически.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</source>
         <translation>Не удалось сохранить свидетельства анализа: %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>Недопустимое прерванное обновление исследования.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>Недопустимый пакет прерванных вызовов инструментов.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>Недопустимый идентификатор прерванного вызова инструмента.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>Недопустимый ожидающий вызов инструмента.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>Нет плана беседы для восстановления.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>План исследования изменился после сохранения контрольной точки.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>Некорректный сохранённый контекст агента.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>Объект анализа больше не существует.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>Не удалось восстановить связанный отчёт: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>Недопустимый ожидающий отчёт.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>Прерванный отчёт не соответствует сохранённым данным записи: %1. Перед продолжением проверьте файл.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

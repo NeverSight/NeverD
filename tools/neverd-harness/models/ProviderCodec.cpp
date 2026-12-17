@@ -232,8 +232,10 @@ bool ProviderCodec::event(const QByteArray &data,
       Completed = true;
     // Compatible gateways can append this marker after a protocol completion
     // event. It cannot replace that event in Responses or Messages.
-    if (!Completed)
+    if (!Completed) {
       Error = "Unexpected stream terminator.";
+      InterruptedChat = Protocol == ModelProtocol::ChatCompletions;
+    }
     return Error.isEmpty();
   }
   QJsonParseError parse;
@@ -247,8 +249,14 @@ bool ProviderCodec::event(const QByteArray &data,
   const QString type = obj["type"].toString();
   if (obj.contains("error")) {
     Final = obj;
-    Error =
-        obj["error"].toObject()["message"].toString("Model returned an error.");
+    const auto error = obj["error"].toObject();
+    Error = error["message"].toString("Model returned an error.");
+    // An explicit server interruption can end a successful HTTP stream.
+    // Do not treat an arbitrary error (especially a refusal) as a cutoff.
+    InterruptedChat =
+        Protocol == ModelProtocol::ChatCompletions &&
+        error["code"] == "server_error" &&
+        (!error.contains("type") || error["type"] == "server_error");
     ProviderFailed = true;
     return false;
   }
@@ -418,6 +426,11 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
+    if (InterruptedChat && plainTextStream()) {
+      r.Interrupted = ModelTurn::Interruption::Stream;
+      r.UnfinishedTextStream = true;
+      r.UsageIncomplete = true;
+    }
     r.Output = Final["output"].toArray();
     r.TextOnly = r.OutputLimited && !NonTextOutput;
     for (const auto &item : r.Output) {
@@ -520,6 +533,11 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     const auto choices = object["choices"].toArray();
     if (choices.isEmpty()) {
       result.Error = "Missing model completion choice.";
+      // An empty envelope carries neither a response to correct nor a
+      // provider decision. A nonempty, unrecognized object still fails.
+      if (object.isEmpty())
+        result.Interrupted = ModelTurn::Interruption::EmptyEnvelope;
+      result.TextOnly = false;
       result.MalformedResponse = object["choices"].isArray();
       return result;
     }

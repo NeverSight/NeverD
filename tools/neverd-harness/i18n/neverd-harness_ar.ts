@@ -278,6 +278,10 @@
         <translation>متوقف</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>انقطع الرد. لم تُضف هذه المسودة إلى سياق النموذج. انسخ أي نص ترغب في استخدامه مجددًا.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>انقطعت هذه الجولة ولن تُستأنف تلقائيًا.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</source>
         <translation>تعذّر حفظ أدلة التحليل: %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>تحديث البحث المتوقف غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>دفعة استدعاءات الأدوات المتوقفة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>معرّف استدعاء الأداة المتوقف غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>استدعاء الأداة المعلّق غير صالح.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>لا تتوفر خطة محادثة لاستعادتها.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>تغيّرت خطة البحث منذ حفظ نقطة التحقق.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>سياق الوكيل المحفوظ غير صالح.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>لم يعد كائن التحليل موجودًا.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>تعذّر استرداد تقرير مرتبط: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>التقرير المعلّق غير صالح.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>لا يطابق التقرير المتوقف سجل الكتابة المحفوظ: %1. تحقّق من الملف قبل المتابعة.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

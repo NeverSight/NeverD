@@ -278,6 +278,10 @@
         <translation>Stopped</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>Interrupted. This turn will not resume automatically.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</translation>
         <translation>Unable to save analysis evidence: %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>Invalid interrupted research update.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>Invalid interrupted tool batch.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>Invalid interrupted tool identity.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>Invalid pending tool call.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>No conversation plan is available for recovery.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>The research plan changed since the saved checkpoint.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>Invalid saved Harness context.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>The analysis object no longer exists.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>Cannot recover a linked report: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>Invalid pending report.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>The interrupted report does not match the saved write: %1. Check the file before continuing.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

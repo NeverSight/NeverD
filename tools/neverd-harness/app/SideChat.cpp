@@ -54,59 +54,63 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             SaveTimer.start();
             emit messagesChanged();
           });
-  connect(
-      &Runtime, &ResearchRuntime::finished, this,
-      [this](QString text, const QString &error, bool cancelled) {
-        if (Runtime.compactOnly()) {
-          if (!cancelled && !error.isEmpty())
-            emit operationError(error);
-          else if (!cancelled)
-            emit compacted(text);
-          emit runChanged();
-          emit finished();
-          if (!queuePaused())
-            QTimer::singleShot(0, this, &SideChat::nextInputRequested);
-          return;
-        }
-        auto messages = Conversation["messages"].toArray();
-        for (qsizetype i = 0; i < messages.size(); ++i) {
-          auto message = messages[i].toObject();
-          if (message["status"] == "pending") {
-            message["status"] = "interrupted";
-            messages[i] = message;
-          }
-        }
-        Conversation["messages"] = messages;
-        if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
-            draftContext().isEmpty() && pendingInputs().isEmpty())
-          Conversation["draft"] = Runtime.rejectedPrompt();
-        if ((cancelled || !error.isEmpty() ||
-             !Runtime.reviewError().isEmpty()) &&
-            (Runtime.resultStatus() != "interrupted" ||
-             !pendingInputs().isEmpty()))
-          Conversation["queuePaused"] = true;
-        if (!error.isEmpty()) {
-          if (text.isEmpty())
-            text = answer(MessageId);
-          if (!text.isEmpty())
-            text += "\n\n";
-          text += error;
-        }
-        updateAnswer(text, Runtime.resultStatus(), false, Runtime.turnUsage());
-        QString storageError;
-        if (!flush(storageError))
-          emit operationError(storageError);
-        emit messagesChanged();
-        emit runChanged();
-        emit finished();
-        emit draftChanged();
-        if (error.isEmpty() && !cancelled && !queuePaused())
-          QTimer::singleShot(0, this, &SideChat::nextInputRequested);
-      });
+  connect(&Runtime, &ResearchRuntime::finished, this,
+          [this](QString text, const QString &error, bool cancelled) {
+            if (Runtime.compactOnly()) {
+              if (!cancelled && !error.isEmpty())
+                emit operationError(error);
+              else if (!cancelled)
+                emit compacted(text);
+              emit runChanged();
+              emit finished();
+              if (!queuePaused())
+                QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+              return;
+            }
+            auto messages = Conversation["messages"].toArray();
+            for (qsizetype i = 0; i < messages.size(); ++i) {
+              auto message = messages[i].toObject();
+              if (message["status"] == "pending") {
+                message["status"] = "interrupted";
+                messages[i] = message;
+              }
+            }
+            Conversation["messages"] = messages;
+            if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
+                draftContext().isEmpty() && pendingInputs().isEmpty())
+              Conversation["draft"] = Runtime.rejectedPrompt();
+            if ((cancelled || !error.isEmpty() ||
+                 !Runtime.reviewError().isEmpty()) &&
+                (Runtime.resultStatus() != "interrupted" ||
+                 !pendingInputs().isEmpty()))
+              Conversation["queuePaused"] = true;
+            if (!error.isEmpty()) {
+              if (text.isEmpty())
+                text = answer(MessageId);
+              if (!text.isEmpty())
+                text += "\n\n";
+              text += error;
+            }
+            updateAnswer(text, Runtime.resultStatus(), false,
+                         Runtime.turnUsage());
+            QString storageError;
+            if (!flush(storageError))
+              emit operationError(storageError);
+            emit messagesChanged();
+            emit runChanged();
+            emit finished();
+            emit draftChanged();
+            if (error.isEmpty() && !cancelled && !queuePaused())
+              QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+          });
 }
 bool SideChat::load(QString &error) {
   if (!ProjectStore::readConversation(ProjectValue, Conversation, error, Id))
     return false;
+  QString recoveryError;
+  if (!ResearchRuntime::recoverChat(ProjectValue, Id, Conversation,
+                                    recoveryError))
+    emit operationError(recoveryError);
   const auto title = conversationTitle(Conversation);
   if (!title.isEmpty())
     Title = title;
@@ -168,7 +172,9 @@ bool SideChat::flush(QString &error) {
   SaveTimer.stop();
   if (!Dirty)
     return true;
-  if (!ProjectStore::saveConversation(ProjectValue, Conversation, error, Id))
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(Conversation, &Runtime),
+          error, Id))
     return false;
   Dirty = false;
   return true;
@@ -317,20 +323,21 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     return false;
   }
   if (AutomaticTitles && firstQuestion) {
-    requestConversationTitle(*this, profile, key, input->Text,
-                             [this](const QString &title) {
-                               auto updated = Conversation;
-                               updated["generatedTitle"] = title;
-                               QString error;
-                               if (!ProjectStore::saveConversation(
-                                       ProjectValue, updated, error, Id)) {
-                                 emit operationError(error);
-                                 return;
-                               }
-                               Conversation = updated;
-                               Title = title;
-                               emit titleChanged();
-                             });
+    requestConversationTitle(
+        *this, profile, key, input->Text, [this](const QString &title) {
+          auto updated = Conversation;
+          updated["generatedTitle"] = title;
+          QString error;
+          if (!ProjectStore::saveConversation(
+                  ProjectValue, ResearchRuntime::autosave(updated, &Runtime),
+                  error, Id)) {
+            emit operationError(error);
+            return;
+          }
+          Conversation = updated;
+          Title = title;
+          emit titleChanged();
+        });
   }
   emit runChanged();
   return true;

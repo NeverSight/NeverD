@@ -49,6 +49,11 @@ class ResearchRuntime final : public QObject {
   Q_OBJECT
 public:
   explicit ResearchRuntime(QObject *parent = nullptr);
+  // Only the on-disk transcript carries the receipt for an in-flight reply.
+  static QJsonObject autosave(QJsonObject conversation,
+                              const ResearchRuntime *runtime);
+  static bool recoverChat(const Project &project, const QString &session,
+                          QJsonObject &conversation, QString &error);
   bool compact(const Project &project, const ModelProfile &profile,
                const QString &key, const QString &session, bool side,
                QString &error);

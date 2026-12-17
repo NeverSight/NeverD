@@ -790,26 +790,28 @@ bool HarnessController::beginRequest(const SessionKey &session,
     return false;
   }
   if (AutomaticTitles && firstQuestion) {
-    requestConversationTitle(*runtime, Profile, key, options.UserPrompt,
-                             [this, session](const QString &title) {
-                               // The active chat, its draft and the answer may
-                               // all have changed.
-                               const auto *target =
-                                   findProject(session.ProjectId);
-                               auto current = Conversations.find(session);
-                               if (!target || current == Conversations.end())
-                                 return;
-                               auto updated = current.value();
-                               updated["generatedTitle"] = title;
-                               QString error;
-                               if (!ProjectStore::saveConversation(
-                                       *target, updated, error, session.Id)) {
-                                 emit notice(error);
-                                 return;
-                               }
-                               current.value() = updated;
-                               emit workspaceChanged();
-                             });
+    requestConversationTitle(
+        *runtime, Profile, key, options.UserPrompt,
+        [this, session](const QString &title) {
+          // The active chat, its draft and the answer may
+          // all have changed.
+          const auto *target = findProject(session.ProjectId);
+          auto current = Conversations.find(session);
+          if (!target || current == Conversations.end())
+            return;
+          auto updated = current.value();
+          updated["generatedTitle"] = title;
+          QString error;
+          if (!ProjectStore::saveConversation(
+                  *target,
+                  ResearchRuntime::autosave(updated, Runtimes.value(session)),
+                  error, session.Id)) {
+            emit notice(error);
+            return;
+          }
+          current.value() = updated;
+          emit workspaceChanged();
+        });
   }
   emit workspaceChanged();
   if (session == activeSession()) {

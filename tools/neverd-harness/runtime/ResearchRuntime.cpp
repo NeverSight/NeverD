@@ -18,8 +18,10 @@
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
 #include "project/MemoryStore.h"
+#include "project/ProjectStore.h"
 #include "project/ResearchPlan.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -32,6 +34,17 @@
 namespace neverd::harness {
 namespace {
 QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+// Bind the two visible records (including their run/message IDs) to the
+// context *before* the answer. A later commit makes this receipt stale.
+QString chatReceipt(const QString &project, const QString &session,
+                    const QJsonArray &messages, const QByteArray &base) {
+  const QJsonArray pair{project, session, messages.at(messages.size() - 2),
+                        messages.last()};
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  hash.addData(base);
+  hash.addData(QJsonDocument(pair).toJson(QJsonDocument::Compact));
+  return QString::fromLatin1(hash.result().toHex());
+}
 /// A failure to start \p object's analysis as the model reads it.  The
 /// provider and the file check quote the location the Harness passed them;
 /// the model knows the object by its name, and is not told where the host
@@ -55,6 +68,83 @@ QString argument(const QObject *,
 }
 } // namespace
 ResearchRuntime::ResearchRuntime(QObject *parent) : QObject(parent) {}
+QJsonObject ResearchRuntime::autosave(QJsonObject conversation,
+                                      const ResearchRuntime *runtime) {
+  if (!runtime || !runtime->Running || !runtime->PlainTurn || !runtime->Root)
+    return conversation;
+  const auto base = runtime->Root->streamingChatBase();
+  const auto messages = conversation.value("messages").toArray();
+  if (!base || messages.size() < 2)
+    return conversation;
+  const auto reply = messages.last().toObject();
+  const auto user = messages.at(messages.size() - 2).toObject();
+  if (reply["runId"] == runtime->RunId && reply["status"] == "running" &&
+      reply["role"] == "assistant" &&
+      !reply["text"].toString().trimmed().isEmpty() && user["role"] == "user" &&
+      user["status"] == "saved" && user["text"] == runtime->UserPrompt &&
+      user["context"].toArray().isEmpty())
+    conversation["chatReceipt"] = chatReceipt(
+        runtime->ProjectValue.Id, runtime->SessionId, messages, *base);
+  return conversation;
+}
+
+bool ResearchRuntime::recoverChat(const Project &project,
+                                  const QString &session,
+                                  QJsonObject &conversation, QString &error) {
+  const auto receipt = conversation.take("chatReceipt").toString();
+  auto messages = conversation.value("messages").toArray();
+  if (receipt.isEmpty() || messages.size() < 2)
+    return true;
+  auto reply = messages.last().toObject();
+  const auto user = messages.at(messages.size() - 2).toObject();
+  const auto run = reply["runId"].toString();
+  if (reply["status"] != "running" || reply["role"] != "assistant")
+    return true;
+  // A changed or unreadable context must not make the transcript
+  // inaccessible. Let the reader choose what to copy into a new turn.
+  const auto skip = [&] {
+    reply["contextSkipped"] = true;
+    messages.replace(messages.size() - 1, reply);
+    conversation["messages"] = messages;
+    return error.isEmpty();
+  };
+  if (run.isEmpty() || reply.contains("retryState") || user["role"] != "user")
+    return skip();
+  const auto path = QDir(ProjectStore::sessionDirectory(project, session))
+                        .filePath("router/context.json");
+  QByteArray base;
+  QJsonObject context;
+  if (!ProjectStore::readJson(path, context, error, true, &base) ||
+      receipt != chatReceipt(project.Id, session, messages, base))
+    return skip();
+  // No provider response was committed. Use only the autosaved public
+  // pair, never the request log, a partial call, or private reasoning.
+  const auto prompt = user["text"].toString();
+  const auto answer = "Unfinished reply:\n" + reply["text"].toString();
+  const QJsonArray items{ProviderCodec::message("user", prompt),
+                         ProviderCodec::message("assistant", answer)};
+  auto groups = context["groups"].toArray();
+  // A successful preflight can already have saved this question by itself.
+  if (!groups.isEmpty() && groups.last().toObject()["runId"] == run) {
+    const auto tail = groups.last().toObject();
+    if (tail["items"].toArray() != QJsonArray{items.first()})
+      return skip();
+    groups.removeLast();
+  }
+  groups.append(QJsonObject{{"runId", run},
+                            {"prompt", prompt},
+                            {"answer", answer},
+                            {"plainChat", true},
+                            {"items", items}});
+  // A first reply has no provider calibration. The uncalibrated v1
+  // representation upgrades normally on the next successful request.
+  if (!context.contains("version"))
+    context["version"] = 1;
+  context["groups"] = groups;
+  if (!ProjectStore::writeJson(path, context, error))
+    return skip();
+  return true;
+}
 void ResearchRuntime::retireEngines() {
   Q_ASSERT(!Running);
   qDeleteAll(Engines);

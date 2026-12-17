@@ -260,7 +260,10 @@ ListView {
             fromUser ? (entry.goalId ? qsTr("Goal") : qsTr("You"))
                      : entry.goalRound > 0 ? qsTr("NeverD · Goal round %1").arg(entry.goalRound) : "NeverD")
         readonly property bool named: !!entry.inherited || !!entry.goalId || entry.goalRound > 0
-        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: qsTr("Interrupted. This turn will not resume automatically."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string interruptionText: entry.contextSkipped
+            ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
+            : qsTr("Interrupted. This turn will not resume automatically.")
+        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         height: messageColumn.implicitHeight
         onHeightChanged: {

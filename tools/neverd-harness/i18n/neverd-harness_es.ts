@@ -278,6 +278,10 @@
         <translation>Detenida</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Respuesta interrumpida. Este borrador no se añadió al contexto del modelo. Copia el texto que quieras reutilizar.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>Se ha interrumpido este turno. No se reanudará automáticamente.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No se puede guardar la evidencia del análisis: %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>La actualización de la investigación interrumpida no es válida.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>El lote de llamadas a herramientas interrumpido no es válido.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>El identificador de la llamada a herramienta interrumpida no es válido.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>La llamada a herramienta pendiente no es válida.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>No hay ningún plan de conversación disponible para recuperar.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>El plan de investigación ha cambiado desde el punto de control guardado.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>El contexto guardado del agente no es válido.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>El objeto de análisis ya no existe.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>No se puede recuperar un informe vinculado: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>El informe pendiente no es válido.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>El informe interrumpido no coincide con el registro de escritura guardado: %1. Comprueba el archivo antes de continuar.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

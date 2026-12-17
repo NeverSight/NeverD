@@ -278,6 +278,10 @@
         <translation>Arrêtée</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Réponse interrompue. Ce brouillon n’a pas été ajouté au contexte du modèle. Copiez le texte que vous souhaitez réutiliser.</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>Ce tour a été interrompu et ne reprendra pas automatiquement.</translation>
     </message>
@@ -2450,6 +2454,30 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Impossible d’enregistrer les preuves de l’analyse : %1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>La mise à jour interrompue de la recherche est invalide.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>Le lot d’appels d’outils interrompu est invalide.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>L’identifiant de l’appel d’outil interrompu est invalide.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>L’appel d’outil en attente est invalide.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>Aucun plan de conversation ne peut être restauré.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>Le plan de recherche a changé depuis le point de contrôle enregistré.</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>Contexte de l’agent enregistré invalide.</translation>
     </message>
@@ -2858,6 +2886,18 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>L’objet d’analyse n’existe plus.</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>Impossible de restaurer un rapport lié : %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>Le rapport en attente est invalide.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>Le rapport interrompu ne correspond pas à l’écriture enregistrée : %1. Vérifiez le fichier avant de continuer.</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

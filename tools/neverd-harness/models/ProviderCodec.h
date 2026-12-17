@@ -23,7 +23,7 @@ struct ModelToolCall {
   QJsonObject Arguments;
 };
 struct ModelTurn {
-  enum class Interruption { None, Aborted, Resources, Stream };
+  enum class Interruption { None, Aborted, Resources, Stream, EmptyEnvelope };
   Interruption Interrupted = Interruption::None;
   QString Text, Error;
   QJsonArray Output;
@@ -103,6 +103,7 @@ private:
   QMap<int, QString> Arguments;
   bool Completed = false;
   bool NonTextOutput = false;
+  bool InterruptedChat = false;
   bool MalformedResponse = false;
   bool ProviderFailed = false;
   quint64 ProgressEvents = 0, KeepAlives = 0;

@@ -11,6 +11,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_PROJECT_PROJECTSTORE_H
 #define NEVERD_TOOLS_HARNESS_PROJECT_PROJECTSTORE_H
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -83,10 +84,12 @@ public:
   /// brought; false with \p error when one could not be written.
   static bool carryNeverDProject(const QString &from, const QString &to,
                                  QStringList &carried, QString &error);
+  // A caller binding an interrupted chat to its saved context can take
+  // the digest of the bytes already being read or committed.
   static bool readJson(const QString &path, QJsonObject &value, QString &error,
-                       bool optional = false);
+                       bool optional = false, QByteArray *digest = nullptr);
   static bool writeJson(const QString &path, const QJsonObject &value,
-                        QString &error);
+                        QString &error, QByteArray *digest = nullptr);
   static QString reportPath(const QString &runId, const QString &reportId);
   /// Reconcile an interrupted creation. A missing file is not a receipt.
   static bool verifyReport(const QString &directory, const QString &runId,

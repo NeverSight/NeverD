@@ -278,6 +278,10 @@
         <translation>已停止</translation>
     </message>
     <message>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>已中断。此草稿未加入模型上下文。如需沿用，请复制所需内容。</translation>
+    </message>
+    <message>
         <source>Interrupted. This turn will not resume automatically.</source>
         <translation>本轮已中断，不会自动继续。</translation>
     </message>
@@ -2450,6 +2454,30 @@ Notes, scripts and reports appear here.</source>
         <translation>无法保存分析证据：%1</translation>
     </message>
     <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>中断的研究更新无效。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>中断的工具调用批次无效。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>中断的工具调用标识无效。</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>待处理的工具调用无效。</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>没有可供恢复的会话计划。</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>研究计划在保存检查点后已更改。</translation>
+    </message>
+    <message>
         <source>Invalid saved Harness context.</source>
         <translation>已保存的 Harness 上下文无效。</translation>
     </message>
@@ -2858,6 +2886,18 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The analysis object no longer exists.</source>
         <translation>分析对象已不存在。</translation>
+    </message>
+    <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>无法恢复链接的报告：%1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>待处理的报告无效。</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>中断的报告与保存的写入记录不符：%1。请检查文件后再继续。</translation>
     </message>
     <message>
         <source>Invalid project conversation format: %1</source>

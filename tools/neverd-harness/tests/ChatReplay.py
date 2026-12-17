@@ -123,6 +123,10 @@ class Handler(BaseHTTPRequestHandler):
         def emit(data):
             self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
 
+        if mode == "hold_text":
+            emit(frame(TAIL))
+            self.rfile.read(1)  # Keep streaming until the test closes the CLI.
+            return
         if mode == "timed":
             emit(b": keep-alive\n\n")
             time.sleep(0.12)
@@ -986,6 +990,254 @@ def background():
         assert not c.context().get("canPrepare") and not c.manage("prepare")
 
 
+def service_error(code="server_error"):
+    return (
+        b"data: "
+        + json.dumps({"error": {"code": code, "message": "diagnostic-only"}}).encode()
+        + b"\n\n"
+    )
+
+
+def public_replies():
+    early_done = b"data: [DONE]\n\n"
+    with case(
+        "short_public_history",
+        [
+            chat("Prior reply", native=True),
+            chat("", "length", native=True),
+            chat(TAIL),
+            chat("Next"),
+        ],
+    ) as c:
+        c.ask("Remember this")
+        c.ask(QUESTION)
+        assert "Prior reply" in str(c.last) and "fixture-private" not in str(c.last)
+        assert "shorter reply" in c.last[-1]["content"]
+        c.ask("Again")
+        assert "shorter reply" not in str(c.last)
+    for side in (False, True):
+        for name, reply, status in [
+            ("ok", chat(TAIL, native=True), "succeeded"),
+            ("limit", stream(TAIL, "length"), "interrupted"),
+            ("aborted", stream(TAIL, "aborted"), "interrupted"),
+            ("eof", frame(TAIL), "failed"),
+        ]:
+            plan = [chat("", "length", native=True), reply, chat("Next")]
+            with case(f"short_reply_{name}_{side}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(QUESTION, side, status)
+                assert TAIL in row["text"] and TAIL in c.export(side)
+                assert len(c.requests) == 2 and not c.requests[1].get("tools")
+                assert "shorter reply" in c.last[-1]["content"]
+                c.reopen()
+                c.ask("Continue", side)
+                assert [m["role"] for m in c.last if m["role"] != "system"] == [
+                    "user",
+                    "assistant",
+                    "user",
+                ]
+                assert c.last[-3]["content"] == QUESTION
+                assert c.last[-2]["content"] == (
+                    TAIL if status == "succeeded" else "Unfinished reply:\n" + TAIL
+                )
+                assert "shorter reply" not in str(c.last)
+        mixed = chat(TAIL, "length", native=True)
+        mixed["choices"][0]["message"]["tool_calls"] = [dict(id="cut-off-call")]
+        plan = [chat("", "length", native=True), mixed, chat("Next")]
+        with case(f"short_mixed_{side}", plan) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            row = c.ask(QUESTION, side, "interrupted")
+            assert row["text"].count(TAIL) == 1 and "cut-off-call" not in row["text"]
+            assert len(c.requests) == 2
+            c.reopen()
+            c.ask("Next", side)
+            assert [m for m in c.last if m["role"] != "system"] == [
+                dict(role="user", content="Next")
+            ]
+        for joined in (False, True):
+            for name, end in [("done", early_done), ("error", service_error())]:
+                plan = ([stream(DRAFT, "length")] if joined else []) + [
+                    frame((HEADING if joined else "") + TAIL) + end,
+                    chat("Next"),
+                ]
+                with case(f"cut_{name}_{joined}_{side}", plan) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(QUESTION, side, "interrupted")
+                    text = (DRAFT if joined else "") + TAIL
+                    assert text in row["text"] and text in c.export(side)
+                    assert len(c.requests) == len(plan) - 1
+                    c.reopen()
+                    c.ask("Continue", side)
+                    assert c.last[-2] == dict(
+                        role="assistant", content="Unfinished reply:\n" + text
+                    )
+                    assert "diagnostic-only" not in str(c.last)
+    for code in ("content_filter", "authentication_error", "unknown"):
+        with case("hard_stop_" + code, [frame(TAIL) + service_error(code), chat("Next")]) as c:
+            c.ask(status="failed")
+            assert len(c.requests) == 1
+            c.reopen()
+            c.ask("Next")
+            assert TAIL not in str(c.last) and "diagnostic-only" not in str(c.last)
+
+
+def optional_envelopes():
+    for side in (False, True):
+        for name, reply in [
+            ("missing", {}),
+            ("early_done", b"data: [DONE]\n\n"),
+            ("server_error", service_error()),
+        ]:
+            with case(f"optional_{name}_{side}", capacity() + [reply, chat(TAIL)]) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                assert c.ask(QUESTION, side)["text"] == TAIL
+                assert not (c.side if side else c.state)["queuePaused"]
+                assert c.context(side)["compactions"] == 0
+                assert sum(r["messages"][-1]["content"] == QUESTION for r in c.requests) == 1
+                assert "Write a short handoff" in str(c.requests[3])
+                assert any(NOTES[0].rstrip() in m.get("content", "") for m in c.last)
+                assert "diagnostic-only" not in str(c.last)
+        plan = capacity() + [chat(SUMMARY), (401, "unauthorized"), chat("Next")]
+        with case(f"denied_after_checkpoint_{side}", plan) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            for note in NOTES:
+                c.ask(note, side)
+            c.ask(QUESTION, side, "failed")
+            assert len(c.requests) == 5 and c.context(side)["compactions"] == 1
+            c.reopen()
+            c.ask("Next", side)
+            assert "Keep BLUE-KITE" in str(c.last)
+            assert QUESTION not in str(c.last) and "unauthorized" not in str(c.last)
+    for code in ("content_filter", "authentication_error", "unknown"):
+        with case("summary_stop_" + code, capacity() + [service_error(code)]) as c:
+            pressure(c)
+            c.ask(status="failed")
+            assert c.state["queuePaused"] and c.usage["compactions"] == 0
+            assert "diagnostic-only" not in next(c.book.rglob("context.json")).read_text()
+    with case("missing_no_margin", capacity(final=59800) + [{}]) as c:
+        pressure(c)
+        c.ask(status="interrupted")
+        assert c.state["draft"] == QUESTION and not c.state["queuePaused"]
+
+
+def saved_replies():
+    for side in (False, True):
+        for variant in (
+            "first",
+            "saved",
+            "short",
+            "continuation",
+            "preflight",
+            "edited",
+            "other_run",
+            "different",
+            "committed",
+            "damaged",
+            "cancel",
+        ):
+            prior = variant not in ("first", "preflight")
+            plan = [chat("Old answer.", native=True)] if prior else []
+            if variant == "preflight":
+                plan = capacity() + [chat(SUMMARY)]
+            if variant == "short":
+                plan.append(chat("", "length", native=True))
+            if variant == "continuation":
+                plan.append(stream(DRAFT, "length"))
+            plan.append("hold_text")
+            if variant != "damaged":
+                plan.append(chat("OK"))
+            with case(f"saved_{variant}_{side}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                if prior:
+                    c.ask("First", side)
+                if variant == "preflight":
+                    for note in NOTES:
+                        c.ask(note, side)
+                c.submit(QUESTION, side)
+                rows = c.side_rows if side else c.rows
+                while not rows or TAIL not in rows[-1]["text"]:
+                    c.read()
+                if variant == "saved":
+                    c.invoke("side.setDraft" if side else "setDraft", RULE)
+                deadline = time.monotonic() + 8
+                while True:
+                    files = [p for p in c.book.rglob("conversation.json") if TAIL in p.read_text()]
+                    if files and (variant != "saved" or RULE in files[0].read_text()):
+                        break
+                    assert time.monotonic() < deadline, "reply was not autosaved"
+                    time.sleep(0.05)
+                path = files[0]
+                saved = json.loads(path.read_bytes())
+                if variant == "cancel":
+                    c.invoke("side.cancel" if side else "cancelRun")
+                    c.idle(side)
+                c.close(crash=True)
+                context = path.with_name("context.json")
+                if variant == "damaged":
+                    context.write_text('{"version":')
+                if variant == "edited":
+                    saved["messages"][-2]["text"] = "Edited elsewhere"
+                    path.write_text(json.dumps(saved))
+                if variant == "other_run":
+                    saved["messages"][-1]["runId"] = saved["messages"][1]["runId"]
+                    path.write_text(json.dumps(saved))
+                if variant in ("different", "committed"):
+                    state = json.loads(context.read_bytes())
+                    if variant == "different":
+                        state["groups"][0]["answer"] = "Changed elsewhere"
+                    else:
+                        state["groups"].append(
+                            dict(
+                                prompt=QUESTION,
+                                answer="Already committed",
+                                plainChat=True,
+                                runId=saved["messages"][-1]["runId"],
+                                items=[
+                                    dict(role="user", content=QUESTION),
+                                    dict(role="assistant", content="Already committed"),
+                                ],
+                            )
+                        )
+                    context.write_text(json.dumps(state))
+                c.open()
+                c.reopen()
+                assert len(c.requests) == plan.index("hold_text") + 1
+                row = (c.side_rows if side else c.rows)[-1]
+                if variant in ("edited", "other_run", "different", "committed", "damaged"):
+                    assert row["contextSkipped"] and TAIL in row["text"]
+                else:
+                    assert not row.get("contextSkipped")
+                if variant == "damaged":
+                    assert context.read_text() == '{"version":'
+                    continue
+                if variant == "saved":
+                    assert (c.side if side else c.state)["draft"] == RULE
+                c.ask("Continue", side)
+                if prior:
+                    assert "Old answer." in str(c.last)
+                if variant in ("first", "saved", "short", "continuation", "preflight"):
+                    assert len(c.last) >= 3
+                    assert c.last[-3] == dict(role="user", content=QUESTION)
+                    assert str(c.last).count(QUESTION) == 1 and "shorter reply" not in str(c.last)
+                    text = (DRAFT if variant == "continuation" else "") + TAIL
+                    assert c.last[-2] == dict(
+                        role="assistant", content="Unfinished reply:\n" + text
+                    )
+                    assert str(c.last).count(TAIL) == 1 and not c.requests[-1].get("tools")
+                else:
+                    assert TAIL not in str(c.last)
+                if variant == "committed":
+                    assert str(c.last).count("Already committed") == 1
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -1002,6 +1254,9 @@ if __name__ == "__main__":
         timing: 5,
         deferred: 8,
         background: 12,
+        public_replies: 22,
+        optional_envelopes: 12,
+        saved_replies: 22,
     }
     parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
     args = parser.parse_args()

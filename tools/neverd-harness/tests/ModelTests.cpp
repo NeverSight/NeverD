@@ -5380,6 +5380,18 @@ private slots:
     QJsonObject saved;
     QString error;
     QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
+    if (mode == "mixed" || mode == "filtered") {
+      // Keep usage, but neither partial output nor a synthetic failure
+      // should become an assistant message on the user's next turn.
+      QVERIFY(saved["usage"].isObject());
+      QCOMPARE(saved.value("groups"), QJsonValue(QJsonArray{}));
+      const auto snapshot = QJsonDocument(saved).toJson();
+      QVERIFY(!snapshot.contains("Visible line"));
+      QVERIFY(!snapshot.contains("private-draft"));
+      QVERIFY(!snapshot.contains("unfinished-call"));
+      QVERIFY(!snapshot.contains("without a completion event"));
+      return;
+    }
     const auto group = saved["groups"].toArray().last().toObject();
     const auto items = group["items"].toArray();
     QCOMPARE(items.size(), 2);
@@ -5487,14 +5499,22 @@ private slots:
     QJsonObject saved;
     QString error;
     QVERIFY2(ProjectStore::readJson(path, saved, error), qPrintable(error));
-    const auto group = saved["groups"].toArray().last().toObject();
-    const auto answer = group["answer"].toString();
-    if (mode == "mixed")
-      QVERIFY(!answer.contains("Blue kite."));
-    else
+    const auto snapshot = QJsonDocument(saved).toJson();
+    // Completed native turns retain reasoning_content for the provider;
+    // reconstructed drafts must not copy it, even into the native items.
+    if (!complete)
+      QVERIFY(!snapshot.contains("private-draft"));
+    if (mode == "mixed") {
+      QVERIFY(saved["usage"].isObject());
+      QCOMPARE(saved.value("groups"), QJsonValue(QJsonArray{}));
+      QVERIFY(!snapshot.contains("Blue kite."));
+    } else {
+      const auto group = saved["groups"].toArray().last().toObject();
+      const auto answer = group["answer"].toString();
       QCOMPARE(answer,
                complete ? "Blue kite." : "Unfinished reply:\nBlue kite.");
-    QVERIFY(!answer.contains("private-draft"));
+      QVERIFY(!answer.contains("private-draft"));
+    }
   }
   // A research step whose stream the provider breaks off after it began,
   // with an error of its own or a dropped connection, goes out again: none

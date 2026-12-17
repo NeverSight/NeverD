@@ -69,6 +69,7 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  std::optional<QByteArray> streamingChatBase() const;
   QVariantMap contextUsage() const;
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
@@ -186,6 +187,7 @@ private:
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
+  QByteArray ChatBase;
   QString ContinuationPrefix;
   qsizetype MatchingLength = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;

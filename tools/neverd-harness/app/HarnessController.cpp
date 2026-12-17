@@ -81,9 +81,11 @@ HarnessController::HarnessController(QString directory, QObject *parent)
     for (const auto &session : dirty) {
       const auto *project = findProject(session.ProjectId);
       QString error;
-      if (project &&
-          !ProjectStore::saveConversation(
-              *project, Conversations.value(session), error, session.Id)) {
+      if (project && !ProjectStore::saveConversation(
+                         *project,
+                         ResearchRuntime::autosave(Conversations.value(session),
+                                                   Runtimes.value(session)),
+                         error, session.Id)) {
         if (auto *runtime = Runtimes.value(session))
           runtime->cancel();
         emit operationError(error);
@@ -273,6 +275,9 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   QJsonObject conversation;
   if (!ProjectStore::readConversation(project, conversation, error, id))
     return false;
+  QString recoveryError;
+  if (!ResearchRuntime::recoverChat(project, id, conversation, recoveryError))
+    emit operationError(recoveryError);
   auto messages = conversation["messages"].toArray();
   bool interrupted = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -367,8 +372,11 @@ bool HarnessController::flush(QString &error) {
   if (!DraftDirty)
     return true;
   const auto *project = findProject(ActiveId);
-  if (project && !ProjectStore::saveConversation(*project, activeConversation(),
-                                                 error, activeSession().Id))
+  if (project && !ProjectStore::saveConversation(
+                     *project,
+                     ResearchRuntime::autosave(activeConversation(),
+                                               Runtimes.value(activeSession())),
+                     error, activeSession().Id))
     return false;
   DraftDirty = false;
   return true;
@@ -618,8 +626,11 @@ bool HarnessController::removeProject(const QString &directory,
       for (const auto &id : SessionIndexes.value(project.Id).Ids)
         pauseSessionGoal({project.Id, id});
       if (project.Id == ActiveId && DraftDirty &&
-          !ProjectStore::saveConversation(project, activeConversation(), error,
-                                          activeSession().Id))
+          !ProjectStore::saveConversation(
+              project,
+              ResearchRuntime::autosave(activeConversation(),
+                                        Runtimes.value(activeSession())),
+              error, activeSession().Id))
         unsaved = error;
       for (const auto &chat : projectSideChatIds(project.Id))
         if (!SideChats.value(project.Id + '/' + chat)->flush(error))
