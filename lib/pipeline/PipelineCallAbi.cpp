@@ -49,6 +49,7 @@
 #include "neverd/support/HostMemory.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -1239,6 +1240,36 @@ private:
   CFGBuilder Builder;
 };
 
+/// An omitted regparm callee may forward words it never reads locally.
+/// Its initial register prefix (possibly empty) then gives only a lower
+/// bound. Request the first consumer's body, not an extra argument: normal
+/// call recovery must still prove both register demand and reaching value.
+std::optional<va_t> regparmForwardingTarget(const MedFunc &F) {
+  const auto &Regs = F.IntegerArgumentRegisters;
+  if (F.Params.size() >= Regs.size() || F.SkippedSSA ||
+      F.SourceParametersBound || F.ExactRegisterParameters || F.IsVariadic)
+    return std::nullopt;
+  for (size_t I = 0; I < F.Params.size(); ++I)
+    if (F.Params[I].RegOff != Regs[I])
+      return std::nullopt;
+  const uint64_t Next = Regs[F.Params.size()];
+  for (const MedBlock &B : F.Blocks)
+    for (const MedOp &Op : B.Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        if (Op.PreservesCallerSaved)
+          continue;
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
+          return Op.Inputs[0].ConstVal;
+        return std::nullopt;
+      }
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == Next &&
+          Op.Output.Size &&
+          !med_calling_conv_detail::isEntryLiveInCopy(Op, Next))
+        return std::nullopt;
+    }
+  return std::nullopt;
+}
+
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
@@ -1361,10 +1392,27 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // caller must not lose its later callees' argument bounds.
   const size_t MaxReads =
       DirectReads + limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
-  while (!Pending.empty() && Inspected < MaxReads) {
-    const size_t Wave =
-        std::min({Pending.size(), MaxReads - Inspected,
-                  limits::pipeline::kPipelineCallAbiCalleeReadAhead});
+  size_t DirectSignatures = 0;
+  while (!Pending.empty()) {
+    // Preserve the ordinary breadth-first selection. At its boundary keep
+    // only queued dependencies of direct regparm callees (at most one per
+    // body). They still pay the aggregate operation budget and never expand.
+    if (Inspected == MaxReads) {
+      if (!Convention || !Convention->RegparmOnlyForInternalCalls)
+        break;
+      llvm::DenseSet<va_t> ForwardingTargets;
+      for (size_t I = 0; I < DirectSignatures; ++I)
+        if (auto T = regparmForwardingTarget(*Signatures[I]))
+          ForwardingTargets.insert(*T);
+      std::erase_if(Pending,
+                    [&](va_t T) { return !ForwardingTargets.contains(T); });
+      if (Pending.empty())
+        break;
+    }
+    size_t Wave = std::min(Pending.size(),
+                           limits::pipeline::kPipelineCallAbiCalleeReadAhead);
+    if (Inspected < MaxReads)
+      Wave = std::min(Wave, MaxReads - Inspected);
     const std::vector<va_t> Next(
         Pending.begin(), Pending.begin() + static_cast<std::ptrdiff_t>(Wave));
     std::vector<CalleeReader::Ahead> Computed =
@@ -1392,20 +1440,21 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
-      if (Conversion.Summary)
-        enqueueCallees(Conversion.CalleesRead);
-      else
-        enqueueCallees(calleesToRead(*Conversion.Body, Img, Result));
-      // Descendants retain this reader's deterministic breadth-first budget:
-      // a late child cannot consume another direct callee's support
-      // allowance.
-      enqueueSourcePrefixes(Conversion);
+      if (Inspected <= MaxReads) {
+        if (Conversion.Summary)
+          enqueueCallees(Conversion.CalleesRead);
+        else
+          enqueueCallees(calleesToRead(*Conversion.Body, Img, Result));
+        enqueueSourcePrefixes(Conversion);
+      }
       // System V's model takes every register a variadic prologue saves: as
       // an omitted callee's signature it would make its callers pass
       // registers they never set.
       if (Conversion.Body->takesVectorArgumentRegisters())
         continue;
       Signatures.push_back(Conversion.Body);
+      if (Inspected <= DirectReads)
+        ++DirectSignatures;
       if (SourceParameterReads && Conversion.SourceOriginalBlocks)
         SourceBlocks.emplace(Target, Conversion.SourceOriginalBlocks);
     }

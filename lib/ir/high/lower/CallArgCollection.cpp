@@ -550,6 +550,17 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   auto JoinOf = [&](const MedVar &Arg) -> const PhiNode * {
     return uniqueMedPhi(Arg);
   };
+  // Nor does what earlier calls left in the register on every path
+  // (ValuesLeftByCalls), though the register carries a parameter on entry.
+  auto LeftByCall = [&](const MedVar &LiveIn, uint64_t RegOff) {
+    if (!CurMed)
+      return false;
+    if (LeftByCallsFor != CurMed) {
+      LeftByCalls.emplace(*CurMed);
+      LeftByCallsFor = CurMed;
+    }
+    return LeftByCalls->containsForRegister(LiveIn, RegOff);
+  };
   auto ParameterRegister = [&](const MedVar &Arg) {
     return Arg.Kind == MedVar::Reg && CurMed &&
            llvm::any_of(CurMed->Params, [&](const MedVar &P) {
@@ -578,7 +589,9 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         Def && !(Def->Opcode == NdOp::COPY && Def->NumInputs >= 1 &&
                  Def->Inputs[0] == Def->Output))
       return true;
-    return ParameterRegister(Arg);
+    // Parameter identity belongs to the entry value. A subsequent call
+    // kill can use that same register without defining a new argument.
+    return ParameterRegister(Arg) && !LeftByCall(Arg, Arg.RegOff);
   };
 
   if (CallIdx < Ops.size() && Ops[CallIdx].IntegerCallSignature) {
@@ -915,17 +928,6 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     JoinsSeen.clear();
     return PhiOutputVars.count(varKey(LiveIn)) && !SetInFunction(LiveIn);
   };
-  // Nor does what earlier calls left in the register on every path
-  // (ValuesLeftByCalls), though the register carries a parameter on entry.
-  auto LeftByCall = [&](const MedVar &LiveIn, uint64_t RegOff) {
-    if (!CurMed)
-      return false;
-    if (LeftByCallsFor != CurMed) {
-      LeftByCalls.emplace(*CurMed);
-      LeftByCallsFor = CurMed;
-    }
-    return LeftByCalls->containsForRegister(LiveIn, RegOff);
-  };
   auto tryPredSetupArg = [&](int K) -> bool {
     MedVar LiveIn;
     if (!ReachingAtCall(ParamRegs[K], LiveIn))
@@ -935,6 +937,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     ExprPtr E = predSetupExpr(LiveIn);
     if (!E || E->Kind == ExprKind::Undef)
       return false;
+    // Keep the SSA origin just as for a local setup. A predecessor PHI
+    // can merge only kills from earlier calls, including on a backedge;
+    // its expression alone cannot distinguish that from a real argument.
+    FoundSource[K] = LiveIn;
     Found[K] = std::move(E);
     return true;
   };

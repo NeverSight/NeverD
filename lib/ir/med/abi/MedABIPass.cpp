@@ -5303,8 +5303,18 @@ void recoverCallAbi(
           // PHI. A clobber on one arm cannot establish a trailing argument
           // of an untyped callback. An explicit write (including a W view)
           // or a declared input still owns its slot.
+          // A SysV callback loaded at this call cannot establish a trailing
+          // argument from a PHI that carries a call kill on one path. Keep
+          // explicit setups, positional gaps before later writes, and
+          // declared arguments. A target chosen on different incoming
+          // edges need not have the same signature.
+          const bool LoadedCallbackTail =
+              TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+              TargetLoadBase && IntPartSlots[I] > 0 &&
+              I + 1 == IntPart.size() && Op.NumInputs == 1 &&
+              DefSites.find(Op.Inputs[0]).Block == &Blk;
           const bool PartialSetup =
-              (TheArch == Arch::AArch64 ||
+              (TheArch == Arch::AArch64 || LoadedCallbackTail ||
                (TheArch == Arch::ARM && IntPartSlots[I] > 0)) &&
               !SetInBlock[IntPartSlots[I]] &&
               PartialCallbackRegister(Argument, Register);
@@ -5351,29 +5361,33 @@ void recoverCallAbi(
             if (!CheckJoin)
               continue;
             const auto Site = DefSites.find(Argument);
+            // Entry scratch can reach this join through intermediate
+            // blocks as well. Follow nested PHIs only when all leaves are
+            // unbound entry words or call kills and at least one is a kill.
             if (!Site.Phi || Site.Ambiguous ||
-                !llvm::any_of(Site.Phi->Args, [&](const auto &Arm) {
-                  const auto &[Pred, Value] = Arm;
-                  const auto *Entry = BlockIds.first(Pred);
-                  if (!Entry || Entry->StartAddr != Func.Entry ||
-                      !Entry->Preds.empty() ||
-                      !Entry->ExceptionalPreds.empty() ||
-                      Value.Kind != MedVar::Reg || Value.SSAVer > 0 ||
-                      Value.RegOff != IntParamRegs[IntPartSlots[I]])
-                    return false;
-                  // SSA version zero can also name the first real write.
-                  // Do not treat such a definition as an entry register.
-                  const auto Definition = DefSites.find(Value);
-                  if (Definition.Ambiguous || Definition.Phi ||
-                      (Definition.Op &&
-                       (Definition.Block != Entry ||
-                        !med_calling_conv_detail::isEntryLiveInCopy(
-                            *Definition.Op, Value.RegOff))))
-                    return false;
-                  return llvm::none_of(Func.Params, [&](const MedVar &Param) {
-                    return Param.RegOff == Value.RegOff;
-                  });
-                }))
+                (!leftOnlyGarbage(Argument, Register) &&
+                 !llvm::any_of(Site.Phi->Args, [&](const auto &Arm) {
+                   const auto &[Pred, Value] = Arm;
+                   const auto *Entry = BlockIds.first(Pred);
+                   if (!Entry || Entry->StartAddr != Func.Entry ||
+                       !Entry->Preds.empty() ||
+                       !Entry->ExceptionalPreds.empty() ||
+                       Value.Kind != MedVar::Reg || Value.SSAVer > 0 ||
+                       Value.RegOff != IntParamRegs[IntPartSlots[I]])
+                     return false;
+                   // SSA version zero can also name the first real write.
+                   // Do not treat such a definition as an entry register.
+                   const auto Definition = DefSites.find(Value);
+                   if (Definition.Ambiguous || Definition.Phi ||
+                       (Definition.Op &&
+                        (Definition.Block != Entry ||
+                         !med_calling_conv_detail::isEntryLiveInCopy(
+                             *Definition.Op, Value.RegOff))))
+                     return false;
+                   return llvm::none_of(Func.Params, [&](const MedVar &Param) {
+                     return Param.RegOff == Value.RegOff;
+                   });
+                 })))
               continue;
           }
           // An indirect call has no callee to say its stack slots are
