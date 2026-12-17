@@ -728,6 +728,10 @@ Analysis revision %3 · %4</source>
         <translation>이 라운드에는 아직 도구 호출이 없습니다.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>답변을 요청하기 전에 이전 메시지를 요약하고 있습니다.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>컨텍스트 압축 중…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>저장된 에이전트 턴이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>표시할 답변이 없습니다. 질문을 다시 보낼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>아직 답변을 요청하지 않았습니다. %1초 더 기다린 후 다시 시도하세요.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

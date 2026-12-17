@@ -728,6 +728,10 @@ Analysis revision %3 · %4</source>
         <translation>لا توجد استدعاءات أدوات في هذه الجولة بعد.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>جارٍ تلخيص الرسائل السابقة قبل طلب الإجابة.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>جارٍ ضغط السياق…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>دور الوكيل المحفوظ غير صالح.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>لا توجد إجابة ظاهرة. يمكنك إعادة إرسال سؤالك.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>لم تُطلب إجابة. انتظر %1 ث إضافية قبل إعادة المحاولة.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

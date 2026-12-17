@@ -8861,6 +8861,86 @@ private slots:
     QCOMPARE(ended["id"], waiting["id"]);
     QCOMPARE(ended["outcome"].toString(), "cancelled");
   }
+  void deepSeekCompatibleProtocols_data() {
+    QTest::addColumn<bool>("messages");
+    QTest::addColumn<QString>("effort");
+    for (bool messages : {true, false})
+      for (const auto *effort : {"", "off", "low", "medium", "high", "max"})
+        QTest::addRow("%s-%s", messages ? "messages" : "responses",
+                      *effort ? effort : "default")
+            << messages << QString(effort);
+  }
+  void deepSeekCompatibleProtocols() {
+    QFETCH(bool, messages);
+    QFETCH(QString, effort);
+    ModelProfile p;
+    p.Protocol = messages ? ModelProtocol::Messages : ModelProtocol::Responses;
+    p.BaseUrl = messages ? "https://api.deepseek.com/anthropic"
+                         : "https://api.deepseek.com";
+    p.Model = "account-alias";
+    p.ReasoningEffort = effort;
+    QString error;
+    const auto saved = ModelProfile::fromJson(p.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    QVERIFY(saved->deepSeekQueue() && !saved->deepSeekChat());
+    for (bool retry : {false, true}) {
+      auto profile = *saved;
+      if (retry)
+        profile.useShortReplyEffort(true);
+      const auto wire = ProviderCodec::request(profile, "Test", {}, {});
+      const auto field = messages ? "output_config" : "reasoning";
+      const auto value = wire.value(field).toObject()["effort"].toString();
+      if (effort == "off")
+        QCOMPARE(value, messages ? "" : "none");
+      else
+        QCOMPARE(value, retry                ? QString("low")
+                        : effort == "medium" ? QString("high")
+                                             : effort);
+      QCOMPARE(wire.contains("thinking"), messages);
+      if (messages)
+        QCOMPARE(wire["thinking"].toObject()["type"].toString(),
+                 effort == "off" ? "disabled" : "enabled");
+      QVERIFY(!wire.contains("reasoning_effort"));
+      QCOMPARE(wire[messages ? "max_tokens" : "max_output_tokens"].toInt(),
+               p.OutputTokens);
+    }
+    p.BaseUrl = "https://api.deepseek.com.example.org/v1";
+    QVERIFY(!p.deepSeekQueue());
+    QCOMPARE(p.validate(error), effort != "off");
+    p.Model = "deepseek-flash";
+    QVERIFY(p.deepSeekQueue() && !p.officialDeepSeek());
+    QCOMPARE(p.validate(error), effort != "off");
+  }
+  void gatewayQueueAliasDoesNotChangeWireDefaults() {
+    ModelProfile p;
+    p.Protocol = ModelProtocol::ChatCompletions;
+    p.BaseUrl = "https://api.morphllm.com/v1";
+    p.Model = "morph-dsv41flash-1214-fast";
+    QVERIFY(p.deepSeekQueue() && !p.officialDeepSeek() && !p.deepSeekChat());
+    QCOMPARE(p.chatTokenField(), "max_completion_tokens");
+    p.Model += "-other";
+    QVERIFY(!p.deepSeekQueue());
+    p.Model = "morph-kimik31";
+    QVERIFY(!p.deepSeekQueue());
+  }
+  void preflightRetryAfterScope() {
+    ModelProfile a;
+    a.Model = "deepseek-flash";
+    a.BaseUrl = "https://api.deepseek.com";
+    a.CredentialId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    recordPreflightCooldown(a, 120);
+    a.Protocol = ModelProtocol::Messages;
+    a.BaseUrl += "/anthropic";
+    recordPreflightCooldown(a, 1);
+    QVERIFY(chatCooldownMs(a) > 60000);
+    a.BaseUrl = "https://gateway.example.org";
+    QCOMPARE(chatCooldownMs(a), 0);
+    recordPreflightCooldown(a, 120);
+    a.ReasoningEffort = "low";
+    QVERIFY(chatCooldownMs(a) > 60000);
+    a.Model += "-other";
+    QCOMPARE(chatCooldownMs(a), 0);
+  }
   void deepSeekThinking_data() {
     QTest::addColumn<QString>("effort");
     for (const auto *name : {"", "off", "low", "medium", "high", "max"})
@@ -8898,7 +8978,7 @@ private slots:
                             "https://api.deepseek.com:8443/v1",
                             "https://gateway.example.org/v1"}) {
       p.BaseUrl = url;
-      QVERIFY(!p.officialDeepSeekChat());
+      QVERIFY(!p.officialDeepSeek());
       QCOMPARE(p.validate(error), effort != "off");
       if (effort == "off")
         continue;

@@ -46,7 +46,7 @@ void requestConversationTitle(QObject &owner, ModelProfile profile,
   profile.OutputTokens = std::min(profile.OutputTokens, kTitleOutputTokens);
   profile.TimeoutSeconds =
       std::min(profile.TimeoutSeconds, kTitleTimeoutSeconds);
-  if (profile.officialDeepSeekChat())
+  if (profile.officialDeepSeek())
     profile.useShortReplyEffort(true);
   else
     profile.ReasoningEffort.clear();

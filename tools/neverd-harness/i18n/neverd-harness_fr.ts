@@ -728,6 +728,10 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Aucun appel d’outil dans ce tour pour l’instant.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Résumé des messages précédents avant de demander une réponse.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Compression du contexte…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>Tour de l’agent enregistré invalide.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>Aucune réponse visible. Vous pouvez renvoyer votre question.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>Aucune réponse demandée. Attendez encore %1 s avant de réessayer.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

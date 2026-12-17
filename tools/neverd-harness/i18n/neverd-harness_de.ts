@@ -728,6 +728,10 @@ Analyserevision %3 · %4</translation>
         <translation>In dieser Runde noch keine Werkzeugaufrufe.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Frühere Nachrichten werden vor der Antwortanfrage zusammengefasst.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Kontext wird komprimiert…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>Ungültiger gespeicherter Agentenbeitrag.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>Keine sichtbare Antwort. Sie können Ihre Frage erneut senden.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>Keine Antwort angefordert. Warten Sie vor dem nächsten Versuch noch %1 s.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

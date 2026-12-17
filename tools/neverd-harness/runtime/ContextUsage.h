@@ -63,6 +63,7 @@ struct ChatPhases {
     QJsonObject toJson() const;
   } Answer, Summary, Retry;
   qint64 FirstTextMs = -1, RetryWaitMs = 0;
+  QJsonObject PrefixExperiment;
   bool Prepared = false;
   QJsonObject toJson() const;
 };

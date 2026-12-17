@@ -9,6 +9,7 @@ import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -63,6 +64,46 @@ def stream(text, stop="stop", done=True):
     return frame(text) + frame("", stop) + (b"data: [DONE]\n\n" if done else b"")
 
 
+def packet(**data):
+    return b"data: " + json.dumps(data).encode() + b"\n\n"
+
+
+def protocol_reply(protocol, text):
+    if protocol == "chat-completions":
+        return stream(text)
+    if protocol == "responses":
+        message = dict(
+            type="message", role="assistant", content=[dict(type="output_text", text=text)]
+        )
+        usage = dict(
+            input_tokens=112, output_tokens=30, input_tokens_details=dict(cached_tokens=90)
+        )
+        return packet(type="response.output_text.delta", delta=text) + packet(
+            type="response.completed",
+            response=dict(status="completed", output=[message], usage=usage),
+        )
+    usage = dict(
+        input_tokens=20, cache_creation_input_tokens=2, cache_read_input_tokens=90, output_tokens=0
+    )
+    return b"".join(
+        [
+            packet(
+                type="message_start",
+                message=dict(type="message", role="assistant", content=[], usage=usage),
+            ),
+            packet(type="content_block_start", index=0, content_block=dict(type="text", text="")),
+            packet(type="content_block_delta", index=0, delta=dict(type="text_delta", text=text)),
+            packet(type="content_block_stop", index=0),
+            packet(
+                type="message_delta",
+                delta=dict(stop_reason="end_turn"),
+                usage=dict(output_tokens=30),
+            ),
+            packet(type="message_stop"),
+        ]
+    )
+
+
 def long_stream(width):
     # Same logical reply with 800 versus 80,000 SSE envelopes.
     body = dict(
@@ -115,6 +156,21 @@ class Handler(BaseHTTPRequestHandler):
             pass  # terminal event, timeout or deliberate process interruption
 
     def chunked(self, mode):
+        if mode.startswith("slow_error:"):
+            # Headers have already established the rejection or cooldown.
+            # The summary deadline must not forget them while reading the body.
+            status = int(mode.split(":")[1])
+            if status == 0:
+                time.sleep(1.6)
+                return
+            self.send_response(status)
+            if status == 503:
+                self.send_header("Retry-After", "120")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            time.sleep(1.6)
+            self.wfile.write(b"{}")
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
@@ -123,6 +179,29 @@ class Handler(BaseHTTPRequestHandler):
         def emit(data):
             self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
 
+        if mode.startswith(("wait:", "stall:")) or mode in (
+            "busy_summary",
+            "queued_summary",
+            "wrong_comment",
+        ):
+            protocol = mode.split(":")[-1]
+            reply = protocol_reply(protocol, TAIL) if ":" in mode else stream(SUMMARY)
+            if mode.startswith("stall:"):
+                # Keep-alives after actual output cannot renew the idle timeout.
+                parts = reply.split(b"\n\n", 3 if protocol == "messages" else 1)
+                emit(b"\n\n".join(parts[:-1]) + b"\n\n")
+                reply = parts[-1]
+            for _ in range(6):
+                if mode == "busy_summary":
+                    emit(packet(choices=[dict(index=0, delta=dict(reasoning_content="working"))]))
+                elif mode == "wrong_comment":
+                    emit(b": ping\n\n")
+                else:
+                    emit(b": keep-alive\n\n")
+                time.sleep(0.26)
+            emit(reply)
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if mode == "hold_text":
             emit(frame(TAIL))
             self.rfile.read(1)  # Keep streaming until the test closes the CLI.
@@ -159,8 +238,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Workspace:
-    def __init__(self, cli, server, root):
+    def __init__(self, cli, server, root, prefix_test=""):
         self.cli, self.server, self.root = cli, server, root
+        self.prefix_test = prefix_test
         self.book = root / "book"
         self.proc = None
 
@@ -179,6 +259,7 @@ class Workspace:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            env=dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test),
             text=True,
             encoding="utf-8",
         )
@@ -337,7 +418,9 @@ def case(name, plan, **settings):
     assert name not in passed, name
     server.plan, server.requests, server.times = plan, [], []
     with tempfile.TemporaryDirectory() as root:
-        c = Workspace(args.cli, server, Path(root))
+        c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
+        if settings.get("protocol") in ("messages", "responses"):
+            settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:
             c.create(settings)
             yield c
@@ -1238,6 +1321,314 @@ def saved_replies():
                     assert str(c.last).count("Already committed") == 1
 
 
+PROTOCOLS = ("responses", "messages", "chat-completions")
+
+
+def queue_protocols():
+    for p in PROTOCOLS:
+        with case(
+            f"queue_catalog_{p}",
+            ["wait:" + p],
+            protocol=p,
+            model="catalog-alias",
+            capabilities={"owned_by": "DeepSeek"},
+            timeoutSeconds=1,
+        ) as c:
+            assert c.ask()["text"] == TAIL and len(c.requests) == 1
+            assert "thinking" not in c.requests[0]
+            if p == "chat-completions":
+                assert "max_completion_tokens" in c.requests[0]
+        with case(f"stall_after_output_{p}", ["stall:" + p], protocol=p, timeoutSeconds=1) as c:
+            row = c.ask(status="interrupted")
+            assert row["text"].count(TAIL) == 1 and row["turnUsage"]["incomplete"]
+        for model in ("deepseek-flash", "deepseek/deepseek-v4-pro", "morph-dsv41flash-1214"):
+            with case(
+                f"queue_{p}_{model}", ["wait:" + p], protocol=p, model=model, timeoutSeconds=1
+            ) as c:
+                row = c.ask()
+                assert row["text"] == TAIL and len(c.requests) == 1
+                usage = row["turnUsage"]
+                phase = usage["phases"]["answer"]
+                assert 1200 <= phase["queueMs"] <= usage["phases"]["firstTextMs"]
+                assert phase["requests"] == 1 and phase["output"] == 30
+                assert phase["input"] == 112 and phase["cached"] == 90 and phase["uncached"] == 22
+                assert "thinking" not in c.requests[0] and "retry" not in usage["phases"]
+                if model.startswith("morph-") and p == "chat-completions":
+                    assert "max_completion_tokens" in c.requests[0]
+        for mode, model in [("wait:" + p, "other-model"), ("wrong_comment", "deepseek-flash")]:
+            # Only a recognized queue comment can establish that nothing
+            # started. An arbitrary ping must not extend or replay a POST.
+            unknown = mode == "wrong_comment"
+            with case(
+                f"ordinary_timeout_{p}_{model}",
+                [mode] if unknown else [mode, protocol_reply(p, TAIL)],
+                protocol=p,
+                model=model,
+                timeoutSeconds=1,
+            ) as c:
+                row = c.ask(status="failed" if unknown else "succeeded")
+                if unknown:
+                    assert len(c.requests) == 1 and TAIL not in row["text"]
+                else:
+                    assert (
+                        row["text"] == TAIL and row["turnUsage"]["phases"]["retry"]["requests"] == 1
+                    )
+
+
+def empty_replies():
+    for side in (False, True):
+        for name, empty in [
+            ("reasoning", chat("", native=True)),
+            ("blank", stream("   \n")),
+            ("stream", stream("")),
+            ("choices", {"choices": []}),
+            ("responses", protocol_reply("responses", "")),
+            ("messages", protocol_reply("messages", "")),
+        ]:
+            p = name if name in PROTOCOLS else "chat-completions"
+            with case(
+                f"empty_{side}_{name}",
+                [empty, protocol_reply(p, TAIL), protocol_reply(p, "Next")],
+                protocol=p,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(QUESTION, side)
+                assert row["text"] == TAIL and len(c.requests) == 2
+                assert not c.requests[1].get("tools") and "fixture-private" not in str(
+                    c.requests[1]
+                )
+                assert "no visible answer" in str(c.requests[1])
+                phases = row["turnUsage"]["phases"]
+                assert phases["answer"]["requests"] == phases["retry"]["requests"] == 1
+                if name != "choices":
+                    assert row["turnUsage"]["input"] == 224 and row["turnUsage"]["output"] == 60
+                c.reopen()
+                c.ask("Again", side)
+                body = str(c.requests[-1])
+                assert (
+                    "no visible answer" not in body
+                    and body.count(TAIL) == 1
+                    and body.count(QUESTION) == 1
+                )
+        for name, plan in [
+            ("twice", [chat("", native=True), stream(" ")]),
+            ("short", [chat("", "length", native=True), chat("")]),
+            ("transport", [BUSY, chat("")]),
+        ]:
+            with case(f"empty_budget_{side}_{name}", plan, timeoutSeconds=1) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side, "interrupted")
+                assert len(c.requests) == 2
+                c.reopen()
+                assert (c.side if side else c.state)["draft"] == QUESTION
+
+    def with_fields(**fields):
+        value = chat("")
+        value["choices"][0]["message"].update(fields)
+        return value
+
+    for name, response in [
+        ("filter", chat("", "content_filter")),
+        ("refusal", with_fields(refusal="declined")),
+        ("structured_refusal", with_fields(refusal={"reason": "declined"})),
+        ("invalid_calls", with_fields(tool_calls={})),
+        (
+            "stream_audio",
+            packet(choices=[dict(delta=dict(audio={}), finish_reason="stop")])
+            + b"data: [DONE]\n\n",
+        ),
+        ("shape", {}),
+        ("invalid", {"choices": [dict(finish_reason="stop")]}),
+        ("denied", (401, "unauthorized")),
+        ("error", dict(choices=[], error=dict(message="denied"))),
+        ("eof", frame("")),
+        ("ambiguous", {"choices": [], "refusal": "denied"}),
+    ]:
+        with case("empty_stop_" + name, [response]) as c:
+            c.ask(status="failed")
+            assert len(c.requests) == 1
+    for p, response in [
+        ("messages", dict(stop_reason="end_turn", content=[dict(type="text")])),
+        ("responses", dict(status="completed", output=[dict(type="message", role="assistant")])),
+    ]:
+        with case("empty_invalid_" + p, [response], protocol=p) as c:
+            c.ask(status="failed")
+    with case("empty_after_visible", [stream(DRAFT, "length"), chat(""), chat("Next")]) as c:
+        c.ask(status="interrupted")
+        c.ask("Next")
+        assert c.last[-2]["content"] == "Unfinished reply:\n" + DRAFT
+    with case("empty_then_length", [chat(""), stream(TAIL, "length"), chat("Next")]) as c:
+        c.ask(status="interrupted")
+        c.ask("Next")
+        assert c.last[-2]["content"] == "Unfinished reply:\n" + TAIL
+
+
+def preflight_budget():
+    for code in (0, 401, 403, 503):
+        with case(
+            f"deadline_headers_{code}", capacity() + [f"slow_error:{code}"], timeoutSeconds=1
+        ) as c:
+            pressure(c)
+            c.submit(QUESTION)
+            c.idle()
+            row = c.rows[-1]
+            assert len(c.requests) == 4
+            if code == 503:
+                assert row["status"] == "interrupted" and c.state["draft"] == QUESTION
+                assert any(str(t) in row["text"] for t in range(115, 121))
+            elif code == 0 or (code == 401 and row["status"] == "interrupted"):
+                # Some Qt transports defer 401 headers until the body completes.
+                assert row["status"] == "interrupted" and c.state["draft"] == QUESTION
+            else:
+                assert row["status"] == "failed" and str(code) in row["text"]
+    for side in (False, True):
+        for name, extra in [
+            ("progress", ["busy_summary"]),
+            ("queue", ["queued_summary"]),
+            ("backoff", [BUSY]),
+            ("correction", [chat("not JSON"), "busy_summary"]),
+        ]:
+            with case(
+                f"deadline_{name}_{side}", capacity() + extra + [chat(TAIL)], timeoutSeconds=1
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                row = c.ask(QUESTION, side)
+                assert row["text"] == TAIL and c.context(side)["compactions"] == 0
+                assert sum(r["messages"][-1]["content"] == QUESTION for r in c.requests) == 1
+                assert NOTES[0].rstrip() in str(c.last) and "working" not in str(c.last)
+                assert any(e.get("reason") == "preflight_deadline" for e in c.events())
+                assert row["turnUsage"]["phases"]["summary"]["requests"] == 1
+                if name == "backoff":
+                    assert c.journal("ended")["outcome"] == "expired"
+                assert 0.85 <= server.times[-1] - server.times[3] < 3
+        for status in (429, 503):
+            with case(
+                f"deadline_cooldown_{status}_{side}",
+                capacity() + [(status, "120")],
+                timeoutSeconds=1,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                row = c.ask(QUESTION, side, "interrupted")
+                assert (c.side if side else c.state)["draft"] == QUESTION and len(c.requests) == 4
+                assert any(str(t) in row["text"] for t in range(115, 121))
+                assert c.journal("ended")["outcome"] == "expired"
+                assert c.context(side)["compactions"] == 0
+        with case(
+            f"deadline_margin_{side}", capacity(final=59800) + ["busy_summary"], timeoutSeconds=1
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            for note in NOTES:
+                c.ask(note, side)
+            c.ask(QUESTION, side, "interrupted")
+            assert (c.side if side else c.state)["draft"] == QUESTION
+    with case("deadline_cancel", capacity() + ["queued_summary"], timeoutSeconds=1) as c:
+        pressure(c)
+        c.submit(QUESTION)
+        while not c.usage.get("preflighting"):
+            assert c.state["running"]
+            c.read()
+        deadline = time.monotonic() + 2
+        while len(c.requests) < 4:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        c.invoke("cancelRun")
+        c.idle()
+        assert c.rows[-1]["status"] == "cancelled" and len(c.requests) == 4
+    with case("deadline_manual", capacity() + ["busy_summary"], timeoutSeconds=1) as c:
+        pressure(c)
+        c.compact(True)
+        assert c.usage["compactions"] == 1
+
+
+def prefix_experiment():
+    for model in ("deepseek-flash", "deepseek-v4-pro"):
+        control = None
+        for mode in ("control", "reuse"):
+            plan = [chat("Noted.", tokens=n, cached=n - 128) for n in (18000, 32000, 49500)]
+            plan.extend([chat(SUMMARY), chat(TAIL)])
+            with case(f"prefix_{model}_{mode}", plan, model=model, prefix_test=mode) as c:
+                c.ask(RULE + "\n" + NOTES[0])
+                for note in NOTES[1:]:
+                    c.ask(note)
+                c.reopen()
+                row = c.ask(QUESTION)
+                prior, summary, answer = c.requests[2:]
+                assert row["text"] == TAIL and c.usage["compactions"] == 1
+                assert not prior.get("tools") and not summary.get("tools")
+                phases = row["turnUsage"]["phases"]
+                sample = phases["prefixExperiment"]
+                assert sample["mode"] == mode and sample["eligible"]
+                n = sample["messages"]
+                assert n > 1
+                pair = (answer, sample["route"], sample["head"], sample["cut"], n)
+                assert RULE in str(summary) and row["text"].endswith("BLUE-KITE")
+                if mode == "reuse":
+                    assert prior["messages"][:n] == summary["messages"][:n]
+                    assert summary["messages"][-1]["role"] == "user"
+                    assert "Write a short handoff" in summary["messages"][-1]["content"]
+                    assert control == pair
+                else:
+                    assert prior["messages"][0] != summary["messages"][0]
+                    control = pair
+                assert NOTES[-1].rstrip() not in str(summary)
+                assert NOTES[-1].rstrip() in str(answer) and "Keep BLUE-KITE" in str(answer)
+                assert phases["summary"]["uncached"] == 22 and "firstTextMs" in phases
+                print("PREFIX", json.dumps(dict(model=model, phases=phases, constraint=True)))
+    for name in ("default", "cold", "missing", "tools", "changed", "edited", "disabled"):
+        plan = [
+            chat(
+                "Noted.", native=name == "tools", tokens=n, cached=90 if name == "cold" else n - 128
+            )
+            for n in (18000, 32000, 49500)
+        ]
+        if name == "missing":
+            del plan[-1]["usage"]["prompt_cache_hit_tokens"]
+        with case(
+            "prefix_skip_" + name,
+            plan + [chat(SUMMARY), chat(TAIL)],
+            prefix_test={"default": "", "disabled": "other"}.get(name, "reuse"),
+        ) as c:
+            pressure(c)
+            if name in ("changed", "edited"):
+                path = next(c.book.rglob("context.json"))
+                data = json.loads(path.read_bytes())
+                if name == "changed":
+                    data["groups"][0]["items"][0]["content"] = "Changed text. " * 3200
+                else:
+                    data["groups"][0]["answer"] = "Changed elsewhere"
+                path.write_text(json.dumps(data))
+                c.reopen()
+            c.ask()
+            summary = c.requests[3]
+            assert not summary.get("tools") and "fixture-private" not in str(summary)
+            assert "Write a short handoff" in summary["messages"][0]["content"]
+            assert summary["messages"][0] != c.requests[2]["messages"][0]
+    for status in ("retry", "denied", "invalid"):
+        plan = [chat("Noted.", tokens=n, cached=n - 128) for n in (18000, 32000, 49500)]
+        extra = {
+            "retry": [chat("broken"), chat(SUMMARY), chat(TAIL)],
+            "denied": [(401, "unauthorized")],
+            "invalid": [chat("bad")] * 2 + [chat(TAIL)],
+        }[status]
+        with case("prefix_" + status, plan + extra, prefix_test="reuse") as c:
+            pressure(c)
+            row = c.ask(status="failed" if status == "denied" else "succeeded")
+            assert row["turnUsage"]["phases"]["prefixExperiment"]["mode"] == "reuse"
+            assert c.requests[3]["messages"][0] == c.requests[2]["messages"][0]
+            if status != "denied":
+                assert "Write a short handoff" in c.requests[4]["messages"][0]["content"]
+                assert c.usage["compactions"] == (status == "retry")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -1257,6 +1648,10 @@ if __name__ == "__main__":
         public_replies: 22,
         optional_envelopes: 12,
         saved_replies: 22,
+        prefix_experiment: 14,
+        queue_protocols: 21,
+        empty_replies: 33,
+        preflight_budget: 20,
     }
     parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
     args = parser.parse_args()

@@ -728,6 +728,10 @@ Analysis revision %3 · %4</source>
         <translation>本轮尚无工具调用。</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>正在整理之前的消息，尚未请求正式回答。</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>正在压缩上下文…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>已保存的 Harness 轮次无效。</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>模型没有返回可见的回答。你可以重新发送问题。</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>尚未请求正式回答。请再等 %1 秒后重试。</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

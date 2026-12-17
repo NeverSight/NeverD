@@ -70,8 +70,10 @@ QJsonObject ChatPhases::Phase::toJson() const {
   if (Counted) {
     data["input"] = Input;
     data["output"] = Output;
-    if (!CacheMissing)
+    if (!CacheMissing) {
       data["cached"] = Cached;
+      data["uncached"] = Input - Cached;
+    }
   }
   return data;
 }
@@ -90,6 +92,8 @@ QJsonObject ChatPhases::toJson() const {
     data["retryWaitMs"] = RetryWaitMs;
   if (Prepared)
     data["prepared"] = true;
+  if (!PrefixExperiment.isEmpty())
+    data["prefixExperiment"] = PrefixExperiment;
   return data;
 }
 

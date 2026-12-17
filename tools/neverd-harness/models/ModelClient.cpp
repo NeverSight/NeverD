@@ -42,7 +42,13 @@ namespace {
 // The saved credential ID is an opaque UUID, not the key. Rate limits are
 // per account and model; equal IDs establish a shared account, different
 // IDs don't tell us whether two sessions belong to the same account.
-thread_local QHash<QPair<QString, QString>, QDeadlineTimer> ChatCooldowns;
+using CooldownKey = QPair<QPair<QString, QString>, QUrl>;
+thread_local QHash<CooldownKey, QDeadlineTimer> ChatCooldowns;
+
+CooldownKey cooldownKey(const ModelProfile &profile) {
+  return {{profile.CredentialId, profile.Model},
+          profile.officialDeepSeek() ? QUrl{} : profile.endpoint()};
+}
 
 // Retry-After is a lower bound. Ignore malformed advice, but do not
 // schedule an earlier retry if a valid delay cannot fit our ms timer.
@@ -108,21 +114,23 @@ bool transientFailure(QNetworkReply::NetworkError error) {
 }
 
 int chatCooldownMs(const ModelProfile &profile) {
-  if (profile.CredentialId.isEmpty() || !profile.officialDeepSeekChat())
-    return 0;
-  return int(ChatCooldowns.value({profile.CredentialId, profile.Model})
-                 .remainingTime());
+  return int(ChatCooldowns.value(cooldownKey(profile)).remainingTime());
 }
 
 void recordChatCooldown(const ModelProfile &profile, int httpStatus,
                         int retryAfterSeconds) {
   if (httpStatus != 429 || retryAfterSeconds <= 0 ||
-      profile.CredentialId.isEmpty() || !profile.officialDeepSeekChat())
+      profile.CredentialId.isEmpty() || !profile.officialDeepSeek())
+    return;
+  recordPreflightCooldown(profile, retryAfterSeconds);
+}
+
+void recordPreflightCooldown(const ModelProfile &profile, int seconds) {
+  if (seconds <= 0)
     return;
   ChatCooldowns.removeIf([](auto it) { return it.value().hasExpired(); });
-  const QDeadlineTimer until(qint64(retryAfterSeconds) * 1000,
-                             Qt::PreciseTimer);
-  auto &current = ChatCooldowns[{profile.CredentialId, profile.Model}];
+  const QDeadlineTimer until(qint64(seconds) * 1000, Qt::PreciseTimer);
+  auto &current = ChatCooldowns[cooldownKey(profile)];
   if (until > current)
     current = until;
 }
@@ -147,7 +155,16 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
   Timer.setSingleShot(true);
   QueueDeadline.setSingleShot(true);
   QueueDeadline.setTimerType(Qt::PreciseTimer);
-  const auto timeout = [this] {
+  connect(&Timer, &QTimer::timeout, this, &ModelClient::timeout);
+  connect(&QueueDeadline, &QTimer::timeout, this, &ModelClient::timeout);
+}
+void ModelClient::timeout() {
+  if (!Reply)
+    return;
+  // A slow error body must not mask a 401 or a server Retry-After.
+  // Abort the read but let finished() process the known HTTP status.
+  if (Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() <
+      300) {
     TimedOut = true;
     Failure = awaitingOutput()
                   ? tr("The server connected but did not start replying within "
@@ -155,11 +172,8 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
                         .arg((RequestClock.elapsed() + 500) / 1000)
                   : tr("The model sent nothing for %1 seconds.")
                         .arg(Timer.interval() / 1000);
-    if (Reply)
-      Reply->abort();
-  };
-  connect(&Timer, &QTimer::timeout, this, timeout);
-  connect(&QueueDeadline, &QTimer::timeout, this, timeout);
+  }
+  Reply->abort();
 }
 void ModelClient::start(const ModelProfile &profile, const QString &key,
                         const QString &system, const QJsonArray &history,
@@ -256,6 +270,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.UsageIncomplete = true;
     }
     turn.TimedOut = TimedOut;
+    turn.TimedOutBeforeHeaders = TimedOut && !status;
     // A queue comment isn't a model answer. Once generation has begun
     // neither an idle timeout nor a dropped connection can replay the turn.
     if (TimedOut && !Cancelled && Body.isEmpty() &&
@@ -292,7 +307,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     emit finished(turn);
   });
   Timer.start(profile.TimeoutSeconds * 1000);
-  if (profile.deepSeekChat())
+  if (profile.deepSeekQueue())
     QueueDeadline.start(model_limits::kDeepSeekQueueMs);
 }
 void ModelClient::read() {

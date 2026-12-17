@@ -14,6 +14,19 @@
 
 namespace neverd::harness {
 namespace {
+bool textChatMessage(const QJsonObject &message) {
+  // Apply the same test to stream deltas and a complete message. Never
+  // collapse a non-text action or refusal into an empty string to retry.
+  const auto content = message["content"];
+  const auto calls = message["tool_calls"];
+  const auto absent = [](const QJsonValue &v) {
+    return v.isUndefined() || v.isNull();
+  };
+  return (absent(content) || content.isString()) &&
+         (absent(calls) || (calls.isArray() && calls.toArray().isEmpty())) &&
+         absent(message["function_call"]) && absent(message["refusal"]) &&
+         absent(message["audio"]);
+}
 bool textMessageBlock(const QJsonObject &block) {
   const auto type = block["type"].toString();
   return type == "text" || type == "thinking" || type == "redacted_thinking";
@@ -71,19 +84,27 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
   }
   if (!definitions.isEmpty())
     result["tools"] = definitions;
-  if (profile.officialDeepSeekChat()) {
-    const auto effort = profile.ReasoningEffort;
-    result["thinking"] =
-        QJsonObject{{"type", effort == "off" ? "disabled" : "enabled"}};
-    if (!effort.isEmpty() && effort != "off")
-      result["reasoning_effort"] = effort == "medium" ? "high" : effort;
-  } else if (!profile.ReasoningEffort.isEmpty()) {
+  auto effort = profile.ReasoningEffort;
+  if (profile.officialDeepSeek()) {
+    if (effort == "medium")
+      effort = "high";
+    if (profile.Protocol == ModelProtocol::Responses) {
+      if (effort == "off")
+        effort = "none";
+    } else {
+      result["thinking"] =
+          QJsonObject{{"type", effort == "off" ? "disabled" : "enabled"}};
+      if (effort == "off")
+        effort.clear();
+    }
+  }
+  if (!effort.isEmpty()) {
     if (profile.Protocol == ModelProtocol::ChatCompletions)
-      result["reasoning_effort"] = profile.ReasoningEffort;
+      result["reasoning_effort"] = effort;
     else
       result[profile.Protocol == ModelProtocol::Responses ? "reasoning"
                                                           : "output_config"] =
-          QJsonObject{{"effort", profile.ReasoningEffort}};
+          QJsonObject{{"effort", effort}};
   }
   if (profile.Protocol == ModelProtocol::Responses) {
     if (!system.isEmpty())
@@ -312,8 +333,8 @@ bool ProviderCodec::event(const QByteArray &data,
     if (choice["finish_reason"].isString())
       StopReason = choice["finish_reason"].toString();
     const auto calls = d["tool_calls"].toArray();
-    if (d["function_call"].isObject() || d["refusal"].isString() ||
-        !calls.isEmpty())
+    if (choices.size() != 1 || !textChatMessage(d) ||
+        choice.contains("error") || choice.contains("refusal"))
       NonTextOutput = true;
     const auto text = d["content"].toString();
     const auto reasoning = d["reasoning_content"].toString();
@@ -512,6 +533,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   }
   QJsonArray blocks;
   QString stop;
+  bool answerEnvelope = false;
   result.TextOnly = !NonTextOutput;
   if (Protocol == ModelProtocol::Responses) {
     stop = object["status"].toString();
@@ -522,12 +544,14 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.Error = "Model response did not complete.";
     result.Output = object["output"].toArray();
     blocks = result.Output;
+    answerEnvelope = stop == "completed" && object["output"].isArray();
   } else if (Protocol == ModelProtocol::Messages) {
     stop = object["stop_reason"].toString();
     result.OutputLimited = stop == "max_tokens";
     if (stop != "end_turn" && stop != "tool_use" && stop != "stop_sequence")
       result.Error = "Model stopped before completion: " + stop;
     blocks = object["content"].toArray();
+    answerEnvelope = stop == "end_turn" && object["content"].isArray();
     result.Output = {QJsonObject{{"role", "assistant"}, {"content", blocks}}};
   } else {
     const auto choices = object["choices"].toArray();
@@ -539,6 +563,9 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
         result.Interrupted = ModelTurn::Interruption::EmptyEnvelope;
       result.TextOnly = false;
       result.MalformedResponse = object["choices"].isArray();
+      // Only an explicit, bare empty choices array on a complete JSON
+      // response. Unknown fields may carry a provider refusal or action.
+      result.EmptyReply = result.MalformedResponse && object.size() == 1;
       return result;
     }
     const auto choice = choices[0].toObject();
@@ -551,12 +578,16 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     if (stop != "stop" && stop != "tool_calls")
       result.Error = "Model stopped before completion: " + stop;
     const auto message = choice["message"].toObject();
+    const auto content = message["content"];
+    answerEnvelope = stop == "stop" && choices.size() == 1 &&
+                     message["role"] == "assistant" &&
+                     (content.isString() || content.isNull()) &&
+                     !message.contains("annotations") &&
+                     !choice.contains("refusal") && !choice.contains("error");
     result.Text = message["content"].toString();
     result.Output = {message};
     blocks = message["tool_calls"].toArray();
-    result.TextOnly &= blocks.isEmpty() &&
-                       !message["function_call"].isObject() &&
-                       !message["refusal"].isString();
+    result.TextOnly &= textChatMessage(message);
   }
   // A length stop can carry public prose even without streaming. Never
   // parse, validate or dispatch any calls from that unfinished turn.
@@ -570,15 +601,23 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.TextOnly &= textMessageBlock(block);
     if (Protocol == ModelProtocol::Responses)
       result.TextOnly &= textResponseItem(block);
-    if (Protocol == ModelProtocol::Messages && type == "text")
+    if (Protocol == ModelProtocol::Messages && type == "text") {
+      answerEnvelope &= block["text"].isString();
       result.Text += block["text"].toString();
-    if (Protocol == ModelProtocol::Responses && type == "message")
+    }
+    if (Protocol == ModelProtocol::Responses && type == "message") {
+      answerEnvelope &=
+          block["content"].isArray() && block["role"] == "assistant" &&
+          (!block.contains("status") || block["status"] == "completed");
       for (const auto &part : block["content"].toArray()) {
-        if (part.toObject()["type"] == "output_text")
+        if (part.toObject()["type"] == "output_text") {
+          answerEnvelope &= part.toObject()["text"].isString();
           result.Text += part.toObject()["text"].toString();
+        }
         if (part.toObject()["type"] == "refusal")
           result.Text += part.toObject()["refusal"].toString();
       }
+    }
     if (result.OutputLimited ||
         (type != "function_call" && type != "tool_use" && type != "function"))
       continue;
@@ -615,6 +654,10 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Error = "Tool stop reason has no tool calls.";
   if (!result.Error.isEmpty())
     result.Calls.clear();
+  result.EmptyReply = answerEnvelope && result.TextOnly &&
+                      result.Error.isEmpty() && result.Calls.isEmpty() &&
+                      result.Text.trimmed().isEmpty() &&
+                      !object.contains("refusal");
   return result;
 }
 } // namespace neverd::harness

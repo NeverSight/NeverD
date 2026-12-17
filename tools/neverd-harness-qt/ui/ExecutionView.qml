@@ -97,6 +97,7 @@ ColumnLayout {
             text: {
                 const r = trace.run
                 if (!trace.active) return ""
+                if (trace.usage.preflighting) return qsTr("Summarizing earlier messages before requesting an answer.")
                 if (trace.usage.compacting) return qsTr("Compacting context…")
                 const name = r?.tool || ""
                 const tool = name === "read_project_file" ? qsTr("Read project file")

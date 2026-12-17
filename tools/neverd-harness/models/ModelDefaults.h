@@ -24,6 +24,9 @@ struct ModelDefaults {
   // A router or a non-chat service may have a name but no fixed budgets.
   bool Known = false;
   QString DisplayName;
+  // Explicit family for exact gateway aliases. Never infer wire settings
+  // from a human-readable label.
+  bool DeepSeekFamily = false;
 };
 
 ModelDefaults modelDefaults(const QString &model, const QUrl &server,

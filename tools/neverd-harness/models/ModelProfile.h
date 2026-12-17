@@ -31,8 +31,11 @@ struct ModelProfile {
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
   static QJsonObject capabilities(const QJsonObject &entry);
+  // A model ID is enough to recognize a queue heartbeat, not to opt a
+  // compatible gateway into DeepSeek-specific request fields.
+  bool deepSeekQueue() const;
+  bool officialDeepSeek() const;
   bool deepSeekChat() const;
-  bool officialDeepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
   void useShortReplyEffort(bool plainChat);
@@ -74,6 +77,9 @@ inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 inline constexpr qint64 kMaxChatStreamBytes = 256 * 1024 * 1024;
 // DeepSeek can send queue comments for up to ten minutes before inference.
 inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
+// Automatic preflight is optional. It gets at most one configured idle
+// interval (capped at 30 s) across all segments, corrections and waits.
+inline constexpr int kPreflightLimitMs = 30 * 1000;
 // Bound the entire plain reply, including preflight, backoff and continuation.
 // Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
 inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;

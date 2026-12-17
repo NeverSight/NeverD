@@ -1307,10 +1307,14 @@ The model timeout measures inactivity for both investigations and context
 compaction. Text, reasoning and tool arguments extend an active SSE stream.
 The context popup shows when a connected stream is waiting for the model.
 Before generation starts, [DeepSeek queue comments](https://api-docs.deepseek.com/quick_start/rate_limit/)
-(`: keep-alive`) on DeepSeek Chat Completions connections reset the initial
-idle timeout, but never extend the ten-minute queue deadline. Other heartbeats
-do not extend it. After output starts, only model progress resets the idle
-timeout. A successful non-streaming response resets it on non-whitespace data.
+(`: keep-alive`) on Chat Completions, Responses and Messages reset the initial
+idle timeout, but never extend the ten-minute queue deadline. This requires
+the official host, a model ID starting with `deepseek-` or `deepseek/deepseek-`,
+an exact DeepSeek-family entry in the built-in model table (including the
+Morph Flash aliases), or a DeepSeek owner in model metadata. Family and
+owner hints change no request fields. Other heartbeats do not extend the wait.
+Once output starts, only model progress resets the idle timeout. A successful
+non-streaming response resets it on non-whitespace data.
 One four-hour deadline covers a plain chat reply, including automatic
 compression, backoff and continuation. It does not govern tool execution.
 You can stop while waiting; stopping never schedules a retry.
@@ -1355,11 +1359,12 @@ reports `effort.supported_levels` and `effort.default_level`, the picker shows
 the supported choices and labels the server default. Ordinary chat reserves
 the smaller of the configured output allowance and the advertised
 `max_output_tokens`; discovering a large maximum never raises the user's cap.
-On Chat Completions at `https://api.deepseek.com` (default HTTPS port),
-[thinking](https://api-docs.deepseek.com/guides/thinking_mode/) and effort
-are separate. **Off** sends `thinking.type=disabled` without an effort.
-Otherwise Harness enables thinking and either leaves the main answer at the
-server default (high) or sends low, high or max. Saved medium maps to high.
+At `https://api.deepseek.com` (default HTTPS port), **Off** sends
+`thinking.type=disabled` without an effort on Chat Completions and Messages.
+Responses instead uses `reasoning.effort=none`. Otherwise Harness follows
+the [protocol-specific thinking settings](https://api-docs.deepseek.com/guides/thinking_mode/)
+and either leaves the main answer at the server default (high) or sends
+low, high or max. Saved medium maps to high.
 Independent chat summaries, short text recovery and generated titles prefer
 low, even with no effort metadata, unless thinking is off. These requests
 do not change the main answer setting.
@@ -1451,7 +1456,7 @@ definitions. This path uses the short-reply effort policy above.
 Both paths measure the idle timeout from meaningful stream
 progress and preserve the caller's effort for subsequent analysis.
 Checkpoint text and reasoning share the output budget. With explicit effort
-or default-on thinking on DeepSeek Chat,
+or default-on thinking on an official DeepSeek route,
 the initial allowance aims for half the available summary budget, bounded
 between 4,096 and 16,384 tokens and capped by the available budget.
 Other profiles, including thinking off, keep the existing 4,096-token
@@ -1527,12 +1532,20 @@ atomically persisted and installed. Failure/cancellation retains the prior
 checkpoint and evidence. Summary calls contribute to request statistics and
 provider usage. Defaults live in `models/ModelProfile.h`.
 
-The automatic threshold is not the context limit. If a proactive summary for
-plain chat times out, exhausts its transient retries or fails to produce a
-useful checkpoint, Harness can answer with the original history. A malformed
-HTTP 200 JSON response or empty Chat Completions choices array on this
-preflight uses the same single correction as an invalid checkpoint. If that
-fails, the original history and last committed checkpoint remain intact.
+The automatic threshold is not the context limit. A proactive plain-chat
+summary gets one wall-clock budget: the shorter of 30 seconds and the
+configured idle timeout. Queueing, segments, corrections and retry waits
+all spend that budget; progress cannot reset it. The UI distinguishes
+summarizing from requesting the answer. A summary can contain the current
+question as context even before the main request is sent. This timer does
+not apply to manual, background or mandatory overflow compression.
+
+If a proactive summary for plain chat times out, exhausts its transient
+retries or fails to produce a useful checkpoint, Harness can answer with
+the original history. A malformed HTTP 200 JSON response or empty Chat
+Completions choices array on this preflight uses the same single correction
+as an invalid checkpoint. If that fails, the original history and last
+committed checkpoint remain intact.
 An empty JSON object, a Chat stream ending with `[DONE]` without a finish
 reason, or an explicit in-stream `server_error` supplies no checkpoint to
 correct. On an optional preflight Harness checks whether it can send the
@@ -1543,6 +1556,9 @@ that question. If there is not enough room or the provider then rejects the
 input, the normal draft recovery rules apply. Explicit overflow recovery and
 manual compression never use this fallback. Cancelling, a refused credential,
 an explicit content rejection or a storage failure never starts another answer.
+If the deadline expires before an HTTP status is available, Harness keeps
+the question for manual retry rather than assuming the server accepted it.
+A remaining server cooldown also keeps the draft and shows the wait in seconds.
 
 Context format v2 saves checkpoints and usage next to native groups; v1 histories
 remain readable. Original conversation and run JSONL records are not compacted.
@@ -1607,6 +1623,28 @@ retained turns and earlier requests. For text chat it also previews the
 checkpoint objective and shows current-run summary input/output and reasoning
 tokens when reported. These are subsets, not additional charges to add to
 the input/output totals. No summary is scheduled just because a chat is idle.
+
+### Cross-turn prefix experiment (off by default)
+
+For a DeepSeek Chat Completions text conversation, set `NEVERD_HARNESS_CHAT_PREFIX` to
+`control` (ordinary transcript summary) or `reuse` (put the checkpoint
+instruction after the shared message prefix) before starting Harness.
+Both modes record a digest of the previous eligible request, not a copy
+of its contents. The previous POST must match when reconstructed on the
+same route, use no tools, and report more than half its input cached.
+The older public pairs and instruction must fit one bounded request.
+Mixed histories, private reasoning, modified inputs and missing cache
+measurements take the ordinary path. Corrections never replay the prefix.
+
+Compare only samples with equal `route`, `head` and `cut` in
+`turnUsage.phases.prefixExperiment`. `messages` counts candidate shared
+messages, not [observed cache hits](https://api-docs.deepseek.com/guides/kv_cache/).
+Check the original constraints in the answer and compare `firstTextMs`.
+For a token-priced route, sum (`cached` × cached input price + `uncached` ×
+regular input price + `output` × output price) across answer, summary and
+retry using the applicable prices per token. Incomplete or estimated usage
+cannot establish the cost. Synthetic replays do not establish live savings
+or turn the experiment on.
 
 ### Experimental background summary
 
@@ -1688,7 +1726,9 @@ for a non-streaming reply. **Retry wait** is actual time spent waiting, even
 if cancelled. These durations overlap; do not sum them.
 
 Answer, independent summary and retry rows show disjoint request counts,
-times and input/output tokens. A summary retry is counted in the retry row.
+times and input/output tokens. Each phase reports `cached` and `uncached`
+input only with cache measurements for every request in that phase.
+A summary retry is counted in the retry row.
 A prepared background summary is separate from foreground totals. The context
 ring also shows manual summary usage. Missing counters are not zero and a
 token count is not a monetary charge. Workspace clients receive this data in
@@ -1741,10 +1781,12 @@ record.
 
 [DeepSeek limits concurrency by account and model](https://api-docs.deepseek.com/quick_start/rate_limit/).
 Chats on the same event loop with the same saved credential ID and exact model
-on the official Chat endpoint honor a shared HTTP 429 `Retry-After` minimum.
+on all three official protocols honor a shared HTTP 429 `Retry-After` minimum.
 A later shorter wait cannot shorten it. Waiting does not consume an attempt
 or reserve tokens. The app cannot infer account identity across credentials.
-It does not share local backoff, HTTP 503 delays or proxy limits.
+An optional preflight also respects a server-specified delay on a temporary
+error such as HTTP 503. On a gateway it is scoped to the same endpoint,
+model and credential. Local backoff is not shared.
 
 Ordinary questions have no cumulative token ceiling. Long runs may incur
 additional API costs. You can stop them from the conversation.
@@ -1761,6 +1803,16 @@ Repeated rejection, no earlier turns or insufficient savings stop recovery.
 The rejected question stays in the transcript, not in future model inputs;
 an empty composer with no queued inputs gets the question back for editing.
 An arbitrary HTTP 400, authentication error or timeout is not a context error.
+
+An ordinary main or side question with a completed but blank text reply
+(including a bare empty Chat Completions choices array) can use its one
+recovery request for a concise, tool-free answer. A transport retry, context
+overflow recovery or output-limit retry already spent this opportunity.
+The recovery includes only recent public chat context that fits. It never
+retries a refusal, an ambiguous stream ending, a tool operation or an
+answer that already showed text as if it were blank. A second empty reply
+leaves the question available for manual retry without overwriting a newer
+draft. Reported usage from both attempts counts.
 
 When the provider reports an output limit, Harness allows one recovery
 request without increasing the configured limit. For an ordinary main or
@@ -2097,15 +2149,17 @@ refused and must be registered explicitly as another object/version.
 ## Verification
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers the previous 121 fault and
-control scenarios plus 56 for public text recovery, optional summary
-failures and interrupted autosaves. It checks request contents and counts, visible status, drafts,
+Python 3.10+ (standard library only). It covers 177 prior fault and control
+scenarios plus 21 protocol queue and usage cases, 33 empty-reply cases,
+20 preflight budget cases and 14 cross-turn prefix comparisons and controls.
+It checks request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
 ```sh
 ctest --test-dir build-harness -C Release -R '^NeverDHarness\.ChatReplay$' --output-on-failure
 # Focus on one group, for example:
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group prefix_experiment
 ```
 
 `deepSeekCompressionMeasurements` in the model tests compares four fixed

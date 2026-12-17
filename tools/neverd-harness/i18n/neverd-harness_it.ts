@@ -728,6 +728,10 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Ancora nessuna chiamata agli strumenti in questo turno.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Riepilogo dei messaggi precedenti prima di richiedere una risposta.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Compressione del contesto…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>Turno dell’agente salvato non valido.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>Nessuna risposta visibile. Puoi inviare di nuovo la domanda.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>Risposta non richiesta. Attendi altri %1 s prima di riprovare.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

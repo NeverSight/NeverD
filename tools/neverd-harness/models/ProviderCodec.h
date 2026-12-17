@@ -34,11 +34,14 @@ struct ModelTurn {
   qint64 QueueMs = 0, BodyMs = -1;
   bool Cancelled = false;
   bool TimedOut = false;
+  bool TimedOutBeforeHeaders = false;
   bool OutputLimited = false;
   bool ContextExceeded = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
+  // A terminal, unambiguous empty answer. An SSE usage frame is not one.
+  bool EmptyReply = false;
   // No terminal event. Only the already displayed text deltas
   // can be kept as an unfinished reply, never the provider's partial items.
   bool UnfinishedTextStream = false;

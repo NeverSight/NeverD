@@ -728,6 +728,10 @@ Analysis revision %3 · %4</translation>
         <translation>No tool calls in this round yet.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Summarizing earlier messages before requesting an answer.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Compacting context…</translation>
     </message>
@@ -2488,6 +2492,14 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>Invalid saved Harness turn.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>No visible answer. You can resend your question.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>No answer requested. Wait another %1 s before retrying.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>

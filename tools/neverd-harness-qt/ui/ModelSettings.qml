@@ -9,11 +9,11 @@ Dialog {
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
     property var capabilities: ({})
-    readonly property bool nativeChat: protocols[protocol.currentIndex] === "chat-completions" && !!defaults.deepSeekServer
+    readonly property bool nativeDeepSeek: !!defaults.deepSeekServer
     property string selectedEffort: ""
     readonly property var efforts: {
         const levels = capabilities.effort?.supported_levels || ["low", "medium", "high", "max"]
-        if (!nativeChat) return [""].concat(levels)
+        if (!nativeDeepSeek) return [""].concat(levels)
         return ["", "off"].concat(["low", "high", "max"].filter(key =>
             levels.includes(key) || (key === "high" && levels.includes("medium"))))
     }
@@ -470,11 +470,11 @@ Dialog {
                 Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
                 ChoiceField {
                     id: effort
-                    readonly property string defaultKey: dialog.nativeChat ? "high" : (dialog.capabilities.effort?.default_level || "")
+                    readonly property string defaultKey: dialog.nativeDeepSeek ? "high" : (dialog.capabilities.effort?.default_level || "")
                     model: dialog.efforts.map(key => key === "" && defaultKey
                         ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
                         : dialog.effortLabels[key])
-                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeChat && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
+                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeDeepSeek && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
                     onActivated: index => dialog.selectedEffort = dialog.efforts[index]
                     Layout.fillWidth: true
                 }

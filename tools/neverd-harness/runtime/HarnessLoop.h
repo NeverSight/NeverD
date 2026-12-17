@@ -21,6 +21,7 @@
 #include <QPair>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <memory>
 #include <optional>
 
@@ -136,6 +137,7 @@ private:
   void appendText(const QString &text);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
+  void expirePreflight();
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
@@ -155,6 +157,7 @@ private:
   QString checkpointHint() const;
   void keepHistory(const QString &reason);
   void compactNext();
+  bool tryChatPrefix(const QJsonArray &older);
   void sendCheckpoint(ModelProfile profile, const QString &system,
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
@@ -188,6 +191,7 @@ private:
   ModelClient Client;
   QString StreamedText;
   QByteArray ChatBase;
+  QString PrefixArm, PreviousChatInput, ChatInput;
   QString ContinuationPrefix;
   qsizetype MatchingLength = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
@@ -239,11 +243,14 @@ private:
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
+  QTimer PreflightTimer;
+  bool PreflightExpired = false;
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
-  // Set while the turn after a reply cut off at the output limit is awaited.
+  // A blank reply and an output cutoff share one tool-free recovery.
   bool RequestedShorterReply = false;
+  bool RetryingEmpty = false;
   bool PendingSubmissionRepair = false, DeferredForRepair = false;
   // A review only applies until the next distinct successful operation.
   // Call IDs and plan edits do not identify work.

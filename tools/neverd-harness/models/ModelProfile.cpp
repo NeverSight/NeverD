@@ -27,6 +27,10 @@ namespace {
 struct Text {
   Q_DECLARE_TR_FUNCTIONS(neverd::harness::ModelProfile)
 };
+bool deepSeekId(const QString &model) {
+  return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
+         model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
+}
 } // namespace
 
 QString ModelProfile::protocolName() const {
@@ -72,6 +76,11 @@ QUrl ModelProfile::modelsEndpoint() const {
 
 QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   QJsonObject result;
+  // A gateway may publish a private alias for a DeepSeek model. Use the
+  // declared owner for queue recognition only, not for wire defaults.
+  if (entry["owned_by"].toString().compare("deepseek", Qt::CaseInsensitive) ==
+      0)
+    result["owned_by"] = "deepseek";
   int limit = 0;
   const auto provider = entry["top_provider"].toObject();
   for (const auto *field :
@@ -99,16 +108,18 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   return result;
 }
 
-bool ModelProfile::officialDeepSeekChat() const {
-  return Protocol == ModelProtocol::ChatCompletions &&
-         isDeepSeekServer(endpoint());
+bool ModelProfile::officialDeepSeek() const {
+  return isDeepSeekServer(endpoint());
+}
+bool ModelProfile::deepSeekQueue() const {
+  return officialDeepSeek() || deepSeekId(Model) ||
+         Capabilities["owned_by"] == "deepseek" ||
+         modelDefaults(Model, QUrl(BaseUrl)).DeepSeekFamily;
 }
 
 bool ModelProfile::deepSeekChat() const {
   return Protocol == ModelProtocol::ChatCompletions &&
-         (endpoint().host() == "api.deepseek.com" ||
-          Model.startsWith("deepseek-", Qt::CaseInsensitive) ||
-          Model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive));
+         (officialDeepSeek() || deepSeekId(Model));
 }
 
 QString ModelProfile::chatTokenField() const {
@@ -128,7 +139,7 @@ void ModelProfile::useShortReplyEffort(bool plainChat) {
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
   const bool configured = !ReasoningEffort.isEmpty();
-  if (plainChat ? (levels.isEmpty() ? officialDeepSeekChat() || configured
+  if (plainChat ? (levels.isEmpty() ? officialDeepSeek() || configured
                                     : levels.contains("low"))
                 : configured)
     ReasoningEffort = "low";
@@ -143,7 +154,7 @@ int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
   if (afterTruncation)
     return available;
   const bool thinking = ReasoningEffort != "off" &&
-                        (officialDeepSeekChat() || !ReasoningEffort.isEmpty());
+                        (officialDeepSeek() || !ReasoningEffort.isEmpty());
   const int initial =
       thinking ? std::clamp(available / 2, model_limits::kCompactOutputTokens,
                             model_limits::kReasoningCompactOutputTokens)
@@ -237,7 +248,7 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   if (!ReasoningEffort.isEmpty() && ReasoningEffort != "low" &&
       ReasoningEffort != "medium" && ReasoningEffort != "high" &&
       ReasoningEffort != "max" &&
-      !(ReasoningEffort == "off" && officialDeepSeekChat())) {
+      !(ReasoningEffort == "off" && officialDeepSeek())) {
     error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
                      "server default.");
     return false;
@@ -318,7 +329,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       result.endpoint().host() == "api.deepseek.com")
     result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
-  if (result.officialDeepSeekChat() && result.ReasoningEffort == "medium")
+  if (result.officialDeepSeek() && result.ReasoningEffort == "medium")
     result.ReasoningEffort = "high";
   result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {

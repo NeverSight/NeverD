@@ -35,6 +35,9 @@ int chatCooldownMs(const ModelProfile &profile);
 bool transientFailure(QNetworkReply::NetworkError error);
 void recordChatCooldown(const ModelProfile &profile, int httpStatus,
                         int retryAfterSeconds);
+// An optional summary must not bypass Retry-After by sending the main
+// question or switching conversations on the same route.
+void recordPreflightCooldown(const ModelProfile &profile, int seconds);
 
 class ModelClient final : public QObject {
   Q_OBJECT
@@ -45,6 +48,8 @@ public:
              const QJsonArray &tools);
   void startRequest(const ModelProfile &profile, const QString &key,
                     const QJsonObject &body);
+  /// End the wait, preserving a rejection already received in HTTP headers.
+  void timeout();
   void cancel();
   bool running() const { return !Reply.isNull(); }
   bool streamingText() const {
