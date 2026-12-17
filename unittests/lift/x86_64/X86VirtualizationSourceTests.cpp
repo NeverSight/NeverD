@@ -5485,6 +5485,61 @@ static BinaryImage paravirtSlotImage(const char *Name,
   return I;
 }
 
+TEST(X86LinuxKernelSource, ColdFrameCrossesOnlyVerifiedParavirtSlots) {
+  // The original indirect call is mutable. Only the matching patch record
+  // establishes a balanced paravirt call before the jump into the cold part.
+  for (bool Match : {false, true}) {
+    auto I = paravirtSlotImage("pv_native_irq_enable", {0xfb, 0xc3}, Match);
+    auto &Text = I.Segments.front();
+    const uint8_t Hot[] = {0x48, 0x83, 0xec, 0x10,       // sub rsp,16
+                           0xff, 0x15, 22,   0,    0, 0, // call *pv_ops(%rip)
+                           0xeb, 52};                    // jmp cold
+    llvm::copy(Hot, Text.Data.begin());
+    llvm::support::endian::write64le(Text.Data.data() + 48, Entry + 4);
+    const uint8_t Cold[] = {0x0f, 0xb6, 0x44, 0x24, 7,    0x88,
+                            7,    0x48, 0x83, 0xc4, 0x10, 0xc3};
+    I.Entry = Entry + Text.Data.size();
+    llvm::append_range(Text.Data, Cold);
+    Text.Size = Text.FileSz = Text.Data.size();
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Size = sizeof(Hot);
+    I.addSymbol("sample.cold", I.Entry, sizeof(Cold), true).Origin =
+        NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    ASSERT_EQ(x86LinuxCalls(I)->ParavirtSites.contains(Entry + 4), Match);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const bool Seeded = llvm::any_of(
+          F.MutableStackParamHomes, [](auto Home) { return Home.second == 0; });
+      const bool Extract = C.contains(">> 56") || C.contains(">> 0x38");
+      EXPECT_EQ(Seeded || Extract, Match) << C.str();
+      if (Match)
+        EXPECT_FALSE(C.contains("var_7") || C.contains("__builtin_trap"))
+            << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameChecksBothJumpLabelStates) {
+  for (bool Taken : {false, true}) {
+    // Either installed state has another possible path with an extra push.
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48, 0x83, 0xec, 0x10, uint8_t(Taken ? 0xeb : 0x66),
+                    uint8_t(Taken ? 1 : 0x90), 0x50, 0xeb, 0, 0xc3});
+    markLinkedKernel(I);
+    auto Sites = std::make_shared<X86LinuxPatchSites>();
+    Sites->ColdParts.try_emplace(Entry + 9,
+                                 X86LinuxPatchSites::ColdPart{Entry, 9, 1});
+    Sites->Jumps.push_back(
+        {Entry + 4, Entry + 16, Entry + 7, Entry + 32, 2, Taken});
+    I.X86LinuxSites = Sites;
+    MedFunc F;
+    F.Entry = Entry + 9;
+    EXPECT_FALSE(x86LinuxColdFrame(I, F));
+  }
+}
+
 TEST(X86LinuxKernelSource,
      IrqSlotRequiresMatchingPatchRecordAndKeepsLiteralStore) {
   for (bool Match : {true, false}) {

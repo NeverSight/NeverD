@@ -1302,7 +1302,8 @@ bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
 // which may omit the frame pointer, we need the depth below the parent's
 // return PC to prove that the first word belongs to the frame instead.
 std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
-                                         const MedFunc &Func) {
+                                         const MedFunc &Func,
+                                         const X86LinuxCalls *Calls) {
   const bool Wide = Image.Arch == Arch::X64;
   if ((!Wide && Image.Arch != Arch::X86) || !Image.X86LinuxSites)
     return std::nullopt;
@@ -1354,6 +1355,29 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
     const auto &A = X.operands[0], &B = X.operands[1];
     if (I.Id == X86_INS_RET)
       continue;
+    auto FallThrough = [&] { return I.Size != Left && Reach(PC + I.Size, D); };
+    // A hot jump label can acquire either edge at runtime. Both must
+    // reach their joins with the same depth, regardless of the linked bytes.
+    if (Wide && (I.Id == X86_INS_NOP || I.Id == X86_INS_JMP)) {
+      const auto &Labels = Image.X86LinuxSites->Jumps;
+      const auto L = llvm::lower_bound(
+          Labels, PC, [](const auto &J, va_t Addr) { return J.Site < Addr; });
+      if (L != Labels.end() && L->Site == PC) {
+        if (I.Size != L->Size ||
+            Image.hasBytePatchIn(L->Record, 8 + Image.getPointerSize()) ||
+            !Reach(L->Target, D) || !FallThrough())
+          return std::nullopt;
+        continue;
+      }
+    }
+    // Only an authenticated PVOP site establishes a balanced indirect
+    // call. Keep the mutable slot indirect; never follow its initializer.
+    if (Wide && I.Id == X86_INS_CALL && Calls &&
+        Calls->ParavirtSites.contains(PC)) {
+      if (!FallThrough())
+        return std::nullopt;
+      continue;
+    }
     if (I.Id == X86_INS_CALL ||
         cs_insn_group(Dec.getHandle(), I.Raw, CS_GRP_JUMP)) {
       if (X.op_count != 1 || A.type != X86_OP_IMM)
@@ -1409,7 +1433,7 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
       }
     }
     if ((D && (*D < 0 || *D > limits::ir::kSourceFrameAnalysisMaxFrame)) ||
-        I.Size == Left || !Reach(PC + I.Size, D))
+        !FallThrough())
       return std::nullopt;
   }
   return Seen.lookup(Func.Entry);

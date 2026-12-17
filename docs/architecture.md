@@ -18494,7 +18494,10 @@ distinguished from a pushed argument only with a proved frame distance.
 An independently selected amd64 cold partition can read a byte or word
 at the parent's stack pointer. Require a direct branch with a consistent
 allocated frame before exposing this first word as a continuation input.
-A call pushes its own return address and is not such a branch.
+A call pushes its own return address and is not such a branch. Check
+both states of every reached jump label in the depth proof. An indirect
+call on the way to the branch must match a verified paravirt site; it
+can preserve the stack depth without fixing the mutable call target.
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
 every unnamed register, the GP offset and both pointers must agree before

@@ -26,6 +26,7 @@ struct MedBlock;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
+struct X86LinuxCalls;
 struct NdVar;
 
 /// Dispatch register of a verified direct call to an i386 kernel thunk.
@@ -38,7 +39,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image);
 /// Frame depth on a direct transfer into a separately selected cold part.
 /// Measured from EBP on i386 or from the parent's entry RSP on amd64.
 std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
-                                         const MedFunc &Func);
+                                         const MedFunc &Func,
+                                         const X86LinuxCalls *Calls = nullptr);
 
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
