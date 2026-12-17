@@ -81,7 +81,8 @@ TEST_F(X86_64_DebugRecords, RecordsCCannotSpellKeepMachineTypes) {
 // local's address to sigemptyset, which <signal.h> declares.  C converts a
 // pointer to the parameter's own record itself; glibc's sigset_t is a
 // typedef of an untagged record, so a cast naming `struct __sigset_t` names
-// a type no declaration has.
+// a type no declaration has.  Both writers' C compiles: LLVM C declared
+// sigsuspend again, from its types, beside <signal.h>'s declaration.
 TEST_F(X86_64_DebugRecords, APointerToTheParametersOwnRecordPassesAsItIs) {
 #if !defined(__linux__) || !defined(__x86_64__)
   GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
@@ -104,20 +105,28 @@ int main(int c, char **v) {
   const auto Built = exec(NEVERD_TEST_CLANG, {"-O1", "-g", Program.string(),
                                               "-o", Executable.string()});
   ASSERT_TRUE(Built.ok()) << Built.err;
-  const auto CFile = tmpFile("sigset_wrapper_out.c");
-  const auto R =
-      exec(ndBin(), {"decompile", "-o", CFile.string(), Executable.string()});
-  ASSERT_EQ(R.exitCode, 0) << R.err;
-  std::ifstream Ifs(CFile);
-  ASSERT_TRUE(Ifs.good()) << CFile;
-  const std::string Source((std::istreambuf_iterator<char>(Ifs)),
-                           std::istreambuf_iterator<char>());
-  EXPECT_EQ(Source.find("struct __sigset_t *)"), std::string::npos) << Source;
-  const auto Checked =
-      exec(NEVERD_TEST_CLANG,
-           {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
-            "-Werror=incompatible-pointer-types", CFile.string()});
-  EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "sigset_wrapper_llvm.c" : "sigset_wrapper_out.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    EXPECT_EQ(Source.find("struct __sigset_t *)"), std::string::npos) << Source;
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
 #endif
 }
 
@@ -173,6 +182,80 @@ int main(int c, char **v) {
     if (!LLVM && Source.find("extern void qsort_") == std::string::npos)
       GTEST_SKIP() << "the linker made qsort's PLT entry no canonical "
                       "address the program defines";
+    const auto Checked =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",
+              "-Werror=incompatible-pointer-types",
+              "-Werror=incompatible-function-pointer-types", CFile.string()});
+    EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+// A program calls the ten POSIX signal routines the C library's registry
+// lacked.  A unit takes each from <signal.h>, and converts its arguments
+// by what the header's parameters are; declared from their types beside
+// the header, they conflicted with it, and LLVM C assigned psignal's void.
+TEST_F(X86_64_DebugRecords, SignalRoutinesComeFromTheirHeader) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the program";
+  const auto Program = tmpFile("signal_routines.c");
+  std::ofstream(Program) << R"c(
+#define _GNU_SOURCE
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+__attribute__((noinline)) int use(int c, char **v) {
+  sigset_t s, p;
+  siginfo_t info;
+  struct timespec t = {0, 1};
+  union sigval val;
+  int sig = 0, r = 0;
+  sigemptyset(&s);
+  sigaddset(&s, SIGUSR1);
+  val.sival_int = c;
+  r += sigpending(&p);
+  if (c > 100) r += sigsuspend(&s);
+  if (c > 101) r += sigwait(&s, &sig);
+  if (c > 102) r += sigwaitinfo(&s, &info);
+  if (c > 103) r += sigtimedwait(&s, &info, &t);
+  if (c > 104) r += sigqueue(getpid(), SIGUSR1, val);
+  if (c > 105) r += killpg(getpgrp(), 0);
+  if (c > 106) psignal(SIGUSR1, v[0]);
+  if (c > 107) psiginfo(&info, v[0]);
+  if (c > 108) r += siginterrupt(SIGUSR1, 1);
+  return r + sig;
+}
+int main(int c, char **v) { return use(c, v); }
+)c";
+  const auto Executable = tmpFile("signal_routines");
+  const auto Built =
+      exec(NEVERD_TEST_CLANG, {"-O1", "-g", "-Wno-deprecated-declarations",
+                               Program.string(), "-o", Executable.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile =
+        tmpFile(LLVM ? "signal_routines_llvm.c" : "signal_routines_high.c");
+    std::vector<std::string> Arguments = {"decompile"};
+    if (LLVM)
+      Arguments.push_back("--llvm");
+    Arguments.insert(Arguments.end(),
+                     {"-o", CFile.string(), Executable.string()});
+    const auto R = exec(ndBin(), Arguments);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    std::ifstream Ifs(CFile);
+    ASSERT_TRUE(Ifs.good()) << CFile;
+    const std::string Source((std::istreambuf_iterator<char>(Ifs)),
+                             std::istreambuf_iterator<char>());
+    for (const char *Routine :
+         {"sigsuspend(", "sigpending(", "sigwait(", "sigwaitinfo(",
+          "sigtimedwait(", "sigqueue(", "killpg(", "psignal(", "psiginfo(",
+          "siginterrupt("})
+      EXPECT_NE(Source.find(Routine), std::string::npos) << Routine;
     const auto Checked =
         exec(NEVERD_TEST_CLANG,
              {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",

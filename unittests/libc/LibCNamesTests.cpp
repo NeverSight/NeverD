@@ -213,6 +213,28 @@ TEST(VarArgFixedCount, LinuxProcessControlNamesOneInteger) {
   EXPECT_EQ(libcVariadicForward("syscall")->Format, BinaryFormat::Unknown);
 }
 
+TEST(LibCArity, SignalHeaderDeclaresPOSIXSignalRoutines) {
+  // A unit that includes <signal.h> takes these routines from it; one it
+  // declared from their types would conflict with the header's, as a
+  // sigsuspend taking `sigset_t *` with its `const sigset_t *`.
+  const struct {
+    const char *Name;
+    int IntArgs;
+  } Routines[] = {{"sigsuspend", 1},  {"sigpending", 1},   {"sigwait", 2},
+                  {"sigwaitinfo", 2}, {"sigtimedwait", 3}, {"sigqueue", 3},
+                  {"killpg", 2},      {"psignal", 2},      {"psiginfo", 2},
+                  {"siginterrupt", 2}};
+  for (const auto &Routine : Routines) {
+    SCOPED_TRACE(Routine.Name);
+    EXPECT_TRUE(isKnownFunction(Routine.Name));
+    EXPECT_STREQ(headerFor(Routine.Name), "signal.h");
+    const auto Arity = libcArity(Routine.Name, LibCVariant::GNU, 8);
+    ASSERT_TRUE(Arity);
+    EXPECT_EQ(Arity->IntArgs, Routine.IntArgs);
+    EXPECT_EQ(Arity->FpArgs, 0);
+  }
+}
+
 TEST(VarArgFixedParamKind, OpenPreservesPathAndFlags) {
   EXPECT_EQ(varArgFixedParamKind("open", 0, LibCVariant::GNU),
             VarArgFixedParamKind::Pointer);
