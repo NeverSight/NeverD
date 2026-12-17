@@ -1277,10 +1277,7 @@ bool X86Lifter::liftControl(LiftState &S, const cs_insn *Insn,
         S.emit(NdOp::INT_ADD, Addr,
                {Rsp, NdVar::scalar(uint64_t(Index) * Field, PtrSize)});
       }
-      // CS and SS use only the low selector, even when the stack slot
-      // is wider. The padding above a PUSH CS may still contain an old
-      // call's return bytes; IRET does not observe them as selector bits.
-      NdVar Val = S.makeTemp(x86ReturnFrameLoadBytes(Index, Field));
+      NdVar Val = S.makeTemp(x86ReturnFieldReadSize(Index, Field));
       S.emit(NdOp::LOAD, Val, {Addr});
       if (Val.Size == Field)
         return Val;

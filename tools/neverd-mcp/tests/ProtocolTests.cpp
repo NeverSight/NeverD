@@ -22,6 +22,8 @@
 #include <mutex>
 #include <thread>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 using namespace neverd::binmcp;
 using namespace neverd::binary_tools;
@@ -148,7 +150,9 @@ MCP_TEST(HandshakeAndLifecycle) {
           "tools wait for initialization");
   ready(Service);
   const auto Tools = Service.handle(request("tools/list"))["tools"];
-  require(Tools.size() == projectTools().size(), "all shared project tools");
+  // Only a 32-bit ARM image's own session decodes with assumed modes.
+  require(Tools.size() == projectTools().size() - 1,
+          "all shared project tools");
   for (const auto &Listed : Tools) {
     require(!Listed.contains("operation"), "the operation is not listed");
     require(Listed["annotations"]["readOnlyHint"] == true, "tools only read");
@@ -205,6 +209,21 @@ MCP_TEST(AClientMayAskForFilesByName) {
     Text += text(call(Service, "inspect_binary", {{"view", "headers"}}));
     return Text;
   };
+  for (const bool Asked : {false, true}) {
+    FakeBackend Session;
+    Server Service(Session);
+    Json Capabilities = Json::object();
+    if (Asked)
+      Capabilities["experimental"] = {{"neverd", {{"nameFiles", true}}}};
+    const auto Answer = Service.handle(request(
+        "initialize", {{"protocolVersion", std::string(ProtocolVersion)},
+                       {"capabilities", std::move(Capabilities)},
+                       {"clientInfo", {{"name", "test"}, {"version", "1"}}}}));
+    const bool Said =
+        member(member(member(Answer["capabilities"], "experimental"), "neverd"),
+               "nameFiles") == true;
+    require(Said == Asked, "the server says back that it names files");
+  }
   const auto Located = Read(false);
   require(Located.find(Folder + "/sample.exe") != std::string::npos,
           "a client that does not ask reads the input's location");
@@ -223,10 +242,48 @@ MCP_TEST(AClientMayAskForFilesByName) {
           "the headers name the input and keep the image's own record");
 }
 
+MCP_TEST(MetadataDescribesTheInputNotTheWorkersWork) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"path", "sample.exe"},
+        {"architecture", "x86_64"},
+        {"format", "PE"},
+        {"function_count", 12},
+        {"analyzed", false},
+        {"sha256", "ab"},
+        {"analysis_sections_supported", true},
+        {"browse_cache", {{"enabled", true}, {"hits", 0}, {"misses", 3}}},
+        {"listing_facts", {{"bytes", 0}, {"hits", 0}}},
+        {"listing_page_deltas", 0},
+        {"named_view_renders", 4},
+        {"prepared_views_made", 0},
+        {"names_prepared", 2},
+        {"store_keeps_settled", 0}}}};
+  const auto Shown =
+      transport::parseJson(text(call(Service, "project_metadata")));
+  for (const char *Kept : {"path", "architecture", "format", "function_count",
+                           "sha256", "revision"})
+    require(Shown.contains(Kept), std::string("keeps ") + Kept);
+  for (const char *Counter :
+       {"analysis_sections_supported", "browse_cache", "listing_facts",
+        "listing_page_deltas", "named_view_renders", "prepared_views_made",
+        "names_prepared", "store_keeps_settled"})
+    require(!Shown.contains(Counter),
+            std::string("leaves out ") + Counter + ": " + Shown.dump());
+}
+
 MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
+  // A client lists the tools first, which settles once whether this session
+  // decodes with assumed modes: this image is no 32-bit ARM one.
+  Service.handle(request("tools/list"));
   // The modes a person asserted are their word, not the image's: they show,
   // and the rest of the load choice stays the workbench's bookkeeping.
   Session.Response = {
@@ -298,6 +355,187 @@ MCP_TEST(AnAgentReadsARMModesInItsOwnTerms) {
           "and any other failure is left alone");
 }
 
+MCP_TEST(AnAgentAssumesARMModesForItsOwnSession) {
+  const Json ARM32{
+      {"status", "ok"},
+      {"revision", "7"},
+      {"payload",
+       {{"architecture", "arm"},
+        {"bitness", 32},
+        {"load_options",
+         {{"loader", "auto"}, {"arm_function_modes", {{"0x100", "thumb"}}}}}}}};
+  const auto Offered = [](Server &Service) {
+    // Kept: a loop over a member of the temporary would outlive it.
+    const auto Listed = Service.handle(request("tools/list"));
+    for (const auto &Tool : Listed.at("tools"))
+      if (Tool.at("name") == "assume_arm_modes")
+        return true;
+    return false;
+  };
+  // Only a 32-bit ARM image NeverD loads by its own format, in a session of
+  // its own, decodes again with assumed modes.
+  {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Server Service(Session);
+    ready(Service);
+    require(Offered(Service), "a 32-bit ARM image offers assumptions");
+  }
+  for (const auto &[Field, Value] : std::vector<std::pair<std::string, Json>>{
+           {"architecture", "x86_64"}, {"bitness", 64}}) {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Session.Response["payload"][Field] = Value;
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "another image does not: " + Field);
+  }
+  {
+    FakeBackend Session;
+    Session.Response = ARM32;
+    Session.Response["payload"]["load_options"] = {{"loader", "binary"},
+                                                   {"processor", "thumb"}};
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "nor a binary file read as one processor");
+  }
+  {
+    FakeBackend Session(/*Attached=*/true);
+    Session.Response = ARM32;
+    Server Service(Session);
+    ready(Service);
+    require(!Offered(Service), "nor a workbench's session");
+  }
+
+  FakeBackend Session;
+  Session.Response = ARM32;
+  Server Service(Session);
+  ready(Service);
+  require(Offered(Service), "listed for this session");
+  const auto Assume = [&](Json Modes, std::deque<Json> Replies) {
+    Session.Calls.clear();
+    Session.Replies = std::move(Replies);
+    auto Result = call(Service, "assume_arm_modes", {{"modes", Modes}});
+    Session.Replies.clear();
+    return Result;
+  };
+  const auto Decoded = [](const char *Revision) {
+    return Json{
+        {"status", "ok"}, {"revision", Revision}, {"payload", Json::object()}};
+  };
+  const auto Entry = [](const char *Address, const char *Mode) {
+    return Json{{"address", Address}, {"mode", Mode}};
+  };
+  // The person's modes and the assumed ones decode the image again, and the
+  // answer keeps them apart.
+  auto Result =
+      Assume(Json::array({Entry("0x00001874", "arm")}), {ARM32, Decoded("8")});
+  auto Answer = transport::parseJson(text(Result));
+  require(Result["isError"] == false && Session.Calls.size() == 2 &&
+              Session.Calls[1].Operation == "assume_arm_modes" &&
+              Session.Calls[1].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"}, {"0x1874", "arm"}},
+          "both decode: " + Session.Calls.back().Payload.dump());
+  require(Answer["revision"] == "8" &&
+              Answer["assumed"] == Json{{"0x1874", "arm"}} &&
+              Answer["asserted"] == Json{{"0x100", "thumb"}},
+          "assumed apart from asserted: " + text(Result));
+  // Another adds to them; the person's own mode needs no assumption.
+  Result =
+      Assume(Json::array({Entry("0x2000", "thumb"), Entry("0x100", "thumb")}),
+             {Decoded("9")});
+  Answer = transport::parseJson(text(Result));
+  require(Session.Calls.size() == 1 &&
+              Session.Calls[0].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"},
+                       {"0x1874", "arm"},
+                       {"0x2000", "thumb"}} &&
+              Answer["assumed"] == Json{{"0x1874", "arm"}, {"0x2000", "thumb"}},
+          "added: " + text(Result));
+  // An assumption cannot replace the person's word, nor name no address.
+  for (const auto &Refused :
+       {Entry("0x100", "arm"), Entry("0x100000000", "arm")}) {
+    Result = Assume(Json::array({Refused}), {});
+    require(Result["isError"] == true && Session.Calls.empty(),
+            "refused before the engine is asked: " + text(Result));
+  }
+  require(text(Result).find("32-bit address") != std::string::npos &&
+              text(Assume(Json::array({Entry("0x100", "arm")}), {}))
+                      .find("asserted 0x100:thumb") != std::string::npos,
+          "and says why");
+  // A decode the engine refuses leaves the assumptions as they were.
+  Result = Assume(Json::array({Entry("0x3000", "arm")}),
+                  {{{"status", "error"},
+                    {"revision", "9"},
+                    {"error",
+                     {{"code", "invalid_request"},
+                      {"message", "no instruction decodes at 0x3000"}}}}});
+  require(Result["isError"] == true, "a refused decode fails");
+  Result = Assume(Json::array(), {Decoded("10")});
+  Answer = transport::parseJson(text(Result));
+  require(Session.Calls[0].Payload["arm_function_modes"] ==
+                  Json{{"0x100", "thumb"}} &&
+              Answer["assumed"] == Json::object(),
+          "an empty list drops every assumption, and 0x3000 was never one: " +
+              text(Result));
+  // Where the session can assume modes, the remedy for a missing one says
+  // how.
+  Session.Calls.clear();
+  Session.Replies = {
+      {{"status", "error"},
+       {"revision", "10"},
+       {"error",
+        {{"code", "analysis_failed"},
+         {"message", "ARM/Thumb mode cannot be established for function at "
+                     "0x1874; supply --arm-function-mode=0xADDRESS:arm|"
+                     "thumb"}}}}};
+  Result = call(Service, "read_decompilation", {{"address", "0x1874"}});
+  auto Error = transport::parseJson(text(Result))["error"];
+  auto Message = Error["message"].get<std::string>();
+  require(Message.find("assume_arm_modes decodes the function") !=
+                  std::string::npos &&
+              Error["function"] == "0x1874" && Session.Calls.size() == 1,
+          "the remedy names the tool and the function: " + Error.dump());
+  // Bytes at a bare address may be a literal pool: no assumption is offered.
+  Session.Replies = {
+      {{"status", "error"},
+       {"revision", "10"},
+       {"error",
+        {{"code", "engine_error"},
+         {"message", "unknown or conflicting instruction mode at address"}}}}};
+  Result = call(Service, "read_disassembly", {{"address", "0x1940"}});
+  Error = transport::parseJson(text(Result))["error"];
+  Message = Error["message"].get<std::string>();
+  require(Error["code"] == "instruction_mode_unknown" &&
+              !Error.contains("function") &&
+              Message.find("assume_arm_modes") == std::string::npos,
+          "a bare address is no function to assume a mode for: " +
+              Error.dump());
+}
+
+MCP_TEST(AnOverviewOfAFileWithoutAnImageIsItsMetadata) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"path", "notes.dat"},
+                        {"file_size", "24"},
+                        {"sha256", "ab"},
+                        {"load_error", "unknown binary format: notes.dat"}}}};
+  Session.Calls.clear();
+  const auto Overview =
+      transport::parseJson(text(call(Service, "inspect_binary_overview")));
+  require(Session.Calls.size() == 1 && Session.Calls[0].Operation == "metadata",
+          "no image query follows the metadata of a file without one");
+  require(Overview["metadata"]["load_error"] ==
+                  "unknown binary format: notes.dat" &&
+              !Overview.contains("sections") &&
+              !Overview["metadata"].contains("revision"),
+          "the overview is what the file is and why: " + Overview.dump());
+}
+
 MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
   FakeBackend Session;
   Server Service(Session);
@@ -307,7 +545,7 @@ MCP_TEST(ACurrentClientGetsItsProtocolRevision) {
           "2025-06-18 is answered in kind");
 }
 
-MCP_TEST(PagesAndAddressQueriesTakeARevisionGuard) {
+MCP_TEST(PagesAddressesAndModuleCopiesTakeARevisionGuard) {
   FakeBackend Session;
   Server Service(Session);
   ready(Service);
@@ -316,10 +554,11 @@ MCP_TEST(PagesAndAddressQueriesTakeARevisionGuard) {
   const auto Tools = Service.handle(request("tools/list"))["tools"];
   for (const auto &Listed : Tools) {
     const auto &Properties = Listed["inputSchema"]["properties"];
-    require(
-        Properties.contains("expected_revision") ==
-            (Properties.contains("offset") || Properties.contains("address")),
-        Listed["name"].get<std::string>());
+    const auto Name = Listed["name"].get<std::string>();
+    const bool Guarded = Properties.contains("offset") ||
+                         Properties.contains("address") ||
+                         Name == "optimize_llvm_ir";
+    require(Properties.contains("expected_revision") == Guarded, Name);
   }
 }
 
@@ -393,6 +632,28 @@ MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
       {"read_bytes", {{"address", "0X10"}}},
       {"read_bytes", {{"address", "name\nwith a line"}}},
       {"read_decompilation", {{"address", "0x1"}, {"representation", "shell"}}},
+      {"read_decompilation",
+       {{"address", "0x1"},
+        {"source_options",
+         {{"llvm_optimization", "custom"}, {"llvm_passes", {"external"}}}}}},
+      {"symbolic_explore", {{"address", "f"}, {"max_steps", 0}}},
+      {"symbolic_explore", {{"address", "f"}, {"max_paths", 1000000}}},
+      {"concolic_execute",
+       {{"address", "f"},
+        {"register_seeds", {{{"offset", 0}, {"bytes", 1}, {"value", 0}}}}}},
+      {"concolic_execute",
+       {{"address", "f"},
+        {"register_seeds",
+         {{{"offset", 0}, {"bytes", 1}, {"value", "0x12"}, {"path", "a"}}}}}},
+      {"emulate_process", {{"profile", "linux-elf64-v1"}, {"path", "other"}}},
+      {"emulate_process",
+       {{"profile", "android-aarch64-api28-v1"},
+        {"android", {{"entry_symbol", "f"}, {"path", "other"}}}}},
+      {"emulate_driver_init", {{"scenario", Json::object()}}},
+      {"emulate_driver_init", {{"timeout_milliseconds", 0}}},
+      {"solve_constraints", {{"expression", std::string("1\0+0", 4)}}},
+      {"simplify_expression", {{"expression", "a"}, {"width", -1}}},
+      {"optimize_llvm_ir", {{"ir", "x"}, {"exhaustive", true}}},
       {"open", {{"path", "/new/input"}}},
       {"rename", {{"name", "new"}}},
       {"read_disassembly", Json::array()}};
@@ -422,6 +683,118 @@ MCP_TEST(DisassemblyJSONRetainsTheTextPage) {
   Page.erase("text");
   require(Page == Header && !Session.Calls.back().Payload.contains("format"),
           "identical pagination and engine request");
+  // A window that reached bytes of no known instruction mode says where.
+  Session.Response["payload"]["complete"] = false;
+  Session.Response["payload"]["next_address"] = "0x14";
+  Session.Response["payload"]["stopped"] = "no instruction mode at 0x14";
+  const auto [Stopped, Rows] =
+      code(call(Service, "read_disassembly", {{"address", "0x10"}}));
+  require(Stopped.at("stopped") == "no instruction mode at 0x14" &&
+              Stopped.at("next_address") == "0x14" &&
+              Rows.find("ret") != std::string::npos,
+          "the rows before the stop, and why it stopped: " + Stopped.dump());
+}
+
+MCP_TEST(AWasmModuleReadsAsItsCPageByPage) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {
+      {"status", "ok"},
+      {"revision", "1"},
+      {"payload",
+       {{"function", "add"},
+        {"offset", 0},
+        {"total_lines", 3},
+        {"next_offset", 2},
+        {"complete", false},
+        {"left_out", Json::array({{{"index", 1},
+                                   {"name", "wide"},
+                                   {"refusal", "reads v128 values"}}})},
+        {"text", "int32_t add(int32_t a0, int32_t a1) {\n    return a0 + "
+                 "a1;\n"}}}};
+  const auto [Header, Body] = code(
+      call(Service, "read_wasm_source", {{"function", "add"}, {"limit", 2}}));
+  require(Session.Calls.back().Operation == "wasm_source" &&
+              Session.Calls.back().Payload.at("limit") == 2 &&
+              Session.Calls.back().Payload.at("function") == "add",
+          "the function and page the reader asked for");
+  require(Header.at("function") == "add" && Header.at("next_offset") == 2 &&
+              Header.at("complete") == false &&
+              Header.at("left_out").at(0).at("name") == "wide" &&
+              Body.rfind("int32_t add(", 0) == 0,
+          "the C, where it continues, and what it leaves out: " +
+              Header.dump());
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"part", "data"},
+                        {"total", 1},
+                        {"offset", 0},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"items", Json::array({{{"index", 0},
+                                                {"address", "0x400"},
+                                                {"size", 3},
+                                                {"file_offset", "0x45"},
+                                                {"bytes", "6b6579"}}})}}}};
+  const auto Listed =
+      Json::parse(text(call(Service, "list_wasm_module", {{"part", "data"}})));
+  require(Session.Calls.back().Operation == "wasm_module" &&
+              Session.Calls.back().Payload.at("part") == "data",
+          "the part the reader asked for");
+  require(Listed.at("columns") == Json::array({"index", "address", "size",
+                                               "file_offset", "bytes"}) &&
+              Listed.at("rows").at(0) ==
+                  Json::array({0, "0x400", 3, "0x45", "6b6579"}),
+          "each segment's address, size, file offset and bytes: " +
+              Listed.dump());
+}
+
+MCP_TEST(PythonBytecodeReadsAsItsCodeObjects) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"status", "disassembly_only"},
+                        {"total", 1},
+                        {"offset", 0},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"items", Json::array({{{"id", "1"},
+                                                {"name", "check"},
+                                                {"first_line", 2},
+                                                {"status", "disassembly_only"},
+                                                {"instructions", 4}}})}}}};
+  const auto Listed =
+      Json::parse(text(call(Service, "list_python_code", Json::object())));
+  require(Session.Calls.back().Operation == "python_code_list",
+          "the listing the reader asked for");
+  require(Listed.at("status") == "disassembly_only" &&
+              Listed.at("rows").at(0) ==
+                  Json::array({"1", "check", 2, "disassembly_only", 4}),
+          "each code object by id, name, line and how far it reads: " +
+              Listed.dump());
+  Session.Response = {{"status", "ok"},
+                      {"revision", "1"},
+                      {"payload",
+                       {{"function", "check"},
+                        {"offset", 0},
+                        {"total_lines", 2},
+                        {"next_offset", nullptr},
+                        {"complete", true},
+                        {"text", "# check, code object 1\n     2     3  "
+                                 "LOAD_GLOBAL 1 (KEY)\n"}}}};
+  const auto [Header, Body] =
+      code(call(Service, "read_python_code", {{"function", "check"}}));
+  require(Session.Calls.back().Operation == "python_code" &&
+              Session.Calls.back().Payload.at("function") == "check",
+          "the code object the reader asked for");
+  require(Header.at("function") == "check" && Header.at("complete") == true &&
+              Body.find("LOAD_GLOBAL 1 (KEY)") != std::string::npos,
+          "its instructions with what they load: " + Body);
 }
 
 MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
@@ -440,10 +813,52 @@ MCP_TEST(GuiResourcesAndNavigationRequireAttachment) {
            request("resources/read",
                    {{"uri", "neverd://project/navigate?address=0x1"}}));
   const auto Tools = Attached.handle(request("tools/list"))["tools"];
-  require(Tools.size() == projectTools().size() + workbenchTools().size(),
-          "a workbench adds its own tools");
+  require(Tools.size() == projectTools().size() - 1 + workbenchTools().size(),
+          "a workbench adds its own tools, and decodes no assumed modes");
   require(Tools.back()["annotations"]["readOnlyHint"] == false,
           "navigation is no read");
+}
+
+MCP_TEST(AnalysisIsExplicitAndKeepsBoundedReports) {
+  FakeBackend Session(true);
+  Server Service(Session);
+  ready(Service);
+  for (const auto *Operation : {"emulate_process", "emulate_driver_init",
+                                "symbolic_explore", "optimize_llvm_ir"})
+    require(
+        rpcError(Service, request("resources/read",
+                                  {{"uri", std::string("neverd://project/") +
+                                               Operation}})) == -32002,
+        "resource reads cannot implicitly run an analysis");
+  require(Session.Calls.empty(), "no implicit worker call");
+
+  Session.Replies.push_back(
+      {{"status", "ok"},
+       {"revision", "42"},
+       {"payload", {{"address", "0x1020"}, {"function_address", "0x1000"}}}});
+  Session.Response["payload"] = {{"ok", true},
+                                 {"complete", false},
+                                 {"exact", false},
+                                 {"paths", Json::array()}};
+  auto Result = call(Service, "symbolic_explore",
+                     {{"address", "label"}, {"include_expressions", true}});
+  const auto Report = transport::parseJson(text(Result));
+  require(Session.Calls.size() == 2 &&
+              Session.Calls[0].Operation == "resolve" &&
+              Session.Calls[1].Operation == "symbolic_explore" &&
+              Session.Calls[1].Payload ==
+                  Json{{"address", "0x1000"}, {"include_expressions", true}},
+          "symbolic queries resolve names to the containing function");
+  require(!Result.at("isError").get<bool>() && Report["complete"] == false &&
+              Report["paths"] == Json::array() && Report["revision"] == "42",
+          "a partial report is evidence and retains empty arrays");
+
+  Session.Response["payload"] = {
+      {"ok", false}, {"error", "syntax"}, {"offset", 2}};
+  Result = call(Service, "solve_constraints", {{"expression", "x+"}});
+  require(Result["isError"] == true &&
+              transport::parseJson(text(Result))["offset"] == 2,
+          "typed SDK errors reach the tool caller");
 }
 
 MCP_TEST(ResourcesAreScopedAndPaginated) {
@@ -1225,6 +1640,52 @@ MCP_TEST(IdleAnalysisRunsWhileNoRequestWaits) {
   require(Status == 0 && Session.IdleSteps == 3, "every idle step ran");
   require(transport::parseJson(Output.substr(0, Output.find('\n')))["id"] == 1,
           "the ping is answered");
+}
+
+MCP_TEST(AnAnsweredIdMayBeSentAgain) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  // The second ping, with the first one's id, is read while the first answer
+  // is being written: the answer is out, so the id is free.
+  std::mutex Lock;
+  std::condition_variable Changed;
+  bool Answered = false, SecondRead = false;
+  std::string Output;
+  const auto Status = serve(
+      Service, Session,
+      [&, Calls = 0](char *Into, std::size_t Size) mutable -> std::size_t {
+        std::unique_lock Guard(Lock);
+        const auto Call = Calls++;
+        if (Call == 2) {
+          SecondRead = true;
+          Changed.notify_all();
+          return 0;
+        }
+        if (Call == 1)
+          Changed.wait(Guard, [&] { return Answered; });
+        const auto Ping = line(request("ping", nullptr, 7));
+        std::copy_n(Ping.data(), std::min(Size, Ping.size()), Into);
+        return Ping.size();
+      },
+      [&](std::string_view Text) {
+        std::unique_lock Guard(Lock);
+        Output += Text;
+        if (!Answered) {
+          Answered = true;
+          Changed.notify_all();
+          // Return once the reader has taken the second ping.
+          Changed.wait_for(Guard, std::chrono::seconds(5),
+                           [&] { return SecondRead; });
+        }
+        return true;
+      });
+  require(Status == 0, "serve ends with its input");
+  const auto Second = transport::parseJson(Output.substr(
+      Output.find('\n') + 1,
+      Output.find('\n', Output.find('\n') + 1) - Output.find('\n') - 1));
+  require(Second["id"] == 7 && Second.contains("result"),
+          "the id is answered again: " + Output);
 }
 
 MCP_TEST(ACancelledRequestIsNotAnswered) {

@@ -15,6 +15,7 @@
 #include "../CExceptionSupport.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFSEHTransfer.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
@@ -2812,6 +2813,8 @@ llvm::StringRef debugCallConvAttribute(DebugCallConv CC) {
     return "__attribute__((thiscall)) ";
   case DebugCallConv::Fastcall:
     return "__fastcall ";
+  case DebugCallConv::GoRegisterABI:
+    // The unit defines a Go function as a C function: no attribute.
   case DebugCallConv::Unknown:
     return "";
   }
@@ -2857,6 +2860,31 @@ void HighCWriter::collectFieldLoadTypes(const HighFunc &Func) {
         Changed = true;
       }
     });
+  }
+}
+
+void HighCWriter::respellFieldForwards() {
+  // A forwarded field was spelled before the names of call results, the
+  // declarations and the record pointers they hold were settled: the
+  // variable it is read through could take another name, or a declaration
+  // of another record's pointer.  Each is spelled again from its load as the
+  // body will print, where that load still reads a typed member or element.
+  for (auto &[Dest, Text] : FieldForward) {
+    const auto Source = FieldForwardSources.find(Dest);
+    if (Source == FieldForwardSources.end() || !Source->second)
+      continue;
+    const HighExpr *Val = peelIntegerViewOps(Source->second);
+    if (!Val || Val->Kind != ExprKind::Load || Val->Operands.empty() ||
+        !Val->Operands[0] || Val->MemoryOrdering != NdMemoryOrdering::None)
+      continue;
+    const uint16_t AccessSize = Val->Type ? Val->Type->Size : 0;
+    if (auto Member =
+            typedMemberAccess(*Val->Operands[0], AccessSize,
+                              /*EnterNestedAtZero=*/true, accessClassOf(Val)))
+      Text = *Member;
+    else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
+                                           accessClassOf(Val)))
+      Text = Index->text();
   }
 }
 
@@ -5782,13 +5810,16 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   for (const HighParam &Param : Func.Params)
     HasRecordParamTypes |= MayBeRecord(Param.Type);
   // A bound source ABI spells its own parameters (sourceParameterType).  A
-  // function of a language with conventions of its own, such as Go, has no
-  // rules that say where its parameters arrive.
+  // function of a language with conventions of its own has no rules that say
+  // where its parameters arrive, but Go code compiled for Go's register ABI
+  // (bindDebugParams).
   const auto DebugFn = debugFunction(Func);
   if (DebugFn)
     for (const auto &Param : DebugFn->Params)
       HasRecordParamTypes |= MayBeRecord(Param.second);
-  if (!DebugFn || Func.SourceTypeHint || !DebugFn->PlatformConvention)
+  if (!DebugFn || Func.SourceTypeHint ||
+      (!DebugFn->PlatformConvention &&
+       DebugFn->CallConv != DebugCallConv::GoRegisterABI))
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {
@@ -5839,14 +5870,29 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
       ParamDebugNames[PI] = "result";
     if (B.Index < 0 || static_cast<size_t>(B.Index) >= Count)
       continue;
-    // A later piece of a value, such as a record's second register, is named
-    // after the value and where the piece starts in it.
-    const std::string &Name = DebugFn->Params[B.Index].first;
-    ParamDebugNames[PI] = Name.empty() || B.Whole || B.Offset == 0
-                              ? Name
-                              : Name + "_" + std::to_string(B.Offset);
-    if (!B.Whole)
+    // A piece of a record is named as both writers name it
+    // (debugParamName), with the type of the member it holds where it is
+    // the piece's.  Go marks the name of a parameter its source leaves
+    // unnamed (`~p0`) and of a generic function's dictionary (`.dict`); a
+    // name C cannot spell otherwise, or one of its keywords, is no name.
+    std::string Name =
+        llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
+    // GNU C also defines `unix` and `linux` as macros, which would replace
+    // the name.
+    if (Name.empty() || llvm::isDigit(Name.front()) ||
+        !llvm::all_of(Name,
+                      [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
+        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+      Name.clear();
+    const auto Member =
+        Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
+    ParamDebugNames[PI] = debugPieceName(Name, B, Member);
+    if (!B.Whole) {
+      if (Member && hasCValueLayout(Member->Type) && Func.Params[PI].Type &&
+          Func.Params[PI].Type->Size == B.Bytes)
+        EmittedParamTypes[PI] = Member->Type;
       continue;
+    }
     // A debug record's byte size alone does not describe a C type: a type C
     // cannot spell, such as a pointer to a record without a printable name or
     // validated fields, keeps the recovered machine parameter.
@@ -6812,6 +6858,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
   JoinPhiNames.clear();
@@ -7352,11 +7399,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
     return;
   }
+  const bool Win32WaitFrame =
+      Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty();
   if (EmitFunctionWrapper) {
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
-    if (Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty())
+    if (Win32WaitFrame)
       OS << "#if defined(__clang__) && "
             "defined(_MSC_VER)\n__attribute__((optnone))\n#endif\n";
     if (isLocalWin64Definition(Func.Entry))
@@ -7648,12 +7697,15 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
     collectFrameRecordMembers(Func, FrameBaseOffset, StorageSize);
+    IndirectFrameRecord = Win32WaitFrame && !FrameRecordMembers.empty();
+    const std::string RecordAddress =
+        (IndirectFrameRecord ? "" : "&") + kFrameStorageName.str();
     // The establisher frame, as far below the entry stack pointer in the
     // storage as in the original.
     if (!MsvcInvokes.empty() && !MsvcCatchFunclet &&
         MsvcEstablisherBytes <= FrameBaseOffset)
       MsvcEstablisherFrame =
-          "(void *)((uint8_t *)&" + kFrameStorageName.str() + " + " +
+          "(void *)((uint8_t *)" + RecordAddress + " + " +
           std::to_string(FrameBaseOffset - MsvcEstablisherBytes) + ")";
     const std::string FrameBaseInit =
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
@@ -7669,8 +7721,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       // The members at their byte offsets, the gaps named by offset as IDA
       // names a structure's gaps. The tag is the function's own: the C++,
       // Go and Rust views read every record into one namespace.
-      OS << "_Alignas(" << kSyntheticStackAlignment << ") struct frame_"
-         << llvm::utohexstr(Func.Entry) << " {\n";
+      const std::string Tag = "struct frame_" + llvm::utohexstr(Func.Entry);
+      if (!IndirectFrameRecord)
+        OS << "_Alignas(" << kSyntheticStackAlignment << ") ";
+      OS << Tag << " {\n";
       uint64_t At = 0;
       auto Gap = [&](uint64_t End) {
         if (End <= At)
@@ -7692,10 +7746,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       }
       Gap(StorageSize);
       emitIndent(1);
-      OS << "} " << kFrameStorageName << ";\n";
-      FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)&" +
-                             kFrameStorageName.str() + " + " +
-                             std::to_string(FrameBaseOffset) + ")";
+      if (IndirectFrameRecord) {
+        OS << "};\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
+      } else {
+        OS << "} " << kFrameStorageName << ";\n";
+      }
+      FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
+                             " + " + std::to_string(FrameBaseOffset) + ")";
     }
     // The rebuilt storage has the host's pointer width, which a 64-bit
     // target's source is compiled with: frame arithmetic is uint64_t already.
@@ -8077,6 +8134,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // the labels with them: one that only a jump the first pass kept asked for
   // would stand in the text with nothing to name it.
   collectLabelTargets(Func);
+  respellFieldForwards();
   // Render the body first: a name the declaration pass expected to be
   // forwarded or dead may still be printed, and it must be declared.
   std::string Body;

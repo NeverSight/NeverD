@@ -55,12 +55,16 @@ public:
   static bool startsFast();
   /// Sets that for the starts to come, and the mode now where it changes.
   void setStartsFast(bool enabled);
+  static QString assemblySyntax();
+  static bool assemblyATT(const QString &format);
+  void setAssemblySyntax(const QString &syntax);
   /// The options a function opens with in \p representation: none in an IR.
   static QJsonObject options(const QString &representation);
 
 signals:
   void changed();
   void fastChanged();
+  void assemblyChanged();
 
 private:
   SourceDefaults();

@@ -13,12 +13,15 @@
 #include "ChangeReview.h"
 #include "Config.h"
 #include "EvidenceCapture.h"
+#include "common/binary/ARMModes.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 #include "project/EvidenceStore.h"
 #include "project/MemoryStore.h"
+#include "project/ProjectStore.h"
 #include "project/ResearchPlan.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -31,6 +34,17 @@
 namespace neverd::harness {
 namespace {
 QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+// Bind the two visible records (including their run/message IDs) to the
+// context *before* the answer. A later commit makes this receipt stale.
+QString chatReceipt(const QString &project, const QString &session,
+                    const QJsonArray &messages, const QByteArray &base) {
+  const QJsonArray pair{project, session, messages.at(messages.size() - 2),
+                        messages.last()};
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  hash.addData(base);
+  hash.addData(QJsonDocument(pair).toJson(QJsonDocument::Compact));
+  return QString::fromLatin1(hash.result().toHex());
+}
 /// A failure to start \p object's analysis as the model reads it.  The
 /// provider and the file check quote the location the Harness passed them;
 /// the model knows the object by its name, and is not told where the host
@@ -54,6 +68,83 @@ QString argument(const QObject *,
 }
 } // namespace
 ResearchRuntime::ResearchRuntime(QObject *parent) : QObject(parent) {}
+QJsonObject ResearchRuntime::autosave(QJsonObject conversation,
+                                      const ResearchRuntime *runtime) {
+  if (!runtime || !runtime->Running || !runtime->PlainTurn || !runtime->Root)
+    return conversation;
+  const auto base = runtime->Root->streamingChatBase();
+  const auto messages = conversation.value("messages").toArray();
+  if (!base || messages.size() < 2)
+    return conversation;
+  const auto reply = messages.last().toObject();
+  const auto user = messages.at(messages.size() - 2).toObject();
+  if (reply["runId"] == runtime->RunId && reply["status"] == "running" &&
+      reply["role"] == "assistant" &&
+      !reply["text"].toString().trimmed().isEmpty() && user["role"] == "user" &&
+      user["status"] == "saved" && user["text"] == runtime->UserPrompt &&
+      user["context"].toArray().isEmpty())
+    conversation["chatReceipt"] = chatReceipt(
+        runtime->ProjectValue.Id, runtime->SessionId, messages, *base);
+  return conversation;
+}
+
+bool ResearchRuntime::recoverChat(const Project &project,
+                                  const QString &session,
+                                  QJsonObject &conversation, QString &error) {
+  const auto receipt = conversation.take("chatReceipt").toString();
+  auto messages = conversation.value("messages").toArray();
+  if (receipt.isEmpty() || messages.size() < 2)
+    return true;
+  auto reply = messages.last().toObject();
+  const auto user = messages.at(messages.size() - 2).toObject();
+  const auto run = reply["runId"].toString();
+  if (reply["status"] != "running" || reply["role"] != "assistant")
+    return true;
+  // A changed or unreadable context must not make the transcript
+  // inaccessible. Let the reader choose what to copy into a new turn.
+  const auto skip = [&] {
+    reply["contextSkipped"] = true;
+    messages.replace(messages.size() - 1, reply);
+    conversation["messages"] = messages;
+    return error.isEmpty();
+  };
+  if (run.isEmpty() || reply.contains("retryState") || user["role"] != "user")
+    return skip();
+  const auto path = QDir(ProjectStore::sessionDirectory(project, session))
+                        .filePath("router/context.json");
+  QByteArray base;
+  QJsonObject context;
+  if (!ProjectStore::readJson(path, context, error, true, &base) ||
+      receipt != chatReceipt(project.Id, session, messages, base))
+    return skip();
+  // No provider response was committed. Use only the autosaved public
+  // pair, never the request log, a partial call, or private reasoning.
+  const auto prompt = user["text"].toString();
+  const auto answer = "Unfinished reply:\n" + reply["text"].toString();
+  const QJsonArray items{ProviderCodec::message("user", prompt),
+                         ProviderCodec::message("assistant", answer)};
+  auto groups = context["groups"].toArray();
+  // A successful preflight can already have saved this question by itself.
+  if (!groups.isEmpty() && groups.last().toObject()["runId"] == run) {
+    const auto tail = groups.last().toObject();
+    if (tail["items"].toArray() != QJsonArray{items.first()})
+      return skip();
+    groups.removeLast();
+  }
+  groups.append(QJsonObject{{"runId", run},
+                            {"prompt", prompt},
+                            {"answer", answer},
+                            {"plainChat", true},
+                            {"items", items}});
+  // A first reply has no provider calibration. The uncalibrated v1
+  // representation upgrades normally on the next successful request.
+  if (!context.contains("version"))
+    context["version"] = 1;
+  context["groups"] = groups;
+  if (!ProjectStore::writeJson(path, context, error))
+    return skip();
+  return true;
+}
 void ResearchRuntime::retireEngines() {
   Q_ASSERT(!Running);
   qDeleteAll(Engines);
@@ -99,9 +190,26 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
     error = AuditFile.errorString();
     return false;
   }
+  // One small, atomic projection per run. Reopening a chat must not scan
+  // the entire request log, restore a request body or share a timer.
+  if (event.value("retry").isObject()) {
+    auto retry = event["retry"].toObject();
+    retry["sessionId"] = SessionId;
+    if (!ProjectStore::writeJson(
+            QFileInfo(AuditFile).dir().filePath("retry.json"), retry, error))
+      return false;
+  }
   if (const auto index = Trace.observe(event)) {
     const auto row = Trace.record(*index);
     ++TraceRevision;
+    // Use the paired trace index, not a completion counter: calls can
+    // finish out of order. Never put arguments or results in the summary.
+    if (event["kind"] == "tool_request")
+      ActiveTools.insert(*index, row["tool"].toString());
+    if (event["kind"] == "tool_result") {
+      ActiveTools.remove(*index);
+      LastTool = row["tool"].toString();
+    }
     if (event["kind"] == "tool_result" && row["state"] != "cancelled") {
       ++FinishedTools;
       if (row["state"] == "failed")
@@ -139,6 +247,88 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
   }
   return true;
 }
+bool ResearchRuntime::deferCompaction() {
+  if (!Running || !PlainTurn || compactOnly() || Cancelling)
+    return false;
+  if (!CompactIntent) {
+    CompactIntent = true;
+    emit changed();
+  }
+  return true;
+}
+
+bool ResearchRuntime::canPrepare() const {
+  return PlainTurn && !Running && !PendingReviews && !CompactIntent &&
+         !compactOnly() && Profile.deepSeekChat() &&
+         resultStatus() == "succeeded";
+}
+
+bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
+                                     const QString &key) {
+  auto chat = profile;
+  chat.OutputTokens = profile.chatOutputLimit();
+  if (!canPrepare() || chat.toJson() != Profile.toJson() || Preview ||
+      !Prepared.Summary.isEmpty() || chatCooldownMs(chat) > 0)
+    return false;
+  // One explicitly requested, tool-free preview. It must neither acquire
+  // the foreground run slot nor append a message or modify the session.
+  BackgroundUsage = {};
+  auto budget = std::make_shared<RunBudget>();
+  auto *loop = new HarnessLoop(ProjectValue.Id, uid(), chat, key, budget, this);
+  Preview = loop;
+  loop->CompactOnly = loop->PrepareOnly = true;
+  connect(loop, &HarnessLoop::finished, this,
+          [this, loop, budget](const QString &, const QString &error,
+                               bool cancelled) {
+            loop->deleteLater();
+            if (Preview != loop)
+              return;
+            Preview.clear();
+            BackgroundUsage = budget->Turn.Phases.toJson();
+            if (!cancelled && error.isEmpty() &&
+                !loop->Prepared.Summary.isEmpty())
+              Prepared = std::move(loop->Prepared);
+            else
+              BackgroundUsage["failed"] = true;
+            emit changed();
+          });
+  const auto path = QDir(ContextDirectory).filePath("router/context.json");
+  QTimer::singleShot(0, loop, [this, loop, path] {
+    if (Preview == loop)
+      loop->start({}, {}, path);
+  });
+  emit changed();
+  return true;
+}
+
+bool ResearchRuntime::discardCompaction() {
+  if (!CompactIntent && !Preview && Prepared.Summary.isEmpty() &&
+      BackgroundUsage.isEmpty())
+    return false;
+  CompactIntent = false;
+  Prepared = {};
+  BackgroundUsage = {};
+  if (auto *worker = Preview.data()) {
+    Preview.clear(); // cancel() may synchronously deliver a network result
+    worker->cancel();
+    worker->deleteLater();
+  }
+  emit changed();
+  return true;
+}
+
+bool ResearchRuntime::compact(const Project &project,
+                              const ModelProfile &profile, const QString &key,
+                              const QString &session, bool side,
+                              QString &error) {
+  ResearchRunOptions options;
+  options.SessionId = session;
+  options.SideConversation = side;
+  options.UserPrompt = QStringLiteral("");
+  options.CompactOnly = true;
+  options.UseMemory = options.UseAnalysisRole = false;
+  return start(project, profile, key, {}, {}, {}, {}, error, options);
+}
 bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                             QString key, QString mcp, const QString &prompt,
                             const QString &objectId, QJsonArray sharedMemory,
@@ -149,6 +339,30 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   if (!profile.validate(error))
     return false;
+  // Attached context, goals, structured tasks and child loops have separate
+  // contracts. Only a plain chat can use the text-only recovery paths.
+  const bool plainChat = project.Objects.isEmpty() && objectId.isEmpty() &&
+                         options.GuiAttachment.isEmpty() &&
+                         !options.UserPrompt.isNull() &&
+                         options.UserPrompt == prompt &&
+                         options.Goal.isEmpty() && !options.OutputSchema;
+  if (options.CompactOnly && !plainChat) {
+    error = tr("Compaction requires an idle text conversation.");
+    return false;
+  }
+  auto effective = profile;
+  if (plainChat)
+    effective.OutputTokens = profile.chatOutputLimit();
+  PreparedChat ready;
+  QJsonObject background;
+  if (plainChat && options.SessionId == SessionId &&
+      project.Id == ProjectValue.Id && !BackgroundUsage.isEmpty() &&
+      effective.toJson() == Profile.toJson()) {
+    ready = std::move(Prepared);
+    background = BackgroundUsage;
+  }
+  discardCompaction();
+  PlainTurn = plainChat;
   ContextDirectory = ProjectStore::sessionDirectory(project, options.SessionId);
   if (ContextDirectory.isEmpty()) {
     error = "Invalid analysis conversation identity.";
@@ -181,7 +395,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     EngineWaiters.clear();
   }
   ProjectValue = project;
-  Profile = profile;
+  Profile = std::move(effective);
   Key = std::move(key);
   McpPath = std::move(mcp);
   WorkerPath = std::move(options.WorkerPath);
@@ -191,6 +405,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   SharedMemory = std::move(sharedMemory);
   RunId = uid();
   Trace = {};
+  ActiveTools.clear();
+  LastTool.clear();
   TraceRevision = FinishedTools = FailedTools = EvidenceCount = 0;
   Clock.start();
   Budget = options.Budget ? std::move(options.Budget)
@@ -212,28 +428,49 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   Running = true;
   ModeRefusals.clear();
+  AssumedModes.clear();
+  UnknownModeObjects.clear();
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
+  Root->TranscriptRunId = RunId;
+  Root->ProjectDirectory = project.Directory;
   Root->OutputSchema = std::move(options.OutputSchema);
+  Root->CompactOnly = options.CompactOnly;
+  Root->Prepared = std::move(ready);
+  Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
-  // are ARM and which Thumb. The user can assert that only if the answer
-  // says it, so an answer that does not is asked for it, once.
+  // are ARM and which Thumb, and one that assumed modes decoded with its own
+  // reading. The user can assert either only if the answer says it, so an
+  // answer that does not is asked for it, once.
   Root->DeliveryRequest = [this](const QJsonObject &receipt) -> QString {
-    if (ModeRefusals.isEmpty() || ModesRequested)
+    if (ModesRequested || (ModeRefusals.isEmpty() && AssumedModes.isEmpty()))
       return {};
     ModesRequested = true;
-    if (arm_function_modes::namesMode(
-            QString::fromUtf8(QJsonDocument(receipt).toJson())))
+    const auto answer = QString::fromUtf8(QJsonDocument(receipt).toJson());
+    if (!AssumedModes.isEmpty()) {
+      for (const auto &modes : std::as_const(AssumedModes))
+        if (!arm_function_modes::namesEvery(answer, modes))
+          return arm_function_modes::assumptionRequest(AssumedModes);
+      return {};
+    }
+    if (arm_function_modes::namesMode(answer))
       return {};
     return arm_function_modes::deliveryRequest(ModeRefusals);
   };
-  connect(Root, &HarnessLoop::textDelta, this, &ResearchRuntime::textDelta);
+  connect(Root, &HarnessLoop::textDelta, this, [this](const QString &text) {
+    auto &first = Budget->Turn.Phases.FirstTextMs;
+    if (PlainTurn && first < 0 && !text.trimmed().isEmpty())
+      first = Clock.elapsed();
+    emit textDelta(text);
+  });
   connect(Root, &HarnessLoop::steeringApplied, this,
           &ResearchRuntime::steeringApplied);
   connect(Root, &HarnessLoop::finished, this,
-          [this](const QString &text, const QString &error, bool cancelled) {
+          [this, background](const QString &text, const QString &error,
+                             bool cancelled) {
             const auto &totals = Budget->Turn;
-            TurnUsage = {{"elapsedMs", Clock.elapsed()},
+            TurnUsage = {{"hasExecution", TraceRevision > 0},
+                         {"elapsedMs", Clock.elapsed()},
                          {"modelMs", totals.ModelMs},
                          {"input", totals.Input},
                          {"output", totals.Output},
@@ -242,6 +479,23 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                          {"incomplete", totals.Incomplete}};
             if (totals.Cached)
               TurnUsage["cached"] = *totals.Cached;
+            if (totals.Summaries && !totals.SummaryIncomplete) {
+              TurnUsage["summaryInput"] = totals.SummaryInput;
+              TurnUsage["summaryOutput"] = totals.SummaryOutput;
+            }
+            if (totals.Reasoning && !totals.ReasoningIncomplete)
+              TurnUsage["reasoningTokens"] = totals.Reasoning;
+            if (PlainTurn) {
+              auto phases = totals.Phases.toJson();
+              if (!compactOnly() && !phases.contains("firstTextMs") &&
+                  !text.isEmpty() && error.isEmpty() && !cancelled)
+                phases["firstTextMs"] = TurnUsage["elapsedMs"];
+              if (!background.isEmpty())
+                phases["background"] = background;
+              TurnUsage["phases"] = phases;
+            }
+            if (cancelled || !error.isEmpty() || resultStatus() != "succeeded")
+              CompactIntent = false;
             Running = false;
             Key.clear();
             AuditFile.close();
@@ -457,7 +711,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       return QJsonObject{};
     return evidence;
   };
-  add("submit_result",
+  // Keep the first plain reply in the public text stream. A tool turn
+  // consumes this eligibility before the next registry resolution, so
+  // research can still submit its checked result on the next request.
+  add(
+      "submit_result",
       "Deliver the final answer. Call alone or last after updating notes.",
       {QJsonObject{{"id", "result"},
                    {"title", "Answer, evidence bindings and unresolved facts"},
@@ -471,7 +729,9 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           reply(call, {{"error_code", "invalid_result"}, {"error", issue}});
         else
           reply(call, response);
-      });
+      },
+      plugin::ActionEffect::Read, false,
+      [loop] { return loop->canSubmitResult(); });
   configureBuiltins(loop, bound, error);
   if (ImportObject)
     add(
@@ -682,16 +942,22 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       "Create a project Markdown report and return its relative path.",
       {param("title"), param("content", "Markdown content with evidence",
                              model_limits::kMaxToolTextCharacters)},
-      [this](Call call) {
+      [this, loop](Call call) {
         const QString text = "# " + argument(this, call, "title") + "\n\n" +
                              argument(this, call, "content") + "\n";
-        const QString name = "reports/" + RunId + "-" + uid() + ".md";
+        const QString id = uid();
+        const QString name = ProjectStore::reportPath(RunId, id);
         if (!QDir(ProjectValue.Directory).mkpath("reports")) {
           reply(call, {{"error", "Cannot create reports directory."}});
           return;
         }
         QFile file(QDir(ProjectValue.Directory).filePath(name));
         const auto bytes = text.toUtf8();
+        QString issue;
+        if (!loop->prepareReport(id, bytes, issue)) {
+          reply(call, {{"error", issue}});
+          return;
+        }
         if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
             file.write(bytes) != bytes.size() || !file.flush()) {
           reply(call, {{"error", "Cannot save report: " + file.errorString()}});
@@ -702,12 +968,15 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       plugin::ActionEffect::Artifact);
   configureSubtasks(loop, bound, depth, error);
   if (depth == 0) {
+    loop->ReadPlan = [this](QJsonObject &plan, QString &issue) {
+      return ResearchPlan::read(ProjectValue, SessionId, plan, issue);
+    };
     add("read_research_plan",
         "Read this conversation's persisted research steps and open questions.",
-        {}, [this, loop](Call call) {
+        {}, [loop](Call call) {
           QJsonObject plan;
           QString error;
-          if (!ResearchPlan::read(ProjectValue, SessionId, plan, error))
+          if (!loop->ReadPlan(plan, error))
             reply(call, {{"error", error}});
           else {
             plan["current_investigation"] = loop->investigation();
@@ -751,11 +1020,18 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         "or blockers.",
         {param("plan", {}, model_limits::kMaxToolTextCharacters)},
         [this, loop](Call call) {
-          const auto plan =
+          auto plan =
               QJsonDocument::fromJson(argument(this, call, "plan").toUtf8())
                   .object();
+          // Two saves of identical content in the same run are distinct.
+          plan["writeId"] = uid();
           QString error;
-          if (!ResearchPlan::save(ProjectValue, SessionId, plan, RunId, error))
+          const auto prepare = [&](const QJsonObject &document) {
+            plan = document;
+            return loop->preparePlan(plan, error);
+          };
+          if (!ResearchPlan::save(ProjectValue, SessionId, plan, RunId, error,
+                                  prepare))
             reply(call, {{"error", error}});
           else {
             loop->recordPlan(plan);
@@ -963,9 +1239,21 @@ void ResearchRuntime::queryEngine(AnalysisSession *engine,
         if (call->snapshot().CancelRequested ||
             plugin::terminal(call->snapshot().Phase))
           return;
-        if (arm_function_modes::refusedForMode(result) &&
-            !ModeRefusals.contains(target.Name))
-          ModeRefusals.append(target.Name);
+        // A function NeverD names is one the person can assert a mode for;
+        // bytes at a bare address may be a literal pool.
+        if (arm_function_modes::refusedFunction(result)) {
+          UnknownModeObjects.insert(target.Id);
+          if (!ModeRefusals.contains(target.Name))
+            ModeRefusals.append(target.Name);
+        }
+        // The session's assumptions after this call, all of them.
+        if (tool == binary_tools::arm_modes::AssumeOperation)
+          if (const auto assumed = arm_function_modes::assumedModes(result)) {
+            if (assumed->isEmpty())
+              AssumedModes.remove(target.Name);
+            else
+              AssumedModes.insert(target.Name, *assumed);
+          }
         QPointer<EvidenceCapture> capture = EvidenceCapture::captureAndSave(
             engine, ProjectValue, target, RunId, tool, arguments, result,
             [call, done = std::move(done)](QJsonObject captured) {
@@ -1037,6 +1325,7 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
 }
 void ResearchRuntime::cancel() {
   Cancelling = true;
+  discardCompaction();
   for (auto *loop : Nodes)
     loop->cancel();
 }
@@ -1068,23 +1357,41 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};
   auto usage = Root->contextUsage();
+  if (CompactIntent)
+    usage["compactionIntent"] = Running ? "waiting" : "confirm";
+  if (canPrepare())
+    usage["canPrepare"] = true;
+  if (Preview)
+    usage["backgroundSummary"] = "preparing";
+  else if (!Prepared.Summary.isEmpty())
+    usage["backgroundSummary"] = "ready";
+  else if (BackgroundUsage["failed"].toBool())
+    usage["backgroundSummary"] = "failed";
+  if (!BackgroundUsage.isEmpty())
+    usage["backgroundUsage"] = BackgroundUsage.toVariantMap();
+  if (compactOnly() && !Running)
+    usage["manualUsage"] = TurnUsage["phases"].toObject().toVariantMap();
   double liveTps = 0;
   if (Running)
     for (const auto *loop : Nodes)
       liveTps += loop->liveTps();
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
-  usage.insert("run", QVariantMap{{"id", RunId},
-                                  {"liveTps", liveTps},
-                                  {"steps", Budget->Steps},
-                                  {"tokens", Budget->Tokens},
-                                  {"limit", Budget->TokenLimit},
-                                  {"goal", Budget->TokenLimit > 0},
-                                  {"estimated", Budget->Estimated},
-                                  {"revision", TraceRevision},
-                                  {"finishedTools", FinishedTools},
-                                  {"failedTools", FailedTools},
-                                  {"evidenceCount", EvidenceCount}});
+  usage.insert("run",
+               QVariantMap{{"id", RunId},
+                           {"liveTps", liveTps},
+                           {"steps", Budget->Steps},
+                           {"tokens", Budget->Tokens},
+                           {"limit", Budget->TokenLimit},
+                           {"goal", Budget->TokenLimit > 0},
+                           {"estimated", Budget->Estimated},
+                           {"revision", TraceRevision},
+                           {"activeTools", ActiveTools.size()},
+                           {"tool", ActiveTools.isEmpty() ? LastTool
+                                                          : ActiveTools.last()},
+                           {"finishedTools", FinishedTools},
+                           {"failedTools", FailedTools},
+                           {"evidenceCount", EvidenceCount}});
   return usage;
 }
 

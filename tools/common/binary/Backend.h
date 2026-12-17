@@ -19,9 +19,11 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace neverd::worker {
 class Engine;
@@ -41,6 +43,8 @@ public:
   /// Whether the session is a workbench's, which offers its selection and
   /// navigation.
   virtual bool attached() const = 0;
+  /// Discovery only. A direct call still reports the provider's own error.
+  virtual bool offers(const std::string &) const { return true; }
   /// Analysis that runs while no request waits: function discovery and the
   /// reference index, as the worker runs them between requests.  Each step
   /// is bounded, so a request waits for one step at most; a step that could
@@ -55,15 +59,90 @@ class EngineBackend final : public Backend {
   worker::Engine *Engine;
 
 public:
-  explicit EngineBackend(const std::filesystem::path &Input);
+  explicit EngineBackend(std::unique_ptr<worker::Engine> Owned);
   explicit EngineBackend(worker::Engine &Session);
   ~EngineBackend() override;
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return false; }
+  bool offers(const std::string &Operation) const override;
   bool hasIdleWork() const override;
   bool idleStep() override;
 };
+
+/// An input the engine could not load, read as the file it is.  Its identity,
+/// size and bytes by file offset answer ("metadata", "file_bytes"), and so do
+/// the engine's analysis queries that read no image; every other query is
+/// refused as not_loaded with the engine's reason.  The file is checked
+/// against the size and time it had when this was made.
+class FileBackend final : public Backend {
+  std::unique_ptr<worker::Engine> OwnedEngine;
+  worker::Engine *Engine;
+  std::filesystem::path Path;
+  std::uintmax_t Size = 0;
+  std::filesystem::file_time_type Time;
+  std::string Hash;
+  std::string Failure;
+  /// A WebAssembly module, which the engine reads as C instead of an image.
+  bool Wasm = false;
+  /// Its functions and data segments, once listed.
+  std::optional<Json> WasmContents;
+  /// The C read, as lines, and what it left out: the whole module's under
+  /// "", and the latest single functions' under their names.
+  struct WasmSource {
+    std::vector<std::string> Lines;
+    Json LeftOut;
+  };
+  std::map<std::string, WasmSource> WasmSources;
+  std::vector<std::string> WasmSourceOrder;
+  /// A Python bytecode input, which the engine reads code object by code
+  /// object; its rendering, once read.
+  bool Python = false;
+  struct PythonCode {
+    struct Function {
+      std::string Id, Name, Status;
+      Json FirstLine;
+      std::size_t Instructions = 0, Begin = 0, End = 0;
+    };
+    std::vector<std::string> Lines;
+    std::vector<Function> Functions;
+    std::string Status;
+    Json Diagnostics;
+  };
+  std::optional<PythonCode> PythonRead;
+
+  const Json &wasmContents();
+  const WasmSource &wasmSource(const std::string &Function);
+  Json wasmSourcePage(const Json &Payload);
+  Json wasmModulePage(const Json &Payload);
+  const PythonCode &pythonCode();
+  Json pythonCodePage(const Json &Payload);
+  Json pythonListPage(const Json &Payload);
+  /// The tools that read this file instead of an image.
+  std::vector<std::string> readers() const;
+
+public:
+  /// \p Refusal is the engine's reason; a missing or unreadable file throws
+  /// it back as load_failed.  \p Session answers the queries that read no
+  /// image.
+  FileBackend(worker::Engine &Session, const std::filesystem::path &Input,
+              const std::string &Refusal);
+  FileBackend(std::unique_ptr<worker::Engine> Owned,
+              const std::filesystem::path &Input, const std::string &Refusal);
+  ~FileBackend() override;
+  Json query(const std::string &Operation, const Json &Payload,
+             const std::optional<std::string> &ExpectedRevision) override;
+  bool attached() const override { return false; }
+  bool offers(const std::string &Operation) const override;
+};
+
+/// \p Input opened read-only in \p Session, or a FileBackend when the engine
+/// refuses the file's contents (load_failed).  Other failures throw.
+std::unique_ptr<Backend> openInput(worker::Engine &Session,
+                                   const std::string &Input);
+/// The same in an engine of this process; every failure throws a
+/// std::runtime_error that says the input could not be opened.
+std::unique_ptr<Backend> openInput(const std::filesystem::path &Input);
 
 /// A workbench session the user shared, reached through the credentials it
 /// wrote: a local socket, or a named pipe on Windows, and a token.
@@ -71,6 +150,7 @@ class AttachBackend final : public Backend {
   struct Channel;
   std::unique_ptr<Channel> Session;
   std::uint64_t Serial = 0;
+  Json OptionalReads;
 
   Json next();
 
@@ -83,6 +163,7 @@ public:
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return true; }
+  bool offers(const std::string &Operation) const override;
 };
 
 /// A session whose answers name the input and the files read with it by
@@ -103,6 +184,9 @@ public:
   Json query(const std::string &Operation, const Json &Payload,
              const std::optional<std::string> &ExpectedRevision) override;
   bool attached() const override { return Inner.attached(); }
+  bool offers(const std::string &Operation) const override {
+    return Inner.offers(Operation);
+  }
   bool hasIdleWork() const override { return Inner.hasIdleWork(); }
   bool idleStep() override { return Inner.idleStep(); }
 };

@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>데이터가 있으면 여기에 초당 출력 토큰 수가 표시됩니다.</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>이 대화에서 마지막으로 측정한 출력 속도입니다.</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>이 채팅에서 내가 한 질문 검색</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>이전 질문 없음</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>질문으로 이동</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  초안에 추가     %1  질문으로 이동</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>대기 %1 · 첫 본문 %2 · 본문 전송 %3 · 재시도 대기 %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>답변</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>요약</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>재시도</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>백그라운드 요약</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>준비된 요약 사용</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 정보 없음 · ≈ 추정 · ≥ 일부만 집계</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>시간 및 사용량</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>캐시 정보 없음</translation>
@@ -95,11 +146,93 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 소요 시간 %3</translation>
+        <translation>입력 %1 · 출력 %2 · 소요 시간 %3</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>답변이 끝난 후 확인합니다. /compact 를 다시 입력하면 취소할 수 있습니다. 채팅을 바꾸거나 앱을 닫으면 요청이 취소됩니다.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>요약 준비 중…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>현재 기록의 요약이 준비되었습니다.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>요약을 만들지 않았습니다. 원본 기록은 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>백그라운드에서 준비(실험 기능)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>요청 취소</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>대화 내보내기 · 클립보드 또는 [파일]</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>대화 압축</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>모델로 이전 메시지를 요약할까요? 토큰을 사용하며 원본 대화는 그대로 유지됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>채팅에서 찾기</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>이전 일치 항목</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>다음 일치 항목</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>검색 닫기</translation>
     </message>
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>새 답변</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>토큰 사용량 표시</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>토큰 사용량 숨기기</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>편집됨</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>변경 사항을 저장할 수 없습니다.</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · 메인 대화</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · 목표 라운드 %1</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>인용</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>중지됨</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>마지막 실행이 중단되었으며 자동으로 다시 시도하지 않았습니다.</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>중단되었습니다. 이 초안은 모델 컨텍스트에 추가되지 않았습니다. 다시 사용할 내용을 복사하세요.</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>이번 응답이 중단되었습니다. 자동으로 재개되지 않습니다.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>일부 완료</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>초안에 추가</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>최신 메시지로 이동</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>압축 횟수: %1</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>보존: 대화 %1회, 이전 요청 %2개</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>추론 토큰: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>요약: 입력 %1 / 출력 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>기타 출력: %1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>이 대화에서만 텍스트를 사용합니다. 이전 답변에 원본 추론 데이터가 없습니다. 새 대화를 시작하면 기록 없이 진행할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>입력: 추정 %1 / 측정 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>캐시 적중 / 미스: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>닫기</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 선택   Tab 완성   Enter 실행   Esc 닫기</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>프로젝트 열기…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>질문을 설명하거나 단서를 추적하세요…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>질문을 입력하거나 / 키로 명령 보기</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analysis revision %3 · %4</source>
         <translation>모델 응답을 기다리는 중…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>%1단계 · 도구 결과 %2건 중 %3건 실패. 증거 %4건을 저장했습니다.</translation>
+        <source>Writing reply…</source>
+        <translation>답변 작성 중…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>답변 확인 중…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>%1단계 · 결과 %2개</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>프로젝트 파일 읽기</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>읽기 글자 크기 · %1px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>사이드 채팅 · 승인 요청 대기 중</translation>
@@ -912,6 +1104,14 @@ Analysis revision %3 · %4</source>
         <translation>제거 및 삭제</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>대화 내보내기…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown 파일 (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>대화 보관</translation>
     </message>
@@ -950,6 +1150,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>코드</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>선택한 텍스트 복사</translation>
@@ -1108,6 +1312,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>자동</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>모델 및 분석 설정</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Fetch models</source>
         <translation>모델 목록 가져오기</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>한도 안내</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>기본 출력: 토큰 %1개</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>모델 기본값 사용</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>기본 한도 사용 중</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>서버 한도 확인</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Save</source>
         <translation>저장</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>채팅 출력 한도: %1 · 서버 한도: %2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>끄기</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>메인 대화의 컨텍스트를 바탕으로 여기에서 곁가지 질문을 살펴보세요.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>다른 질문…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>질문 입력 · / 명령 보기</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>함수 모드를 저장했습니다. 새 분석은 이 모드로 대상을 읽습니다.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>내보낼 메시지가 없습니다.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>이 대화는 더 이상 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>파일 위치를 다시 지정했지만 NeverD 프로젝트 파일은 이전 위치에 남아 있습니다: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>파일 위치를 다시 지정했습니다. 대상의 메모리, 대화, NeverD 프로젝트 파일은 유지됩니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>서비스 사용량이 많습니다. %1초 대기 중</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>서비스가 혼잡합니다. %1초 후 재시도합니다(%2/%3)</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>서비스 리소스가 부족합니다. 이 채팅에서 계속할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>서비스가 응답을 중단했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>이 답변의 제한 시간에 도달했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>모델의 출력 한도에 도달했습니다. 이 대화에서 계속 메시지를 보낼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>모델 서비스가 응답을 도중에 끊었습니다. 다시 시도 중(%1/%2)</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>모델 서비스가 응답하지 않습니다. 다시 시도 중(%1/%2)</translation>
@@ -2168,6 +2452,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>분석 증거를 저장할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>중단된 조사 업데이트가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>중단된 도구 호출 묶음이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>중단된 도구 호출 식별자가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>대기 중인 도구 호출이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>복구할 대화 계획이 없습니다.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>체크포인트를 저장한 후 조사 계획이 변경되었습니다.</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>검토가 중단되었습니다. 일부 결과를 저장했습니다.</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>요약으로 충분한 공간을 확보하지 못해 기존 컨텍스트를 유지했습니다. 컨텍스트 창을 늘리거나 요청 범위를 줄이세요.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>입력이 모델의 컨텍스트 창을 초과했습니다. 메시지를 줄이거나 새 대화를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>압축할 이전 대화가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>모델이 텍스트 응답을 반환하지 않았습니다.</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notes, scripts and reports appear here.</source>
         <translation>분석이 취소되었습니다.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>모델 응답이 설정된 크기 한도를 초과합니다.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>모델 응답이 %1바이트 제한을 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>서버에 연결했지만 %1초 이내에 응답이 시작되지 않았습니다.</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notes, scripts and reports appear here.</source>
         <translation>분석 대상이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>연결된 보고서를 복구할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>대기 중인 보고서가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>중단된 보고서가 저장된 쓰기 기록과 일치하지 않습니다: %1. 계속하기 전에 파일을 확인하세요.</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>잘못된 프로젝트 대화 형식: %1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>%1에서 대화 데이터를 삭제할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>%1에 예약된 재시도를 전송하지 않았습니다. 질문을 검토한 뒤 다시 보내세요.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>재시도를 이미 전송했을 수 있습니다. 결과는 알 수 없습니다. 추가 전송은 하지 않았습니다.</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>하위 작업</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>진행 중인 작업이 없는 텍스트 대화만 압축할 수 있습니다.</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI에서 받은 사이드 채팅 대화 기록 업데이트가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>로컬 Markdown 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>%1(으)로 내보낼 수 없습니다: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>대화를 클립보드에 복사했습니다.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>대화를 %1(으)로 내보냈습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>디렉터리를 만들 수 없습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notes, scripts and reports appear here.</source>
         <translation>매번 승인 필요</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>대화를 원래 프로젝트로 복원하거나 영구 삭제합니다.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>대화를 내보내거나 복원하거나 영구적으로 삭제합니다.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

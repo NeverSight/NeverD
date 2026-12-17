@@ -20,8 +20,11 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/lift/X86/X86Regs.h"
 
 #include <iterator>
 #include <vector>
@@ -157,6 +160,138 @@ TEST(SourceParameterPlacement, AAPCSPlacesNoFloatWhereTheVariantIsUnknown) {
   // rules do not read: placement stops at the double.
   const auto P = place(ARM32, ELF, intType(4), {intType(4), floatType(8)});
   EXPECT_EQ(P.Parameters.size(), 1u);
+}
+
+/// A record of \p Fields at their natural offsets, as Go's debug information
+/// lays it out: the convention that passes it is Go's, not C's.
+TypeRef goRecord(std::vector<TypeRef> Fields) {
+  auto T = NdType::makeStruct(std::move(Fields), 8);
+  T->Passing = NdRecordPassing::Unknown;
+  return T;
+}
+TypeRef goString() {
+  return goRecord({NdType::makePtr(NdType::makeInt(1, false)), intType(8)});
+}
+TypeRef goSlice() {
+  return goRecord({NdType::makePtr(intType(8)), intType(8), intType(8)});
+}
+TypeRef goInterface() {
+  return goRecord({NdType::makePtr(NdType::makeVoid()),
+                   NdType::makePtr(NdType::makeVoid())});
+}
+/// struct{}, which Go's debug information gives no members and no bytes.
+TypeRef goEmpty() {
+  auto T = std::make_shared<NdType>();
+  T->Kind = NdTypeKind::Struct;
+  return T;
+}
+TypeRef goArray(TypeRef Element, uint32_t Count) {
+  const uint16_t Size = static_cast<uint16_t>(Element->Size * Count);
+  return NdType::makeArray(std::move(Element), Count, Size);
+}
+
+/// Go's integer argument registers on x86-64, in order.
+const uint64_t GoAMD64[] = {x86reg::RAX, x86reg::RBX, x86reg::RCX,
+                            x86reg::RDI, x86reg::RSI, x86reg::R8,
+                            x86reg::R9,  x86reg::R10, x86reg::R11};
+
+TEST(SourceParameterPlacement, GoPassesEachWordOfAStringASliceAndAnInterface) {
+  // func(a string, xs []int, s Shape, f float64): a in RAX and RBX, xs in
+  // RCX, RDI and RSI, s in R8 and R9, f in X0.
+  const auto P = placeGoParameters(
+      X64, {goString(), goSlice(), goInterface(), floatType(8)});
+  ASSERT_TRUE(P);
+  ASSERT_EQ(P->Parameters.size(), 4u);
+  ASSERT_EQ(P->Parameters[0].size(), 2u);
+  expectRegister(P->Parameters[0][0], IntegerReg, GoAMD64[0], 0, 8);
+  expectRegister(P->Parameters[0][1], IntegerReg, GoAMD64[1], 8, 8);
+  ASSERT_EQ(P->Parameters[1].size(), 3u);
+  for (unsigned K = 0; K < 3; ++K)
+    expectRegister(P->Parameters[1][K], IntegerReg, GoAMD64[2 + K], 8 * K, 8);
+  ASSERT_EQ(P->Parameters[2].size(), 2u);
+  expectRegister(P->Parameters[2][0], IntegerReg, GoAMD64[5], 0, 8);
+  expectRegister(P->Parameters[2][1], IntegerReg, GoAMD64[6], 8, 8);
+  ASSERT_EQ(P->Parameters[3].size(), 1u);
+  expectRegister(P->Parameters[3][0], FloatingReg, x86reg::vectorReg(0), 0, 8);
+  EXPECT_FALSE(P->ResultPointer);
+}
+
+TEST(SourceParameterPlacement, GoPutsAWholeArgumentOnTheStackAndGoesOn) {
+  // Eight words fill RAX to R10; a string needs two registers where one
+  // is left, so all of it goes on the stack, past the return address, and
+  // the word after it takes R11.  A float still takes X0.
+  std::vector<TypeRef> Types(8, intType(8));
+  Types.push_back(goString());
+  Types.push_back(intType(4));
+  Types.push_back(floatType(4));
+  const auto P = placeGoParameters(X64, Types);
+  ASSERT_TRUE(P);
+  ASSERT_EQ(P->Parameters.size(), 11u);
+  for (unsigned K = 0; K < 8; ++K)
+    expectRegister(P->Parameters[K][0], IntegerReg, GoAMD64[K], 0, 8);
+  ASSERT_EQ(P->Parameters[8].size(), 1u);
+  expectStack(P->Parameters[8][0], 8, 16);
+  expectRegister(P->Parameters[9][0], IntegerReg, GoAMD64[8], 0, 4);
+  expectRegister(P->Parameters[10][0], FloatingReg, x86reg::vectorReg(0), 0, 4);
+}
+
+TEST(SourceParameterPlacement,
+     GoPassesOnlyArraysOfAtMostOneElementInRegisters) {
+  // [1]int takes a register, [0]int none, [2]int the stack, which leaves
+  // RBX to the int after it; a later stack argument is at its alignment.
+  const auto P =
+      placeGoParameters(X64, {goArray(intType(8), 1), goArray(intType(8), 0),
+                              goArray(NdType::makeInt(1, false), 3), intType(8),
+                              goArray(intType(4), 2)});
+  ASSERT_TRUE(P);
+  ASSERT_EQ(P->Parameters.size(), 5u);
+  expectRegister(P->Parameters[0][0], IntegerReg, GoAMD64[0], 0, 8);
+  EXPECT_TRUE(P->Parameters[1].empty());
+  expectStack(P->Parameters[2][0], 8, 3);
+  expectRegister(P->Parameters[3][0], IntegerReg, GoAMD64[1], 0, 8);
+  expectStack(P->Parameters[4][0], 12, 8);
+}
+
+TEST(SourceParameterPlacement, GoPassesARecordFieldByFieldAndNothingOfAnEmpty) {
+  // struct{ b bool; x float64; n int32 } takes RAX, X0 and RBX; struct{}
+  // takes nothing; complex128 takes two floating registers.
+  const auto P = placeGoParameters(
+      X64, {goRecord({NdType::makeInt(1, false), floatType(8), intType(4)}),
+            goEmpty(), NdType::makeComplex(8)});
+  ASSERT_TRUE(P);
+  ASSERT_EQ(P->Parameters.size(), 3u);
+  ASSERT_EQ(P->Parameters[0].size(), 3u);
+  expectRegister(P->Parameters[0][0], IntegerReg, GoAMD64[0], 0, 1);
+  expectRegister(P->Parameters[0][1], FloatingReg, x86reg::vectorReg(0), 8, 8);
+  expectRegister(P->Parameters[0][2], IntegerReg, GoAMD64[1], 16, 4);
+  EXPECT_TRUE(P->Parameters[1].empty());
+  ASSERT_EQ(P->Parameters[2].size(), 2u);
+  expectRegister(P->Parameters[2][0], FloatingReg, x86reg::vectorReg(1), 0, 8);
+  expectRegister(P->Parameters[2][1], FloatingReg, x86reg::vectorReg(2), 8, 8);
+}
+
+TEST(SourceParameterPlacement, GoStopsAtARecordWhoseLayoutIsUnknown) {
+  // A record of bytes but no members could be any registers' worth: the
+  // places of every argument after it are unknown.
+  auto Opaque = std::make_shared<NdType>();
+  Opaque->Kind = NdTypeKind::Struct;
+  Opaque->Size = 16;
+  const auto P = placeGoParameters(X64, {intType(8), Opaque, intType(8)});
+  ASSERT_TRUE(P);
+  EXPECT_EQ(P->Parameters.size(), 1u);
+}
+
+TEST(SourceParameterPlacement, GoUsesItsOwnRegistersOnAArch64AndNoneOnI386) {
+  // arm64: R0-R15 and F0-F15, the eighth of each past AAPCS64's.
+  std::vector<TypeRef> Types(9, intType(8));
+  Types.push_back(floatType(8));
+  const auto P = placeGoParameters(Arch::AArch64, Types);
+  ASSERT_TRUE(P);
+  ASSERT_EQ(P->Parameters.size(), 10u);
+  expectRegister(P->Parameters[8][0], IntegerReg, a64reg::X8, 0, 8);
+  expectRegister(P->Parameters[9][0], FloatingReg,
+                 goFloatArgumentRegisters(Arch::AArch64).front(), 0, 8);
+  EXPECT_FALSE(placeGoParameters(Arch::X86, {intType(4)}));
 }
 
 TEST(SourceParameterPlacement, SysVPassesIntegersAndFloatsInTheirOwnRegisters) {

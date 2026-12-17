@@ -10,10 +10,12 @@
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/Credentials.h"
+#include "models/ModelDefaults.h"
 #include "models/ModelMetadataLookup.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFutureWatcher>
@@ -21,6 +23,7 @@
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 QVariantMap HarnessController::modelSettings() const {
@@ -53,7 +56,14 @@ QVariantMap HarnessController::contextUsage() const {
       saved["profile"] != Profile.identity() ||
       !usage.restore(saved["usage"].toObject()))
     return {};
-  return usage.toJson(Profile).toVariantMap();
+  auto active = Profile;
+  if (project->Objects.isEmpty() && WorkbenchAttachment.isEmpty())
+    active.OutputTokens = Profile.chatOutputLimit();
+  auto result = usage.toJson(active).toVariantMap();
+  if (saved["plainCheckpoint"].toBool())
+    result["checkpointPreview"] =
+        saved["usage"].toObject()["checkpointPreview"].toString();
+  return result;
 }
 bool HarnessController::updateModelSettings(const QVariantMap &settings,
                                             const QString &key, bool clearKey,
@@ -149,6 +159,8 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
   }
   if (!old.CredentialId.isEmpty() && old.CredentialId != Profile.CredentialId)
     removeCredential(old.CredentialId);
+  if (old.toJson() != Profile.toJson())
+    discardInactiveCompactions(true);
   emit settingsChanged();
   emit credentialChanged();
   emit modelSettingsSaved();
@@ -305,7 +317,8 @@ void HarnessController::requestModelContext(int requestId,
     }
     if (!StartupContextExpiry.hasExpired()) {
       StartupContextExpiry = QDeadlineTimer();
-      emit modelContextResolved(requestId, StartupContextTokens, {});
+      emit modelContextResolved(requestId, StartupContextTokens, {},
+                                StartupCapabilities);
       return;
     }
   }
@@ -331,30 +344,55 @@ void HarnessController::startModelContext(int requestId,
   ContextLookup = lookup;
   ContextRequestId = requestId;
   connect(lookup, &ModelMetadataLookup::resolved, this,
-          [this, lookup, refresh = requestId == 0](int tokens) {
+          [this, lookup, refresh = requestId == 0](int tokens,
+                                                   const QJsonObject &caps) {
             lookup->deleteLater();
             ContextLookup = nullptr;
             if (ContextRequestId)
-              emit modelContextResolved(ContextRequestId, tokens, {});
+              emit modelContextResolved(ContextRequestId, tokens, {}, caps);
             else {
               StartupContextTokens = tokens;
+              StartupCapabilities = caps;
               StartupContextExpiry.setRemainingTime(
                   model_limits::kStartupContextReuseMs);
             }
             if (!refresh)
               return;
             // Keep the last confirmed value if the server cannot be reached.
-            if (tokens <= Profile.OutputTokens ||
-                tokens == Profile.ContextTokens)
+            const auto previous = Profile;
+            if (Profile.UseModelDefaults) {
+              if (tokens <= 1 && caps.isEmpty())
+                return;
+              // A partial answer is not permission to drop a known ceiling.
+              auto current = caps;
+              if (!current.contains("max_output_tokens") &&
+                  Profile.Capabilities.contains("max_output_tokens"))
+                current["max_output_tokens"] =
+                    Profile.Capabilities["max_output_tokens"];
+              const auto limits =
+                  modelDefaults(Profile.Model, QUrl(Profile.BaseUrl),
+                                tokens > 1 ? tokens : Profile.ContextTokens,
+                                current.value("max_output_tokens").toInt());
+              Profile.ContextTokens = limits.ContextTokens;
+              Profile.OutputTokens = limits.OutputTokens;
+              Profile.Capabilities = current;
+            } else {
+              if (tokens <= Profile.OutputTokens)
+                return;
+              Profile.ContextTokens = tokens;
+              Profile.Capabilities = caps;
+            }
+            if (Profile.ContextTokens == previous.ContextTokens &&
+                Profile.OutputTokens == previous.OutputTokens &&
+                Profile.Capabilities == previous.Capabilities)
               return;
-            const auto previous = Profile.ContextTokens;
-            Profile.ContextTokens = tokens;
             QString error;
             if (!saveSettings(error)) {
-              Profile.ContextTokens = previous;
+              Profile = previous;
               emit operationError(error);
               return;
             }
+            discardInactiveCompactions(true);
             emit settingsChanged();
             emit runChanged();
           });
@@ -433,6 +471,118 @@ QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
 }
 bool HarnessController::sendRequest(const QString &objectId) {
   return submitRequest(objectId, "queue");
+}
+ResearchRuntime *HarnessController::chatRuntime(bool side) const {
+  if (!side)
+    return Runtimes.value(activeSession());
+  auto *chat = sideChat();
+  return chat ? chat->chatRuntime() : nullptr;
+}
+
+void HarnessController::discardInactiveCompactions(bool all) {
+  const auto *main = chatRuntime(false);
+  const auto *side = sideChat();
+  for (auto *runtime : std::as_const(Runtimes))
+    if (all || runtime != main)
+      runtime->discardCompaction();
+  for (auto *chat : std::as_const(SideChats))
+    if (all || chat != side)
+      chat->chatRuntime()->discardCompaction();
+}
+
+bool HarnessController::manageCompaction(bool side, const QString &runId,
+                                         const QString &action) {
+  auto *runtime = chatRuntime(side);
+  if (!runtime || runId.isEmpty() || runId != runtime->runId())
+    return false;
+  // A command typed during generation can reach the CLI after the reply
+  // finishes. A stale request to wait is never permission to send a POST.
+  if (action == "defer")
+    return runtime->running() && compactSession(side);
+  if (action == "cancel")
+    return runtime->discardCompaction();
+  if (action == "confirm" && runtime->awaitingConfirmation()) {
+    runtime->discardCompaction();
+    return compactSession(side);
+  }
+  const auto *project = findProject(ActiveId);
+  if (action != "prepare" || !project || !project->Objects.isEmpty() ||
+      !WorkbenchAttachment.isEmpty() || busy() || reviewBusy() ||
+      (side ? !sideChat()->pendingInputs().isEmpty()
+            : !pendingInputs().isEmpty() ||
+                  Goals.value(activeSession()).Status == "active"))
+    return false;
+  QString key, error;
+  if (!readModelKey(key, error)) {
+    emit operationError(error);
+    return false;
+  }
+  return runtime->prepareSummary(Profile, key);
+}
+
+bool HarnessController::compactSession(bool side) {
+  const auto session = activeSession();
+  const auto *project = findProject(session.ProjectId);
+  auto *chat = side ? sideChat() : nullptr;
+  auto *runtime = chatRuntime(side);
+  const bool unavailable =
+      side ? !chat || chat->reviewPending() || !chat->pendingInputs().isEmpty()
+           : (runtime && runtime->reviewPending()) ||
+                 Goals.value(session).Status == "active" ||
+                 !pendingInputs().isEmpty();
+  const bool eligible =
+      project && project->Objects.isEmpty() && WorkbenchAttachment.isEmpty() &&
+      !WritingProjects.contains(session.ProjectId) && !busy() && !unavailable;
+  if (eligible && runtime && runtime->running() && runtime->deferCompaction())
+    return true;
+  if (!eligible ||
+      (runtime && (runtime->running() || runtime->awaitingConfirmation()))) {
+    emit operationError(QCoreApplication::translate(
+        "neverd::harness::ResearchRuntime",
+        "Compaction requires an idle text conversation."));
+    return false;
+  }
+  QString key, error;
+  if (!Profile.validate(error) || !readModelKey(key, error)) {
+    emit operationError(error);
+    return false;
+  }
+  foregroundStarted();
+  if (chat) {
+    if (chat->compact(Profile, key, error))
+      return true;
+  } else {
+    // No synthetic user turn or assistant placeholder: only context.json
+    // changes. Keep the normal busy/cancel and input queue plumbing.
+    if (!runtime) {
+      runtime = new ResearchRuntime(this);
+      Runtimes.insert(session, runtime);
+    }
+    runtime->disconnect(this);
+    connect(runtime, &ResearchRuntime::changed, this, [this, session] {
+      if (session == activeSession())
+        emit runChanged();
+    });
+    connect(runtime, &ResearchRuntime::finished, this,
+            [this, session](const QString &result, const QString &issue,
+                            bool cancelled) {
+              if (!cancelled && !issue.isEmpty())
+                emit operationError(issue);
+              else if (!cancelled && session == activeSession())
+                emit notice(result);
+              emit workspaceChanged();
+              scheduleMemory();
+              QTimer::singleShot(
+                  0, this, [this, session] { dispatchQueuedInput(session); });
+            });
+    if (runtime->compact(*project, Profile, key, session.Id, false, error)) {
+      emit workspaceChanged();
+      return true;
+    }
+  }
+  emit operationError(error);
+  scheduleMemory();
+  return false;
 }
 bool HarnessController::beginRequest(const SessionKey &session,
                                      const QString &prompt,
@@ -549,6 +699,11 @@ bool HarnessController::beginRequest(const SessionKey &session,
               }
             }
             current["messages"] = pendingMessages;
+            if (!runtime->rejectedPrompt().isEmpty() &&
+                current["draft"].toString().isEmpty() &&
+                current["context"].toArray().isEmpty() &&
+                current["pendingInputs"].toArray().isEmpty())
+              current["draft"] = runtime->rejectedPrompt();
             commitConversation(session, current);
             QString display = text;
             if (!error.isEmpty()) {
@@ -557,7 +712,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
                 for (const auto &entry : conversation["messages"].toArray())
                   if (entry.toObject()["id"] == messageId)
                     display = entry.toObject()["text"].toString();
-              display += "\n\n" + error;
+              if (!display.isEmpty())
+                display += "\n\n";
+              display += error;
             }
             const auto reviewError = runtime->reviewError();
             const auto interruption = error.isEmpty() ? reviewError : error;
@@ -570,7 +727,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
                                                   storageError, session.Id))
                 emit operationError(storageError);
             DirtyRuns.remove(session);
-            if (cancelled || !interruption.isEmpty())
+            if ((cancelled || !interruption.isEmpty()) &&
+                (runtime->resultStatus() != "interrupted" ||
+                 !current["pendingInputs"].toArray().isEmpty()))
               setQueuePaused(session, true);
             emit workspaceChanged();
             if (session == activeSession())
@@ -631,26 +790,28 @@ bool HarnessController::beginRequest(const SessionKey &session,
     return false;
   }
   if (AutomaticTitles && firstQuestion) {
-    requestConversationTitle(*runtime, Profile, key, options.UserPrompt,
-                             [this, session](const QString &title) {
-                               // The active chat, its draft and the answer may
-                               // all have changed.
-                               const auto *target =
-                                   findProject(session.ProjectId);
-                               auto current = Conversations.find(session);
-                               if (!target || current == Conversations.end())
-                                 return;
-                               auto updated = current.value();
-                               updated["generatedTitle"] = title;
-                               QString error;
-                               if (!ProjectStore::saveConversation(
-                                       *target, updated, error, session.Id)) {
-                                 emit notice(error);
-                                 return;
-                               }
-                               current.value() = updated;
-                               emit workspaceChanged();
-                             });
+    requestConversationTitle(
+        *runtime, Profile, key, options.UserPrompt,
+        [this, session](const QString &title) {
+          // The active chat, its draft and the answer may
+          // all have changed.
+          const auto *target = findProject(session.ProjectId);
+          auto current = Conversations.find(session);
+          if (!target || current == Conversations.end())
+            return;
+          auto updated = current.value();
+          updated["generatedTitle"] = title;
+          QString error;
+          if (!ProjectStore::saveConversation(
+                  *target,
+                  ResearchRuntime::autosave(updated, Runtimes.value(session)),
+                  error, session.Id)) {
+            emit notice(error);
+            return;
+          }
+          current.value() = updated;
+          emit workspaceChanged();
+        });
   }
   emit workspaceChanged();
   if (session == activeSession()) {
@@ -665,11 +826,14 @@ void HarnessController::updateAnswer(const SessionKey &session,
                                      bool append,
                                      const QJsonObject &turnUsage) {
   auto conversation = Conversations.value(session);
+  bool firstChunk = false;
   auto messages = conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
     if (message["id"] != messageId)
       continue;
+    firstChunk =
+        append && message["text"].toString().isEmpty() && !text.isEmpty();
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
     if (!turnUsage.isEmpty())
@@ -680,7 +844,9 @@ void HarnessController::updateAnswer(const SessionKey &session,
   conversation["messages"] = messages;
   Conversations[session] = conversation;
   if (session == activeSession()) {
-    if (!StreamTimer.isActive())
+    if (firstChunk)
+      emit messagesChanged();
+    else if (!StreamTimer.isActive())
       StreamTimer.start();
   }
   DirtyRuns.insert(session);

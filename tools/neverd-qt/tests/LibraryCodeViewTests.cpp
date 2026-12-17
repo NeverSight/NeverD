@@ -22,6 +22,42 @@ QJsonObject region(QString id, qint64 begin, qint64 end) {
 class LibraryCodeViewTests final : public QObject {
   Q_OBJECT
 private slots:
+  void assemblyIsOnlyAProjectionOfTheMappedStatement() {
+    const QString source = "void f() {\n  __asm { mov ax, ds }; /* 状态 */\n"
+                           "  use(name);\n}\n";
+    const QString intel = "__asm { mov ax, ds }";
+    const QString att = "__asm__(\"movw %ds, %ax\")";
+    const QVariantMap spellings{
+        {"source", intel}, {"intel", intel}, {"att", att}};
+    const QVariantList rows{QVariantMap{{"line", 1},
+                                        {"x86_asm", spellings},
+                                        {"addresses", QVariantList{"0x102"}}}};
+    LibraryCodeView view;
+    view.reset(source, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), source);
+    view.setAssemblyATT(true);
+    const QString shown = QString(source).replace(intel, att);
+    QCOMPARE(view.text(), shown);
+    QCOMPARE(view.mappedLine(1), 1);
+    QCOMPARE(view.sourceLineAt(shown.indexOf(att)), 1);
+    QCOMPARE(view.assemblySource(shown.indexOf(att)).toString(), intel);
+    QVERIFY(view.assemblySource(shown.indexOf("name")).isEmpty());
+    QCOMPARE(view.projectedPosition(source.indexOf("name")),
+             shown.indexOf("name"));
+    QCOMPARE(view.originalPosition(shown.indexOf("状态")),
+             source.indexOf("状态"));
+    QCOMPARE(view.originalSelection(0, shown.size()), source);
+    QVERIFY(!view.anyFolded());
+    QVERIFY(view.foldedRanges().isEmpty());
+    view.setAssemblyATT(false);
+    QCOMPARE(view.text(), source);
+    view.setAssemblyATT(true);
+    // Never apply stale assembly to another line after an edit.
+    const QString changed = QString(source).replace(intel, "other()");
+    view.reset(changed, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), changed);
+  }
+
   void pageOffsetsBeyondWholeDocumentBudgetKeepUtf8Spans() {
     const QString source = QString::fromUtf8("// 中文\nreturn end - begin;\n");
     const qint64 offset = 512 * 1024 * 1024;

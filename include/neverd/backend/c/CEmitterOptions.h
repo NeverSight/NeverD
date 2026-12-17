@@ -123,6 +123,12 @@ struct CEmitterOptions {
   /// holds to the result and parameters C gives main.  A single function's
   /// view keeps the name its listing gives it, as LLVM-C's does.
   bool WholeProgram = false;
+  /// The image's machine only carries code of another kind, as a
+  /// WebAssembly module's functions ride the AArch64 carrier: the unit is
+  /// portable C, with no construct of that machine. Its function pointers
+  /// are the compiler's own, so an indirect call takes no AArch64 pointer
+  /// authentication wrapper.
+  bool PortableCarrier = false;
   bool EmitComments = true;
   /// Wrap record declarations in stable preprocessor guards so independently
   /// emitted translation units can be concatenated. A consumer that parses one

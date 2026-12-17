@@ -838,12 +838,15 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       auto &Entry = CurFunc->getEntryBlock();
       llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
       auto *Word = B.getIntNTy(V.Size * 8);
-      auto *Type = llvm::FunctionType::get(Word, false);
+      const auto Bytes = TargetFormat == BinaryFormat::ELF
+                             ? x86LinuxEntryCaptureBytes(V.Size)
+                             : V.Size;
+      auto *Type = llvm::FunctionType::get(B.getIntNTy(Bytes * 8), false);
       auto *Read = llvm::InlineAsm::get(
-          Type, X64GuestEntryAsm, x64GuestEntryConstraint(V.RegOff, V.Size),
+          Type, X64GuestEntryAsm, x64GuestEntryConstraint(V.RegOff, Bytes),
           /*hasSideEffects=*/true);
       auto *Slot = B.CreateAlloca(Word, nullptr, V.display());
-      B.CreateStore(B.CreateCall(Read), Slot);
+      B.CreateStore(B.CreateTruncOrBitCast(B.CreateCall(Read), Word), Slot);
       VarAllocs[{V.Id, V.SSAVer}] = Slot;
     }
   }

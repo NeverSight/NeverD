@@ -97,6 +97,12 @@ NEVERD_TYPE_KEYWORD(C, "_Generic")
 NEVERD_TYPE_KEYWORD(C, "_Noreturn")
 NEVERD_TYPE_KEYWORD(C, "_Static_assert")
 NEVERD_TYPE_KEYWORD(C, "_Thread_local")
+// The names C99 and GNU C predefine in every function, which a compiler reads
+// as those names wherever they stand, as a record's tag too: Go's `[]func()`
+// would spell `struct __func__`.
+NEVERD_TYPE_KEYWORD(C, "__func__")
+NEVERD_TYPE_KEYWORD(C, "__FUNCTION__")
+NEVERD_TYPE_KEYWORD(C, "__PRETTY_FUNCTION__")
 
 NEVERD_TYPE_KEYWORD(Cpp, "alignas")
 NEVERD_TYPE_KEYWORD(Cpp, "alignof")

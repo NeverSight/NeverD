@@ -18,6 +18,54 @@ using namespace neverd::harness;
 class MarkdownTests : public QObject {
   Q_OBJECT
 private slots:
+  void emphasisAndInlineCodeKeepTheirOwnStyles() {
+    MarkdownDocument document;
+    const QString source = "Plain **strong** and `sample.id` [link](report.md)";
+    document.render(source, true, Qt::lightGray, Qt::black, Qt::cyan,
+                    Qt::white);
+    const auto &text = document.textDocument();
+    const auto plain = text.find("Plain").charFormat();
+    const auto strong = text.find("strong").charFormat();
+    const auto code = text.find("sample.id").charFormat();
+    QCOMPARE(plain.fontWeight(), int(QFont::Normal));
+    QVERIFY(strong.fontWeight() > plain.fontWeight());
+    QVERIFY(strong.foreground() != plain.foreground());
+    QCOMPARE(text.find("link").charFormat().foreground().color(),
+             QColor(Qt::cyan));
+    QVERIFY(code.fontFixedPitch());
+    QCOMPARE(code.background().style(), Qt::NoBrush);
+    QCOMPARE(document.inlineCodeRects().size(), 1);
+    QCOMPARE(text.toPlainText(), "Plain strong and sample.id link");
+  }
+
+  void inlineCodeTracksWrappedLinesAndTableCells() {
+    MarkdownDocument document;
+    auto render = [&](const QString &s) {
+      document.render(s, true, Qt::lightGray, Qt::black, Qt::cyan, Qt::white);
+    };
+    render("Before `one two three four five six seven eight nine ten` after.");
+    auto *text = document.textDocument().find("Before").document();
+    text->setTextWidth(115);
+    const auto spans = document.inlineCodeRects();
+    QVERIFY(spans.size() > 1);
+    for (qsizetype i = 1; i < spans.size(); ++i)
+      QVERIFY(spans[i].toRectF().top() > spans[i - 1].toRectF().top());
+    text->setTextWidth(1000);
+    QCOMPARE(document.inlineCodeRects().size(), 1);
+    render("| Name | Value |\n| --- | --- |\n| Key | `second` |\n| Other | "
+           "data |");
+    const auto lines = document.tableRules();
+    QCOMPARE(lines.size(), 2);
+    const auto chips = document.inlineCodeRects();
+    QCOMPARE(chips.size(), 1);
+    const auto pill = chips.first().toRectF();
+    QVERIFY(pill.top() > lines.first().toRectF().top());
+    QVERIFY(pill.bottom() < lines.last().toRectF().top());
+    render("Only prose\n\n```\ncode\n```");
+    QVERIFY(document.inlineCodeRects().isEmpty());
+    QVERIFY(document.tableRules().isEmpty());
+  }
+
   void markdownUsesTheExplicitUiFont() {
     MarkdownDocument document;
     QFont font = QGuiApplication::font();
@@ -48,6 +96,86 @@ private slots:
                     body, 15);
     QCOMPARE(text.find("plain").charFormat().fontPointSize(), 15.0);
   }
+  void replyColorsPreserveTextThroughStreaming() {
+    MarkdownDocument document;
+    const QFont font = QGuiApplication::font();
+    const QVariantMap colors{{"inlineCode", QColor(Qt::cyan)},
+                             {"keyword", QColor(Qt::blue)},
+                             {"string", QColor(Qt::yellow)},
+                             {"number", QColor(Qt::magenta)},
+                             {"comment", QColor(Qt::green)}};
+    const QString code =
+        "for note in [42, \"#example\"]:  # notes\n    print(note)";
+    const QString partial = "Open `notes/`.\n\n```py\n" + code;
+    const auto &text = document.textDocument();
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    document.render(partial, true, Qt::white, Qt::black, Qt::red, Qt::gray,
+                    font, 13, colors);
+    QCOMPARE(ink("notes/"), QColor(Qt::cyan));
+    QCOMPARE(ink("for"), QColor(Qt::blue));
+    QCOMPARE(ink("42"), QColor(Qt::magenta));
+    QCOMPARE(ink("example"), QColor(Qt::yellow));
+    QCOMPARE(ink("# notes"), QColor(Qt::green));
+    const QString source =
+        partial + "\n```\n\n```text\nreturn 19\n```\n\n[More](notes.md)";
+    document.render(source, true, Qt::lightGray, Qt::white, Qt::red, Qt::gray,
+                    font, 13, colors);
+    QCOMPARE(ink("Open"), QColor(Qt::lightGray));
+    QCOMPARE(ink("42"), QColor(Qt::magenta));
+    QCOMPARE(ink("19"), QColor(Qt::white));
+    QCOMPARE(ink("More"), QColor(Qt::red));
+    document.copyCodeAt(text.find("example").selectionStart());
+    QCOMPARE(QGuiApplication::clipboard()->text(), code);
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), source);
+    document.render(code, false, Qt::white, Qt::black, Qt::red, Qt::gray, font,
+                    13, colors);
+    QCOMPARE(ink("42"), QColor(Qt::white));
+    QCOMPARE(text.toPlainText(), code);
+  }
+
+  void streamingExtendsOnlyLiteralTails() {
+    MarkdownDocument document;
+    const QVariantMap syntax{{"keyword", QColor(Qt::blue)},
+                             {"number", QColor(Qt::red)}};
+    const auto render = [&](const QString &s) {
+      document.render(s, true, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                      QGuiApplication::font(), 13, syntax);
+    };
+    const auto grow = [&](const QString &s) {
+      return document.extendStream(s, Qt::black, syntax);
+    };
+    const auto &text = document.textDocument();
+    render("## Title\n\nHello");
+    QVERIFY(grow("## Title\n\nHello 世界！"));
+    QCOMPARE(text.lastBlock().text(), QString("Hello 世界！"));
+    QVERIFY(!grow("## Title\n\nHello 世界！ **bold**"));
+    QVERIFY(!grow("Replaced"));
+    const QString start = "Example\n\n```py\nret";
+    render(start);
+    const QString lines = start + "urn 42\nif";
+    QVERIFY(grow(lines));
+    QCOMPARE(text.find("return").charFormat().foreground().color(),
+             QColor(Qt::blue));
+    QCOMPARE(text.find("42").charFormat().foreground().color(),
+             QColor(Qt::red));
+    QCOMPARE(text.find("if").charFormat().foreground().color(),
+             QColor(Qt::blue));
+    QVERIFY(grow(lines + "fy"));
+    QCOMPARE(text.find("iffy").charFormat().foreground().color(),
+             QColor(Qt::black));
+    document.copyCodeAt(text.find("iffy").selectionStart());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "return 42\niffy");
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), lines + "fy");
+    QVERIFY(!grow(lines + "fy\n`"));
+    render(lines + "fy\n```\n\n**Done**");
+    QCOMPARE(document.codePanels().size(), 1);
+    QVERIFY(text.find("Done").charFormat().fontWeight() >= QFont::Bold);
+  }
+
   void richStructureAndCopy() {
     MarkdownDocument document;
     const QString source =
@@ -97,6 +225,69 @@ private slots:
     QVERIFY(!document.textDocument().toPlainText().contains(
         QChar::ObjectReplacementCharacter));
   }
+  void neighboringLanguagesKeepIndependentCopyTargets() {
+    MarkdownDocument document;
+    document.render(
+        "```cpp\nint count = 3;\n```\n\n```json\n{\"count\": 3}\n```", true,
+        Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto panels = document.codePanels();
+    QCOMPARE(panels.size(), 2);
+    QCOMPARE(panels.last().toMap()["language"].toString(), "json");
+    document.copyCodeAt(panels.first().toMap()["position"].toInt());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "int count = 3;");
+  }
+
+  void tableAfterCodeHasOneHeaderLine() {
+    MarkdownDocument document;
+    document.render(
+        "```txt\nNote\n```\n\n| Name | Value |\n| --- | ---: |\n| A | B |",
+        true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto &text = document.textDocument();
+    const auto *table = text.find("Name").currentTable();
+    QVERIFY(table);
+    QCOMPARE(table->format().headerRowCount(), 1);
+    QCOMPARE(document.tableRules().size(), 1);
+    QVERIFY(text.find("Value").blockFormat().alignment() & Qt::AlignRight);
+    QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), "Name");
+    QCOMPARE(table->cellAt(0, 1).firstCursorPosition().block().text(), "Value");
+    QCOMPARE(text.find("Name").charFormat().fontWeight(),
+             text.find("Value").charFormat().fontWeight());
+    QVERIFY(text.find("Name").charFormat().fontWeight() >= QFont::DemiBold);
+  }
+
+  void quotesKeepTheOriginalTextAndFollowReflow() {
+    MarkdownDocument document;
+    const QString source =
+        "> A note with **emphasis** in a long quotation.\n\nBody";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    auto &text = *document.textDocument().rootFrame()->document();
+    text.setTextWidth(480);
+    QCOMPARE(document.quoteBars().size(), 1);
+    const auto wide = document.quoteBars().first().toRectF();
+    text.setTextWidth(110);
+    QVERIFY(document.quoteBars().first().toRectF().height() > wide.height());
+    document.copySource();
+    QCOMPARE(QGuiApplication::clipboard()->text(), source);
+    document.render(source, false, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    QVERIFY(document.quoteBars().isEmpty());
+  }
+
+  void headingsUseTheConversationScale() {
+    MarkdownDocument document;
+    QFont font = QGuiApplication::font();
+    font.setPointSizeF(12);
+    document.render("# Overview\n\n## Notes\n\n### Details\n\nBody", true,
+                    Qt::white, Qt::black, Qt::cyan, Qt::gray, font);
+    const auto &text = document.textDocument();
+    const auto size = [&](const char *word) {
+      return text.find(word).charFormat().fontPointSize();
+    };
+    QVERIFY(size("Overview") <= 1.4 * font.pointSizeF());
+    QVERIFY(size("Overview") > size("Notes"));
+    QVERIFY(size("Notes") > size("Details"));
+    QVERIFY(size("Details") >= font.pointSizeF());
+  }
+
   void codePanelsTrackFencesAndCopyAcrossReflow() {
     MarkdownDocument document;
     const auto render = [&](const QString &source) {
@@ -110,9 +301,14 @@ private slots:
     const auto last = panels.last().toMap();
     QCOMPARE(first["language"].toString(), QString("cpp"));
     QVERIFY(last["language"].toString().isEmpty());
-    QVERIFY(first["bounds"].toRectF().bottom() <= last["bounds"].toRectF().top());
+    const auto firstPanel = first["bounds"].toRectF();
+    const auto inlineSpans = document.inlineCodeRects();
+    QCOMPARE(inlineSpans.size(), 1);
+    QVERIFY(inlineSpans.first().toRectF().bottom() <= firstPanel.top());
+    QVERIFY(firstPanel.bottom() <= last["bounds"].toRectF().top());
     document.copyCodeAt(first["position"].toInt());
-    QCOMPARE(QGuiApplication::clipboard()->text(), QString("first();\nsecond();"));
+    QCOMPARE(QGuiApplication::clipboard()->text(),
+             QString("first();\nsecond();"));
     document.copyCodeAt(last["position"].toInt());
     QCOMPARE(QGuiApplication::clipboard()->text(), QString("end"));
     render("Only `inline` now.");

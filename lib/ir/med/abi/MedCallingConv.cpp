@@ -113,7 +113,7 @@ void preserveCallStackHomes(
   std::vector<MedCallReturnRead> Written;
   std::string Diagnostic;
   const bool Complete = validateSourceCallReturnReads(
-      Func, *Image, Diagnostic, limits::ir::kSourceCallReturnReadWork, nullptr,
+      Func, *Image, Diagnostic, sourceCallReturnReadWork(Func), nullptr,
       nullptr, &Written);
   if (Complete && Written.empty())
     return;
@@ -1006,7 +1006,8 @@ bool loadsIncomingStackWord(const MedFunc &Func, Arch A, BinaryFormat F,
 namespace med_calling_conv_detail {
 void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                        int64_t MaxStackOff, const BinaryImage *Image,
-                       const SourceFunctionTypeHint *RecordABI) {
+                       const SourceFunctionTypeHint *RecordABI,
+                       bool InterruptFrame) {
   // Stack parameters that follow the used registers (i386) are recovered by
   // detectCdeclStackParams instead.
   const CallArgumentConvention *Convention =
@@ -1038,7 +1039,8 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
 
   // Entry coordinates include the hardware return address and, for Win64,
   // the four home slots. Home bytes are not additional incoming arguments.
-  int64_t Base = Layout.EntryStackBase;
+  // Hardware exception delivery and a verified Xen jump push no CALL PC.
+  int64_t Base = InterruptFrame ? 0 : Layout.EntryStackBase;
 
   // Count the leading integer parameter registers already recovered.  A stack
   // argument implies every register slot is a real argument and the stack
@@ -1084,8 +1086,11 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   };
   llvm::DenseMap<ValueKey, const PhiNode *> UniquePhis;
   llvm::DenseSet<ValueKey> AmbiguousPhis;
+  bool HasStackJoin = false;
   for (const auto &Block : Func.Blocks)
     for (const auto &Phi : Block.Phis) {
+      HasStackJoin |=
+          Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == SpOff;
       const ValueKey Key = med_calling_conv_detail::valueKey(Phi.Output);
       auto [It, Inserted] = UniquePhis.try_emplace(Key, &Phi);
       if (!Inserted && It->second != &Phi)
@@ -1192,8 +1197,16 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       ~PopActive() { Set.erase(Key); }
     } Guard{ActiveTrace, Key};
     const unsigned CutsBefore = CycleCuts;
-    const std::optional<int64_t> Offset = traceDef(V, Key, Depth);
-    if (CycleCuts == CutsBefore)
+    auto Offset = traceDef(V, Key, Depth);
+    // The active node may be a push *after* the SP join. Ask for the
+    // join itself when unwinding a cycle. The entry offset proof replays
+    // every backedge rather than assuming that the loop restores SP.
+    if (!Offset && CycleCuts != CutsBefore && V.Kind == MedVar::Reg &&
+        V.RegOff == SpOff && V.Size == Slot && TargetArch == Arch::X64 &&
+        Fmt == BinaryFormat::ELF && UniquePhis.count(Key) && Image &&
+        isLinuxKernelTypeImage(*Image))
+      Offset = EntryOffsets.query(V);
+    if (CycleCuts == CutsBefore || Offset)
       TraceMemo.try_emplace({Key, Depth}, Offset);
     return Offset;
   };
@@ -1247,9 +1260,24 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     return MaxRegArgs + static_cast<int>((Off - Base) / Slot);
   };
 
+  // A push in a loop arm laid out after an epilogue can be deeper than
+  // the linear slot scan observed. Reserve down to each proven store,
+  // never to a call-relative slot or an assumed loop delta. This must
+  // happen before rewriting the loads used by the offset analysis.
+  const bool CheckPushes = HasStackJoin && TargetArch == Arch::X64 &&
+                           Fmt == BinaryFormat::ELF && Image &&
+                           isLinuxKernelTypeImage(*Image);
   std::set<int64_t> Offsets;
   for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
+    for (const auto &Op : Blk.Ops) {
+      if (CheckPushes && Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+          Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].RegOff == SpOff &&
+          Op.Inputs[0].Size == Slot && Op.Inputs[1].Size == Slot) {
+        if (auto Off = traceOff(Op.Inputs[0], 0);
+            Off && *Off < -Func.FrameSize && *Off >= -limits::kMaxFrameSize)
+          Func.FrameSize = -*Off;
+        continue;
+      }
       if (auto Read = med_calling_conv_detail::stackMemoryRead(Op))
         if (auto Off = rawStackOff(Op.Inputs[Read->AddressInput])) {
           auto [SlotBase, ByteOff] = slotOf(*Off);
@@ -1260,6 +1288,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
           if (ByteOff + LoadSz > Slot)
             Offsets.insert(slotOf(*Off + LoadSz - 1).first);
         }
+    }
   // A tail call at the entry stack pointer hands its callee this function's
   // incoming stack arguments: the slots of the positions the callee is known
   // to read (MedOp::CalleeStackArgs, counting the registers' too) are
@@ -1856,6 +1885,13 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
       }
     }
   }
+  // A tail transfer to error_return passes the interrupted pt_regs by
+  // its stack words. In particular it does not supply a SysV prefix.
+  const bool RestoreFrame = SourceReturnProjectionEnabled && !BoundEntry &&
+                            !Func.SourceTypeHint && LinuxCalls &&
+                            Func.Entry == LinuxCalls->ExceptionReturn;
+  if (RestoreFrame)
+    Func.StackArgumentsOnly = true;
   if (Func.StackArgumentsOnly) {
     Func.IntegerArgumentRegisters.clear();
     IntegerRegs = {};
@@ -1878,6 +1914,21 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           Registers.push_back(Register);
       Registers.insert(Registers.end(), Additional.begin(), Additional.end());
       Func.IntegerArgumentRegisters = std::move(Registers);
+      IntegerRegs = Func.IntegerArgumentRegisters;
+    }
+  }
+  // Only a declaration selected for this definition can replace the
+  // platform register order. In particular a store through CX takes
+  // AX and CX, not the first four SysV parameters up to CX.
+  bool BoundLinuxEntry = false;
+  if (BoundEntry && LinuxCalls) {
+    const auto It = LinuxCalls->Direct.find(Func.Entry);
+    BoundLinuxEntry =
+        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
+      Func.IntegerArgumentRegisters.clear();
+      for (const auto &P : BoundEntry->Parameters)
+        Func.IntegerArgumentRegisters.push_back(P.Register);
       IntegerRegs = Func.IntegerArgumentRegisters;
     }
   }
@@ -1904,14 +1955,20 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // components fit the integer registers (goRegisterArgumentBound).
   bool GoRegisterArgumentsOnly = false;
   std::optional<size_t> BoundRegisters;
-  // Only the contract selected for this definition overrides the incoming
-  // read summary. In particular, do not turn a caller's inferred signature
-  // into a fixed prototype just because this is a kernel image.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+  bool InterruptFrame = RestoreFrame;
+  if (SourceReturnProjectionEnabled && !BoundEntry && LinuxCalls &&
+      !LinuxCalls->ExceptionFrames.empty() && !Func.Blocks.empty()) {
+    if (LinuxCalls->ExceptionFrames.contains(Func.Entry) &&
+        llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
+          return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+            return Op.IntegerCallSignature &&
+                   LinuxCalls->exceptionTransfer(Func.Entry, Op);
+          });
+        })) {
+      BoundRegisters = IntegerRegs.size();
+      Func.ExactRegisterParameters = true;
+      InterruptFrame = true;
+    }
   }
   if (BoundEntry && (BoundLinuxEntry ||
                      (SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
@@ -2211,6 +2268,10 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // arguments put eight AAPCS64 positions before them.  Go assigns an
   // argument the stack only past the registers or as an array of more than
   // one element.
+  // Start with the physical slots. The SSA walk below can prove additional
+  // stores through a joined stack pointer that were not visible in LowIR.
+  computeFrameBounds(Func, StackSlots, FrameBound);
+
   // A Go stack-ABI function reads no slot past the arguments and results its
   // record gives (goFrameArgumentBytes).
   const std::optional<uint32_t> GoFrameBytes =
@@ -2219,7 +2280,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           : std::nullopt;
   // A routine with fixed operands takes no stack word: a register stub writes
   // the slots it passes on itself, and a write barrier's frame is its own.
-  if (!Func.IsVariadic && !GoFixedOperands && !BoundRegisters) {
+  if (!Func.IsVariadic && !GoFixedOperands &&
+      (!BoundRegisters || InterruptFrame)) {
     // A hidden-result wrapper still sees a physical entry body. Its callee
     // declaration gives the object boundaries even without typed parameters.
     const SourceFunctionTypeHint *RecordABI = nullptr;
@@ -2241,7 +2303,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                   GoRegisterArgumentsOnly
                       ? goStackArgumentLayout(TargetArch).EntryStackBase
                       : 0),
-        Image, RecordABI);
+        Image, RecordABI, InterruptFrame);
   } else if (Convention && Convention->VariadicArgumentsOnStack &&
              Func.VariadicOverflowBase > 0) {
     // A variadic function (Darwin AArch64) with more than the register count
@@ -2289,9 +2351,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                            TRI.indirectResultReg())))
     detectIndirectResultParam(Func, Func.Blocks[0], TRI, TheArch);
 
-  // --- Common: collect stack locals and compute frame size ---
   collectStackLocals(Func, StackSlots);
-  computeFrameBounds(Func, StackSlots, FrameBound);
 }
 
 } // namespace neverd

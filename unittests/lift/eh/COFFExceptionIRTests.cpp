@@ -7074,6 +7074,14 @@ TEST(COFFExceptionIR, LLVMCRefusesUnrepresentedSegmentedLoads) {
         Options.EmitIncludes = false;
         std::string Source;
         llvm::raw_string_ostream Stream(Source);
+        // An x86 float is read as the integer of its bits.
+        if (!Bits && !Atomic && Target != Arch::ARM) {
+          ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options));
+          EXPECT_NE(Source.find("__builtin_bit_cast(float, (uint32_t)("),
+                    std::string::npos)
+              << Source;
+          continue;
+        }
         EXPECT_THROW(LLVMCEmitter().emit(Module, Stream, Options),
                      std::runtime_error);
       }

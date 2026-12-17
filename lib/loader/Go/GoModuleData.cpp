@@ -53,15 +53,10 @@ bool validatesAsFuncDataBase(const ImageReader &R, const FuncLayout &L,
   return Confirmed > 0 || Fallback >= FuncDataBaseSampleTarget;
 }
 
-/// Word index of `moduledata.text`.  Everything ahead of it — the header
-/// pointer, six slices, the find-func table, and the pc bounds — has been at
-/// these positions since Go 1.16.
-constexpr unsigned ModuleDataTextWordIndex = 22;
 constexpr unsigned ModuleDataMinPCWordIndex = 20;
 
-/// Read the three words at \p Index as a `[]textsect` and confirm every entry
-/// describes a real text section.  Used as the structural landmark that fixes
-/// where the surrounding fields are, so it is deliberately strict.
+} // namespace
+
 bool readTextSectionMap(const ImageReader &R, va_t ModuleVA, unsigned Index,
                         std::vector<TextSection> &Out) {
   std::optional<uint64_t> DataVA = R.wordAt(ModuleVA, Index);
@@ -91,8 +86,6 @@ bool readTextSectionMap(const ImageReader &R, va_t ModuleVA, unsigned Index,
   Out = std::move(Sections);
   return true;
 }
-
-} // namespace
 
 /// Locate `runtime.firstmoduledata` by the one field whose value is already
 /// known: it opens with a pointer to the `pcHeader`, immediately followed by

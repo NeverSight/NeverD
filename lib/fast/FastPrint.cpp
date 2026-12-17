@@ -1317,12 +1317,9 @@ void FunctionPrinter::floatTypes() {
   // as a register's whole width written with one of its parts, reads
   // nothing.
   FloatLive.assign(Nodes, 0);
-  FloatWork.clear();
   const auto Root = [&](Value X) {
-    if (X != NoValue && X < Nodes && !FloatLive[X]) {
+    if (X != NoValue && X < Nodes)
       FloatLive[X] = 1;
-      FloatWork.push_back(X);
-    }
   };
   for (const Statement &S : Body->Statements) {
     Root(S.A);
@@ -1334,20 +1331,6 @@ void FunctionPrinter::floatTypes() {
     for (const CellValue &Left : Body->outs(Body->Blocks[Id]))
       if (Flow->liveOut(Id, Left.Cell))
         Root(Left.V);
-  while (!FloatWork.empty()) {
-    const ValueNode &N = Values.node(FloatWork.back());
-    FloatWork.pop_back();
-    if (N.Kind == ValueKind::Operation) {
-      Root(N.A);
-      Root(N.B);
-      Root(N.C);
-    } else if (N.Kind == ValueKind::Load) {
-      Root(N.A);
-    } else if (N.Kind == ValueKind::Piece) {
-      Root(N.A);
-      Root(N.B);
-    }
-  }
   // The sign bit of a value of a floating operation, as integer operations
   // clear it, flip it or give it another's: the floating value C's function
   // or operator makes. The operations the change is made of are not read
@@ -1366,8 +1349,23 @@ void FunctionPrinter::floatTypes() {
              (M.A == Registers.FloatResult ||
               llvm::is_contained(Registers.FloatArguments, M.A));
     };
+    // Operands predate the node that uses them. Propagate liveness
+    // during the reverse scan, even through absorbed sign operations.
     for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
-      if (!FloatLive[V] || FloatAbsorbed[V])
+      if (!FloatLive[V])
+        continue;
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Operation) {
+        Root(N.A);
+        Root(N.B);
+        Root(N.C);
+      } else if (N.Kind == ValueKind::Load) {
+        Root(N.A);
+      } else if (N.Kind == ValueKind::Piece) {
+        Root(N.A);
+        Root(N.B);
+      }
+      if (FloatAbsorbed[V] || N.Kind != ValueKind::Operation)
         continue;
       Value X = NoValue, Y = NoValue;
       Parts.clear();
@@ -1475,18 +1473,32 @@ void FunctionPrinter::floatTypes() {
   std::vector<uint8_t> &State = FloatState;
   State.assign(Nodes, 0);
   // A choice between two values holds bits as they do.
+  const auto IsChoice = [](const ValueNode &N) {
+    return N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
+           isFloatFormat(N.Size);
+  };
   const auto HoldsBits = [&](const ValueNode &N) {
     return N.Kind == ValueKind::Entry || N.Kind == ValueKind::Load ||
            N.Kind == ValueKind::Result || N.Kind == ValueKind::Clobbered ||
-           (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
-            isFloatFormat(N.Size));
+           IsChoice(N);
   };
+  const auto CarriesFloatResult = [&](const ValueNode &N) {
+    return N.Kind == ValueKind::Result && N.B == 2 &&
+           N.A < Body->Statements.size() &&
+           Body->Statements[N.A].Kind == StatementKind::Call &&
+           Registers.FloatResult != UINT32_MAX;
+  };
+  FloatMembers.clear();
   for (Value V = 1; V < Nodes; ++V) {
     if (!FloatLive[V])
       continue;
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Constant)
       continue;
+    if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
+      FloatMembers.emplace_back(N.A, V);
+    else if (CarriesFloatResult(N))
+      FloatMembers.emplace_back(Registers.FloatResult, V);
     if (FloatOf[V])
       State[V] = FloatOf[V];
     // x87's extended format is the only value of ten bytes there is.
@@ -1506,34 +1518,21 @@ void FunctionPrinter::floatTypes() {
   // type sees its bits, so the type that needs the fewest such casts reads
   // best. A value that holds bits and nothing else is known of takes the
   // type of a group of it that has one.
-  const auto CarriesFloatResult = [&](const ValueNode &N) {
-    return N.Kind == ValueKind::Result && N.B == 2 &&
-           N.A < Body->Statements.size() &&
-           Body->Statements[N.A].Kind == StatementKind::Call &&
-           Registers.FloatResult != UINT32_MAX;
-  };
-  FloatMembers.clear();
-  for (Value V = 1; V < Nodes; ++V) {
-    if (!FloatLive[V])
-      continue;
-    const ValueNode &N = Values.node(V);
-    if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
-      FloatMembers.emplace_back(N.A, V);
-    else if (CarriesFloatResult(N))
-      FloatMembers.emplace_back(Registers.FloatResult, V);
-  }
   for (uint32_t Id : Graph->Order)
     for (const CellValue &Left : Body->outs(Body->Blocks[Id]))
       if (Left.Cell < CellFloat.size() && Flow->liveOut(Id, Left.Cell))
         FloatMembers.emplace_back(Left.Cell, Left.V);
+  // Only a live choice needs a group beyond the register cells. Number
+  // those choices consecutively in value order.
   const uint32_t Cells = static_cast<uint32_t>(CellFloat.size());
+  uint32_t VoteGroups = Cells;
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Values.node(V);
-    if (FloatLive[V] && N.Kind == ValueKind::Operation &&
-        N.Opcode == NdOp::SELECT && isFloatFormat(N.Size)) {
-      FloatMembers.emplace_back(Cells + V, V);
-      FloatMembers.emplace_back(Cells + V, N.B);
-      FloatMembers.emplace_back(Cells + V, N.C);
+    if (FloatLive[V] && IsChoice(N)) {
+      FloatMembers.emplace_back(VoteGroups, V);
+      FloatMembers.emplace_back(VoteGroups, N.B);
+      FloatMembers.emplace_back(VoteGroups, N.C);
+      ++VoteGroups;
     }
   }
   // Votes by group: integers, then each floating format.
@@ -1544,11 +1543,11 @@ void FunctionPrinter::floatTypes() {
   static constexpr uint8_t KnownOf[Kinds] = {1, 4, 8, 10};
   std::vector<uint8_t> &Cell = CellState;
   for (unsigned Round = 0; Round <= Nodes; ++Round) {
-    FloatVotes.assign(static_cast<size_t>(Cells + Nodes) * Kinds, 0);
+    FloatVotes.assign(static_cast<size_t>(VoteGroups) * Kinds, 0);
     for (const auto &[In, V] : FloatMembers)
       if (State[V])
         ++FloatVotes[static_cast<size_t>(In) * Kinds + KindOf(State[V])];
-    Cell.assign(Cells + Nodes, 0);
+    Cell.assign(VoteGroups, 0);
     for (const auto &[In, V] : FloatMembers) {
       const uint32_t *Votes = &FloatVotes[static_cast<size_t>(In) * Kinds];
       unsigned Best = 0;
@@ -1577,15 +1576,16 @@ void FunctionPrinter::floatTypes() {
   // of it, and the value of a cell is written as the cell is: the text
   // names it by the cell. A call's floating result is written as a call
   // of its own, and is what is known of it.
+  uint32_t NextChoiceGroup = Cells;
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Values.node(V);
     if (!HoldsBits(N))
       continue;
     FloatOf[V] = isFloatFormat(State[V]) && State[V] == N.Size ? State[V] : 0;
-    if (N.Kind == ValueKind::Operation)
-      FloatOf[V] = isFloatFormat(Cell[Cells + V]) && Cell[Cells + V] == N.Size
-                       ? Cell[Cells + V]
-                       : 0;
+    if (FloatLive[V] && IsChoice(N)) {
+      const uint8_t Format = Cell[NextChoiceGroup++];
+      FloatOf[V] = isFloatFormat(Format) && Format == N.Size ? Format : 0;
+    }
     if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
       FloatOf[V] = CellFloat[N.A] == N.Size ? CellFloat[N.A] : 0;
   }

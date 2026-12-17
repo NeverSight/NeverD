@@ -54,40 +54,63 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             SaveTimer.start();
             emit messagesChanged();
           });
-  connect(
-      &Runtime, &ResearchRuntime::finished, this,
-      [this](QString text, const QString &error, bool cancelled) {
-        auto messages = Conversation["messages"].toArray();
-        for (qsizetype i = 0; i < messages.size(); ++i) {
-          auto message = messages[i].toObject();
-          if (message["status"] == "pending") {
-            message["status"] = "interrupted";
-            messages[i] = message;
-          }
-        }
-        Conversation["messages"] = messages;
-        if (cancelled || !error.isEmpty() || !Runtime.reviewError().isEmpty())
-          Conversation["queuePaused"] = true;
-        if (!error.isEmpty()) {
-          if (text.isEmpty())
-            text = answer(MessageId);
-          text += "\n\n" + error;
-        }
-        updateAnswer(text, Runtime.resultStatus(), false, Runtime.turnUsage());
-        QString storageError;
-        if (!flush(storageError))
-          emit operationError(storageError);
-        emit messagesChanged();
-        emit runChanged();
-        emit finished();
-        emit draftChanged();
-        if (error.isEmpty() && !cancelled && !queuePaused())
-          QTimer::singleShot(0, this, &SideChat::nextInputRequested);
-      });
+  connect(&Runtime, &ResearchRuntime::finished, this,
+          [this](QString text, const QString &error, bool cancelled) {
+            if (Runtime.compactOnly()) {
+              if (!cancelled && !error.isEmpty())
+                emit operationError(error);
+              else if (!cancelled)
+                emit compacted(text);
+              emit runChanged();
+              emit finished();
+              if (!queuePaused())
+                QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+              return;
+            }
+            auto messages = Conversation["messages"].toArray();
+            for (qsizetype i = 0; i < messages.size(); ++i) {
+              auto message = messages[i].toObject();
+              if (message["status"] == "pending") {
+                message["status"] = "interrupted";
+                messages[i] = message;
+              }
+            }
+            Conversation["messages"] = messages;
+            if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
+                draftContext().isEmpty() && pendingInputs().isEmpty())
+              Conversation["draft"] = Runtime.rejectedPrompt();
+            if ((cancelled || !error.isEmpty() ||
+                 !Runtime.reviewError().isEmpty()) &&
+                (Runtime.resultStatus() != "interrupted" ||
+                 !pendingInputs().isEmpty()))
+              Conversation["queuePaused"] = true;
+            if (!error.isEmpty()) {
+              if (text.isEmpty())
+                text = answer(MessageId);
+              if (!text.isEmpty())
+                text += "\n\n";
+              text += error;
+            }
+            updateAnswer(text, Runtime.resultStatus(), false,
+                         Runtime.turnUsage());
+            QString storageError;
+            if (!flush(storageError))
+              emit operationError(storageError);
+            emit messagesChanged();
+            emit runChanged();
+            emit finished();
+            emit draftChanged();
+            if (error.isEmpty() && !cancelled && !queuePaused())
+              QTimer::singleShot(0, this, &SideChat::nextInputRequested);
+          });
 }
 bool SideChat::load(QString &error) {
   if (!ProjectStore::readConversation(ProjectValue, Conversation, error, Id))
     return false;
+  QString recoveryError;
+  if (!ResearchRuntime::recoverChat(ProjectValue, Id, Conversation,
+                                    recoveryError))
+    emit operationError(recoveryError);
   const auto title = conversationTitle(Conversation);
   if (!title.isEmpty())
     Title = title;
@@ -149,7 +172,9 @@ bool SideChat::flush(QString &error) {
   SaveTimer.stop();
   if (!Dirty)
     return true;
-  if (!ProjectStore::saveConversation(ProjectValue, Conversation, error, Id))
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(Conversation, &Runtime),
+          error, Id))
     return false;
   Dirty = false;
   return true;
@@ -193,10 +218,15 @@ QString SideChat::answer(const QString &messageId) const {
   }
   return {};
 }
+bool SideChat::compact(const ModelProfile &profile, const QString &key,
+                       QString &error) {
+  return Runtime.compact(ProjectValue, profile, key, Id, true, error);
+}
 bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
                     QJsonArray sharedMemory, QString &error,
                     const QString &mode) {
-  if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer"))
+  if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer") ||
+      (mode == "steer" && running() && Runtime.compactOnly()))
     return false;
   const auto input = ConversationInput::capture(
       draft(), {}, Conversation["context"].toArray());
@@ -293,20 +323,21 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     return false;
   }
   if (AutomaticTitles && firstQuestion) {
-    requestConversationTitle(*this, profile, key, input->Text,
-                             [this](const QString &title) {
-                               auto updated = Conversation;
-                               updated["generatedTitle"] = title;
-                               QString error;
-                               if (!ProjectStore::saveConversation(
-                                       ProjectValue, updated, error, Id)) {
-                                 emit operationError(error);
-                                 return;
-                               }
-                               Conversation = updated;
-                               Title = title;
-                               emit titleChanged();
-                             });
+    requestConversationTitle(
+        *this, profile, key, input->Text, [this](const QString &title) {
+          auto updated = Conversation;
+          updated["generatedTitle"] = title;
+          QString error;
+          if (!ProjectStore::saveConversation(
+                  ProjectValue, ResearchRuntime::autosave(updated, &Runtime),
+                  error, Id)) {
+            emit operationError(error);
+            return;
+          }
+          Conversation = updated;
+          Title = title;
+          emit titleChanged();
+        });
   }
   emit runChanged();
   return true;
@@ -349,11 +380,14 @@ void SideChat::discardQueuedInput(const QString &id) {
 }
 void SideChat::updateAnswer(const QString &text, const QString &status,
                             bool append, const QJsonObject &turnUsage) {
+  bool firstChunk = false;
   auto messages = Conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
     if (message["id"] != MessageId)
       continue;
+    firstChunk =
+        append && message["text"].toString().isEmpty() && !text.isEmpty();
     message["text"] = append ? message["text"].toString() + text : text;
     message["status"] = status;
     if (!turnUsage.isEmpty())
@@ -363,7 +397,9 @@ void SideChat::updateAnswer(const QString &text, const QString &status,
   }
   Conversation["messages"] = messages;
   Dirty = true;
-  if (!StreamTimer.isActive())
+  if (firstChunk)
+    emit messagesChanged();
+  else if (!StreamTimer.isActive())
     StreamTimer.start();
   if (!SaveTimer.isActive())
     SaveTimer.start(model_limits::kRunAutosaveMs);

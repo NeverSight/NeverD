@@ -72,6 +72,12 @@ inline constexpr size_t kMinParallelFunctions = 16;
 /// Amortize dispatching independent index builds on large inventories.
 inline constexpr size_t kMinParallelIndexFunctions = 256;
 
+/// Full visits dispatch estimated spans of this size or larger separately.
+/// This must be a power of two to divide the size buckets exactly.
+inline constexpr uint64_t kSeparateWalkBytes = 256;
+/// Nearby shorter walks a worker can take with a single queue operation.
+inline constexpr size_t kShortWalkBatch = 8;
+
 /// Adjacent callers inspected together when a pass changes callee facts.
 inline constexpr size_t kCallersPerPiece = 256;
 

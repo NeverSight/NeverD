@@ -1334,9 +1334,9 @@ TEST(X86NativeStateAudit, FarReturnsBindCleanupEncodingWithoutOpaqueProof) {
                                               uint8_t(Value >> 8)};
     const auto Ops = lift(Bytes, LowUndefinedCoverage::Missing);
     ASSERT_EQ(Ops.size(), 5u);
-    EXPECT_EQ(Ops[2].Opcode, NdOp::LOAD);
+    ASSERT_EQ(Ops[2].Opcode, NdOp::LOAD);
     EXPECT_EQ(Ops[2].Output.Size, 2u);
-    EXPECT_EQ(Ops[3].Opcode, NdOp::INT_ZEXT);
+    ASSERT_EQ(Ops[3].Opcode, NdOp::INT_ZEXT);
     ASSERT_EQ(Ops[3].NumInputs, 1u);
     EXPECT_EQ(Ops[3].Inputs[0], Ops[2].Output);
     EXPECT_EQ(Ops[3].Output.Size, 8u);

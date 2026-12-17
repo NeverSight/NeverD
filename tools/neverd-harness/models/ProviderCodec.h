@@ -23,25 +23,45 @@ struct ModelToolCall {
   QJsonObject Arguments;
 };
 struct ModelTurn {
+  enum class Interruption { None, Aborted, Resources, Stream, EmptyEnvelope };
+  Interruption Interrupted = Interruption::None;
   QString Text, Error;
   QJsonArray Output;
   QList<ModelToolCall> Calls;
   QJsonObject Usage;
   qint64 RequestMs = 0;
+  // Observed from POST, not the provider's internal queue duration.
+  qint64 QueueMs = 0, BodyMs = -1;
   bool Cancelled = false;
   bool TimedOut = false;
   bool OutputLimited = false;
+  bool ContextExceeded = false;
+  // Calls is deliberately empty on a length stop, even if a tool call
+  // started. Only plain public prose may be continued as text.
+  bool TextOnly = false;
+  // No terminal event. Only the already displayed text deltas
+  // can be kept as an unfinished reply, never the provider's partial items.
+  bool UnfinishedTextStream = false;
+  // An undecodable response envelope, not a provider error or refusal.
+  bool MalformedResponse = false;
+  bool UsageIncomplete = false;
   bool InvalidToolArguments = false;
   // The request got no answer, or a status that asks to come back later.
   // The same request may be sent again; RetryAfterSeconds is the provider's
   // own pause when it named one.
   bool Transient = false;
+  // The provider broke off a stream it had begun: it sent an error of its
+  // own, or the connection failed, before the response completed. Nothing
+  // of the turn may be used; only a caller that keeps no partial reply may
+  // send the request again.
+  bool BrokenOff = false;
   int RetryAfterSeconds = 0;
 };
 
 class ProviderCodec {
 public:
   explicit ProviderCodec(ModelProtocol protocol);
+  static bool contextExceeded(const QJsonObject &error);
   static QJsonObject request(const ModelProfile &profile, const QString &system,
                              const QJsonArray &history,
                              const QJsonArray &tools);
@@ -49,13 +69,29 @@ public:
   static void toolResults(ModelProtocol protocol, QJsonArray &history,
                           const QList<ModelToolCall> &calls,
                           const QList<QJsonObject> &results);
+  // Resolve only an exact placeholder in the interrupted batch.
+  static bool replaceToolResult(ModelProtocol protocol, QJsonArray &history,
+                                const QString &id, const QJsonObject &before,
+                                const QJsonObject &after);
   bool feed(const QByteArray &bytes, const std::function<void(QString)> &delta);
   ModelTurn finish(bool streaming, const QByteArray &body);
   QString error() const { return Error; }
+  QJsonObject streamUsage() const { return Usage; }
+  bool completed() const { return Completed && Error.isEmpty(); }
+  bool plainTextStream() const;
+  bool started() const {
+    return ProgressEvents || NonTextOutput || !StopReason.isEmpty() ||
+           !Blocks.isEmpty() || !Usage.isEmpty();
+  }
+  // The provider sent an error event or a failed response in the stream.
+  bool providerFailed() const { return ProviderFailed; }
+  quint64 keepAlives() const { return KeepAlives; }
+  qint64 exceededLimit() const { return ExceededLimit; }
   quint64 progressEvents() const { return ProgressEvents; }
   qint64 streamedBytes() const { return StreamedBytes; }
 
 private:
+  bool exceed(qint64 limit);
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
@@ -66,8 +102,12 @@ private:
   QMap<int, QJsonObject> Blocks;
   QMap<int, QString> Arguments;
   bool Completed = false;
-  quint64 ProgressEvents = 0;
-  qint64 StreamedBytes = 0;
+  bool NonTextOutput = false;
+  bool InterruptedChat = false;
+  bool MalformedResponse = false;
+  bool ProviderFailed = false;
+  quint64 ProgressEvents = 0, KeepAlives = 0;
+  qint64 WireBytes = 0, StreamedBytes = 0, ChatBytes = 0, ExceededLimit = 0;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_MODELS_PROVIDERCODEC_H

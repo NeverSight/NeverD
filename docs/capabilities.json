@@ -2606,6 +2606,82 @@
       }
     },
     {
+      "id": "symbolic.solver.bitvector-constraints",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "symbolic",
+      "targets": [
+        "infix bitvector predicates"
+      ],
+      "docs": [
+        "docs/solver.md",
+        "tools/neverd-mcp/README.md"
+      ],
+      "limitations": [
+        "the built-in solver is bounded; a width or work limit can return unknown, not a proof of unsatisfiability",
+        "only a satisfiable predicate yields a model; names are paired with bit widths and values are hexadecimal",
+        "a list of models proves there are no others only when it reports exhausted"
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.ConstraintResultsKeepWidthsAndIncompleteness",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.ConstraintListsSayWhetherOthersExist",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSolverTests",
+          "source": "unittests/solver/ConstraintSolverTests.cpp",
+          "filter": "ConstraintSolver.ListsDistinctSolutionsAndProvesThereAreNoMore",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSolverTests",
+          "source": "unittests/solver/ConstraintSolverTests.cpp",
+          "filter": "ConstraintSolver.AnInterruptStopsTheSearch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_solve_constraints_json_v1",
+          "neverd_solve_constraints_json_v2"
+        ],
+        "python": [],
+        "cli": [],
+        "json": [
+          "neverd_solve_constraints_json_v1",
+          "neverd_solve_constraints_json_v2"
+        ]
+      }
+    },
+    {
       "id": "symbolic.execution.path-exploration",
       "kind": "analysis",
       "status": "experimental",
@@ -6534,6 +6610,42 @@
           "neverd_objc_methods_summary_json",
           "neverd_swift_methods_json"
         ]
+      }
+    },
+    {
+      "id": "emulation.build-features",
+      "kind": "execution",
+      "status": "experimental",
+      "owner": "emulation",
+      "targets": [
+        "linked SDK"
+      ],
+      "docs": [
+        "tools/neverd-mcp/README.md"
+      ],
+      "limitations": [
+        "reports the compiled process and driver entry points only, not host availability or compatibility with an individual input"
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.EmulationFeaturesMatchLibraryConfiguration",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_emulation_features_v1"
+        ],
+        "python": [],
+        "cli": [],
+        "json": []
       }
     },
     {
@@ -14689,6 +14801,610 @@
           "neverd_bytecode_recover_json_v1",
           "neverd_bytecode_recover_decoder_json_v1"
         ]
+      }
+    },
+    {
+      "id": "analysis.wasm-source-recovery",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "pipeline",
+      "targets": [
+        "WebAssembly 1.0 binary modules, with the sign-extension, non-trapping conversion, multi-value, bulk-memory data, mutable-global, reference-table, 64-bit memory and extended-constant features docs/wasm.md lists"
+      ],
+      "docs": [
+        "docs/wasm.md"
+      ],
+      "limitations": [
+        "Functions with several results, memory.init, data.drop, memories other than memory 0, 64-bit memory accesses and v128 or reference values are not lowered. Each such function is left out of the C and named with its reason; the rest of the module is still decompiled.",
+        "The readers refuse SIMD, threads, exception handling, tail calls, typed function references, garbage-collected types, and reference and table instructions, with where and why.",
+        "Linear memory is plain memory at address 0, without WebAssembly's bounds check: an access the module traps on is undefined in the C. An imported memory's bytes outside its data segments, imported globals and globals an import sets have no value in the C. memory.grow never refuses pages that fit below the maximum. Tables keep their minimum size of slots; a host that grows a table past them is not modeled."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmModuleTests.cpp",
+          "filter": "WasmModule.ReadsEverySectionOfAModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmModuleTests.cpp",
+          "filter": "WasmModule.MalformedModulesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.ReadsHeightsBlocksAndBranchTargets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.IllTypedAndUnreadCodeFailClearly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.TheCComputesWhatTheModuleComputes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.TheCTrapsWhereTheModuleTraps",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.DataAndGlobalsHoldOnlyWhatTheModuleStates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AFunctionItCannotLowerIsNamedNotGuessed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnIndirectCallChecksItsSlotAndCallsWithItsType",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportedTableIsAnotherModulesStorage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportIsTheHostsFunctionOfItsType",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.AnImportedMemoryHoldsOnlyTheSegmentsBytes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.MemoryGrowsWithinItsMaximum",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.BulkMemoryIsTheCLibrarysMoveAndSet",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.BlockValuesTravelWithTheirBranches",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmModuleTests",
+          "source": "unittests/loader/WasmCodeTests.cpp",
+          "filter": "WasmCode.ATypeIndexBlockTakesAndLeavesItsValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDWasmRecoveryTests",
+          "source": "unittests/lift/wasm/WasmRecoveryTests.cpp",
+          "filter": "WasmRecovery.LargeFunctionsKeepEveryLocalAndStackValue",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.WasmModuleDecompilesWithoutASession",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_wasm_recover_json_v1"
+        ],
+        "python": [],
+        "cli": [],
+        "json": [
+          "neverd_wasm_recover_json_v1"
+        ]
+      }
+    },
+    {
+      "id": "analysis.ne-module-structure",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory",
+        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule"
+      ],
+      "docs": [
+        "docs/ne.md"
+      ],
+      "limitations": [
+        "NeverD lists 16-bit x86 code but does not lift it: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "The code listing does not follow indirect jumps or calls. An entry the module does not export and the target of any other internal relocation may name data, and are listed only as candidates.",
+        "The decoder names CWD and CBW in 16-bit code after their 32-bit forms, CDQ and CWDE.",
+        "A part the format does not allow (a segment's bytes past the file's end, a relocation's unknown kind or target, a chain that leaves its segment or repeats) is listed with its problem, not refused: whoever uses the part refuses it.",
+        "An OS/2 module's resources are its last segments; the reader reads the resource directory of Windows modules only.",
+        "Chains of more than one location, and low-byte, 48-bit and 32-bit relocations, are read as the format states them: no linker the reader was compared on writes them."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ReadsEveryTableOfALibrary",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.MalformedModulesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.PartsTheFormatDoesNotAllowKeepAProblem",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ModuleWideLimitsBoundWhatSharedSegmentsAsk",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.ModuleWideLimitsBoundTheLocationsChainsPatch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.AnAutomaticDataSegmentPastTheTableNamesNone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.OnlyAnNEHeaderNamesTheFormat",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NEModuleTests.cpp",
+          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotLiftItsCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.FollowsTransfersAndNamesWhatFarCallsGoTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.OnlyExportedEntriesAreProvenRoots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.CodeMayEnterAnInstructionThatEndsWithIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.CodeOutOfStepWithAListedInstructionIsAConflict",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.WhereACallReturnsIsDecodedLastAndMayConflict",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.AReturnPointHoldsOtherCodeOnlyBehindPrefixes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.AReturnPointListedFirstIsDroppedForCodeInsideIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.ACandidateNeverHoldsNorRefutesProvenCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.TrapsEndAFlowAndNearTargetsFollowTheOperandSize",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.RelocationsCheckTheListing",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.IteratedSegmentsAreNotListed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNEModuleTests",
+          "source": "unittests/loader/NECodeTests.cpp",
+          "filter": "NECode.TheLimitBoundsTheInstructionsAModuleTakes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [
+          "neverd ne",
+          "neverd ne --json",
+          "neverd ne --code"
+        ],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.cil-source-recovery",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "pipeline",
+      "targets": [
+        "CLI assemblies (ECMA-335: .NET DLLs and EXEs) of every metadata table and CIL instruction, whose methods' integer and floating arithmetic, conversions, branches, calls, static fields, allocations and throws docs/cil.md lists"
+      ],
+      "docs": [
+        "docs/cil.md"
+      ],
+      "limitations": [
+        "Instance fields, value types other than built-in ones and the assembly's own enums, addresses of locals and arguments, arrays, generics, exception handling, type tests and boxing, delegates and function pointers, virtual calls of methods a derived type may override, base calls, and vararg and unmanaged calls are not lowered. Each such method is left out of the C and named with its reason; the rest of the assembly is still decompiled.",
+        "What the runtime provides is a function the C calls by name and does not define: allocations (Type__new), other assemblies' methods, the throw helpers. A type's initializer (Type__cctor) is a function the C does not call. A string is its UTF-16 characters, not a runtime object.",
+        "Native integers and pointers are 64 bits wide. A method that holds a native integer in an assembly that runs only in a 32-bit process is left out."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILMetadataTests.cpp",
+          "filter": "CILMetadata.ReadsTheTablesHeapsAndBodiesOfAnAssembly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILMetadataTests.cpp",
+          "filter": "CILMetadata.MalformedAssembliesFailWithWhereAndWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILCodeTests.cpp",
+          "filter": "CILCode.ReadsInstructionsHeightsAndBranchTargets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILMetadataTests",
+          "source": "unittests/loader/CILCodeTests.cpp",
+          "filter": "CILCode.IllFormedCodeFailsClearly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.TheCComputesWhatTheRuntimeComputes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.MethodsItCannotLowerAreNamedNotGuessed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.ThrowsEndThePathsTheyAreOn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.NativeIntegersOfA32BitAssemblyAreLeftOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDCILRecoveryTests",
+          "source": "unittests/lift/cil/CILRecoveryTests.cpp",
+          "filter": "CILRecovery.AFileThatIsNoAssemblyFails",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
       }
     },
     {

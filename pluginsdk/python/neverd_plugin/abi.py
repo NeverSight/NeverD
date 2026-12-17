@@ -843,6 +843,21 @@ class NeverDSymbolicExploreOptions(ctypes.Structure):
     ]
 
 
+class NeverDSolveConstraintsOptionsV2(ctypes.Structure):
+    """Append-only budgets, model count and stop probe of constraint solving v2."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_size_t),
+        ("models", ctypes.c_uint),
+        ("max_conflicts", ctypes.c_uint64),
+        ("max_propagations", ctypes.c_uint64),
+        ("max_watch_visits", ctypes.c_uint64),
+        ("max_gates", ctypes.c_uint64),
+        ("cancel", CancelProbeCallback),
+        ("context", ctypes.c_void_p),
+    ]
+
+
 class NeverDLowIRConcolicRegisterSeedV1(ctypes.Structure):
     """Frozen v1 entry-register seed range."""
 
@@ -1144,6 +1159,9 @@ _C_TYPES: dict[str, object] = {
     "const neverd_symbolic_explore_options *": ctypes.POINTER(
         NeverDSymbolicExploreOptions
     ),
+    "const neverd_solve_constraints_options_v2 *": ctypes.POINTER(
+        NeverDSolveConstraintsOptionsV2
+    ),
     "const neverd_lowir_concolic_options_v1 *": ctypes.POINTER(
         NeverDLowIRConcolicOptionsV1
     ),
@@ -1295,6 +1313,12 @@ _declare(
 _declare("neverd_lua_recover_json_v1", "const char *",
          ["const char *", "const char *", "neverd_cancel_probe_fn", "void *"],
          ownership=Ownership.OWNED_STRING)
+_declare(
+    "neverd_wasm_recover_json_v1",
+    "const char *",
+    ["const char *", "const char *", "neverd_cancel_probe_fn", "void *"],
+    ownership=Ownership.OWNED_STRING,
+)
 _declare(
     "neverd_identify_json",
     "const char *",
@@ -2020,6 +2044,19 @@ _declare(
         "neverd_va_t",
         "const neverd_symbolic_explore_options *",
     ],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_solve_constraints_json_v1",
+    "const char *",
+    ["const char *", "unsigned"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare("neverd_emulation_features_v1", "uint32_t", [])
+_declare(
+    "neverd_solve_constraints_json_v2",
+    "const char *",
+    ["const char *", "unsigned", "const neverd_solve_constraints_options_v2 *"],
     ownership=Ownership.OWNED_STRING,
 )
 _declare(

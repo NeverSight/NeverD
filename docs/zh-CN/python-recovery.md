@@ -82,6 +82,7 @@ neverd python entry.marshal --profile=cpython-3.10
 
 - `components` 保存逻辑成员名、父级、ID、大小、内容 SHA-256 和后端；压缩成员还记录存储大小和哈希。`stored_offset` 相对于直接容器，已知后备文件中的物理位置时，会给出 `stored_file_offset` 和 `data_file_offset`。onedir 根节点对有序的名称和文件标识求哈希。
 - `functions` 给出展开后的组件中代码对象和字节码的偏移；解码完成时，每条指令都有字节 PC、组件偏移、编码长度和经过验证的控制流后继。`original_line` 指编译器的行表，`source_line` 指所显示的函数。对 3.11，`opcode_pc` 标出任何操作数前缀之后的操作码，`cache_units` 统计尾部的两字节单元，`exception_regions` 给出受保护的左闭右开字节区间、处理器目标、展开深度和已保存指令标志。
+- 操作数指向代码对象表项的指令带有 `argument`：按 Python 写法给出的常量，名字、局部变量、cell 或自由变量，比较运算，或 `BINARY_OP`、`IS_OP`、`CONTAINS_OP` 的运算符。超过 48 字节的表项以其位置表示，例如 `constants[6]`。每个函数列出其操作数索引的表：`constants`（每项最多显示 1,024 字节并标明截断处；超出整个作业 256 KiB 常量文本后为 `null`，并带 `constants_complete: false`）、`names`、`locals`，3.11 之前还有 `cells` 和 `free`。
 - `reconstructed_source` 与 `extracted_source` 发布来源不同的源码，`disassembly_only` 发布解码证据。`available` 标识可选择的已打包模块，`metadata_only` 描述清单或原生路径。部分完成、格式错误、不支持、缺失、已取消、I/O 和预算耗尽等结果都有明确的状态。对于保留字节的提取，`source_base64` 优先于可选的显示文本。
 - 单个任务最多接受 256 MiB 输入、每个解压后的成员 32 MiB 和累计 128 MiB 的展开量。其他上限包括 4,096 个组件、深度 64、131,072 个 marshal 对象和槽位、1,024 个代码对象、16,384 个指令字、1 MiB 的源码生成工作预算以及 4 MiB 的序列化报告。预算诊断会指出未能完成的工作。
 

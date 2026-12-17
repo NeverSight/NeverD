@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Facade</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+  </PropertyGroup>
+  <ItemGroup Condition="!$(DefineConstants.Contains('FORWARDING'))">
+    <Compile Include="../Core/Core.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="$(DefineConstants.Contains('FORWARDING'))">
+    <ProjectReference Include="../Core/Core.csproj" />
+  </ItemGroup>
+</Project>

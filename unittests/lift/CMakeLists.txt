@@ -1880,6 +1880,20 @@ target_include_directories(NeverDOwnInteriorCallTests PRIVATE
 target_compile_definitions(NeverDOwnInteriorCallTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 
+add_neverd_unittest(NeverDWasmRecoveryTests
+  wasm/WasmRecoveryTests.cpp
+  LINK_COMPONENTS BackendC Pipeline)
+target_include_directories(NeverDWasmRecoveryTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/unittests)
+target_compile_definitions(NeverDWasmRecoveryTests PRIVATE
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+
+add_neverd_unittest(NeverDCILRecoveryTests
+  cil/CILRecoveryTests.cpp
+  LINK_COMPONENTS BackendC Pipeline)
+target_compile_definitions(NeverDCILRecoveryTests PRIVATE
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+
 add_neverd_unittest(NeverDSysVCallContractTests
   core/SysVCallContractTests.cpp
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
@@ -3284,6 +3298,7 @@ add_neverd_unittest(NeverDLanguageEHTests
   language/LanguageEHRuntimeTests.cpp
   language/LanguageEHRustTests.cpp
   language/GoRuntimeEHTests.cpp
+  language/GoInterfaceMethodsTests.cpp
   language/GoRuntimeDeferTests.cpp
   language/GoRuntimeMalformedTests.cpp
   language/GoRuntimePclnTabTests.cpp
@@ -3607,6 +3622,9 @@ if(TARGET neverd_shared)
     LLVMSupport
   )
 
+  target_compile_definitions(NeverDSemanticCAPITests PRIVATE
+    TEST_CPU_EMULATION=$<BOOL:${NEVERD_ENABLE_CPU_EMULATION}>
+    TEST_DRIVER_EMULATION=$<BOOL:${NEVERD_ENABLE_DRIVER_EMULATION}>)
   add_dependencies(NeverDSemanticCAPITests neverd_shared)
 
   add_neverd_unittest(NeverDSafetyPatchCAPITests

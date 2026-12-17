@@ -2,6 +2,7 @@ add_neverd_unittest(NeverDSolverTests
   BitBlastArithTests.cpp
   BitBlasterTests.cpp
   BitVectorSolverTests.cpp
+  ConstraintSolverTests.cpp
   CnfEncoderTests.cpp
   SatSolverTests.cpp
   Z3SolverTests.cpp

@@ -19,6 +19,35 @@
 #include <cstdint>
 
 namespace neverd::limits::binary_tools {
+// Interactive analysis shares a serial worker with navigation. Restrict the
+// SDK's work budgets here; callers can lower them, never request exhaustive
+// searches. Text limits count Unicode code points, not encoded JSON bytes.
+inline constexpr unsigned kQueryMaxSteps = 16384;
+inline constexpr unsigned kQueryMaxPaths = 32;
+inline constexpr unsigned kQueryMaxVisits = 8;
+inline constexpr unsigned kQueryMaxFlipAttempts = 16;
+inline constexpr unsigned kQueryMaxRegisterSeeds = 64;
+inline constexpr unsigned kQueryMaxExpression = 4096;
+// solve_constraints: n linear equations over n byte unknowns, written as
+// terms like zext(x0#8, 32) * 0x1f2e, take about 27 * n * n characters, so
+// this admits such systems of up to about 48 equations.
+inline constexpr unsigned kQueryMaxConstraint = 65536;
+inline constexpr unsigned kQueryMaxModels = 16;
+// The search budgets of one solve_constraints request, every listed model
+// together. The worker may also serve a workbench's navigation, so like
+// emulate_process's default timeout they end a search in seconds: a 20 x 20
+// byte system decides within them in about 2 seconds, and factoring a 64-bit
+// semiprime exhausts them in about 5. A worker cancel stops a search sooner.
+inline constexpr std::uint64_t kQuerySolverMaxConflicts = 100'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxPropagations = 10'000'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxWatchVisits = 300'000'000;
+inline constexpr std::uint64_t kQuerySolverMaxGates = std::uint64_t(1) << 22;
+inline constexpr unsigned kQueryMaxWidth = 1024;
+inline constexpr unsigned kQueryMaxModule = 65536;
+inline constexpr unsigned kQueryMaxArguments = 32;
+inline constexpr unsigned kQueryMaxArgumentLength = 256;
+inline constexpr std::size_t kQueryDefaultStringLength = 4096;
+
 inline constexpr unsigned kMaxDecompilationLines =
     static_cast<unsigned>(::neverd::sdk::kMaxCodeViewPageLines);
 inline constexpr unsigned kMaxDecompilationPages = 512;
@@ -64,6 +93,30 @@ inline constexpr int kToolsCatalogReadBytesSizeIntegerMaximum = 4096;
 inline constexpr int kToolsCatalogListStringsTextLimitIntegerMaximum = 1024;
 inline constexpr int kToolsCatalogFindCallPathsMaxPathsIntegerMaximum = 200;
 inline constexpr int kToolsCatalogSearchLimitIntegerMaximum = 512;
+/// Function entries one assume_arm_modes call names.
+inline constexpr int kToolsCatalogAssumeArmModesMaxItems = 256;
+/// Lines of a WebAssembly module's C one read_wasm_source page shows.
+inline constexpr int kToolsCatalogReadWasmSourceLimitDefault = 400;
+inline constexpr int kToolsCatalogReadWasmSourceLimitIntegerMaximum = 2048;
+/// The most functions a module's C is read for at once; a larger module is
+/// read a function at a time. Recovering 600 generated functions took 0.9 s
+/// and 140 MB, 6,000 took 9 s and 820 MB.
+inline constexpr std::size_t kToolsWasmWholeSourceMaxFunctions = 1000;
+/// Single functions' C kept for paging, besides the whole module's.
+inline constexpr std::size_t kToolsWasmCachedFunctionSources = 16;
+/// Functions a read names as left out of its C, on its first page.
+inline constexpr std::size_t kToolsWasmLeftOutMaxItems = 32;
+/// Rows of one list_wasm_module page, and the data segment size whose bytes
+/// a row shows itself.
+inline constexpr int kToolsCatalogListWasmModuleLimitDefault = 100;
+inline constexpr std::size_t kToolsWasmInlineDataBytes = 64;
+/// Lines of a Python input's code one read_python_code page shows, and rows
+/// of one list_python_code page.
+inline constexpr int kToolsCatalogReadPythonCodeLimitDefault = 400;
+inline constexpr int kToolsCatalogReadPythonCodeLimitIntegerMaximum = 2048;
+inline constexpr int kToolsCatalogListPythonCodeLimitDefault = 100;
+/// Diagnostics the first page of a Python input's code shows.
+inline constexpr std::size_t kToolsPythonDiagnosticsMaxItems = 16;
 inline constexpr int DefaultOverviewRows = 12;
 inline constexpr std::int64_t MaxFunctionSize = 0x7fff'ffff'ffff'ffff;
 

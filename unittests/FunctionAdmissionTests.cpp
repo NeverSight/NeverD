@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -259,6 +260,106 @@ TEST(FunctionAdmission, UnwindlessJumpTargetsUseActualChunkOwnership) {
         return F.Entry == Owner;
       }));
     }
+}
+
+TEST(FunctionAdmission, APaddingGuessThatEndsInAFarReturnNeedsAnExit) {
+  // After padding: `mov eax,1; jle <far jump>; popfq; retf`, where the jle
+  // reaches a far jump through memory. A far return returns to no caller, so
+  // a start that only the padding suggests needs a callable exit on a path,
+  // which the far jump cannot show. A direct call to the start is evidence
+  // of its own and keeps the earlier admission.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Guess = Primary + 0x20;
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<uint8_t> Code =
+        Called ? std::vector<uint8_t>{0xe8, 0x1b, 0, 0, 0, 0xc3} // call; ret
+               : std::vector<uint8_t>{0xc3};                     // ret
+    Code.resize(0x10, 0xcc);
+    Code.insert(Code.end(), {0xff, 0x2c, 0x24}); // jmp far [rsp]
+    Code.resize(0x20, 0xcc);
+    // mov eax,1; jle -0x17; popfq; retf
+    Code.insert(Code.end(), {0xb8, 1, 0, 0, 0, 0x7e, 0xe9, 0x9d, 0xcb});
+    BinaryImage Img = makeCodeFixture(Primary, Code);
+    Img.Entry = Primary;
+    Img.Symbols.push_back(Symbol::makeFunc(Primary));
+    Symbol Padding = Symbol::makeFunc(Guess);
+    Padding.IsBoundaryGuess = true;
+    Img.Symbols.push_back(Padding);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_TRUE(llvm::any_of(
+        Functions, [&](const auto &F) { return F.first == Primary; }));
+    EXPECT_EQ(llvm::any_of(Functions,
+                           [&](const auto &F) { return F.first == Guess; }),
+              Called);
+  }
+}
+
+TEST(FunctionAdmission, APaddingGuessThatIsATrapIsMorePadding) {
+  // `40 cc` after padding reads as a REX prefix, a prologue byte, but the
+  // instruction it begins is an int3. Only a direct call makes it an entry.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Guess = Primary + 0x10;
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<uint8_t> Code =
+        Called ? std::vector<uint8_t>{0xe8, 0x0b, 0, 0, 0, 0xc3} // call; ret
+               : std::vector<uint8_t>{0xc3};                     // ret
+    Code.resize(0x10, 0xcc);
+    Code.insert(Code.end(), {0x40, 0xcc, 0xc3}); // rex int3; ret
+    BinaryImage Img = makeCodeFixture(Primary, Code);
+    Img.Entry = Primary;
+    Img.Symbols.push_back(Symbol::makeFunc(Primary));
+    Symbol Padding = Symbol::makeFunc(Guess);
+    Padding.IsBoundaryGuess = true;
+    Img.Symbols.push_back(Padding);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_EQ(llvm::any_of(Functions,
+                           [&](const auto &F) { return F.first == Guess; }),
+              Called);
+  }
+}
+
+TEST(FunctionAdmission, ALeaOfATableAfterItsRoutineTakesData) {
+  // `lea r10,[rip+table]; movdqa xmm0,[r10]; ret`, padding, then a constant
+  // table whose first byte decodes as no instruction, as hand-written
+  // assembly keeps one in its code section. The routine has no unwind record,
+  // so its range runs on to the next function, over the table. The address
+  // the `lea` takes is data the routine reads, no label of its code.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Next = Primary + 0x40;
+  std::vector<uint8_t> Code = {0x4c, 0x8d, 0x15, 0x19, 0,    0, 0, // lea
+                               0x66, 0x41, 0x0f, 0x6f, 0x02,       // movdqa
+                               0xc3};                              // ret
+  Code.resize(0x20, 0x90);
+  Code.insert(Code.end(), {0x06, 0x07, 0x0e, 0x16, 0x17, 0x1e, 0x1f, 0x27});
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3);
+  BinaryImage Img = makeCodeFixture(Primary, Code);
+  Img.Entry = Primary;
+  Img.Symbols.push_back(Symbol::makeFunc(Primary));
+  Img.Symbols.push_back(Symbol::makeFunc(Next));
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Error.empty()) << Result.Error;
+  const auto Audit =
+      llvm::find_if(Result.FunctionAudits, [&](const PipelineFunctionAudit &A) {
+        return A.Entry == Primary;
+      });
+  ASSERT_NE(Audit, Result.FunctionAudits.end());
+  EXPECT_EQ(Audit->Disposition, PipelineFunctionDisposition::Accepted);
+  EXPECT_TRUE(Audit->DecodeFailures.empty());
+  const auto Low = llvm::find_if(
+      Result.LowFuncs, [&](const LowFunc &F) { return F.Entry == Primary; });
+  ASSERT_NE(Low, Result.LowFuncs.end());
+  EXPECT_TRUE(Low->hasCompleteInstructionLift());
+  EXPECT_FALSE(llvm::is_contained(Low->CodeRefTargets, Primary + 0x20));
 }
 
 TEST(FunctionAdmission, UnwindlessEntriesStillRequireCompleteDecoding) {

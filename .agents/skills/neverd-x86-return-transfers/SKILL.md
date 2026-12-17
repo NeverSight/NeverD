@@ -72,6 +72,15 @@ known, so the C says so.
 
 ## Pitfalls
 
+- The CFG has one node per instruction, and a jump the rewrite adds can
+  split the RET's own block. `call next; ret` stores the RET's own address:
+  the RET jumps to itself and then runs again on the slot above, so it is
+  lifted as the release of its slot followed by the RET, with no branch (a
+  branch to itself would print an endless loop). Code decoded at a label can
+  also jump back to the RET past the store. `CFGBuilder::build` proves every
+  rewritten RET again on each round's graph, and one whose proof no longer
+  holds is lifted as a RET again for good, for `lowerX86ReturnTransfers`.
+  Never keep a rewrite proved on an earlier graph.
 - Do not carry a transfer in a new HighStmt expression field. Several HighIR
   passes list a statement's expressions field by field (frame store
   forwarding writes its rewrites back that way), so a new field loses its
@@ -99,6 +108,8 @@ known, so the C says so.
      no-return proof;
    - a balanced 16-bit frame and a moved return address stay returns.
 3. Tests: `ELFFunctionListingTest.ARetOffTheReturnAddressJumpsToTheWordItPops`,
-   `ELFFunctionListingTest.ARetOfAPushedLabelIsTheJumpItMakes` and
+   `ELFFunctionListingTest.ARetOfAPushedLabelIsTheJumpItMakes`,
+   `AdjacentCalls.ARetOfAPushedLabelIsProvedInTheGraphItsJumpGives`,
+   `RegistrationThrowObject.DirectCallCanShareTheFinalReturn` and
    `X86ReturnSlot.*` in MedStackAlignmentTests.cpp. Run the whole-corpus A/B:
    every changed function must be a RET trick, never an ordinary epilogue.

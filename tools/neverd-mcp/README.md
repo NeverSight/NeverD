@@ -42,9 +42,10 @@ prints the result instead of writing it. Restart the client to load the server.
 
 The server opens only that input, read-only, as the workbench opens a file.
 MCP callers cannot select other files, load plugins, edit annotations, run
-targets or launch commands. Decompilation and some queries may trigger the
-existing full-image analysis; read-only means no persistent project edits,
-rather than no internal analysis work. While no request waits, the server runs
+targets on the host or launch commands. Two explicit guest tools can emulate
+the opened file. Decompilation and some queries may trigger the existing
+full-image analysis; read-only means no persistent project edits rather than
+no internal analysis work. While no request waits, the server runs
 the workbench's idle-time analysis: function discovery, the reference index,
 then each function's preparation for its first decompile, so a model's later
 calls find that work done. The engine library must be the one the executable
@@ -110,14 +111,39 @@ branch without proved targets. An absent field means coverage is unknown.
 host keeps the input and the debug files read with it. A client whose model is
 not given the host's file system declares the experimental client capability
 `{"neverd": {"nameFiles": true}}` in `initialize`. Those answers then carry
-file names only. What the image itself records, such as the PDB path in its
-debug directory, is unchanged.
+file names only, and the server says so with the same capability in its
+`initialize` result. What the image itself records, such as the PDB path in
+its debug directory, is unchanged.
 
 A 32-bit ARM image may not record whether a function is ARM or Thumb code.
 Reads there fail with `instruction_mode_unknown`, and the message says who can
 supply the mode: the person who loaded the image, under ARM/Thumb function
 modes. `project_metadata` lists the modes asserted that way as
 `arm_function_modes`, since they are that person's word and not the image's.
+A session of its own on such an image, not a workbench's, also offers
+`assume_arm_modes`, `{"modes":[{"address":"0x1874","mode":"arm"}]}`: the
+engine loads the file again, read-only, with the person's modes and the
+assumed ones, and saves nothing. Each call adds to or changes the earlier
+assumptions, an empty list drops them, and one that contradicts an asserted
+mode is refused. The answer lists `assumed` apart from `asserted`, since the
+assumptions are the agent's reading and its answer should name them.
+
+An input the engine cannot load still starts a session: `project_metadata`
+gives its name, size, SHA-256 and the engine's reason as `load_error`,
+`read_file_bytes` reads it, and `inspect_binary_overview` returns just its
+metadata. The catalog also lists the available tools that take their entire
+input in the request (`solve_constraints`, `simplify_expression` and
+`optimize_llvm_ir`). Image tools and the functions resource are omitted;
+direct image queries still answer `not_loaded` with that reason. A
+WebAssembly module, whose metadata says `format: WebAssembly`, also lists
+`list_wasm_module` (its functions or its data segments, each segment's
+memory address and file offset) and `read_wasm_source`, the C NeverD
+recovers from the whole module or from one function by name
+([WebAssembly decompilation](../../docs/wasm.md)). Python bytecode, which the
+object inspector names `python`, lists `list_python_code` (its code objects by
+name and id, with how far NeverD reads each) and `read_python_code`, each code
+object's reconstructed source or its instructions with what every operand
+stands for and its constants ([Python recovery](../../docs/python-recovery.md)).
 
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)
@@ -185,6 +211,69 @@ Concatenate those chunks to recover the tool's text, or the resource's JSON. Con
 cached revision without querying the engine again. At most four snapshots and
 8 MiB of encoded snapshot data are retained; eviction is explicit when read,
 and callers can repeat the original query to create a new snapshot.
+
+## Bounded analysis tools
+
+These are explicit `tools/call` operations in both file and attached sessions.
+Opening a resource does not start them. They use the worker's matching C ABI,
+not a shell, a second analysis project or a model-specific adapter. The
+examples below are `name` and `arguments` for a call, not a batch.
+
+Check `tools/list` for the tools available in the serving engine. The
+[SDK feature mask](../../include/neverd/sdk/NeverDCAPIEmulation.h)
+(`neverd_emulation_features_v1`) distinguishes compiled guest support from
+disabled stubs without running a guest. It does not guarantee a compatible
+input or host backend. Older SDKs without the mask retain symbol-based
+discovery. Attached clients use the workbench's advertised capabilities.
+
+| Name | Example arguments | Reading the result |
+| --- | --- | --- |
+| `symbolic_explore` | `{"address":"main","max_paths":8,"include_expressions":true}` | Native LowIR paths and predicates. Check `complete`, `liftComplete`, `exact` and `unmodelledOps`. |
+| `concolic_execute` | `{"address":"main","register_seeds":[{"offset":56,"bytes":4,"value":"0x7"}]}` | Offsets are bytes in the target's register file (here x64 EDI), not register ordinals. Values are hex strings. Check trace and replay status; results are never exhaustive. |
+| `emulate_process` | `{"profile":"linux-elf64-v1","backend":"unicorn","instruction_limit":1000}` | [Guest process](../../docs/process-emulation.md) stop, output and nullable exit status. Optional guest `arguments` includes argv[0]. Android takes `android.entry_symbol` and optional hex `android.arguments` instead. |
+| `emulate_driver_init` | `{"instruction_limit":1000}` | [x64 WDM initialization](../../docs/driver-emulation.md) only. A returned stop need not mean successful initialization. No scenario, unload or host driver loading. |
+| `simplify_expression` | `{"expression":"(x ^ y) + 2*(x & y)","width":32,"deep":true}` | Rewrite outcome, expression, costs and evidence. |
+| `solve_constraints` | `{"expression":"x * 3 == 7","width":8,"models":2}` | Independent fixed-width predicates. Only `sat` returns a model. `models` lists up to 16 distinct ones, and `exhausted: true` proves there are no others (here the one model x = 0xad is unique). `unknown` carries a `reason` and means undecided, not `unsat`. |
+| `optimize_llvm_ir` | `{"ir":"define i32 @id(i32 %x) { %v = add i32 %x, 0\nret i32 %v }"}` | Optimize a supplied or edited textual LLVM module transactionally. Read `stop`, `changed` and `outputIR`; nothing is executed or installed into the project. |
+
+The expression tools use [NeverD infix syntax](../../include/neverd/symbolic/SymParse.h)
+with a 32-bit default leaf width, unsigned comparisons and explicit widths
+such as `x#8`. For constraints, combine predicates with `&&`; a nonzero word
+is true. An assignment identifies a variable by name **and width**. The
+[solver API](../../include/neverd/sdk/NeverDCAPISymbolic.h) is
+`neverd_solve_constraints_json_v2(expression, width, options)`. One request's
+budgets cover all its models and end a search within seconds: a 20-equation
+byte system decides within them, and a search that exhausts them answers
+`unknown`.
+
+To edit a native function on a copy, first call `read_decompilation` with
+`{"address":"main","representation":"llvm","prelude":true,"exact":true,"format":"json"}`.
+Join the pages' `text` fields at one revision, including the declarations
+and metadata. Send the edited module as `ir` to `optimize_llvm_ir` and
+use `expected_revision` to reject a stale source revision. The
+optimizer verifies the module and NeverD contracts; a partial view is not
+a complete module. Rereading the function still shows the original.
+
+To change a source view, pass `source_options` to `read_decompilation`:
+
+```json
+{"address":"main","representation":"llvmc","source_options":{"symbolic":true,"llvm_optimization":"custom","llvm_passes":["instcombine","dce"]}}
+```
+
+`symbolic` is a per-request source option. Only LLVM-C accepts
+`llvm_control_flow` and `llvm_optimization` (`basic`, `O0`–`O3` or `custom`).
+Custom selects a subset of the built-in passes in engine order: `instcombine`,
+`early-cse`, `simplifycfg`, `dce`. Repeat options on subsequent pages.
+No arbitrary pass code, persistent LowIR/MedIR edits or binary rewriting is
+exposed.
+
+The two emulators reopen the original file, **not** in-memory edits. Keep
+it unchanged while open. They accept no path, host environment, file mapping
+or plugin. Build with `NEVERD_ENABLE_CPU_EMULATION=ON` for guest processes;
+`NEVERD_ENABLE_DRIVER_EMULATION=ON` includes both. A disabled engine reports
+an explicit error. An instruction limit, guest fault, or incomplete analysis
+is a report, not evidence of success. See `tools/list` for the bounded
+parameters; no tool offers an exhaustive mode.
 
 ## Attach to the GUI
 
@@ -266,7 +355,11 @@ ctest --test-dir build-mcp-tests --output-on-failure
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
 `NeverDMCPProcess` launches the executable on the test's own binary with the
-real engine and reads it as a client does. The Qt tests exercise version
+real engine and reads it as a client does. In a full build,
+`NeverDMCPAnalysisQueries` runs the same queries through MCP and the Harness
+worker, including the edited LLVM round trip. With driver emulation, Unicorn
+and the fixture toolchain, `NeverDMCPDriverInit` also checks the WDM guest
+on both providers. The Qt tests exercise version
 negotiation, initialization ordering, exact addresses,
 scope and argument validation, resource paging, result errors/budgets,
 fragmented worker frames, GUI credentials and same-session routing, subprocess

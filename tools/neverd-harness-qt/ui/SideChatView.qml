@@ -5,8 +5,10 @@ import NeverD.Harness
 
 ColumnLayout {
     id: view
+    function findInChat() { findBar.open() }
     required property var backend
     signal contextRequested()
+    signal exportRequested(string sideChatId)
     readonly property var chat: backend.sideChat
     readonly property var objectApproval: chat ? backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && request.sideChatId === chat.id) || null : null
@@ -34,9 +36,22 @@ ColumnLayout {
             onActivated: view.backend.selectSideChat(currentValue)
             Accessible.name: qsTr("Side chat history")
         }
+        ActionButton {
+            glyph: "search"
+            hint: qsTranslate("ChatFindBar", "Find in chat")
+            visible: findBar.available
+            onClicked: findBar.open()
+        }
+        ActionButton {
+            glyph: "file_produce"
+            hint: qsTranslate("Main", "Export conversation…")
+            enabled: !!view.chat
+            onClicked: view.exportRequested(view.chat.id)
+        }
         ActionButton { glyph: "plus"; hint: qsTr("New side chat from the main conversation"); onClicked: view.backend.createSideChat() }
     }
     ActionButton {
+        objectName: "toggleInherited"
         Layout.fillWidth: true
         glyph: view.showInherited ? "chevron_down" : "chevron_right"
         text: view.chat && view.chat.inheritedMessages.length > 0
@@ -53,7 +68,16 @@ ColumnLayout {
                 ? qsTr("Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.").arg(new Date(view.chat.forkedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
         }
     }
+    ChatFindBar {
+        id: findBar
+        Layout.fillWidth: true
+        transcript: messageList
+        editor: composer
+        sessionKey: composer.conversationKey
+    }
     ChatTranscript {
+        id: messageList
+        onReuseRequested: prompt => composer.insertPrompt(prompt)
         backend: view.backend
         sideContext: true
         Layout.fillWidth: true; Layout.fillHeight: true
@@ -91,13 +115,14 @@ ColumnLayout {
         onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
     }
     Surface {
+        id: composerBox
         Layout.fillWidth: true; Layout.preferredHeight: 124
         // In the panel's card the composer is a well of the conversation's
         // ground, inside a floating surface's outline.
         color: Theme.composer
         radius: Theme.radius
         border.width: 1
-        border.color: composer.activeFocus ? Theme.focusBorder : Theme.inputLine
+        border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
@@ -106,15 +131,36 @@ ColumnLayout {
                 ChatComposer {
                     id: composer
                     objectName: "sideChatComposer"
+                    commandAnchor: composerBox
+                    transcript: messageList
+                    conversationKey: view.chat ? view.chat.id : ""
+                    commands: [
+                        {key: "new", icon: "plus", label: qsTr("New side chat from the main conversation"),
+                         run: () => view.backend.createSideChat()},
+                        {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
+                         run: () => view.contextRequested()},
+                        composer.exportCommand, composer.compactCommand,
+                        {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
+                         acceptsText: true, run: query => composer.searchPrompts(query)},
+                        {key: "history", icon: "clock", label: qsTr("Side chat history"),
+                         run: () => chooser.popup.open()}
+                    ].concat(view.chat && view.chat.running ? [
+                        {key: "stop", icon: "stop", label: qsTr("Stop and pause the queue"), run: () => view.chat.cancel()}
+                    ] : [])
                     font.pointSize: Theme.bodyPointSize
                     enabled: view.chat !== null
-                    placeholderText: qsTr("Another question…")
+                    placeholderText: qsTr("Ask here · / for commands")
                     placeholderTextColor: Theme.quiet; color: Theme.text
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
                         if (view.chat) view.chat.setDraft(text)
-                        if (activeFocus && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
+                        if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
                     }
+                    onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
+                    contextUsage: view.chat ? view.chat.contextUsage : ({})
+                    chatRunning: !!view.chat && view.chat.running
+                    onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
+                    onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }
@@ -125,15 +171,18 @@ ColumnLayout {
                 Label {
                     textFormat: Text.PlainText
                     text: view.objectApproval ? qsTr("Waiting for approval")
-                          : view.chat && view.chat.running ? qsTr("Analyzing…") : qsTr("Side chat")
+                          : view.chat && view.chat.running && view.chat.contextUsage.run?.revision > 0
+                            ? qsTr("Analyzing…") : qsTr("Side chat")
                     color: Theme.quiet; font.pointSize: Theme.smallPointSize
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                 }
                 OutputRateLabel { session: view.chat }
-                ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}) }
+                ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}); sessionBackend: view.backend }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {
+                    primary: true
+                    round: true
                     glyph: view.chat && view.chat.running ? "clock" : "send"
                     hint: view.chat && view.chat.running
                           ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
@@ -143,7 +192,7 @@ ColumnLayout {
                 }
                 ActionButton {
                     visible: view.chat && view.chat.running
-                    glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.text.trim().length > 0
+                    glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
                     onClicked: sideSendMode.open()
                     ThemedMenu {
                         id: sideSendMode; y: -height - 8

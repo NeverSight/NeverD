@@ -5,6 +5,8 @@ import NeverD.Harness
 
 Surface {
     id: conversation
+    readonly property alias canFind: findBar.available
+    function findInChat() { findBar.open() }
     required property var backend
     readonly property var objectApproval: backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !request.sideChatId) || null
@@ -14,7 +16,9 @@ Surface {
     signal addObjectRequested()
     signal filesRequested()
     signal modelSettingsRequested()
-    signal goalRequested()
+    signal goalRequested(string objective)
+    signal settingsRequested()
+    signal panelRequested(string kind)
     signal contextRequested()
     color: Theme.content
     radius: Theme.workspaceRadius
@@ -65,7 +69,7 @@ Surface {
             visible: !!conversation.backend.goal.id && conversation.backend.previewTitle.length === 0
             Layout.fillWidth: true
             backend: conversation.backend
-            onEditRequested: conversation.goalRequested()
+            onEditRequested: conversation.goalRequested("")
         }
         ScrollView {
             visible: conversation.backend.previewTitle.length > 0
@@ -100,7 +104,7 @@ Surface {
                     text: conversation.backend.activeId ? qsTr("Bring your leads together here") : qsTr("Your next research project starts here")
                     color: Theme.text
                     font.pointSize: Theme.heroPointSize
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Medium
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
@@ -115,7 +119,9 @@ Surface {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 480
+                    // Let a short translation fit on one line. Keep the
+                    // narrower measure for text that needs to wrap.
+                    Layout.maximumWidth: implicitWidth <= parent.width ? parent.width : 480
                     Layout.alignment: Qt.AlignHCenter
                 }
                 RowLayout {
@@ -136,8 +142,19 @@ Surface {
                 }
             }
         }
+        ChatFindBar {
+            id: findBar
+            Layout.fillWidth: true
+            transcript: messageList
+            editor: composer
+            sessionKey: composer.conversationKey
+        }
         ChatTranscript {
             id: messageList
+            readingInset: parent.anchors.leftMargin
+            Layout.leftMargin: -readingInset
+            Layout.rightMargin: -readingInset
+            onReuseRequested: prompt => composer.insertPrompt(prompt)
             backend: conversation.backend
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
             Layout.fillWidth: true
@@ -175,8 +192,7 @@ Surface {
             color: Theme.composer
             radius: Theme.largeRadius
             border.width: 1
-            border.color: !composer.activeFocus ? Theme.inputLine
-                          : Theme.highContrast ? Theme.focusBorder : Theme.tint(Theme.text, 0.38)
+            border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
             antialiasing: true
             Behavior on border.color { ColorAnimation { duration: 140 } }
             Rectangle {
@@ -204,8 +220,42 @@ Surface {
                     ChatComposer {
                         id: composer
                         objectName: "requestComposer"
+                        commandAnchor: composerBox
+                        transcript: messageList
+                        conversationKey: scope.sessionKey()
+                        commands: [
+                            {key: "new", icon: "plus", label: qsTranslate("ProjectSidebar", "New conversation"),
+                             run: () => conversation.backend.createSession(conversation.backend.activeId)},
+                            {key: "model", icon: "options", label: qsTranslate("ModelSettings", "Model and analysis settings"),
+                             run: () => conversation.modelSettingsRequested()},
+                            {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
+                             acceptsText: true, run: query => composer.searchPrompts(query)},
+                            {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
+                             acceptsText: !conversation.backend.running, run: value => conversation.goalRequested(value)},
+                            {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),
+                             run: () => conversation.contextRequested()},
+                            {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
+                             run: () => conversation.panelRequested("chat")},
+                            {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
+                            composer.exportCommand, composer.compactCommand,
+                            {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
+                             run: () => conversation.panelRequested("progress")},
+                            {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
+                             run: () => conversation.panelRequested("research")},
+                            {key: "evidence", icon: "search", label: qsTranslate("Main", "Function evidence"),
+                             run: () => conversation.panelRequested("evidence")},
+                            {key: "review", icon: "review", label: qsTranslate("Main", "Change review"),
+                             run: () => conversation.panelRequested("review")},
+                            {key: "memory", icon: "archive", label: qsTranslate("Main", "Object memory"),
+                             run: () => conversation.panelRequested("memory")},
+                            {key: "settings", aliases: ["config"], icon: "settings", label: qsTranslate("ProjectSidebar", "Workspace settings…"),
+                             run: () => conversation.settingsRequested()}
+                        ].concat(conversation.backend.running ? [
+                            {key: "stop", icon: "stop", label: qsTr("Stop the current task and pause the queue"),
+                             run: () => conversation.backend.cancelRun()}
+                        ] : [])
                         readonly property real linePitch: contentHeight / Math.max(1, lineCount)
-                        placeholderText: qsTr("Describe a question, or follow a lead…")
+                        placeholderText: qsTr("Ask a question, or type / for commands")
                         placeholderTextColor: Theme.quiet
                         color: Theme.text
                         selectByMouse: true
@@ -218,12 +268,17 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && text.endsWith("@")) {
+                            if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }
                         }
                         Component.onCompleted: text = conversation.backend.draft
+                        onExportRequested: fileName => conversation.backend.exportCurrentSession(fileName, false)
+                        contextUsage: conversation.backend.contextUsage
+                        chatRunning: conversation.backend.running
+                        onCompactionAction: (run, action) => conversation.backend.manageCompaction(false, run, action)
+                        onCompactRequested: conversation.backend.compactSession(false)
                         onSubmitRequested: conversation.backend.sendRequest(scope.currentIndex > 0 ? scope.currentValue : "")
                     }
                 }
@@ -273,7 +328,7 @@ Surface {
                     }
                     Item { Layout.fillWidth: true }
                     OutputRateLabel { session: conversation.backend }
-                    ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660 }
+                    ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660; sessionBackend: conversation.backend }
                     ActionButton {
                         visible: conversation.backend.running
                         glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
@@ -290,7 +345,7 @@ Surface {
                     ActionButton {
                         visible: conversation.backend.running
                         glyph: "chevron_down"; hint: qsTr("Send options")
-                        enabled: composer.text.trim().length > 0
+                        enabled: composer.canSubmit
                         onClicked: sendMode.open()
                         ThemedMenu {
                             id: sendMode
@@ -317,7 +372,8 @@ Surface {
                 textFormat: Text.PlainText
                 id: composerStatus
                 text: conversation.approvalVisible ? qsTr("Waiting for approval")
-                      : conversation.backend.running ? qsTr("Analyzing · Object progress is in the sidebar.")
+                      : conversation.backend.running && conversation.backend.contextUsage.run?.revision > 0
+                        ? qsTr("Analyzing · Object progress is in the sidebar.")
                       : qsTr("Conversations and evidence are saved in the current project.")
                 color: Theme.quiet
                 font.pointSize: Theme.smallPointSize

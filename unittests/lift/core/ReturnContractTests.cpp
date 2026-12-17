@@ -2687,14 +2687,15 @@ TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {
   }
 }
 
-TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
+static void checkPhysicalPairReads(Arch A, uint64_t LoReg, uint64_t HiReg,
+                                   uint64_t SavedLo, uint64_t SavedHi) {
   // Saved incoming arguments may be copied back onto their entry SSA
-  // names after a call. Reading r5 and r6 then supplies no result evidence.
+  // names after a call. Reading saved registers supplies no result evidence.
   const std::set<va_t> Known;
   for (bool Physical : {false, true}) {
-    auto Low = inRegister(armreg::R0, 4, 1, 1);
-    auto High = inRegister(armreg::R1, 4, 2, 0);
-    Low.TheArch = High.TheArch = Arch::ARM;
+    auto Low = inRegister(LoReg, 4, 1, 1);
+    auto High = inRegister(HiReg, 4, 2, 0);
+    Low.TheArch = High.TheArch = A;
     auto Call = operation(NdOp::INDIR_CALL, Low, {temporary(5)});
     Call.Addr = CallerEntry;
     auto Add = operation(NdOp::INT_ADD, temporary(6), {Low, High});
@@ -2707,13 +2708,24 @@ TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
     auto &Read = Body.Ops.emplace_back();
     Read.Addr = Add.Addr;
     Read.Opcode = NdOp::INT_ADD;
-    Read.addInput(NdVar::reg(Physical ? armreg::R0 : armreg::R5, 4));
-    Read.addInput(NdVar::reg(Physical ? armreg::R1 : armreg::R6, 4));
-    modelCallWideIntReturn(Caller, Arch::ARM, &Known, &Original);
+    Read.addInput(NdVar::reg(Physical ? LoReg : SavedLo, 4));
+    Read.addInput(NdVar::reg(Physical ? HiReg : SavedHi, 4));
+    modelCallWideIntReturn(Caller, A, &Known, &Original);
     EXPECT_EQ(Caller.Blocks.front().Ops.front().Output.Size, Physical ? 8 : 4);
     if (!Physical)
       EXPECT_EQ(Caller.Blocks.front().Ops.back().Inputs[1], High);
   }
+}
+
+TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
+  checkPhysicalPairReads(Arch::ARM, armreg::R0, armreg::R1, armreg::R5,
+                         armreg::R6);
+}
+
+TEST(ReturnContracts, I386IndirectResultNeedsPhysicalPairReads) {
+  // The low word really is EAX, but EDX is a saved pointer read via ESI.
+  checkPhysicalPairReads(Arch::X86, x86reg::RAX, x86reg::RDX, x86reg::RAX,
+                         x86reg::RSI);
 }
 
 TEST(ReturnContracts, ARMPLTStubUsesItsRegisteredImportReturnContract) {

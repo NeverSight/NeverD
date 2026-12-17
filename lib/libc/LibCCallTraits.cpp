@@ -20,6 +20,7 @@
 #include "neverd/libc/WindowsCRT.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFStackProbe.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -387,6 +388,15 @@ bool hasStackProbeRoutines(const BinaryImage &Img) {
       [&](const StackProbeRoutine &R) { return stackProbeApplies(R, Img); });
 }
 
+/// An x64 PE page probe proves itself by its bytes, as the MSVC runtime's
+/// does in an image whose debug information names nothing there.
+std::optional<StackProbeEffect> authenticatedStackProbe(const BinaryImage &Img,
+                                                        va_t Target) {
+  if (coff_loader::getCheckedX64StackProbeHelper(Img, Target))
+    return StackProbeEffect::Probe;
+  return std::nullopt;
+}
+
 /// The helper \p Name spells for \p Img's format and architecture.
 std::optional<StackProbeEffect> stackProbeNamed(const BinaryImage &Img,
                                                 std::string_view Name) {
@@ -411,7 +421,9 @@ std::optional<StackProbeEffect> stackProbeEffect(const BinaryImage &Img,
   else if (const Symbol *Sym = Img.findSymbolAt(Target);
            Sym && Sym->Origin >= NameOrigin::Stated)
     Name = Sym->Name;
-  return stackProbeNamed(Img, Name);
+  if (const auto Named = stackProbeNamed(Img, Name))
+    return Named;
+  return authenticatedStackProbe(Img, Target);
 }
 
 StackProbeIndex::StackProbeIndex(const BinaryImage &Img) : Image(&Img) {
@@ -435,7 +447,9 @@ std::optional<StackProbeEffect> StackProbeIndex::effect(const BinaryImage &Img,
     return stackProbeEffect(Img, Target);
   const auto It = Probes.find(Target);
   if (It == Probes.end())
-    return std::nullopt;
+    return Img.functionHasBytePatch(Target)
+               ? std::nullopt
+               : authenticatedStackProbe(Img, Target);
   return It->second;
 }
 

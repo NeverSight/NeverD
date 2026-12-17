@@ -1092,9 +1092,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       auto ValueText = [&] {
         std::string Value = storedValueText(*Stmt.Val, Stmt.Dst->Type,
                                             Stmt.Dst->MemoryOrdering);
-        if (Stmt.Dst->Type && Stmt.Val->Type &&
-            Stmt.Dst->Type->Kind == NdTypeKind::Int &&
-            Stmt.Val->Type->Kind == NdTypeKind::Ptr)
+        // A pointer stored as an integer, as a value of the machine's pointer
+        // type or one C declares a pointer, such as a local a typed call's
+        // result types, is its address.
+        if (Stmt.Dst->Type && Stmt.Dst->Type->Kind == NdTypeKind::Int &&
+            ((Stmt.Val->Type && Stmt.Val->Type->Kind == NdTypeKind::Ptr) ||
+             printsPointer(*Stmt.Val, Value)))
           Value = "(" + typeToC(Stmt.Dst->Type) + ")(uintptr_t)(" + Value + ")";
         return Value;
       };
@@ -1214,6 +1217,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           Pointer &&
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
         ProjectedValueType = Pointer;
+      // So does an element of a typed pointer that is a pointer itself, as
+      // `((void**)v)[i]` is.
+      if ((!ProjectedValueType ||
+           ProjectedValueType->Kind != NdTypeKind::Ptr) &&
+          Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
+          Stmt.Val->Operands[0] && !frameDisplacement(*Stmt.Val->Operands[0]))
+        if (const auto Element =
+                typedIndexAccess(*Stmt.Val->Operands[0],
+                                 Stmt.Val->Type ? Stmt.Val->Type->Size : 0,
+                                 accessClassOf(Stmt.Val.get()));
+            Element && Element->Member.empty() && Element->ElemType &&
+            Element->ElemType->Kind == NdTypeKind::Ptr)
+          ProjectedValueType = Element->ElemType;
       const std::string AddressText =
           PointerTypeFromCall ? addrStr(*Stmt.Val) : std::string();
       const bool DirectAddress =
@@ -1512,14 +1528,29 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
             }
           if (!(ObjectMember && Untyped))
             Value = "(__typeof__(" + *Member + "))(" + Value + ")";
-        } else if (!Overlayed && MemberType &&
-                   MemberType->Kind == NdTypeKind::Int && !MemberType->IsEnum &&
+        } else if (const TypeRef Integer =
+                       !Overlayed && MemberType && !MemberType->IsEnum &&
+                               MemberType->Kind == NdTypeKind::Int
+                           ? MemberType
+                       // An array a scalar writes whole is written through
+                       // an integer of its width, but for a floating or a
+                       // pointer value (typedMemberAccess).
+                       : !Overlayed && MemberType && StoredType &&
+                               MemberType->Kind == NdTypeKind::Array &&
+                               accessClassOf(Stmt.StoreVal.get()) !=
+                                   NdAccessClass::Floating &&
+                               accessClassOf(Stmt.StoreVal.get()) !=
+                                   NdAccessClass::Pointer
+                           ? NdType::makeInt(StoredType->Size, false)
+                           : nullptr;
+                   Integer &&
                    (printsPointerValue(*Stmt.StoreVal, Value) ||
-                    printsPointerElement(*Stmt.StoreVal, Value))) {
+                    printsPointerElement(*Stmt.StoreVal, Value) ||
+                    pointerNeedsIntegerView(declaredTypeNamed(Value)))) {
           // An integer member takes a value printed as a pointer only by a
           // cast, as Go's `g->lockedm = g->m` stores an m's address to a
           // muintptr.
-          Value = throughAddressInteger(MemberType, Value);
+          Value = throughAddressInteger(Integer, Value);
         }
         OS << Value;
         OS << ";\n";
@@ -1571,7 +1602,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         OS << ";\n";
         break;
       }
-    if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+    // An ordered store is an atomic one, which an assignment to the object
+    // is not: it keeps the memory helper below.
+    if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
+        Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*Stmt.StoreAddr)) {
         if (auto Name = imageObjectName(*VA)) {
           emitIndent(Indent);
@@ -2099,6 +2133,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       }
       {
         const bool SavedHandler = InEHClauseBody;
+        llvm::SaveAndRestore<bool> Cleanup(InSEHFinally, true);
         llvm::SaveAndRestore<va_t> Transfer(FinallyResume, Resume);
         llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Test);
         InEHClauseBody = true;
@@ -2142,6 +2177,15 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     emitIndent(Indent);
     OS << "}\n";
+    if (InSEHFinally && Clause.Kind == HighEHClauseKind::SEHFinally &&
+        Opts.TheArch == Arch::X86) {
+      // After inlining a nested cleanup Clang can leave its EH3 state
+      // active until the next call. A fault in that interval would run it
+      // twice. Give the state transition a boundary before any later access.
+      OS << c_stub::ClangWinEH;
+      emitIndent(Indent);
+      OS << "__asm__ __volatile__(\"\" ::: \"memory\");\n#endif\n";
+    }
     if (Resume != InvalidVA)
       c_stub::endSEHTransfer(OS, Indent);
     if (Test)

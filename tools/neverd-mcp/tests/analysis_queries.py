@@ -1,0 +1,281 @@
+"""Exercise the Harness's worker and external MCP against the same real SDK."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "neverd-worker/tests"))
+from transport_test import Client  # noqa: E402
+
+
+QUERIES = {
+    "symbolic_explore",
+    "concolic_execute",
+    "simplify_expression",
+    "solve_constraints",
+    "optimize_llvm_ir",
+}
+GUEST_QUERIES = {"emulate_process", "emulate_driver_init"}
+ENTRY = "0x400078"
+
+
+def elf(code):
+    """A freestanding ELF64 with one RX segment; never executed on the host."""
+    size = 120 + len(code)
+    return (
+        struct.pack(
+            "<16sHHIQQQIHHHHHH",
+            b"\x7fELF\x02\x01\x01",
+            2,
+            62,
+            1,
+            int(ENTRY, 16),
+            64,
+            0,
+            0,
+            64,
+            56,
+            1,
+            64,
+            0,
+            0,
+        )
+        + struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, size, size, 4096)
+        + code
+    )
+
+
+class McpSession:
+    def __init__(self, server, path):
+        self.server = server
+        self.path = path
+        self.serial = 0
+
+    def __enter__(self):
+        self.process = subprocess.Popen(
+            [self.server, "--file", str(self.path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        return self
+
+    def __exit__(self, *_):
+        self.process.stdin.close()
+        self.process.wait(timeout=10)
+        self.process.stdout.close()
+        assert self.process.returncode == 0, self.process.returncode
+
+    def request(self, method, **params):
+        self.serial += 1
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not method.startswith("notifications/"):
+            message["id"] = self.serial
+        print(json.dumps(message), file=self.process.stdin, flush=True)
+        if "id" in message:
+            reply = json.loads(self.process.stdout.readline())
+            assert reply["id"] == self.serial and "result" in reply, reply
+            return reply["result"]
+
+    def start(self):
+        self.request(
+            "initialize",
+            protocolVersion="2025-11-25",
+            capabilities={},
+            clientInfo={"name": "neverd-harness", "version": "0.1"},
+        )
+        self.request("notifications/initialized")
+        return check_catalog(self.request("tools/list"))
+
+    def call(self, name, *, error=False, **args):
+        result = self.request("tools/call", name=name, arguments=args)
+        return report(name, result, error)
+
+
+class WorkerSession:
+    """The native provider opens the given identity and calls a named tool."""
+
+    def __init__(self, worker, path):
+        self.client = Client(worker)
+        self.path = path
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.client.__exit__(*exc)
+
+    def request(self, operation, **args):
+        reply = self.client.call(operation, args, timeout=30)
+        assert reply["status"] == "ok", reply
+        return reply["payload"]
+
+    def start(self):
+        identity = sha256(self.path.read_bytes()).hexdigest()
+        offered = check_catalog(
+            self.request("analysis_tools_open", path=str(self.path.resolve()), sha256=identity)
+        )
+        capabilities = set(self.client.hello["capabilities"])
+        assert offered == capabilities & (QUERIES | GUEST_QUERIES), capabilities
+        return offered
+
+    def call(self, name, *, error=False, **args):
+        result = self.request("analysis_tool_call", name=name, arguments=args)
+        return report(name, result, error)
+
+
+def check_catalog(listing):
+    catalog = {t["name"]: t for t in listing["tools"]}
+    assert not QUERIES - catalog.keys(), sorted(QUERIES - catalog.keys())
+    offered = (QUERIES | GUEST_QUERIES) & catalog.keys()
+    for name in offered:
+        assert catalog[name]["annotations"]["readOnlyHint"]
+        assert not catalog[name]["inputSchema"]["additionalProperties"]
+    return offered
+
+
+def report(name, result, error):
+    assert result["isError"] == error, (name, result)
+    return json.loads(result["content"][0]["text"])
+
+
+def file_only(worker, image):
+    # Use the spelling supplied by the client. On macOS /var/... is a
+    # suffix of /private/var/..., so replacing it first leaves "/private".
+    data = b"Not an image: just data\n"
+    image.write_bytes(data)
+    with WorkerSession(worker, image) as nd:
+        listing = nd.request(
+            "analysis_tools_open", path=str(image.absolute()), sha256=sha256(data).hexdigest()
+        )
+        names = {entry["name"] for entry in listing["tools"]}
+        assert (QUERIES | GUEST_QUERIES) & names == {
+            "simplify_expression", "solve_constraints", "optimize_llvm_ir"
+        }, names
+        failure = nd.call("project_metadata")["load_error"]
+        assert "/" not in failure and "\\" not in failure, failure
+
+
+def analysis(session, server, image):
+    # int f(int x) { if (x == 7) return 1; return 0; }
+    original = elf(bytes.fromhex("83ff07 7506 b801000000 c3 31c0 c3"))
+    image.write_bytes(original)
+    with session(server, image) as nd:
+        nd.start()
+        paths = nd.call("symbolic_explore", address=ENTRY, include_expressions=True)
+        assert paths["reportedPaths"] == 2 and paths["complete"], paths
+        assert all("predicate" in p for p in paths["paths"]), paths
+        limited = nd.call("symbolic_explore", address=ENTRY, max_steps=1)
+        assert not limited["complete"], limited
+        seed = {"offset": 56, "bytes": 8, "value": "0x1000000000000007"}
+        trace = nd.call("concolic_execute", address=ENTRY, register_seeds=[seed])
+        assert trace["trace_complete"] and not trace["exhaustive"], trace
+        assert trace["initial_seed"][0]["value"] == seed["value"], trace
+        assert any(f["replay_status"] == "verified" for f in trace["flips"]), trace
+        nd.call("concolic_execute", error=True, address=ENTRY, register_seeds=[seed, seed])
+        simplified = nd.call("simplify_expression", expression="(x ^ y) + 2*(x & y)", width=32)
+        assert simplified["changed"] and simplified["costAfter"] < simplified["costBefore"], (
+            simplified
+        )
+        nd.call("simplify_expression", error=True, expression="x + (")
+        sat = nd.call("solve_constraints", expression="x + 1 == 0 && x > 0", width=64)
+        assert sat["status"] == "sat", sat
+        assert sat["model"] == [{"name": "x", "width": 64, "value": "0xffffffffffffffff"}], sat
+        unsat = nd.call("solve_constraints", expression="x == 3 && x == 4", width=8)
+        assert unsat["status"] == "unsat" and "model" not in unsat, unsat
+        # An odd factor is invertible: asked for two models, the answer lists
+        # one and proves there is no other.
+        unique = nd.call("solve_constraints", expression="x * 3 == 7", width=8, models=2)
+        assert unique["status"] == "sat" and unique["exhausted"] is True, unique
+        assert [model[0]["value"] for model in unique["models"]] == ["0xad"], unique
+        nd.call("solve_constraints", error=True, expression="x ==")
+        module = "define i32 @id(i32 %x) { %y = add i32 %x, 0\nret i32 %y }"
+        ir = nd.call("optimize_llvm_ir", ir=module)
+        assert ir["changed"] and "ret i32 %x" in ir["outputIR"], ir
+        nd.call("optimize_llvm_ir", error=True, ir="not a module")
+        # The single-function module must retain the schema its per-function
+        # metadata depends on. Edit only the copy, then reread the original.
+        view = dict(
+            address=ENTRY, representation="llvm", format="json", prelude=True, exact=True
+        )
+        module_page = nd.call("read_decompilation", **view)
+        original_ir = module_page["text"]
+        edited = original_ir.replace("ret i64 1", "ret i64 9", 1)
+        assert edited != original_ir, original_ir
+        stale = nd.call("optimize_llvm_ir", ir=edited, expected_revision="stale", error=True)
+        assert stale["error"]["code"] == "stale_revision", stale
+        optimized = nd.call("optimize_llvm_ir", ir=edited, expected_revision=module_page["revision"])
+        assert "i64 9" in optimized["outputIR"], optimized
+        assert nd.call("read_decompilation", **view)["text"] == original_ir
+        args = {"address": ENTRY, "representation": "llvmc", "format": "json"}
+        base = nd.call("read_decompilation", **args)
+        options = {
+            "symbolic": True,
+            "llvm_optimization": "custom",
+            "llvm_passes": ["instcombine", "dce"],
+        }
+        variant = nd.call("read_decompilation", **args, source_options=options)
+        assert variant["source_options"] == options and variant["text"], variant
+        assert nd.call("read_decompilation", **args)["text"] == base["text"]
+    assert image.read_bytes() == original
+
+
+def emulation(session, server, image, enabled):
+    # Linux x64 process: exit(7). No host processes or libraries in the guest.
+    image.write_bytes(elf(bytes.fromhex("bf07000000 b83c000000 0f05")))
+    profile = "linux-elf64-v1"
+    with session(server, image) as nd:
+        offered = nd.start()
+        assert ("emulate_process" in offered) == enabled, offered
+        if not enabled:
+            assert not GUEST_QUERIES & offered, offered
+        run = nd.call("emulate_process", profile=profile, backend="unicorn", error=not enabled)
+        if enabled:
+            assert run["stop_reason"] == "exited" and run["exit_status"] == 7, run
+            stop = nd.call(
+                "emulate_process", profile=profile, backend="unicorn", instruction_limit=1
+            )
+            assert stop["stop_reason"] == "instruction_limit", stop
+        else:
+            assert "disabled" in str(run), run
+        nd.call("emulate_driver_init", error=True)
+        image.write_bytes(b"changed")
+        refused = nd.call("emulate_process", profile=profile, error=True)
+        assert refused["error"]["code"] == "input_changed", refused
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("server")
+    parser.add_argument("--guest", choices=("unicorn", "disabled", "skip"), default="skip")
+    parser.add_argument("--driver", type=Path)
+    parser.add_argument("--worker")
+    args = parser.parse_args()
+    providers = [(McpSession, args.server)]
+    if args.worker:
+        providers.append((WorkerSession, args.worker))
+    for session, server in providers:
+        if args.driver:
+            with session(server, args.driver) as nd:
+                offered = nd.start()
+                assert GUEST_QUERIES <= offered, offered
+                result = nd.call("emulate_driver_init")
+                assert result["stop_reason"] == "returned" and result["scenario_success"], (
+                    result
+                )
+                assert result["nt_status"] == 0, result
+        else:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                if session is WorkerSession:
+                    file_only(server, path / "notes.dat")
+                analysis(session, server, path / "branch.elf")
+                if args.guest != "skip":
+                    emulation(session, server, path / "exit.elf", args.guest == "unicorn")
+        print(session.__name__, "analysis queries passed")

@@ -17,7 +17,6 @@
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/backend/llvm/X86/X86VirtualizationAsm.h"
 
-#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
@@ -276,9 +275,9 @@ TEST(X86AsmFlags, CompileOwnedFlagWritingContractsForMachineEffectAudit) {
     auto Add = [&](llvm::StringRef Text, llvm::StringRef Constraints,
                    const std::vector<uint16_t> &Inputs,
                    const std::vector<uint16_t> &Outputs,
-                   llvm::ArrayRef<std::string> OperandConstraints = {}) {
-      ASSERT_TRUE(OperandConstraints.empty() ||
-                  OperandConstraints.size() == Inputs.size());
+                   const std::vector<std::string> &InputConstraints = {}) {
+      ASSERT_TRUE(InputConstraints.empty() ||
+                  InputConstraints.size() == Inputs.size());
       llvm::SmallVector<llvm::Type *, 4> InputTypes, OutputTypes;
       for (unsigned Bytes : Inputs)
         InputTypes.push_back(B.getIntNTy(8 * Bytes));
@@ -293,12 +292,12 @@ TEST(X86AsmFlags, CompileOwnedFlagWritingContractsForMachineEffectAudit) {
           "effect_" + std::to_string(Count++), M);
       B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
       llvm::SmallVector<llvm::Value *, 4> Arguments;
+      // Model immediate inputs as constants, just as the lowering does for
+      // both components of a far call. Keep register operands live.
       for (auto &Arg : F->args()) {
-        // Immediate operands must be IR constants, even for an inventory
-        // probe that never executes the generated object.
-        if (!OperandConstraints.empty() &&
-            OperandConstraints[Arg.getArgNo()] == "i")
-          Arguments.push_back(llvm::ConstantInt::get(Arg.getType(), 1));
+        if (!InputConstraints.empty() &&
+            InputConstraints[Arg.getArgNo()] == "i")
+          Arguments.push_back(llvm::ConstantInt::get(Arg.getType(), 0));
         else
           Arguments.push_back(&Arg);
       }

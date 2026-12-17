@@ -3350,6 +3350,63 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   EXPECT_TRUE(Graph.Preds.empty());
 }
 
+// The same worker continues after refusing a block. Writes in every word
+// of its register mask must be gone before it evaluates another function.
+TEST(FastDecompile, ClearsRegisterCellsAfterFailedAndCompletedBlocks) {
+  const auto Image = win64Caller({0xc3}, 1, "unused.dll", "unused");
+  const auto Registers = fast::registerModel(Image);
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  std::string Why;
+  const unsigned Low = Registers.IntegerResult;
+  constexpr unsigned High = 64;
+  ASSERT_LT(Low, High);
+  ASSERT_EQ(Registers.cellBytes(High), 8u);
+
+  const auto Read = [&](bool Writes, bool ReadUnwrittenTemp) {
+    fast::ExploredFunction Function;
+    Function.Entry = Image.Entry;
+    auto &Insn = Function.Instructions.emplace_back();
+    Insn.Address = Function.Entry;
+    Insn.Size = 1;
+    Insn.Leaves = fast::Transfer::Return;
+    std::vector<LowOp> Ops;
+    const auto Add = [&](unsigned Cell, NdVar Left) {
+      auto &Op = Ops.emplace_back();
+      Op.Opcode = NdOp::INT_ADD;
+      Op.Output = NdVar::reg(Registers.cellOffset(Cell), 8);
+      Op.addInput(Left);
+      Op.addInput(NdVar::cst(1, 8));
+    };
+    if (Writes) {
+      Add(High, NdVar::cst(7, 8));
+      Add(Low, NdVar::cst(5, 8));
+    }
+    if (ReadUnwrittenTemp)
+      Add(Low, NdVar::tmp(TmpBase, 8));
+    Ops.emplace_back().Opcode = NdOp::RETURN;
+    Insn.Count = static_cast<uint32_t>(Ops.size());
+    Function.Ops.append(Insn, Ops);
+    fast::FunctionGraph Graph;
+    Graph.build(Function, {});
+    return Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
+  };
+
+  ASSERT_FALSE(Read(true, true));
+  EXPECT_NE(Why.find("before it is written"), std::string::npos);
+  ASSERT_TRUE(Read(false, false)) << Why;
+  EXPECT_TRUE(Body.Outs.empty());
+  ASSERT_TRUE(Read(true, false)) << Why;
+  ASSERT_EQ(Body.Outs.size(), 2u);
+  EXPECT_EQ(Body.Outs[0].Cell, Low);
+  EXPECT_EQ(Body.Outs[1].Cell, High);
+  EXPECT_EQ(Values.asConstant(Body.Outs[0].V), 6u);
+  EXPECT_EQ(Values.asConstant(Body.Outs[1].V), 8u);
+  ASSERT_TRUE(Read(false, false)) << Why;
+  EXPECT_TRUE(Body.Outs.empty());
+}
+
 TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
   const auto Image = win64Caller({0xc3}, 1, "unused.dll", "unused");
   const auto Registers = fast::registerModel(Image);
@@ -3956,6 +4013,44 @@ TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
   }
   EXPECT_NE(Pages.Output.Functions.back().Text.find("add_one(uint64_t rdi)"),
             std::string::npos);
+}
+
+TEST(FastDecompile, KeepsBothSidesOfTheShortWalkBoundary) {
+  // Two separate claims, complete batches, then one more short walk.
+  // Interleave the two sizes so that queue order differs from page order.
+  constexpr size_t Short =
+      fast::limits::kShortWalkBatch * limits::kMinParallelIRWorkItems + 1;
+  constexpr size_t SeparateWalkSize = fast::limits::kSeparateWalkBytes;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = AddOne;
+  std::vector<uint8_t> Bytes;
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (size_t I = 0; I < Short + 2; ++I) {
+    Functions.emplace_back(Image.Entry + Bytes.size(),
+                           "copy_" + std::to_string(I));
+    const size_t Span = I == 1           ? SeparateWalkSize
+                        : I == Short     ? SeparateWalkSize + 1
+                        : I == Short / 2 ? SeparateWalkSize - 1
+                                         : 1;
+    const size_t At = Bytes.size();
+    Bytes.resize(At + Span, 0xcc);
+    Bytes[At] = 0xc3;
+  }
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  fast::FastViewPages Pages;
+  ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Functions)));
+  ASSERT_EQ(Pages.Output.Functions.size(), Functions.size());
+  for (size_t I = 0; I < Functions.size(); ++I) {
+    const auto &Page = Pages.Output.Functions[I];
+    ASSERT_EQ(Page.Entry, Functions[I].first);
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+    ASSERT_NE(Page.Text.find(Functions[I].second + "("), std::string::npos);
+  }
 }
 
 TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
@@ -5277,7 +5372,7 @@ TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
   uint8_t Tables[] = {0x16, 0x10, 0, 0, 0x36, 0x10, 0, 0, 0x16, 0x10, 0, 0,
                       0x36, 0x10, 0, 0, 0x2a, 0x10, 0, 0, 0,    0,    0, 0,
                       0x30, 0x10, 0, 0};
-  const auto Render = [&] {
+  const auto Render = [&Tables] {
     auto Image = win64Caller(Code, 1, "unused.dll", "unused");
     fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
                        SegmentFlags::Readable, std::begin(Tables),

@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>Hier erscheinen die Ausgabetokens pro Sekunde, sobald Daten vorliegen.</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>Zuletzt verfügbare Ausgabegeschwindigkeit für diese Unterhaltung.</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Fragen in diesem Chat suchen</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Noch keine Fragen</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>Zur Frage springen</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Eingabe  Zum Entwurf hinzufügen     %1  Zur Frage springen</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Wartezeit %1 · Erster Text %2 · Übertragung %3 · Wiederholung nach %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Antwort</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Zusammenfassung</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Wiederholung</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Hintergrundzusammenfassung</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Vorbereitete Zusammenfassung verwendet</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— unbekannt · ≈ geschätzt · ≥ unvollständig</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Zeit und Verbrauch</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>Keine Cache-Daten</translation>
@@ -95,11 +146,93 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · Dauer %3</translation>
+        <translation>Eingabe %1 · Ausgabe %2 · Dauer %3</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>Nach dieser Antwort bitten wir um Bestätigung. Erneut /compact eingeben zum Abbrechen. Beim Chatwechsel oder Schließen der App verfällt die Anfrage.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Zusammenfassung wird vorbereitet…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Die Zusammenfassung für diesen Verlauf ist bereit.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>Keine Zusammenfassung erstellt. Der Verlauf blieb unverändert.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Im Hintergrund vorbereiten (experimentell)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Anfrage abbrechen</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>Unterhaltung exportieren · Zwischenablage oder [Datei]</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Unterhaltung komprimieren</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>Frühere Nachrichten vom Modell zusammenfassen lassen? Das verbraucht Tokens. Die ursprüngliche Unterhaltung bleibt erhalten.</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>Im Chat suchen</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Vorheriger Treffer</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Nächster Treffer</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Suche schließen</translation>
     </message>
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Neue Antwort</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Tokenverbrauch anzeigen</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Tokenverbrauch ausblenden</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Nachricht bearbeiten</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Bearbeitet</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>Änderung konnte nicht gespeichert werden.</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · Hauptunterhaltung</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · Zielrunde %1</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>Zitieren</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>Gestoppt</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>Der letzte Lauf wurde unterbrochen und nicht automatisch wiederholt.</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Unterbrochen. Dieser Entwurf wurde nicht zum Modellkontext hinzugefügt. Kopieren Sie den Text, den Sie weiterverwenden möchten.</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>Dieser Durchgang wurde unterbrochen und wird nicht automatisch fortgesetzt.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>Teilweise abgeschlossen</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>Zum Entwurf hinzufügen</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>Zur neuesten Nachricht</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>Komprimierungen: %1</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Beibehalten: %1 Runden, %2 frühere Anfragen</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Denk-Tokens: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Zusammenfassung: %1 ein / %2 aus</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Sonstige Ausgabe: %1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>Nur Text in diesem Chat: Früheren Antworten fehlen native Denkdaten. Beginnen Sie einen neuen Chat ohne Verlauf.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Eingabe: %1 geschätzt / %2 gemessen</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Cache-Treffer / Fehltreffer: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>Schließen</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Auswahl   Tab Ergänzen   Eingabe Ausführen   Esc Schließen</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>Projekt öffnen…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Beschreiben Sie eine Frage oder verfolgen Sie eine Spur…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Frage stellen oder / für Befehle eingeben</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analyserevision %3 · %4</translation>
         <translation>Warten auf die Modellantwort…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>Schritt %1 · %2 Werkzeugergebnisse, davon %3 fehlgeschlagen. %4 Belege gespeichert.</translation>
+        <source>Writing reply…</source>
+        <translation>Antwort wird verfasst…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>Antwort wird geprüft…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>Schritt %1 · Ergebnisse: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>Projektdatei lesen</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Leseschriftgröße · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Nebenchat · Genehmigungsanfrage ausstehend</translation>
@@ -912,6 +1104,14 @@ Analyserevision %3 · %4</translation>
         <translation>Entfernen und löschen</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>Unterhaltung exportieren…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown-Dateien (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>Unterhaltung archivieren</translation>
     </message>
@@ -950,6 +1150,10 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>Ausgewählten Text kopieren</translation>
@@ -1108,6 +1312,10 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>Automatisch</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>Modell- und Analyseeinstellungen</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>Fetch models</source>
         <translation>Modelle abrufen</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>Hinweise zu Limits</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Standardausgabe: %1 Token</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Modellvorgaben verwenden</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Integrierte Limits aktiv</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Serverlimits prüfen</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>Save</source>
         <translation>Speichern</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Chat-Ausgabe: %1 · Servermaximum: %2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Aus</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
         <translation>Verfolgen Sie hier eine Nebenfrage mit dem Kontext der Hauptunterhaltung.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Eine weitere Frage…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Frage stellen · / Befehle</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>Funktionsmodi gespeichert. Neue Analysen lesen das Objekt damit.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>Keine Nachrichten zum Exportieren vorhanden.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>Diese Unterhaltung ist nicht mehr verfügbar.</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>Die Datei wurde neu zugeordnet, aber ihre NeverD-Projektdateien sind am alten Ort geblieben: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>Datei neu zugeordnet. Gedächtnis, Unterhaltungen und NeverD-Projektdateien des Objekts bleiben erhalten.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>Diese Unterhaltung ist zu kurz zum Komprimieren. Es wurde keine Anfrage an das Modell gesendet.</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Dienst ausgelastet. %1 s warten</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>Dienst ausgelastet. Neuer Versuch in %1 s (%2 von %3)</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>Die Ressourcen des Dienstes sind erschöpft. Du kannst in diesem Chat fortfahren.</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>Der Dienst hat diese Antwort unterbrochen. Du kannst in diesem Chat fortfahren.</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>Das Zeitlimit für diese Antwort wurde erreicht. Sie können in diesem Chat fortfahren.</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>Das Modell hat sein Ausgabelimit erreicht. Sie können hier eine weitere Nachricht senden.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>Der Modelldienst hat seine Antwort abgebrochen. Neuer Versuch (%1 von %2)</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>Keine Antwort vom Modelldienst. Neuer Versuch (%1 von %2)</translation>
@@ -2168,6 +2452,30 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>Analysebelege können nicht gespeichert werden: %1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>Die unterbrochene Aktualisierung der Recherche ist ungültig.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>Die unterbrochene Gruppe von Werkzeugaufrufen ist ungültig.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>Die Kennung des unterbrochenen Werkzeugaufrufs ist ungültig.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>Der ausstehende Werkzeugaufruf ist ungültig.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>Es ist kein Gesprächsplan zur Wiederherstellung verfügbar.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>Der Rechercheplan wurde seit dem gespeicherten Prüfpunkt geändert.</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Überprüfung unterbrochen. Teilergebnisse gespeichert.</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>Die Zusammenfassung hat nicht genug Platz geschaffen. Der ursprüngliche Kontext bleibt erhalten. Vergrößern Sie das Kontextfenster oder grenzen Sie die Anfrage ein.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>Die Eingabe überschreitet das Kontextfenster des Modells. Kürzen Sie die Nachricht oder starten Sie eine neue Unterhaltung.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>Keine früheren Nachrichten zum Komprimieren vorhanden.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>Das Modell hat keine Textantwort geliefert.</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Analyse abgebrochen.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>Die Modellantwort überschreitet die konfigurierte Größenbegrenzung.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>Die Modellantwort überschreitet das Limit von %1 Byte.</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>Der Server ist verbunden, hat aber nicht innerhalb von %1 Sekunden mit der Antwort begonnen.</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Das Analyseobjekt existiert nicht mehr.</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>Ein verknüpfter Bericht kann nicht wiederhergestellt werden: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>Der ausstehende Bericht ist ungültig.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>Der unterbrochene Bericht stimmt nicht mit dem gespeicherten Schreibvorgang überein: %1. Prüfen Sie die Datei, bevor Sie fortfahren.</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>Ungültiges Format der Projektunterhaltung: %1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Die Unterhaltungsdaten unter %1 konnten nicht entfernt werden.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Der für %1 geplante Versuch wurde nicht gesendet. Prüfen Sie die Frage vor dem erneuten Senden.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Der Versuch wurde möglicherweise gesendet. Ergebnis unbekannt. Nichts wurde erneut gesendet.</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Subtask</source>
         <translation>Unteraufgabe</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Nur reine Textunterhaltungen ohne laufende Aufgabe können komprimiert werden.</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>Ungültige Aktualisierung des Nebenchat-Verlaufs von der NeverD Harness CLI.</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>Wählen Sie eine lokale Markdown-Datei.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>Export nach %1 nicht möglich: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>Unterhaltung in die Zwischenablage kopiert.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>Unterhaltung nach %1 exportiert.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>Verzeichnis kann nicht erstellt werden: %1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Jedes Mal fragen</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>Unterhaltung im ursprünglichen Projekt wiederherstellen oder endgültig löschen.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>Eine Unterhaltung exportieren, wiederherstellen oder endgültig löschen.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

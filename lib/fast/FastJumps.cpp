@@ -1392,6 +1392,22 @@ bool Resolver::codeOffsets(Value Destination, ResolvedJump &Jump) {
   return true;
 }
 
+// A runtime jump still needs a complete, readable pointer slot. The
+// mapping proves its extent only. Its contents need not name a function.
+static const Section *mappedJumpSlot(const BinaryImage &Image, va_t At,
+                                     unsigned Width) {
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits32 || Image.IsRelocatable || !Width ||
+      At > UINT32_MAX - (Width - 1))
+    return nullptr;
+  const auto *Section = Image.getSectionFor(At);
+  const auto End = Image.mappedObjectOwnerEnd(At);
+  if (!Section || !Section->isReadable() || !End || At >= *End ||
+      Width > *End - At)
+    return nullptr;
+  return Section;
+}
+
 void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   const Statement &S = Body.Statements[Index];
   Jump.Statement = Index;
@@ -1449,6 +1465,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       const std::optional<va_t> Fixed =
           readImmutableImageCodePointer(Image, S.Target);
       if (!Fixed || *Fixed == FunctionEntry || !Names.Functions.count(*Fixed)) {
+        // Preserve the indirection as written. An unknown data slot is
+        // neither a local case nor evidence of a tail-call convention.
+        if (const Section *Slot =
+                mappedJumpSlot(Image, S.Target, Registers.AddressBytes))
+          Jump.OpenTarget =
+              !Slot->isExecutable() && !Image.isCodeRange(S.Target, 1);
         Jump.Why = "the slot it jumps through holds no other function's "
                    "address";
         return;
@@ -1551,16 +1573,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     // failed read. For a table in code require independent work or a
     // verified reference to its base from the dispatch instruction.
     const auto CanKeepRuntimeSlot = [&](va_t At, unsigned Width) {
-      if (S.A == NoValue || Image.Arch != Arch::X86 ||
-          Image.Format != BinaryFormat::COFF || Image.Bits != Bitness::Bits32 ||
-          Image.IsRelocatable || !Width || At > UINT32_MAX - (Width - 1))
+      if (S.A == NoValue)
         return false;
-      const auto *Section = Image.getSectionFor(At);
-      const auto End = Image.mappedObjectOwnerEnd(At);
+      const auto *Section = mappedJumpSlot(Image, At, Width);
       const Block &B = Graph.Blocks[S.Block];
       const auto &Last = Function.Instructions[B.First + B.Count - 1];
-      return Section && Section->isReadable() && End && At < *End &&
-             Width <= *End - At &&
+      return Section &&
              ((!Section->isExecutable() && !Image.isCodeRange(At, 1)) ||
               Body.hasIndependentEffect(Values, true) ||
               (Last.Address == S.Address &&

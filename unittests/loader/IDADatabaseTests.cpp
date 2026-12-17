@@ -30,11 +30,16 @@ Records sample() {
       {key(0x1020, 'S', 1000), std::string("; a line before\0", 16)},
       {"N$ funcs", le64(Funcs)},
       {"NRoot Node", le64(Root)},
-      // 0x1000 (0x90 0x00, then high 0) for 0x20 bytes; 0x123456 needs
-      // four bytes (0xC0 0x12 0x34 0x56) for 0x10.
-      {key(Funcs, 'S', 0x1000), std::string("\x90\x00\x00\x20\x00", 5)},
+      // 0x1000 (0x90 0x00, then high 0) for 0x20 bytes, then the 16-bit
+      // flags 0x5400 (0xFF 0x54 0x00); a tail chunk (flags 0x8000) of 8 bytes
+      // at 0x1040; 0x123456 needs four bytes (0xC0 0x12 0x34 0x56) for 0x10,
+      // flags 0x1400 (0x94 0x00).
+      {key(Funcs, 'S', 0x1000),
+       std::string("\x90\x00\x00\x20\x00\xFF\x54\x00", 8)},
+      {key(Funcs, 'S', 0x1040),
+       std::string("\x90\x40\x00\x08\x00\xFF\x80\x00", 8)},
       {key(Funcs, 'S', 0x123456),
-       std::string("\xC0\x12\x34\x56\x00\x10\x00", 7)},
+       std::string("\xC0\x12\x34\x56\x00\x10\x00\x94\x00", 9)},
       {key(Funcs, 'S', 0x2000), std::string("\xFF", 1)},
       {key(Root, 'S', 0x516), std::string(16, '\x11')},
       {key(Root, 'S', 0x545), std::string(32, '\x22')},
@@ -74,7 +79,8 @@ TEST(IDADatabase, ReadsWhatTheRecordsStateInKeyOrder) {
     EXPECT_TRUE(Comments->Items[1].Repeatable);
     EXPECT_EQ(Comments->Items[1].Text, "called twice");
 
-    // A function record that does not unpack is named, not guessed.
+    // A function record that does not unpack is named, not guessed, and a
+    // tail chunk is no function of its own.
     auto Functions = D.functions();
     ASSERT_TRUE(bool(Functions)) << llvm::toString(Functions.takeError());
     ASSERT_EQ(Functions->Items.size(), 2u);
@@ -84,6 +90,11 @@ TEST(IDADatabase, ReadsWhatTheRecordsStateInKeyOrder) {
     EXPECT_EQ(Functions->Items[1].End, 0x123466u);
     ASSERT_EQ(Functions->Unread.size(), 1u);
     EXPECT_NE(Functions->Unread[0].find("0x2000"), std::string::npos);
+    auto Tails = D.functionTails();
+    ASSERT_TRUE(bool(Tails)) << llvm::toString(Tails.takeError());
+    ASSERT_EQ(Tails->Items.size(), 1u);
+    EXPECT_EQ(Tails->Items[0].Start, 0x1040u);
+    EXPECT_EQ(Tails->Items[0].End, 0x1048u);
 
     auto MD5 = D.inputMD5();
     auto SHA = D.inputSHA256();

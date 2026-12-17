@@ -124,6 +124,7 @@ public:
   }
 
   bool connected() const { return connected_; }
+  const QSet<QString> &workerCapabilities() const { return capabilities_; }
   bool reportsBoundedFastView() const {
     return capabilities_.contains(QStringLiteral("bounded_fast_view"));
   }

@@ -19,8 +19,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace neverd::binary_tools {
 namespace {
@@ -36,21 +38,14 @@ Json integer(std::int64_t Minimum, std::int64_t Maximum) {
   return {{"type", "integer"}, {"minimum", Minimum}, {"maximum", Maximum}};
 }
 
-Tool tool(const char *Name, const char *Operation, const char *Description,
-          Json Properties = Json::object(),
-          std::vector<std::string> Required = {},
-          std::vector<std::string> OneOf = {}) {
-  // A revision guards the continuation of a page against analysis that
-  // publishes a newer one meanwhile.
-  if (Properties.contains("offset") || Properties.contains("address"))
+Tool listedTool(const char *Name, const char *Operation,
+                const char *Description, Json Schema) {
+  // Guard page continuations, addresses and copies of a module read at
+  // an earlier revision against intervening analysis.
+  auto &Properties = Schema.at("properties");
+  if (Properties.contains("offset") || Properties.contains("address") ||
+      Properties.contains("ir"))
     Properties["expected_revision"] = {{"type", "string"}};
-  Json Schema{{"type", "object"},
-              {"properties", std::move(Properties)},
-              {"additionalProperties", false}};
-  if (!Required.empty())
-    Schema["required"] = std::move(Required);
-  for (const auto &Key : OneOf)
-    Schema["oneOf"].push_back({{"required", Json::array({Key})}});
   Json Listed{{"name", Name},
               {"description", Description},
               {"inputSchema", std::move(Schema)},
@@ -62,12 +57,18 @@ Tool tool(const char *Name, const char *Operation, const char *Description,
   return {Operation, std::move(Listed)};
 }
 
-// An exact hexadecimal address, or a name a function, import or label goes
-// by: the "address" format, which validate() checks.
-Json address() {
-  return {{"type", "string"},
-          {"maxLength", ::neverd::limits::binary_tools::kToolsAddressMaxLength},
-          {"format", "address"}};
+Tool tool(const char *Name, const char *Operation, const char *Description,
+          Json Properties = Json::object(),
+          std::vector<std::string> Required = {},
+          std::vector<std::string> OneOf = {}) {
+  Json Schema{{"type", "object"},
+              {"properties", std::move(Properties)},
+              {"additionalProperties", false}};
+  if (!Required.empty())
+    Schema["required"] = std::move(Required);
+  for (const auto &Key : OneOf)
+    Schema["oneOf"].push_back({{"required", Json::array({Key})}});
+  return listedTool(Name, Operation, Description, std::move(Schema));
 }
 
 /// A bounded page, with what else the tool takes.
@@ -102,7 +103,7 @@ Json nodes() {
 std::vector<Tool> catalog() {
   const auto Depth = integer(
       1, ::neverd::limits::binary_tools::kToolsCatalogDepthIntegerMaximum);
-  return {
+  std::vector<Tool> Tools{
       tool("project_metadata", "metadata",
            "Read metadata for the explicitly opened NeverD input."),
       tool("inspect_binary_overview", "binary_overview",
@@ -157,6 +158,63 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
+      tool("list_python_code", PythonListOperation,
+           "List this Python bytecode input's code objects (the module, "
+           "each function, class body and comprehension) by name and id, "
+           "with how far NeverD reads each: reconstructed_source or "
+           "disassembly_only.",
+           page({{"filter", Filter}})),
+      tool("read_python_code", PythonCodeOperation,
+           "Read this Python bytecode input, or one code object of it by "
+           "name or id: its source where NeverD reconstructs it, else its "
+           "instructions, each operand with what it stands for (constant, "
+           "name, local, comparison) and the constants listed after. "
+           "Continue at next_offset.",
+           {{"function", Node},
+            {"offset", integer(0, std::numeric_limits<int>::max())},
+            {"limit",
+             integer(1, ::neverd::limits::binary_tools::
+                            kToolsCatalogReadPythonCodeLimitIntegerMaximum)},
+            {"format", CodeFormat}}),
+      tool(
+          "list_wasm_module", WasmModuleOperation,
+          "List this WebAssembly module's functions (part functions, "
+          "filtered by name) or its data segments (part data): each "
+          "segment's memory address, size and file offset, and the bytes "
+          "of a small one. read_file_bytes reads a larger one.",
+          page({{"part", {{"type", "string"}, {"enum", {"functions", "data"}}}},
+                {"filter", Filter}})),
+      tool("read_wasm_source", WasmSourceOperation,
+           "Read the C NeverD recovers from this WebAssembly module, or "
+           "from one function of it by name. The C reads linear memory at "
+           "plain addresses, the data segments' addresses. left_out names "
+           "a function the C leaves out and why. Continue at next_offset.",
+           {{"function", Node},
+            {"offset", integer(0, std::numeric_limits<int>::max())},
+            {"limit",
+             integer(1, ::neverd::limits::binary_tools::
+                            kToolsCatalogReadWasmSourceLimitIntegerMaximum)},
+            {"format", CodeFormat}}),
+      tool(
+          arm_modes::AssumeOperation, arm_modes::AssumeOperation,
+          "Decode functions of this 32-bit ARM image as ARM or Thumb code "
+          "for this session only, where the image does not record the "
+          "mode. Read each entry's bytes first. Adds to or changes earlier "
+          "assumptions; an empty list drops them. Nothing is saved: name "
+          "each assumed mode in your answer.",
+          {{"modes",
+            {{"type", "array"},
+             {"maxItems", ::neverd::limits::binary_tools::
+                              kToolsCatalogAssumeArmModesMaxItems},
+             {"items",
+              {{"type", "object"},
+               {"properties",
+                {{"address",
+                  {{"type", "string"}, {"maxLength", 18}, {"format", "hex64"}}},
+                 {"mode", {{"type", "string"}, {"enum", {"arm", "thumb"}}}}}},
+               {"additionalProperties", false},
+               {"required", {"address", "mode"}}}}}}},
+          {"modes"}),
       tool(
           "read_decompilation", "decompile",
           "Read one function's pseudocode (\"source\": its own language; or "
@@ -164,13 +222,17 @@ std::vector<Tool> catalog() {
           "the includes and declarations that make it compile. C is "
           "abbreviated as the header's legend says; exact=true gives the "
           "engine's spelling. Returns a JSON header followed by code. With "
-          "format=json the code is in the text field of one JSON object.",
+          "format=json the code is in the text field of one JSON object. "
+          "source_options.symbolic toggles source simplification; for llvmc "
+          "custom optimization supply llvm_passes, a subset run in engine "
+          "order. Options are request-local; repeat them for each page.",
           page({{"limit",
                  integer(
                      1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDecompilationLimitIntegerMaximum)},
                 {"address", address()},
                 {"format", CodeFormat},
+                {"source_options", sourceOptionsSchema()},
                 {"prelude", Flag},
                 {"exact", Flag},
                 {"representation",
@@ -309,6 +371,10 @@ std::vector<Tool> catalog() {
             {"case_sensitive", Flag}},
            {"kind", "pattern"}),
   };
+  for (const auto &Query : analysisQueries())
+    Tools.push_back(
+        listedTool(Query.Name, Query.Name, Query.Description, Query.Schema));
+  return Tools;
 }
 
 std::vector<Tool> workbenchCatalog() {
@@ -366,6 +432,14 @@ bool namesAddress(std::string_view Text) {
 
 bool fits(const Json &Value, const Json &Rule) {
   const auto &Type = Rule.at("type").get_ref<const std::string &>();
+  if (Type == "object") {
+    try {
+      validate(Value, Rule);
+      return true;
+    } catch (const QueryError &) {
+      return false;
+    }
+  }
   if (Type == "integer")
     return Value.is_number_integer() &&
            within(Value, Rule.at("minimum").get<std::int64_t>(),
@@ -383,9 +457,12 @@ bool fits(const Json &Value, const Json &Rule) {
   if (!Value.is_string())
     return false;
   const auto &Text = Value.get_ref<const std::string &>();
+  if (Text.find('\0') != std::string::npos)
+    return false;
   const auto Length = characters(Text);
   if (Length < Rule.value("minLength", std::size_t(0)) ||
-      Length > Rule.value("maxLength", std::size_t(4096)))
+      Length > Rule.value("maxLength",
+                          limits::binary_tools::kQueryDefaultStringLength))
     return false;
   if (const auto Enum = Rule.find("enum");
       Enum != Rule.end() &&
@@ -394,7 +471,7 @@ bool fits(const Json &Value, const Json &Rule) {
   if (const auto Format = Rule.find("format"); Format != Rule.end()) {
     if (*Format == "address" && !namesAddress(Text))
       return false;
-    if (*Format == "file-offset" && !hexAddress(Text))
+    if ((*Format == "file-offset" || *Format == "hex64") && !hexAddress(Text))
       return false;
   }
   return true;
@@ -559,8 +636,22 @@ Ordered callArguments(const Json &Payload, Ordered Out) {
 
 // Project bookkeeping of the workbench in a metadata payload.
 bool bookkeeping(const std::string &Key) {
+  // What the worker counts of its own work for the workbench's tests and
+  // timings, and whether a writer may add analysis sections: nothing about
+  // the input, and nothing a reader of these answers acts on.
+  static const std::set<std::string_view> Counters{
+      "analysis_sections_supported",
+      "browse_cache",
+      "following_reads",
+      "local_type_names_prepared",
+      "names_prepared",
+      "prepared_views_given",
+      "prepared_views_made",
+      "store_keeps_settled",
+      "view_store_name_reads"};
   return Key == "analysis_state" || Key == "dirty" || Key == "read_only" ||
-         Key == "load_options" || Key == "project";
+         Key == "load_options" || Key == "project" || Counters.contains(Key) ||
+         Key.starts_with("listing_") || Key.starts_with("named_view_");
 }
 
 Ordered metadata(const Json &Payload, Ordered Out) {
@@ -677,7 +768,7 @@ std::string disassembly(const Json &Payload, Ordered Out, bool AsJSON) {
         Line += "  ; " + display(Comment);
       Lines.push_back(std::move(Line));
     }
-  copy(Payload, Out, {"address", "next_address", "complete"});
+  copy(Payload, Out, {"address", "next_address", "complete", "stopped"});
   return code(std::move(Out), join(Lines), AsJSON);
 }
 
@@ -688,6 +779,8 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
   const auto &Representation = member(Payload, "representation");
   Out["representation"] = Ordered(
       Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
+  if (truthy(member(Payload, "source_options")))
+    copy(Payload, Out, {"source_options"});
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
   for (const char *Key :
@@ -895,6 +988,33 @@ bool truthy(const Json &Value) {
   return !blank(Value);
 }
 
+// An exact hexadecimal address, or a name a function, import or label goes
+// by: the "address" format, which validate() checks.
+Json address() {
+  return {{"type", "string"},
+          {"maxLength", ::neverd::limits::binary_tools::kToolsAddressMaxLength},
+          {"format", "address"}};
+}
+
+Json sourceOptionsSchema() {
+  const Json Optimization{
+      {"type", "string"},
+      {"enum", {"basic", "O0", "O1", "O2", "O3", "custom"}}};
+  const Json Pass{{"type", "string"},
+                  {"enum", {"instcombine", "early-cse", "simplifycfg", "dce"}}};
+  const Json Passes{
+      {"type", "array"},
+      {"maxItems", sdk::kNeverDCAPIDecompileReadSourceOptionsPassesSizeLimit},
+      {"items", Pass}};
+  return {{"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           {{"symbolic", Flag},
+            {"llvm_control_flow", Flag},
+            {"llvm_optimization", Optimization},
+            {"llvm_passes", Passes}}}};
+}
+
 const std::vector<Tool> &projectTools() {
   static const auto Tools = catalog();
   return Tools;
@@ -994,6 +1114,62 @@ compactResult(const std::string &Operation, const Json &Arguments,
                           truthy(member(Arguments, "exact")),
                           member(Arguments, "format") == "json", Numbers),
             false};
+  if (Operation == PythonListOperation) {
+    copy(Payload, Out, {"status"});
+    return {encode(table(Payload, std::move(Out),
+                         {"id", "name", "first_line", "status", "instructions"},
+                         [](const Json &Item) {
+                           return Ordered::array(
+                               {column(Item, "id"), column(Item, "name"),
+                                column(Item, "first_line"),
+                                column(Item, "status"),
+                                column(Item, "instructions")});
+                         })),
+            false};
+  }
+  if (Operation == PythonCodeOperation) {
+    copy(Payload, Out,
+         {"function", "status", "offset", "total_lines", "next_offset",
+          "complete", "diagnostics"});
+    const auto &Body = member(Payload, "text");
+    return {code(std::move(Out),
+                 Body.is_string() ? Body.get<std::string>() : "",
+                 member(Arguments, "format") == "json"),
+            false};
+  }
+  if (Operation == WasmModuleOperation) {
+    copy(Payload, Out, {"part"});
+    if (member(Payload, "part") == "data")
+      return {encode(table(Payload, std::move(Out),
+                           {"index", "address", "size", "file_offset", "bytes"},
+                           [](const Json &Item) {
+                             return Ordered::array({column(Item, "index"),
+                                                    column(Item, "address"),
+                                                    column(Item, "size"),
+                                                    column(Item, "file_offset"),
+                                                    column(Item, "bytes")});
+                           })),
+              false};
+    return {encode(table(Payload, std::move(Out),
+                         {"index", "name", "body_size", "code_offset"},
+                         [](const Json &Item) {
+                           return Ordered::array({column(Item, "index"),
+                                                  column(Item, "name"),
+                                                  column(Item, "body_size"),
+                                                  column(Item, "code_offset")});
+                         })),
+            false};
+  }
+  if (Operation == WasmSourceOperation) {
+    copy(Payload, Out,
+         {"function", "offset", "total_lines", "next_offset", "complete",
+          "left_out", "left_out_total"});
+    const auto &Body = member(Payload, "text");
+    return {code(std::move(Out),
+                 Body.is_string() ? Body.get<std::string>() : "",
+                 member(Arguments, "format") == "json"),
+            false};
+  }
   if (Operation == "call_paths")
     return {callPaths(Payload, std::move(Out)), false};
   if (Operation == "call_tree")
@@ -1009,7 +1185,9 @@ compactResult(const std::string &Operation, const Json &Arguments,
     if (Key != "type" && Key != "protocol_major" && Key != "request_id" &&
         Key != "operation" && Key != "analysis_state" && Key != "project_id")
       Out[Key] = Ordered(Value);
-  return {encode(Out), false};
+  const bool FailedAnalysis =
+      member(Payload, "ok") == false && findAnalysisQuery(Operation);
+  return {encode(Out), FailedAnalysis};
 }
 
 } // namespace neverd::binary_tools

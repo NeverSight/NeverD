@@ -31,6 +31,13 @@ namespace x64_stack_probe {
 std::vector<ProvenStackOffsetRange>
 probedStackAllocations(const MedFunc &Func, const LowFunc &Source,
                        const BinaryImage &Image, size_t &Remaining);
+
+/// Every subtraction probedStackAllocations recognizes, as an allocation that
+/// lowers the stack pointer by at most the probe's bound, including one whose
+/// base has no range, as in a loop that allocates on every pass.
+std::vector<ProvenStackAllocation>
+probedStackAllocationDefinitions(const MedFunc &Func, const LowFunc &Source,
+                                 const BinaryImage &Image, size_t &Remaining);
 } // namespace x64_stack_probe
 } // namespace neverd
 

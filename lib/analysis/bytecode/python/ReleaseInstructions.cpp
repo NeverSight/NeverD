@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Artifacts.h"
+#include "Operands.h"
 
 #include "neverd/analysis/PythonVersions.h"
 
@@ -113,12 +114,15 @@ void checkIndex(const Code &C, const Layout &L, uint32_t Arg, size_t At) {
   case Operand::PackedName:
     Check(Arg >> 2, C.Names->Items.size());
     break;
+  // From 3.11 a local operand indexes the whole localsplus table: 3.13 and
+  // later load a cell's slot with LOAD_FAST, as a class body does with
+  // __classdict__.
   case Operand::LocalPair:
-    Check(Arg >> 4, C.Locals);
-    Check(Arg & 15, C.Locals);
+    Check(Arg >> 4, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
+    Check(Arg & 15, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
     break;
   case Operand::Local:
-    Check(Arg, C.Locals);
+    Check(Arg, C.LocalKinds ? C.LocalKinds->Data.size() : C.Locals);
     break;
   case Operand::Free:
     if (C.LocalKinds) {
@@ -137,6 +141,32 @@ void checkIndex(const Code &C, const Layout &L, uint32_t Arg, size_t At) {
     break;
   default:
     break;
+  }
+}
+// What a checked operand designates.
+std::string argument(const Code &C, const Layout &L, uint32_t Arg) {
+  switch (L.Arg) {
+  case Operand::Constant:
+    return constantOperand(C, Arg);
+  case Operand::Name:
+    return nameOperand(*C.Names, "names", Arg);
+  case Operand::NameFlag:
+    return nameOperand(*C.Names, "names", Arg >> 1);
+  case Operand::PackedName:
+    return nameOperand(*C.Names, "names", Arg >> 2);
+  case Operand::Local:
+    return nameOperand(*C.Vars, "locals", Arg);
+  case Operand::LocalPair:
+    return nameOperand(*C.Vars, "locals", Arg >> 4) + ", " +
+           nameOperand(*C.Vars, "locals", Arg & 15);
+  case Operand::Free:
+    return closureOperand(C, Arg);
+  case Operand::Compare:
+    return comparisonOperand(C, Arg);
+  case Operand::Immediate:
+    return operatorOperand(L.Name, Arg);
+  default:
+    return {};
   }
 }
 } // namespace
@@ -202,6 +232,7 @@ void neverd::python::decodeRelease(Job &J, Function &F) {
     Starts[Start / Unit] = Rows.size();
     auto &Row = Rows.emplace_back(InstructionRecord{
         L->Name, At + Start, Start, PC, ID, static_cast<unsigned>(Arg)});
+    Row.Argument = argument(C, *L, static_cast<uint32_t>(Arg));
     if (V >= 311) {
       Row.OpcodePC = OpcodePC;
       Row.CacheUnits = L->Caches;

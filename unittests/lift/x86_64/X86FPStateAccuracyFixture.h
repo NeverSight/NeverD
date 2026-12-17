@@ -386,6 +386,143 @@ int main(void) {
                  : floatingDriver(IsDouble, DeclareProbe);
   }
 
+  /// The width of the probe's floating results, for the plain comparison's
+  /// NaN rule, or 0 where its results are integers or other bits that rule
+  /// must not excuse.
+  virtual unsigned plainFloatingWidth(bool /*IsDouble*/) const { return 0; }
+  /// Whether the probe's plain reading keeps its results under DAZ. x86's
+  /// minimum and maximum read as selections, which return a denormal operand
+  /// as it is where the instruction returns zero.
+  virtual bool plainKeepsDenormalsAreZero() const { return true; }
+
+  /// \p Driver checking what the default source view promises. That view
+  /// reads a function that leaves the floating environment alone as C's
+  /// operations (readX86FloatingAsC): each result is the instruction's, but
+  /// a NaN result need only be a NaN, its sign and payload being the
+  /// recompiling compiler's, and the status flags the function leaves are
+  /// the recompiled code's. The driver's own check reads that rule: memcmp
+  /// excuses a lane of \p Width bytes both sides hold a NaN in, and the state
+  /// it reads keeps MXCSR's controls without its flags.
+  static std::string plainDriver(std::string Driver, unsigned Width,
+                                 bool DenormalsAreZero) {
+    const auto Main = Driver.find("int main(void)");
+    EXPECT_NE(Main, std::string::npos) << Driver;
+    if (Main == std::string::npos)
+      return Driver;
+    Driver.insert(Main, R"(
+static int neverd_plain_nan(const unsigned char *bytes, unsigned width) {
+  if (width == 4) {
+    uint32_t value;
+    memcpy(&value, bytes, 4);
+    return (value & 0x7f800000u) == 0x7f800000u && (value & 0x007fffffu);
+  }
+  uint64_t value;
+  memcpy(&value, bytes, 8);
+  return (value & UINT64_C(0x7ff0000000000000)) ==
+             UINT64_C(0x7ff0000000000000) &&
+         (value & UINT64_C(0x000fffffffffffff));
+}
+static int neverd_plain_differ(const void *left, const void *right,
+                               unsigned long size) {
+  const unsigned char *l = left, *r = right;
+  const unsigned width = )" +
+                            std::to_string(Width) +
+                            R"(;
+  for (unsigned long i = 0; i < size; ++i) {
+    if (l[i] == r[i])
+      continue;
+    if (!width)
+      return 1;
+    const unsigned long lane = i - i % width;
+    if (lane + width > size || !neverd_plain_nan(l + lane, width) ||
+        !neverd_plain_nan(r + lane, width))
+      return 1;
+    i = lane + width - 1;
+  }
+  return 0;
+}
+#define memcmp(left, right, size) neverd_plain_differ((left), (right), (size))
+#define _mm_getcsr() (__builtin_ia32_stmxcsr() & ~0x3fu)
+)");
+    // Where the plain reading does not keep DAZ, both sides run without it.
+    if (!DenormalsAreZero)
+      Driver.insert(Driver.find("int main(void)"),
+                    "#define _mm_setcsr(state) "
+                    "__builtin_ia32_ldmxcsr((state) & ~0x40u)\n");
+    return Driver;
+  }
+
+  /// Run the default source views of \p Bytes as units of their own, as a
+  /// user recompiles them, against the instruction under plainDriver's rule
+  /// in every rounding mode, with denormals flushed or not.
+  void comparePlainSource(llvm::ArrayRef<uint8_t> Bytes, bool IsDouble,
+                          const std::string &OriginalObject) {
+    const auto Driver = file("plain-driver.c");
+    write(Driver, plainDriver(comparisonDriver(IsDouble, true, false),
+                              plainFloatingWidth(IsDouble),
+                              plainKeepsDenormalsAreZero()));
+    retainFile("plain-driver.c", Driver);
+    for (const auto [LLVM, SourceNoOpt] :
+         {std::pair{false, false}, std::pair{false, true},
+          std::pair{true, false}, std::pair{true, true}}) {
+      SCOPED_TRACE(LLVM ? "plain LLVMC" : "plain HighC");
+      SCOPED_TRACE(SourceNoOpt ? "source NoOpt" : "source default");
+      auto Image = image(Bytes);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.LiftMode = LLVM;
+      Options.SourceProjection = LLVM;
+      Options.NoOpt = SourceNoOpt;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Entry};
+      Options.OnlyFunctionEntries.insert(AdditionalFunctionEntries.begin(),
+                                         AdditionalFunctionEntries.end());
+      auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      CEmitterOptions EmitterOptions;
+      EmitterOptions.TheArch = Arch::X64;
+      EmitterOptions.Format = hostFormat();
+      EmitterOptions.Image = &Image;
+      EmitterOptions.PreserveLLVMFunctionTypes = true;
+      EmitterOptions.UseUnalignedPointers = false;
+      std::string Source;
+      llvm::raw_string_ostream SourceOut(Source);
+      if (LLVM) {
+        ASSERT_NE(Result.LlvmModule, nullptr);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, SourceOut,
+                                        EmitterOptions, nullptr, &Image));
+      } else {
+        ASSERT_TRUE(
+            HighCEmitter().emit(Result.HighFuncs, SourceOut, EmitterOptions));
+      }
+      const std::string Stem = std::string("plain-") +
+                               (LLVM ? "llvm" : "high") +
+                               (SourceNoOpt ? "-noopt" : "");
+      retain(Stem + ".c", Source);
+      const auto Unit = file(Stem + ".c");
+      write(Unit, Source);
+      for (const char *Optimization : {"-O0", "-O2"}) {
+        SCOPED_TRACE(Optimization);
+        const auto Object = file(Stem + Optimization + ".o");
+        auto Built =
+            command(Compiler, {Optimization, "-c", Unit, "-o", Object});
+        ASSERT_EQ(Built.Status, 0) << Built.Error << Source;
+        const auto Executable = file(Stem + Optimization + ".exe");
+        std::vector<std::string> Link = {"-O2",  OriginalObject, Driver,
+                                         Object, "-o",           Executable};
+#ifndef _WIN32
+        // C's sqrt and roundeven families.
+        Link.push_back("-lm");
+#endif
+        Built = command(Compiler, Link);
+        ASSERT_EQ(Built.Status, 0) << Built.Error << Source;
+        const auto Actual = command(Executable, {});
+        retain(Stem + Optimization + ".txt", Actual.Out + Actual.Error);
+        EXPECT_EQ(Actual.Status, 0) << Actual.Out << Actual.Error << Source;
+      }
+    }
+  }
+
   void compareFloating(llvm::ArrayRef<uint8_t> Bytes, bool IsDouble,
                        bool Fault = false) {
     ++ProbeNumber;
@@ -540,6 +677,8 @@ int main(void) {
         EXPECT_EQ(Actual.Status, 0) << Actual.Out << Actual.Error;
       }
     }
+    if (!Fault)
+      comparePlainSource(Bytes, IsDouble, OriginalObject);
   }
 
   void executeSource(const std::string &Source, llvm::StringRef Driver) {

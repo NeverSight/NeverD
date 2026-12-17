@@ -3284,12 +3284,15 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
+                "analysis.cil-source-recovery": "experimental",
+                "analysis.wasm-source-recovery": "experimental",
                 "analysis.instruction-reference": "experimental",
                 "analysis.ir-reference": "experimental",
                 "analysis.x86-legacy-source": "experimental",
                 "debug.hardware": "unsupported",
                 "debug.local": "unsupported",
                 "debug.remote": "unsupported",
+                "emulation.build-features": "experimental",
                 "emulation.cpu-configuration": "experimental",
                 "emulation.darwin-process": "experimental",
                 "emulation.linux-process": "experimental",
@@ -3305,6 +3308,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "semantic.synthesis.candidate": "supported",
                 "symbolic.execution.lowir-concolic": "experimental",
                 "symbolic.execution.path-exploration": "experimental",
+                "symbolic.solver.bitvector-constraints": "experimental",
                 "llvm.semantic.synthesis-rewrite": "supported",
                 "jvm.source-recovery": "experimental",
                 "lua.source-recovery": "experimental",
@@ -3320,6 +3324,13 @@ class RepositoryCapabilityTests(unittest.TestCase):
         no_surfaces = {"c": [], "python": [], "cli": [], "json": []}
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
+            "analysis.cil-source-recovery": no_surfaces,
+            "analysis.wasm-source-recovery": {
+                "c": ["neverd_wasm_recover_json_v1"],
+                "python": [],
+                "cli": [],
+                "json": ["neverd_wasm_recover_json_v1"],
+            },
             "analysis.object-inspector": {
                 "c": [
                     "neverd_object_inspector_json_v1",
@@ -3484,6 +3495,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "json": [
                     "neverd_emulate_process_json"
                 ]
+            },
+            "emulation.build-features": {
+                "c": ["neverd_emulation_features_v1"],
+                "python": [],
+                "cli": [],
+                "json": [],
             },
             "emulation.cpu-configuration": {
                 "c": ["neverd_cpu_capabilities_json"],
@@ -3858,6 +3875,18 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd simplify --solver-timeout-ms",
                 ],
                 "json": ["neverd_synthesize_expr_json_v1"],
+            },
+            "symbolic.solver.bitvector-constraints": {
+                "c": [
+                    "neverd_solve_constraints_json_v1",
+                    "neverd_solve_constraints_json_v2",
+                ],
+                "python": [],
+                "cli": [],
+                "json": [
+                    "neverd_solve_constraints_json_v1",
+                    "neverd_solve_constraints_json_v2",
+                ],
             },
             "symbolic.execution.path-exploration": {
                 "c": ["neverd_symbolic_explore_json"],

@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "LiteralCheck.h"
 #include "ResearchRuntime.h"
+#include "common/binary/ARMModes.h"
 #include "common/binary/ResourceLimits.h"
 #include "common/binary/Tools.h"
 #include "project/EvidenceStore.h"
@@ -79,7 +80,11 @@ struct FunctionGroupsThisTurn {
 
 QJsonObject reuseFunctionSource(const QJsonObject &group,
                                 const QJsonObject &args) {
-  if (args["representation"] != "source" || args["offset"].toInteger() != 0)
+  // A grouped preview is only the default source view, not a caller's
+  // custom rendering or its whole module with declarations.
+  if (args["representation"] != "source" || args["offset"].toInteger() != 0 ||
+      args.contains("source_options") || args.contains("prelude") ||
+      args.contains("exact") || args.contains("format"))
     return {};
 
   const auto revision = group["revision"].toString();
@@ -124,6 +129,76 @@ QString evidenceText(const Project &project, const QJsonObject &result,
                            error))
     return {};
   return saved["text"].toString();
+}
+
+// Only the Harness owns the evidence store. Expand the request locally;
+// the provider still validates a regular textual module and its revision.
+const binary_tools::Json &moduleEditSchema() {
+  using namespace limits::binary_tools;
+  static const binary_tools::Json schema{
+      {"type", "object"},
+      {"additionalProperties", false},
+      {"properties",
+       {{"evidence_id", {{"type", "string"}, {"minLength", 1}}},
+        {"old_text",
+         {{"type", "string"},
+          {"minLength", 1},
+          {"maxLength", kQueryMaxModule}}},
+        {"new_text", {{"type", "string"}, {"maxLength", kQueryMaxModule}}}}},
+      {"required", {"evidence_id", "old_text", "new_text"}}};
+  return schema;
+}
+
+QString expandModuleEdit(const HarnessLoop &loop, const QString &object,
+                         const AnalysisSession *engine, QJsonObject &args) {
+  if (args.contains("ir"))
+    return "Supply either ir or edit, not both.";
+  const auto edit = args.take("edit");
+  try {
+    if (!edit.isObject())
+      return "edit must be an object.";
+    binary_tools::validate(NphTools::json(edit.toObject()), moduleEditSchema());
+  } catch (const binary_tools::QueryError &failure) {
+    return QString::fromStdString(failure.Message);
+  }
+  const auto fields = edit.toObject();
+  QString error;
+  const auto id = loop.resolveEvidence(fields["evidence_id"].toString(), error);
+  if (!error.isEmpty())
+    return error;
+  const auto record = loop.ReadResultEvidence(id);
+  const auto request = record["arguments"].toObject();
+  const auto revision = record["revision"].toString();
+  if (record["tool"] != "read_decompilation" || record["objectId"] != object ||
+      record["nextOffset"].toInteger() != -1 ||
+      request["representation"] != "llvm" || request["format"] != "json" ||
+      !request["prelude"].toBool() || !request["exact"].toBool() ||
+      revision.isEmpty() || !engine || !engine->ready() ||
+      record["analysisSession"] != engine->identity())
+    return "Read this object's whole module in the current session with "
+           "read_decompilation (llvm, prelude=true, exact=true, format=json).";
+  if (args.contains("expected_revision") &&
+      args.value("expected_revision") != revision)
+    return "The requested revision differs from the module evidence.";
+  const auto page =
+      QJsonDocument::fromJson(record["text"].toString().toUtf8()).object();
+  if (page["representation"] != "llvm" || page["revision"] != revision ||
+      page["offset"].toInteger(-1) != 0 || !page["complete"].toBool() ||
+      !page["text"].isString())
+    return "The evidence must contain one complete LLVM page from offset 0.";
+  auto text = page["text"].toString();
+  const auto before = fields["old_text"].toString();
+  const auto after = fields["new_text"].toString();
+  if (before == after)
+    return "new_text must differ from old_text.";
+  const auto at = text.indexOf(before);
+  if (at < 0)
+    return "old_text was not found. Copy the exact text from the LLVM page.";
+  if (text.indexOf(before, at + 1) >= 0)
+    return "old_text matches more than once. Include surrounding LLVM lines.";
+  args["ir"] = text.replace(at, before.size(), after);
+  args["expected_revision"] = revision;
+  return {};
 }
 
 QString functionPreview(const QString &body) {
@@ -226,7 +301,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       handler(*target, call, args);
     };
   };
-  const auto inspect = [this, &onObject](const QString &name) {
+  QSet<QString> independentReads;
+  const auto inspect = [this, &onObject,
+                        &independentReads](const QString &name) {
+    independentReads.insert(name);
     return onObject([this, name](const AnalysisObject &target, Call call,
                                  const QJsonObject &args) {
       queryObject(target, call, name, args);
@@ -347,7 +425,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     // it has.
     add("read_decompilation",
         "Read exact source, fast pseudocode for reading, or IR. Continue at "
-        "next_offset or skip declarations with body_offset.",
+        "next_offset or skip declarations with body_offset. For an editable "
+        "LLVM module use llvm, prelude=true, exact=true and format=json. "
+        "source_options.symbolic toggles source simplification; llvmc accepts "
+        "custom optimization with selected built-in llvm_passes.",
         {objectId, param("address", "Function name or hex VA"),
          QJsonObject{
              {"id", "representation"},
@@ -356,14 +437,40 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
              {"default", "source"},
              {"choices", QJsonArray{"source", "fast", "c", "rust", "go",
                                     "llvmc", "low", "med", "high", "llvm"}}},
+         QJsonObject{{"id", "source_options"},
+                     {"title", "Per-query source options"},
+                     {"type", "object"},
+                     {"default", QJsonObject{}},
+                     {"model_schema",
+                      NphTools::object(binary_tools::sourceOptionsSchema())}},
+         QJsonObject{{"id", "prelude"},
+                     {"title", "Include declarations"},
+                     {"type", "boolean"},
+                     {"default", false}},
+         QJsonObject{{"id", "exact"},
+                     {"title", "Keep the engine spelling"},
+                     {"type", "boolean"},
+                     {"default", false}},
+         QJsonObject{{"id", "format"},
+                     {"type", "choice"},
+                     {"title", "Code page format"},
+                     {"default", "text"},
+                     {"choices", QJsonArray{"text", "json"}}},
          offset,
          integer("limit", "Maximum output lines", 50, 1,
                  limits::binary_tools::
                      kToolsCatalogReadDecompilationLimitIntegerMaximum),
          revision},
         onObject([this, loop, functionGroups](const AnalysisObject &target,
-                                              Call call,
-                                              const QJsonObject &args) {
+                                              Call call, QJsonObject args) {
+          // Don't send defaults to older, explicitly configured providers.
+          if (args.value("source_options").toObject().isEmpty())
+            args.remove("source_options");
+          for (const auto *flag : {"prelude", "exact"})
+            if (!args.value(flag).toBool())
+              args.remove(flag);
+          if (args.value("format") == "text")
+            args.remove("format");
           const auto *engine = Engines.value(target.Id);
           const auto group = functionGroups->ByObject.constFind(target.Id);
           if (functionGroups->Step == loop->steps() &&
@@ -379,6 +486,7 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
           queryObject(target, call, "read_decompilation", args);
         }),
         {"read_decompilation"});
+    independentReads.insert("read_decompilation");
   }
   auto viewNames = functionViews().keys();
   std::sort(viewNames.begin(), viewNames.end());
@@ -481,9 +589,10 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
           "data instead of retyping it: evidence_id gives one record as "
           "evidence, sources maps your keys to records, read as "
           "sources[key]. A JSON record is parsed (a byte read is a dict with "
-          "hex 'data'), any other is text. inputs is a dict. Supports bytes, "
-          "int.to_bytes/from_bytes, Latin-1, re and scalar struct "
-          "pack/unpack. No host files, processes or external packages.")
+          "hex 'data'), any other is text. inputs is a dict. Supports "
+          "bytes/bytearray, int.to_bytes/from_bytes, Latin-1, re, struct, "
+          "zlib, fractions and generators. No host files, processes or "
+          "external packages.")
           .arg(kScriptSeconds)
           .arg(kScriptMemoryMiB),
       {param("code", {}, model_limits::kMaxToolTextCharacters),
@@ -519,7 +628,7 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
        objectId},
       [this, loop, bound](Call call) { runScript(*loop, bound, call); });
 
-  if (!McpPath.isEmpty() || WorkerPath.isEmpty())
+  if (McpPath.isEmpty() && WorkerPath.isEmpty())
     return;
   const QHash<QString, QStringList> aliases{
       {"project_metadata", {"binary metadata", "文件概况", "文件信息"}},
@@ -539,29 +648,69 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
       {"read_local_type",
        {"type layout", "struct fields", "类型布局", "结构体字段"}},
       {"read_unwind_frame", {"exception", "unwind", "异常", "展开信息"}},
+      {"symbolic_explore",
+       {"symbolic execution", "path predicates", "符号执行", "路径谓词"}},
+      {"concolic_execute",
+       {"concolic", "branch replay", "混合执行", "分支回放"}},
+      {"emulate_process",
+       {"process emulation", "guest process", "进程模拟", "模拟执行进程"}},
+      {"emulate_driver_init",
+       {"driver initialization", "driver emulation", "驱动初始化", "驱动模拟"}},
+      {"simplify_expression",
+       {"expression simplification", "simplify expression", "表达式化简",
+        "化简表达式"}},
+      {"solve_constraints",
+       {"constraint solver", "constraint solving", "约束求解", "求解约束"}},
+      {"optimize_llvm_ir",
+       {"IR edit", "LLVM optimization", "custom pass", "IR 修改", "IR 优化",
+        "自定义 Pass"}},
   };
   for (const auto &definition : binary_tools::projectTools()) {
     if (!error.isEmpty())
       return;
+    // External providers keep their own catalog via nd_tools. Offer the
+    // shared analysis queries directly as well, subject to discovery below.
+    if (!McpPath.isEmpty() &&
+        !binary_tools::findAnalysisQuery(definition.name()))
+      continue;
     const auto name = QString::fromStdString(definition.name());
     if (registered.contains(name))
       continue;
     // Instructions and mapped bytes are what a doubtful decompilation is
     // checked against. A model that has to discover them falls back on
     // decoding raw file bytes by hand, so they are offered from the start.
+    // So is the solver: a model that does not know it exists searches a
+    // constraint system by brute force in scripts instead.
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
         name == "read_decompilation" || name == "read_disassembly" ||
-        name == "read_bytes" || name == "search";
+        name == "read_bytes" || name == "search" ||
+        name == "solve_constraints" ||
+        name == binary_tools::arm_modes::AssumeOperation ||
+        name == "read_wasm_source" || name == "list_wasm_module" ||
+        name == "read_python_code" || name == "list_python_code";
     auto schema = NphTools::object(definition.schema());
     auto properties = schema["properties"].toObject();
     properties["object_id"] = QJsonObject{{"type", "string"}};
-    schema["properties"] = properties;
-    const auto description = QString::fromStdString(
+    auto description = QString::fromStdString(
         definition.Listed.at("description").get<std::string>());
+    if (name == "optimize_llvm_ir") {
+      properties["edit"] = NphTools::object(moduleEditSchema());
+      schema.remove("required");
+      schema["oneOf"] =
+          QJsonArray{QJsonObject{{"required", QJsonArray{"ir"}}},
+                     QJsonObject{{"required", QJsonArray{"edit"}}}};
+      description =
+          "Optimize a copy of LLVM IR, never write back. Supply ir or edit. "
+          "Prefer edit for one unique exact replacement: use the evidence_id "
+          "or research_source of a complete read_decompilation page (llvm, "
+          "prelude=true, exact=true, format=json) from this session. "
+          "The source revision is checked.";
+    }
+    schema["properties"] = properties;
     if (loop->tools().addQuery(
             name, description, schema,
-            [this, bound, name](Call call) {
+            [this, bound, name, loop](Call call) {
               auto args =
                   NphTools::object(call->request().Parameters["arguments"]);
               const auto object = args.take("object_id");
@@ -577,15 +726,37 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
                 reply(call, {{"error", error}});
                 return;
               }
+              if (name == "optimize_llvm_ir" && args.contains("edit")) {
+                error = expandModuleEdit(*loop, target->Id,
+                                         Engines.value(target->Id), args);
+                if (!error.isEmpty()) {
+                  reply(call, {{"error_code", "invalid_module_edit"},
+                               {"error", error}});
+                  return;
+                }
+              }
               queryObject(*target, call, name, args);
             },
             error,
             [this, bound, name] {
               return analysisToolsAvailable(bound, {name});
-            }) &&
-        !initiallyVisible)
-      loop->tools().defer(name, aliases.value(name));
+            })) {
+      independentReads.insert(name);
+      if (!initiallyVisible)
+        loop->tools().defer(name, aliases.value(name));
+    }
   }
+  loop->ReadObject = [this, bound, reads = std::move(independentReads)](
+                         const ModelToolCall &call) -> QString {
+    // A referenced edit can depend on a receipt from an earlier read.
+    if (ProjectValue.Objects.size() < 2 || !reads.contains(call.Name) ||
+        call.Arguments.contains("edit"))
+      return {};
+    QString issue;
+    const auto *target = objectForTool(
+        bound, call.Arguments.value("object_id").toString(), issue);
+    return target ? target->Id : QString{};
+  };
 }
 
 void ResearchRuntime::queryStringFilters(const AnalysisObject &target,
@@ -999,10 +1170,27 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
     if (!objectInScope(bound, object.Id))
       continue;
     const auto *engine = Engines.value(object.Id);
+    // Assumed ARM/Thumb modes are offered once NeverD named a function of
+    // the object it could not decode for want of one, and only by a session
+    // that offers them: a model told of them sooner assumes modes for
+    // literal pools and code NeverD reads already.
+    if (tools.contains(binary_tools::arm_modes::AssumeOperation) &&
+        !UnknownModeObjects.contains(object.Id))
+      continue;
     // Discovery shares the normal object connection. An unopened object can
-    // still advertise these tools once its analysis connection is established.
-    if (!engine || !engine->ready())
+    // still advertise these tools once its analysis connection is established,
+    // but not the readers of a WebAssembly module or Python bytecode: only
+    // its open session says whether the object is one.
+    if (!engine || !engine->ready()) {
+      static const QStringList fileReaders{
+          "read_wasm_source", "list_wasm_module", "read_python_code",
+          "list_python_code"};
+      if (std::any_of(tools.cbegin(), tools.cend(), [](const auto &tool) {
+            return fileReaders.contains(tool);
+          }))
+        continue;
       return true;
+    }
     if (std::all_of(tools.cbegin(), tools.cend(), [engine](const auto &tool) {
           return engine->supportsReadOnly(tool);
         }))
@@ -1046,8 +1234,18 @@ struct ScriptInputs {
         return "Use complete, successful, single-page evidence from the same "
                "object.";
       Object = source["objectId"].toString();
-      const auto revision = source["revision"].toString();
-      const auto session = source["analysisSession"].toString();
+      // What a byte read returned does not depend on analysis, which is what
+      // moves a session's revision when no workbench shares it. The input
+      // file is the registered object itself in every session; the image's
+      // bytes stay those of one session, as only a writer changes them.
+      const auto tool = source["tool"].toString();
+      const bool fileBytes = tool == "read_file_bytes";
+      const bool imageBytes =
+          tool == "read_bytes" && !source["attachedSession"].toBool();
+      const auto revision =
+          fileBytes || imageBytes ? QString() : source["revision"].toString();
+      const auto session =
+          fileBytes ? QString() : source["analysisSession"].toString();
       if ((!Revision.isEmpty() && !revision.isEmpty() &&
            revision != Revision) ||
           (!Session.isEmpty() && !session.isEmpty() && session != Session))

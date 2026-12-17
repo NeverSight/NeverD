@@ -124,4 +124,97 @@ TEST(AdjacentCalls, DirectTailTransferRespectsSymbolOutsideFunctionWorkSet) {
           Function, LowInstructionBoundaryRequirement::Required)));
     }
 }
+
+/// The block of \p Function holding the instruction at \p Address.
+const LowBlock *blockAt(const LowFunc &Function, va_t Address) {
+  for (const auto &Block : Function.Blocks)
+    if (Block.StartAddr <= Address && Address < Block.EndAddr)
+      return &Block;
+  return nullptr;
+}
+
+TEST(AdjacentCalls, ARetOfAPushedLabelIsProvedInTheGraphItsJumpGives) {
+  // A RET whose block pushed a label is the jump to it only while every path
+  // to the RET passes the push. `call next; ret` pushes the RET's own
+  // address: the RET jumps to itself and then runs again on the slot above,
+  // so it is the release of its slot followed by the RET, with no branch to
+  // split its block. A jump back to the RET from the label's code reaches it
+  // without the push, so that RET stays a RET. With nothing reaching the RET
+  // past the push, it is the jump.
+  enum class Lifted { Return, ReleaseThenReturn, Jump };
+  struct Case {
+    const char *Name;
+    std::vector<uint8_t> Code;
+    Lifted As;
+  };
+  const Case Cases[] = {
+      {"call next; ret", {0xe8, 0, 0, 0, 0, 0xc3}, Lifted::ReleaseThenReturn},
+      {"push label; ret; label: jmp ret",
+       {0x68, 0x06, 0x10, 0, 0, 0xc3, 0xeb, 0xfd},
+       Lifted::Return},
+      {"push label; ret; label: ret",
+       {0x68, 0x06, 0x10, 0, 0, 0xc3, 0xc3},
+       Lifted::Jump}};
+  for (auto Architecture : {Arch::X86, Arch::X64})
+    for (const auto &C : Cases) {
+      SCOPED_TRACE(testing::Message()
+                   << static_cast<int>(Architecture) << " " << C.Name);
+      BinaryImage Image;
+      Image.Arch = Architecture;
+      Image.Bits =
+          Architecture == Arch::X64 ? Bitness::Bits64 : Bitness::Bits32;
+      Image.Format = BinaryFormat::ELF;
+      Image.Base = 0x1000;
+      Segment Text;
+      Text.VA = Image.Base;
+      Text.Data = C.Code;
+      Text.Size = Text.Data.size();
+      Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Image.Segments.push_back(std::move(Text));
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Architecture));
+      CFGBuilder Builder;
+      const auto Function =
+          Builder.build(Image, Dec, Image.Base, "pushed_label");
+      const LowBlock *Ret = blockAt(Function, 0x1005);
+      ASSERT_NE(Ret, nullptr);
+      ASSERT_FALSE(Ret->Ops.empty());
+      const LowOp &Last = Ret->Ops.back();
+      EXPECT_EQ(Last.Addr, 0x1005U);
+      switch (C.As) {
+      case Lifted::Return:
+        EXPECT_EQ(Last.Opcode, NdOp::RETURN);
+        EXPECT_TRUE(Ret->Succs.empty());
+        ASSERT_GE(Ret->Ops.size(), 2U);
+        EXPECT_NE(Ret->Ops[Ret->Ops.size() - 2].Addr, 0x1005U);
+        break;
+      case Lifted::ReleaseThenReturn: {
+        // One block from the push through the RET, and no loop.
+        EXPECT_EQ(Function.Blocks.size(), 1U);
+        EXPECT_EQ(Ret->StartAddr, 0x1000U);
+        EXPECT_TRUE(Ret->Succs.empty());
+        EXPECT_EQ(Last.Opcode, NdOp::RETURN);
+        ASSERT_GE(Ret->Ops.size(), 2U);
+        const LowOp &Release = Ret->Ops[Ret->Ops.size() - 2];
+        EXPECT_EQ(Release.Addr, 0x1005U);
+        EXPECT_EQ(Release.Opcode, NdOp::INT_ADD);
+        ASSERT_EQ(Release.NumInputs, 2U);
+        EXPECT_EQ(Release.Output, Release.Inputs[0]);
+        EXPECT_EQ(Release.Inputs[1].Offset,
+                  Architecture == Arch::X64 ? 8U : 4U);
+        break;
+      }
+      case Lifted::Jump: {
+        EXPECT_EQ(Last.Opcode, NdOp::BRANCH);
+        ASSERT_EQ(Last.NumInputs, 1U);
+        EXPECT_EQ(Last.Inputs[0].Offset, 0x1006U);
+        const LowBlock *Label = blockAt(Function, 0x1006);
+        ASSERT_NE(Label, nullptr);
+        ASSERT_FALSE(Label->Ops.empty());
+        EXPECT_EQ(Label->Ops.back().Opcode, NdOp::RETURN);
+        break;
+      }
+      }
+    }
+}
 } // namespace

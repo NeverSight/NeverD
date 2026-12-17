@@ -36,6 +36,10 @@ std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
 }
 
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {
+  const auto Carrier = x86LinuxEntryCaptureBytes(Bytes);
+  if (Carrier != Bytes)
+    return std::string(Bytes == 1 ? "(uint8_t)" : "(uint16_t)") +
+           renderX86LinuxEntry(A, Register, Carrier);
   if (!isX86EntryGPR(A, Register, Bytes))
     throw std::invalid_argument("invalid x86 Linux entry register");
   // The compiler prologue has already installed the new frame pointer.

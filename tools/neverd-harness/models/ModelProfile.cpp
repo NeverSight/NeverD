@@ -9,9 +9,12 @@
 
 #include "ModelProfile.h"
 
+#include "ModelDefaults.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUuid>
@@ -67,6 +70,70 @@ QUrl ModelProfile::modelsEndpoint() const {
   return url;
 }
 
+QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
+  QJsonObject result;
+  int limit = 0;
+  const auto provider = entry["top_provider"].toObject();
+  for (const auto *field :
+       {"max_output_tokens", "max_completion_tokens", "outputTokenLimit"}) {
+    for (const int value : {entry[field].toInt(), provider[field].toInt()})
+      if (value > 0)
+        limit = limit ? std::min(limit, value) : value;
+  }
+  if (limit)
+    result["max_output_tokens"] = limit;
+  const auto effort = entry["effort"].toObject();
+  QJsonArray levels;
+  for (const auto &level : effort["supported_levels"].toArray()) {
+    if ((level == "low" || level == "medium" || level == "high" ||
+         level == "max") &&
+        !levels.contains(level))
+      levels.append(level);
+  }
+  if (!levels.isEmpty()) {
+    QJsonObject options{{"supported_levels", levels}};
+    if (levels.contains(effort["default_level"]))
+      options["default_level"] = effort["default_level"];
+    result["effort"] = options;
+  }
+  return result;
+}
+
+bool ModelProfile::officialDeepSeekChat() const {
+  return Protocol == ModelProtocol::ChatCompletions &&
+         isDeepSeekServer(endpoint());
+}
+
+bool ModelProfile::deepSeekChat() const {
+  return Protocol == ModelProtocol::ChatCompletions &&
+         (endpoint().host() == "api.deepseek.com" ||
+          Model.startsWith("deepseek-", Qt::CaseInsensitive) ||
+          Model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive));
+}
+
+QString ModelProfile::chatTokenField() const {
+  if (CompletionTokenField != "auto")
+    return CompletionTokenField;
+  return deepSeekChat() ? "max_tokens" : "max_completion_tokens";
+}
+
+int ModelProfile::chatOutputLimit() const {
+  return std::min(OutputTokens,
+                  Capabilities["max_output_tokens"].toInt(OutputTokens));
+}
+
+void ModelProfile::useShortReplyEffort(bool plainChat) {
+  if (ReasoningEffort == "off")
+    return;
+  const auto levels =
+      Capabilities["effort"].toObject()["supported_levels"].toArray();
+  const bool configured = !ReasoningEffort.isEmpty();
+  if (plainChat ? (levels.isEmpty() ? officialDeepSeekChat() || configured
+                                    : levels.contains("low"))
+                : configured)
+    ReasoningEffort = "low";
+}
+
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
   // Preserve the profile's analysis allowance and leave room for the
   // retained exchanges. Only a truncated summary may use the extra space.
@@ -75,11 +142,12 @@ int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
                                     model_limits::kCompactOutputDivisor));
   if (afterTruncation)
     return available;
+  const bool thinking = ReasoningEffort != "off" &&
+                        (officialDeepSeekChat() || !ReasoningEffort.isEmpty());
   const int initial =
-      ReasoningEffort.isEmpty()
-          ? model_limits::kCompactOutputTokens
-          : std::clamp(available / 2, model_limits::kCompactOutputTokens,
-                       model_limits::kReasoningCompactOutputTokens);
+      thinking ? std::clamp(available / 2, model_limits::kCompactOutputTokens,
+                            model_limits::kReasoningCompactOutputTokens)
+               : model_limits::kCompactOutputTokens;
   return std::min(initial, available);
 }
 qint64 ModelProfile::compactionThreshold() const {
@@ -161,14 +229,15 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
                      "integers, and the subtask depth cannot be negative.");
     return false;
   }
-  if (CompletionTokenField != "max_tokens" &&
+  if (CompletionTokenField != "auto" && CompletionTokenField != "max_tokens" &&
       CompletionTokenField != "max_completion_tokens") {
     error = Text::tr("Invalid output field for Chat Completions.");
     return false;
   }
   if (!ReasoningEffort.isEmpty() && ReasoningEffort != "low" &&
       ReasoningEffort != "medium" && ReasoningEffort != "high" &&
-      ReasoningEffort != "max") {
+      ReasoningEffort != "max" &&
+      !(ReasoningEffort == "off" && officialDeepSeekChat())) {
     error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
                      "server default.");
     return false;
@@ -188,19 +257,23 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
 }
 
 QJsonObject ModelProfile::toJson() const {
-  return {{"protocol", protocolName()},
-          {"url", BaseUrl},
-          {"model", Model},
-          {"credentialId", CredentialId},
-          {"contextTokens", ContextTokens},
-          {"followModelContext", FollowModelContext},
-          {"outputTokens", OutputTokens},
-          {"timeoutSeconds", TimeoutSeconds},
-          {"maxAgents", MaxAgents},
-          {"maxDepth", MaxDepth},
-          {"anthropicVersion", AnthropicVersion},
-          {"completionTokenField", CompletionTokenField},
-          {"reasoningEffort", ReasoningEffort}};
+  QJsonObject result{{"protocol", protocolName()},
+                     {"url", BaseUrl},
+                     {"model", Model},
+                     {"credentialId", CredentialId},
+                     {"contextTokens", ContextTokens},
+                     {"followModelContext", FollowModelContext},
+                     {"useModelDefaults", UseModelDefaults},
+                     {"outputTokens", OutputTokens},
+                     {"timeoutSeconds", TimeoutSeconds},
+                     {"maxAgents", MaxAgents},
+                     {"maxDepth", MaxDepth},
+                     {"anthropicVersion", AnthropicVersion},
+                     {"completionTokenField", CompletionTokenField},
+                     {"reasoningEffort", ReasoningEffort}};
+  if (!Capabilities.isEmpty())
+    result["capabilities"] = Capabilities;
+  return result;
 }
 
 std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
@@ -224,11 +297,12 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
-  if (value.contains("followModelContext") && !value["followModelContext"].isBool()) {
-    error = Text::tr("Wrong type for model configuration field: %1")
-                .arg("followModelContext");
-    return std::nullopt;
-  }
+  for (const char *key : {"followModelContext", "useModelDefaults"})
+    if (value.contains(key) && !value[key].isBool()) {
+      error = Text::tr("Wrong type for model configuration field: %1")
+                  .arg(QLatin1String(key));
+      return std::nullopt;
+    }
   result.FollowModelContext = value["followModelContext"].toBool();
   result.BaseUrl = value.value("url").toString(result.BaseUrl).trimmed();
   result.Model = value.value("model").toString().trimmed();
@@ -237,7 +311,16 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       value.value("anthropicVersion").toString(result.AnthropicVersion);
   result.CompletionTokenField =
       value.value("completionTokenField").toString(result.CompletionTokenField);
+  // Older settings always serialized the OpenAI default. Migrate it only
+  // on the official endpoint, not on gateways with an explicit override.
+  if (result.Protocol == ModelProtocol::ChatCompletions &&
+      result.CompletionTokenField == "max_completion_tokens" &&
+      result.endpoint().host() == "api.deepseek.com")
+    result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
+  if (result.officialDeepSeekChat() && result.ReasoningEffort == "medium")
+    result.ReasoningEffort = "high";
+  result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))
       return true;
@@ -261,6 +344,24 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   }
   if (!result.validate(error, false))
     return std::nullopt;
+
+  // Old clients wrote the generic pair even for an unconfigured model.
+  // An explicit false now protects a manual choice of those very numbers.
+  const bool legacy = !value.contains("useModelDefaults") &&
+                      !result.FollowModelContext &&
+                      result.ContextTokens == kDefaultContextTokens &&
+                      result.OutputTokens == kDefaultOutputTokens;
+  if (legacy || value["useModelDefaults"].toBool()) {
+    const auto limits =
+        modelDefaults(result.Model, QUrl(result.BaseUrl),
+                      legacy ? 0 : value["contextTokens"].toInt(),
+                      result.Capabilities.value("max_output_tokens").toInt());
+    if (limits.Known) {
+      result.UseModelDefaults = true;
+      result.ContextTokens = limits.ContextTokens;
+      result.OutputTokens = limits.OutputTokens;
+    }
+  }
   return result;
 }
 } // namespace neverd::harness

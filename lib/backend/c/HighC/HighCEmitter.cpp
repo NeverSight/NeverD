@@ -306,6 +306,15 @@ std::string memoryPointerCast(llvm::StringRef Type, llvm::StringRef Address,
 } // anonymous namespace
 
 namespace {
+/// Whether \p Id's C spelling needs the architecture's intrinsic headers.
+/// A trap instruction C names __builtin_trap is the compiler's own builtin,
+/// or the instruction as inline assembly, as LLVM C spells llvm.trap: no
+/// header declares either.
+bool intrinsicCNameNeedsHeader(Intrinsic Id) {
+  const char *Name = intrinsicCName(Id);
+  return Name && llvm::StringRef(Name) != "__builtin_trap";
+}
+
 /// Whether C takes the signature \p Func is emitted with, its debug
 /// information's where it has any (\p Declared), for a hosted program's
 /// main: an int result and no parameter, or argc and argv, and maybe envp,
@@ -1461,6 +1470,12 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                 ConflictingSourceNativeSignatures.insert(Name.str());
             } else if (!IsDefinedIdentifier && !Ex.IsIndirectCall) {
               ExternalCallSources[Name.str()].insert(ResolvedName);
+              // Another unit's routine is declared not to return only when
+              // every binding of its calls says it does not.
+              const auto [Effect, Fresh] =
+                  SourceCallTermination.emplace(Name.str(), Hint.DoesNotReturn);
+              if (!Fresh)
+                Effect->second = Effect->second && Hint.DoesNotReturn;
             }
             Targets.insert(Name.str());
             const SourceNativeDeclaration Declaration{
@@ -1702,7 +1717,7 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                                       Opts.Format == BinaryFormat::COFF);
       // The x87 helpers, collected with the unit's types, need no header.
       else if (Ex.IntrinsicId != Intrinsic::None && !IsX87Helper &&
-               (intrinsicCName(Ex.IntrinsicId) ||
+               (intrinsicCNameNeedsHeader(Ex.IntrinsicId) ||
                 x86MemoryIntrinsicUsesCHeader(Ex.IntrinsicId) ||
                 armIntrinsicUsesCHeader(Ex.IntrinsicId)))
         HasCIntrinsics = true;
@@ -1999,7 +2014,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     OS << mips::MIPS16ModeCPrelude;
   if (isMIPS(Opts.TheArch))
     OS << mips::BitCastCPrelude;
-  if (Opts.TheArch == Arch::AArch64 && NeedsAArch64RawCall)
+  if (wrapsRawAArch64Calls() && NeedsAArch64RawCall)
     OS << kAArch64PAuthCRawCallHeader;
   if (NeedsAArch64ResultStorageCall)
     OS << kResultCallCompilerContract;

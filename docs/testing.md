@@ -9095,6 +9095,17 @@ single-line paging without spreading return addresses across the function.
 `SessionCAPITest.CSourcePagesRetainCanonicalReturnAnchors` and the real worker's
 native mapping test verify x64 and AArch64 high-VA source rows through small
 pages, including return instruction addresses distinct from the function entry.
+`SessionCAPITest.PartialSource*` checks a refused instruction between two
+valid instructions, an undecodable site with and without a branch past it,
+and the distinction between paged navigation and strict IR/C admission.
+`SessionCAPITest.X86AsmDisplayDoesNotChangeSourceOrDisassembly` checks
+the two x86 spellings alongside unchanged GNU C templates and disassembly.
+Run `NeverDGuiLibraryView` for source positions and folding, and the
+`neverd-qt-tests` cases `inlineAssemblyFollowsTheImageUnlessOverridden`
+and `inlineAssemblySwitchesInTheOpenPseudocodeWindow` for General options
+and a live F5 view (the latter needs the real worker).
+`SessionCAPITest.ARecordedPrototypeSurvivesAnUnavailableBody` checks that a
+partial listing neither overrides a known prototype nor supplies a missing one.
 The controller's `tabFromCodeUsesSelectedInstruction` verifies that clicks and
 arrow keys take the assembly cursor along without focus or history changes, and
 both Tab directions; its optional native rows use the
@@ -13932,6 +13943,17 @@ cannot publish partial tables; a non-image-base relative table remains valid.
 and freshness after definition/provenance/root changes. `COFFTableBaseCLI.*`
 writes a minimal linked PE, verifies its decoded targets and invokes HighC and
 LLVM-to-C through the CLI, without depending on a platform linker.
+`COFFTableBase.SignedTwoLevel*` puts the index bytes and signed offsets
+inside the function extent with the anchor between cases. It checks negative
+offsets, repeated selectors and the absence of table bytes from the final
+code. A zero-extended slot, an out-of-range index, a signed upper-bound
+check, a relocation or a real branch into the table prevents recovery.
+Each case runs twice. In the first run slot zero decodes as no instruction,
+so the offsets stay data whether or not the dispatch is proved. In the second
+it decodes as `ret`, so the LEA of the offsets roots code in them: a proved
+dispatch removes that code and a refused one keeps it.
+The CLI fixture also recompiles and runs both C views for all six selectors
+when the test compiler is available.
 `COFFNarrowGuard.*` checks RVA tables whose selector is extended to 64 bits
 before a narrower unsigned check, as an MSVC SEH termination handler reads
 `movsxd rcx, dword ptr [rax]; cmp ecx, 5; ja`. Sign-extended 8-, 16- and

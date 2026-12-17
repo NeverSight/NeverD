@@ -14,6 +14,7 @@
 
 #include <QSet>
 #include <QTimer>
+#include <QUrl>
 #include <type_traits>
 
 namespace neverd::harness {
@@ -159,6 +160,11 @@ public:
   Q_INVOKABLE bool removeProject(const QString &directory,
                                  bool deleteRecords = false);
   Q_INVOKABLE bool selectProject(const QString &id);
+  Q_INVOKABLE bool exportSession(const QString &projectId,
+                                 const QString &sessionId,
+                                 const QString &sideChatId,
+                                 const QUrl &destination);
+  Q_INVOKABLE bool exportCurrentSession(const QString &fileName, bool side);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool restoreSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool deleteSession(const QString &projectId, const QString &id);
@@ -204,6 +210,9 @@ public:
   Q_INVOKABLE void testConnection(const QVariantMap &settings,
                                   const QString &key, bool clearKey);
   Q_INVOKABLE void cancelConnectionTest();
+  Q_INVOKABLE QVariantMap modelDefaults(const QString &model,
+                                        const QUrl &server, int serverContext,
+                                        int serverOutput) const;
   Q_INVOKABLE void requestModelContext(int requestId,
                                        const QVariantMap &settings,
                                        const QString &key, bool clearKey);
@@ -212,6 +221,11 @@ public:
                                     const QString &key, bool clearKey);
   Q_INVOKABLE void cancelModelList();
   Q_INVOKABLE bool sendRequest(const QString &objectId);
+  Q_INVOKABLE bool compactSession(bool side);
+  Q_INVOKABLE bool manageCompaction(bool side, const QString &runId,
+                                    const QString &action);
+  Q_INVOKABLE bool editMessage(const QString &id, const QString &text,
+                               bool side);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();
@@ -264,7 +278,8 @@ signals:
   void operationError(const QString &message);
   void notice(const QString &message);
   void modelSettingsSaved();
-  void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelContextResolved(int requestId, int tokens, const QString &error,
+                            const QVariantMap &capabilities);
   void modelListResolved(int requestId, const QVariantList &models,
                          const QString &error);
   void evidenceOpened(const QString &id, const QString &title);
@@ -272,6 +287,8 @@ signals:
 
 private:
   friend class SideChatClient;
+  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
+                          const QString &sideChatId);
   template <typename T> T call(const QString &name, const QJsonArray &args) {
     const auto result = request(name, args);
     if constexpr (!std::is_void_v<T>)
@@ -293,6 +310,7 @@ private:
   SideChatClient *Side = nullptr;
   QJsonValue Reply;
   qint64 RequestId = 0;
+  qint64 PendingDraftId = 0;
   bool Ready = false;
   bool Initialized = false;
   bool ReplyReceived = false;

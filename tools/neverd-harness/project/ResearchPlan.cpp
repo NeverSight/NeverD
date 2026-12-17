@@ -208,6 +208,27 @@ QJsonObject InvestigationNotes::snapshot() const {
       {"findings", Findings}, {"questions", Questions}, {"sources", Sources}};
 }
 
+bool InvestigationNotes::restore(const QJsonObject &state, QString &error) {
+  InvestigationNotes restored;
+  // Rebuild labels in receipt order, including the per-record aliases. Do
+  // not import these records into the new run's observed evidence.
+  const auto sources = state["sources"].toObject();
+  for (qsizetype i = 1; i <= sources.size(); ++i) {
+    const auto source = sources["R" + QString::number(i)].toObject();
+    restored.addSource(source["call_id"].toString(), source["tool"].toString(),
+                       source["evidence_id"].toString(),
+                       source["evidence_ids"].toArray());
+  }
+  if (!restored.update(state, error))
+    return false;
+  if (restored.snapshot() != state) {
+    error = "Invalid saved investigation notes.";
+    return false;
+  }
+  *this = std::move(restored);
+  return true;
+}
+
 InvestigationNotes::Submission
 InvestigationNotes::linkSubmission(QJsonArray findings) const {
   // A working note can support several destinations. Only record an inferred
@@ -336,7 +357,13 @@ bool ResearchPlan::read(const Project &project, const QString &session,
     error = "Invalid conversation identity.";
     return false;
   }
-  if (!QFileInfo::exists(file)) {
+  const QFileInfo info(file);
+  if (info.isSymLink() || info.isJunction() ||
+      (info.exists() && !info.isFile())) {
+    error = "Expected a regular conversation research plan.";
+    return false;
+  }
+  if (!info.exists()) {
     plan = {{"steps", QJsonArray{}}, {"questions", QJsonArray{}}};
     return true;
   }
@@ -344,8 +371,8 @@ bool ResearchPlan::read(const Project &project, const QString &session,
          validate(project, plan, error);
 }
 bool ResearchPlan::save(const Project &project, const QString &session,
-                        QJsonObject plan, const QString &runId,
-                        QString &error) {
+                        QJsonObject plan, const QString &runId, QString &error,
+                        const BeforeWrite &beforeWrite) {
   const auto file = path(project, session);
   if (file.isEmpty()) {
     error = "Invalid conversation identity.";
@@ -357,6 +384,8 @@ bool ResearchPlan::save(const Project &project, const QString &session,
   plan["runId"] = runId;
   plan["updatedAt"] =
       QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+  if (beforeWrite && !beforeWrite(plan))
+    return false;
   return ProjectStore::writeJson(file, plan, error);
 }
 } // namespace neverd::harness

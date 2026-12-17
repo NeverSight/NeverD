@@ -54,6 +54,15 @@ add_neverd_component_library(NeverDLoader
   Cxx/ItaniumRTTI.cpp
   Cxx/MicrosoftRTTI.cpp
   IDA/IDADatabase.cpp
+  CIL/CILCode.cpp
+  CIL/CILMetadata.cpp
+  CIL/CILNames.cpp
+  CIL/CILReferences.cpp
+  CIL/CILSignature.cpp
+  NE/NECode.cpp
+  NE/NEModule.cpp
+  Wasm/WasmCode.cpp
+  Wasm/WasmModule.cpp
   COFF/COFFLoader.cpp
   COFF/ControlFlowEntries.cpp
   COFF/COFFLoaderUtils.cpp
@@ -155,6 +164,7 @@ add_neverd_component_library(NeverDLoader
   ExceptionEdge.cpp
   Go/GoDeferInfo.cpp
   Go/GoFuncTable.cpp
+  Go/GoInterfaceMethods.cpp
   Go/GoModuleData.cpp
   Go/GoPclntab.cpp
   Go/GoRuntimeEH.cpp

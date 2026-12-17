@@ -47,8 +47,21 @@ namespace neverd {
 // Sub-pattern classification (shared with per-target compound resolvers)
 //===----------------------------------------------------------------------===//
 
+// Only SF == OF (N == V) represents signed >=. In particular, a normalized
+// read of one flag (flag != 0) is not a signed comparison. REP status packs
+// contain one such read per flag, each of which may have a different value.
+static bool comparesSignAndOverflow(const MedOp &Op, const TargetRegInfo &TRI) {
+  if (Op.NumInputs != 2 || Op.Inputs[0].Kind != MedVar::Flag ||
+      Op.Inputs[1].Kind != MedVar::Flag || TRI.FlagNF == TRI.FlagVF)
+    return false;
+  const auto A = Op.Inputs[0].RegOff;
+  const auto B = Op.Inputs[1].RegOff;
+  return (A == TRI.FlagNF && B == TRI.FlagVF) ||
+         (B == TRI.FlagNF && A == TRI.FlagVF);
+}
+
 SubPatInfo classifySubPat(const std::vector<MedOp> &Ops, const MedVar &Var,
-                          int SearchStart) {
+                          int SearchStart, const TargetRegInfo &TRI) {
   if (Var.Kind == MedVar::Flag)
     return {FlagSubPat::DirectFlag, Var.RegOff};
 
@@ -59,28 +72,13 @@ SubPatInfo classifySubPat(const std::vector<MedOp> &Ops, const MedVar &Var,
     if (Def.Opcode == NdOp::BOOL_NOT && Def.Inputs[0].Kind == MedVar::Flag)
       return {FlagSubPat::InvertedFlag, Def.Inputs[0].RegOff};
 
-    auto BothFlags = [](const MedOp &Op) {
-      return Op.NumInputs >= 2 &&
-             (Op.Inputs[0].Kind == MedVar::Flag ||
-              Op.Inputs[0].Kind == MedVar::Const) &&
-             (Op.Inputs[1].Kind == MedVar::Flag ||
-              Op.Inputs[1].Kind == MedVar::Const);
-    };
-    if (Def.Opcode == NdOp::INT_EQUAL && BothFlags(Def))
+    if (Def.Opcode == NdOp::INT_EQUAL && comparesSignAndOverflow(Def, TRI))
       return {FlagSubPat::FlagsEqual, 0};
-    if (Def.Opcode == NdOp::INT_NOTEQUAL && BothFlags(Def))
+    if (Def.Opcode == NdOp::INT_NOTEQUAL && comparesSignAndOverflow(Def, TRI))
       return {FlagSubPat::FlagsNotEqual, 0};
     break;
   }
   return {};
-}
-
-bool areBothFlags(const MedOp &Op) {
-  return Op.NumInputs >= 2 &&
-         (Op.Inputs[0].Kind == MedVar::Flag ||
-          Op.Inputs[0].Kind == MedVar::Const) &&
-         (Op.Inputs[1].Kind == MedVar::Flag ||
-          Op.Inputs[1].Kind == MedVar::Const);
 }
 
 namespace {
@@ -169,9 +167,9 @@ CondCode resolveCondFromChain(const std::vector<MedOp> &Ops,
       return TRI.singleFlagCond(Def.Inputs[0].RegOff, true);
 
     // Two-flag equality (generic: SF==OF on x86, N==V on ARM → SGE)
-    if (Def.Opcode == NdOp::INT_EQUAL && areBothFlags(Def))
+    if (Def.Opcode == NdOp::INT_EQUAL && comparesSignAndOverflow(Def, TRI))
       return CondCode::SGE;
-    if (Def.Opcode == NdOp::INT_NOTEQUAL && areBothFlags(Def))
+    if (Def.Opcode == NdOp::INT_NOTEQUAL && comparesSignAndOverflow(Def, TRI))
       return CondCode::SLT;
 
     // Compound flag patterns (architecture-specific dispatch)

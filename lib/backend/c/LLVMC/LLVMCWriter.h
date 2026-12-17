@@ -427,6 +427,8 @@ public:
   bool allocaStoreIsHidden(const llvm::AllocaInst *Slot,
                            const llvm::Value *Stored);
   bool instructionIsPrinted(const llvm::Instruction &Inst);
+  bool precedesInLayout(const llvm::BasicBlock *Earlier,
+                        const llvm::BasicBlock *Later) const;
   bool isPrintPassthrough(const llvm::BasicBlock *BB);
   const llvm::BasicBlock *printBranchTarget(const llvm::BasicBlock *To);
   /// A block that only computes one store and branches to \p Join. Null when
@@ -1383,6 +1385,7 @@ public:
   /// crosses slots): its named slots print as members of one record laid out
   /// exactly like the frame bytes, spelled `FrameRecordName.slot`.
   bool FrameRecord = false;
+  bool IndirectFrameRecord = false;
   std::string FrameRecordName;
   /// \p Slot's spelling: its name, or its member of the frame record.
   std::string slotText(const NamedFrameSlot &Slot) const;

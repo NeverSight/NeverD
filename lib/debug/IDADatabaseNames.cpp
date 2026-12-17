@@ -70,11 +70,14 @@ IDADatabaseNames::load(const std::filesystem::path &Path,
   for (const auto &Name : Names->Items)
     NameAt.emplace(Name.Address, &Name.Name);
   auto Context = std::unique_ptr<IDADatabaseNames>(new IDADatabaseNames());
+  // A function's name, where the image maps code; a name IDA made up from
+  // the address says no more than the address.
   for (const auto &Range : Functions->Items) {
     const auto Name = NameAt.find(Range.Start);
     if (Name == NameAt.end() || Name->second->empty() ||
-        !Img.isCodeAddress(normalizeCodeAddress(Range.Start, Img.Arch,
-                                                Img.Mode)))
+        !Img.isCodeAddress(
+            normalizeCodeAddress(Range.Start, Img.Arch, Img.Mode)) ||
+        isAutomaticNameOf(*Name->second, Range.Start))
       continue;
     FunctionSym Function;
     Function.Name = *Name->second;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(NeverDHarnessUi LANGUAGES CXX)
-  find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets LinguistTools)
+  find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Svg LinguistTools)
 endif()
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness")
@@ -13,7 +13,13 @@ set_target_properties(neverd-harness-ui PROPERTIES AUTOMOC ON
 target_compile_features(neverd-harness-ui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-ui PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui" "${harness_dir}")
-target_link_libraries(neverd-harness-ui PRIVATE Qt6::Widgets)
+target_link_libraries(neverd-harness-ui PRIVATE Qt6::Widgets Qt6::Svg)
+# Reuse the same Microsoft Codicon as the Harness chat command, including
+# in a plugin built without the workbench's main resource bundle.
+set(harness_icons "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-qt/resources/icons")
+qt_add_resources(neverd-harness-ui harness_launcher
+  PREFIX "/neverd-harness-ui/icons" BASE "${harness_icons}"
+  FILES "${harness_icons}/comment.svg")
 # The conversation's own catalogs, loaded for the workbench's language.
 file(GLOB harness_ui_translations CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")

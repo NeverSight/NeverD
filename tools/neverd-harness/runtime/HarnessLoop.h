@@ -15,6 +15,8 @@
 #include "project/ResearchPlan.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QMap>
 #include <QPair>
 #include <QSet>
@@ -24,6 +26,12 @@
 
 namespace neverd::harness {
 class AnswerSchema;
+/// Single-use, in-memory result of compacting a specific saved chat.
+struct PreparedChat {
+  QJsonObject Source;
+  QJsonArray Retained;
+  QString Summary;
+};
 struct RunBudget {
   int Steps = 0, Active = 0;
   // Ordinary conversations account for usage without a cumulative ceiling.
@@ -32,7 +40,11 @@ struct RunBudget {
   bool Estimated = false, LimitReached = false;
   // All loops in one reply share these counters. A goal can span replies.
   struct {
+    ChatPhases Phases;
     qint64 Input = 0, Output = 0, ModelMs = 0;
+    qint64 SummaryInput = 0, SummaryOutput = 0, Reasoning = 0;
+    int Summaries = 0;
+    bool ReasoningIncomplete = false, SummaryIncomplete = false;
     std::optional<qint64> Cached;
     bool Estimated = false, Incomplete = false, CacheIncomplete = false;
   } Turn;
@@ -42,6 +54,9 @@ class HarnessLoop final : public QObject {
 public:
   HarnessLoop(QString projectId, QString id, ModelProfile profile, QString key,
               std::shared_ptr<RunBudget> budget, QObject *parent = nullptr);
+  /// A loop destroyed while it runs, or while its tools close, returns its
+  /// share of the run budget.
+  ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath);
   void cancel();
   bool steer(const QString &inputId, const QString &text);
@@ -54,17 +69,40 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
-  QVariantMap contextUsage() const {
-    return Usage.toJson(Profile).toVariantMap();
+  std::optional<QByteArray> streamingChatBase() const;
+  QVariantMap contextUsage() const;
+  // The project root is supplied by the runtime, never by saved history.
+  QString ProjectDirectory;
+  bool prepareReport(const QString &reportId, const QByteArray &bytes,
+                     QString &error);
+  // A confirmed write in an unfinished session is already a tool turn.
+  bool canSubmitResult() const {
+    return !AllowTextContinuation ||
+           (!Usage.TextOnlyHistory &&
+            (!ReportPaths.isEmpty() || !ActivePlan.isEmpty() ||
+             Notes.hasNotes()));
   }
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
+  bool AllowTextContinuation = false;
+  bool CompactOnly = false;
+  bool PrepareOnly = false;
+  PreparedChat Prepared;
+  QString RejectedPrompt;
+  // Link a retained turn to its transcript without sending IDs to the model.
+  QString TranscriptRunId;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
+  /// Times a request that got no answer is sent again: a plain chat's, or a
+  /// research step's (model_limits).
+  int transientRetryLimit() const;
+  int ChatTurnLimitMs = model_limits::kMaxChatTurnMs;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
+  // Canonical object ID for an independent read. Empty means a barrier.
+  std::function<QString(const ModelToolCall &)> ReadObject;
   /// What the runtime still needs a submitted result to tell the user, or
   /// nothing. The model is answered with it in place of a delivery.
   std::function<QString(const QJsonObject &)> DeliveryRequest;
@@ -74,6 +112,8 @@ public:
     return SubmittedResult.value("review_error").toString();
   }
   bool updateInvestigation(const QJsonObject &changes, QString &error);
+  std::function<bool(QJsonObject &, QString &)> ReadPlan;
+  bool preparePlan(const QJsonObject &plan, QString &error);
   void recordPlan(const QJsonObject &plan);
   QString resolveEvidence(const QString &reference, QString &error) const;
   bool hasScriptResult(const QString &name) const {
@@ -93,61 +133,102 @@ signals:
 
 private:
   void next();
+  void appendText(const QString &text);
+  QString visibleDraft() const;
+  void finishChatTimeout(bool unfinishedText);
+  void finishOutputLimit(const QString &text, bool plainText);
+  void rejectInput(const QString &reason = {});
+  QJsonArray continuationInput(const QString &instructions) const;
+  bool needsTextOnlyHistory(const QJsonArray &groups) const;
+  bool acceptContinuation(ModelTurn &turn);
+  void sendTurn(const QString &instructions, const QJsonArray &input,
+                const QJsonArray &tools, const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
                      const QJsonArray &current) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
+  void scheduleRetry(const ModelTurn &turn);
+  void waitForRetry(QJsonObject event, int delay, int attempt);
+  bool startRetry();
+  bool endRetry(const QString &outcome);
   void beginCompaction(bool forReplay);
+  QString checkpointHint() const;
   void keepHistory(const QString &reason);
   void compactNext();
   void sendCheckpoint(ModelProfile profile, const QString &system,
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
+  QList<QJsonObject> interruptedResults() const;
+  bool prepareEffect(QJsonObject pending, QString &error);
+  void rememberReport(const QString &path);
+  bool restoreResearch(const QJsonObject &context, QString &error);
+  bool recoverEffect(QJsonObject &group, bool native, QString &error);
+  bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error);
-  QJsonObject contextSnapshot(const QString &answer,
-                              const QJsonArray &items) const;
+  QJsonObject contextSnapshot(const QString &answer, const QJsonArray &items,
+                              const QJsonObject &pending = {}) const;
   void describeResearchTools();
   void describeDecompilationRepresentations();
   void recordOperation(const ModelToolCall &call);
+  void queueObjectReads();
   void invokeNext();
   void finishText(const QString &text);
-  void finishModelFailure(const QString &text, const QString &error);
+  void finishModelFailure(const QString &text, const QString &error,
+                          bool outputLimited = false);
   void deliverSubmission();
   QJsonArray withInvestigation(QJsonArray history) const;
   QString requestInstructions() const;
   bool applySteering();
-  void complete(QString text, QString error = {});
+  void complete(QString text, QString error = {}, bool interrupted = false,
+                const QString &draft = {});
   bool audit(QJsonObject event);
   QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
   ModelProfile Profile;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
+  QByteArray ChatBase;
+  QString ContinuationPrefix;
+  qsizetype MatchingLength = 0;
+  bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool RebuiltThinkingReply = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
   QList<QJsonObject> Results;
   QSet<qsizetype> FinishedCalls;
+  enum class ToolSave { None, OnRetry, AfterBatch };
+  ToolSave PendingToolSave = ToolSave::None;
   qsizetype NextCall = 0;
-  int InFlightCalls = 0;
+  QSet<qsizetype> InFlightCalls;
+  // Only the first unblocked call per object competes for a slot.
+  QHash<QString, QList<qsizetype>> ReadQueues;
+  QMap<qsizetype, QString> ReadyReads;
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;
-  QString Checkpoint, CompactSource, CompactSummary;
+  QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
+  // The active task can carry small exact observations independently of
+  // the model's prose. Never ask the next summarizer to transcribe them.
+  QByteArray FileReadFacts, ReportPaths;
+  QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;
   qsizetype CompactRetryLimit = 0;
+  bool CompactRetryAfterLimit = false;
   bool CompactOutputLimited = false;
   qint64 CompactBeforeEstimate = 0;
   qint64 RequestReservation = 0, RequestEstimate = 0;
-  int Steps = 0, CompactRequests = 0;
+  int Steps = 0, CompactRequests = 0, SummaryRetries = 0;
   // Requests sent again in a row because the last one got no answer.
   int TransientRetries = 0;
+  QJsonObject Retry;
+  QElapsedTimer RetryClock;
   // One direction in this loop only. Shared goal accounting is independent.
   qint64 FirstInput = -1, ReplayInput = 0, UncachedReplayInput = 0;
-  bool ReplayCheckpoint = false, ReplayDeclined = false;
+  bool ReplayCheckpoint = false, CheckpointDeclined = false;
   struct ScriptProgress {
     int Calls = 0, Failures = 0, Timeouts = 0;
     qint64 Milliseconds = 0;
@@ -157,6 +238,7 @@ private:
   // Aliases live as long as the loop, including across context checkpoints.
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
+  bool ChatExpired = false;
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
@@ -171,6 +253,7 @@ private:
     bool Reminded = false;
   } PendingReview;
   QStringList PendingWork, BlockedWork;
+  QString ActivePlan;
   InvestigationNotes Notes;
   EvidenceReview Review;
   QSet<QString> ObservedEvidence;

@@ -1,0 +1,686 @@
+//===- WasmRecoveryTests.cpp - C of WebAssembly modules -------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The C of WebAssembly modules, read and compiled and run against the
+/// values the WebAssembly specification gives.
+//===----------------------------------------------------------------------===//
+
+#include "gtest/gtest.h"
+#include "loader/WasmModuleWriter.h"
+
+#include "neverd/pipeline/WasmRecovery.h"
+
+#include "llvm/ADT/SmallString.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
+#include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <optional>
+#include <string>
+
+using namespace wasm_test;
+
+namespace {
+
+constexpr uint8_t Get = 0x20, Set = 0x21, Const32 = 0x41;
+
+/// A module of functions, each a type index, locals and code, exported under
+/// \p Names; types are (i32 i32)->i32, (i32)->i32, (f64 f64)->f64,
+/// (f64)->f64, (f64)->i32 and (i32 i32 i32)->i32.
+Bytes module(const std::vector<std::tuple<uint8_t, Bytes, Bytes>> &Functions,
+             const std::vector<std::string> &Names) {
+  const Bytes Types = section(
+      1, vec({Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{F64}, {F64}}) + vec({{F64}}),
+              Bytes{FuncType} + vec({{F64}}) + vec({{F64}}),
+              Bytes{FuncType} + vec({{F64}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({{I32}})}));
+  Bytes Declared = unsignedLEB(Functions.size()), Bodies = Declared,
+        Exports = unsignedLEB(Names.size());
+  for (const auto &[Type, Locals, Code] : Functions) {
+    Declared.push_back(Type);
+    const Bytes Body = Locals + Code;
+    Bodies = Bodies + unsignedLEB(Body.size()) + Body;
+  }
+  for (size_t K = 0; K < Names.size(); ++K)
+    Exports = Exports + name(Names[K]) + Bytes{0x00} + unsignedLEB(K);
+  return header() + Types + section(3, Declared) + section(7, Exports) +
+         section(10, Bodies);
+}
+
+const Bytes NoLocals = {0x00};
+
+/// The module the tests read: each function a WebAssembly rule C's own
+/// operators would get wrong without care.
+Bytes arithmetic() {
+  return module(
+      {// add: i32.add wraps.
+       {0, NoLocals, {Get, 0, Get, 1, 0x6A, End}},
+       // fac: a loop.
+       {1,
+        {0x01, 0x01, I32},
+        {Const32, 1,       Set,  1,    0x02, 0x40, 0x03,    0x40, Get,
+         0,       Const32, 2,    0x48, 0x0D, 1,    Get,     1,    Get,
+         0,       0x6C,    Set,  1,    Get,  0,    Const32, 1,    0x6B,
+         Set,     0,       0x0C, 0,    End,  End,  Get,     1,    End}},
+       // divs and rems: traps, and INT_MIN % -1.
+       {0, NoLocals, {Get, 0, Get, 1, 0x6D, End}},
+       {0, NoLocals, {Get, 0, Get, 1, 0x6F, End}},
+       // rot: rotl masks its count.
+       {0, NoLocals, {Get, 0, Get, 1, 0x77, End}},
+       // fmin: NaN propagates and -0 is below +0.
+       {2, NoLocals, {Get, 0, Get, 1, 0xA4, End}},
+       // near: ties to even.
+       {3, NoLocals, {Get, 0, 0x9E, End}},
+       // sat: i32.trunc_sat_f64_s.
+       {4, NoLocals, {Get, 0, 0xFC, 0x02, End}},
+       // sel: select.
+       {5, NoLocals, {Get, 0, Get, 1, Get, 2, 0x1B, End}},
+       // twice: a call.
+       {1, NoLocals, {Get, 0, Get, 0, 0x10, 0, End}},
+       // trunc_s: i32.trunc_f64_s, which traps on NaN and out of range.
+       {4, NoLocals, {Get, 0, 0xAA, End}},
+       // whole: f64.trunc, toward zero and still a double.
+       {3, NoLocals, {Get, 0, 0x9D, End}}},
+      {"add", "fac", "divs", "rems", "rot", "fmin_", "near", "sat", "sel",
+       "twice", "trunc_s", "whole"});
+}
+
+std::string clang() {
+#ifdef NEVERD_TEST_CLANG
+  return NEVERD_TEST_CLANG;
+#else
+  auto Program = llvm::sys::findProgramByName("clang");
+  return Program ? *Program : std::string();
+#endif
+}
+
+/// A C unit clang builds into a temporary program.
+class Program {
+public:
+  explicit Program(std::string Compiler) : Compiler(std::move(Compiler)) {
+    EXPECT_FALSE(
+        llvm::sys::fs::createTemporaryFile("neverd-wasm", "c", Source));
+    EXPECT_FALSE(
+        llvm::sys::fs::createTemporaryFile("neverd-wasm", "exe", Binary));
+  }
+  ~Program() {
+    llvm::sys::fs::remove(Source);
+    llvm::sys::fs::remove(Binary);
+  }
+
+  /// Whether \p Unit builds at \p Level, into an object only unless
+  /// \p Link; Error says why not.
+  bool build(const std::string &Unit, llvm::StringRef Level, bool Link = true) {
+    {
+      std::error_code EC;
+      llvm::raw_fd_ostream Out(Source, EC);
+      if (EC) {
+        Error = EC.message();
+        return false;
+      }
+      Out << Unit;
+    }
+    llvm::SmallVector<llvm::StringRef, 8> Arguments = {Compiler, Level, Source,
+                                                       "-o", Binary};
+    if (!Link)
+      Arguments.push_back("-c");
+#ifndef _WIN32
+    else
+      Arguments.push_back("-lm");
+#endif
+    return llvm::sys::ExecuteAndWait(Compiler, Arguments, std::nullopt, {}, 120,
+                                     0, &Error) == 0;
+  }
+
+  /// The program's status, run with \p Argument.
+  int run(llvm::StringRef Argument) {
+    return llvm::sys::ExecuteAndWait(Binary, {Binary, Argument}, std::nullopt,
+                                     {}, 60, 0, &Error);
+  }
+
+  std::string Error;
+
+private:
+  std::string Compiler;
+  llvm::SmallString<128> Source, Binary;
+};
+
+TEST(WasmRecovery, FunctionsReadAsTheirCWithTheirSignatures) {
+  auto Result = neverd::recoverWasmSource(arithmetic());
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  EXPECT_NE(C.find("int32_t add(int32_t a0, int32_t a1)"), std::string::npos)
+      << C;
+  EXPECT_NE(C.find("double fmin_(double a0, double a1)"), std::string::npos)
+      << C;
+  // Division by zero and INT_MIN / -1 trap, each check a guard before the
+  // division rather than the division nested in it.
+  EXPECT_NE(C.find("__builtin_trap()"), std::string::npos) << C;
+  EXPECT_NE(C.find("if (a1 == 0) {\n        __builtin_trap();\n    }"),
+            std::string::npos)
+      << C;
+  EXPECT_NE(C.find("\n    return a0 / a1;\n"), std::string::npos) << C;
+  // A call names its callee, and no header is needed for a trap.
+  EXPECT_NE(C.find("add((int32_t)(a0), (int32_t)(a0))"), std::string::npos)
+      << C;
+  EXPECT_EQ(C.find("#include <arm_"), std::string::npos) << C;
+  ASSERT_EQ(Result->Functions.size(), 12u);
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+}
+
+TEST(WasmRecovery, TheCComputesWhatTheModuleComputes) {
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  auto Result = neverd::recoverWasmSource(arithmetic());
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  // Values the WebAssembly specification gives each function.
+  const std::string Driver = R"(
+#include <math.h>
+int main(void) {
+  if (add(2147483647, 1) != (int32_t)0x80000000) return 1;
+  if (fac(10) != 3628800 || fac(1) != 1) return 2;
+  if (divs(7, -2) != -3 || divs(-7, 2) != -3) return 3;
+  if (rems((int32_t)0x80000000, -1) != 0 || rems(-7, 2) != -1) return 4;
+  if (rot((int32_t)0x80000001, 33) != 3) return 5;
+  double m = fmin_(-0.0, 0.0);
+  if (m != 0.0 || !signbit(m) || !isnan(fmin_(NAN, 1.0))) return 6;
+  if (near(2.5) != 2.0 || near(3.5) != 4.0 || near(-2.5) != -2.0) return 7;
+  if (sat(1e20) != 2147483647 || sat(-1e20) != (int32_t)0x80000000 ||
+      sat(NAN) != 0 || sat(-1.9) != -1) return 8;
+  if (sel(10, 20, 0) != 20 || sel(10, 20, 5) != 10) return 9;
+  if (twice(21) != 42) return 10;
+  if (trunc_s(-2147483648.9) != (int32_t)0x80000000 ||
+      trunc_s(2147483647.9) != 2147483647 || trunc_s(-1.5) != -1) return 11;
+  double z = whole(-0.5);
+  if (whole(2.7) != 2.0 || whole(-2.7) != -2.0 || z != 0.0 || !signbit(z) ||
+      whole(1e300) != 1e300 || !isinf(whole(-INFINITY)) ||
+      !isnan(whole(NAN))) return 12;
+  return 0;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, BlockValuesTravelWithTheirBranches) {
+  // Values a block leaves, by br_table's default, by br_if, by an if's two
+  // arms, and two at once by a block of a type index, each with a value of
+  // the enclosing block beneath it.
+  const Bytes Types = section(
+      1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({}) + vec({{I32}, {I32}})}));
+  const Bytes Module =
+      header() + Types + section(3, vec({{0x00}, {0x01}, {0x02}, {0x02}})) +
+      section(7, vec({name("only") + Bytes{0x00, 0x00},
+                      name("nest") + Bytes{0x00, 0x01},
+                      name("pair") + Bytes{0x00, 0x02},
+                      name("brif") + Bytes{0x00, 0x03}})) +
+      section(
+          10,
+          vec({// block (result i32) 41 x br_table 0 end + 1
+               body({}, {0x02, I32, Const32, 41, Get, 0, 0x0E, 0x00, 0x00, End,
+                         Const32, 1, 0x6A, End}),
+               // 1000 + (a ? (b ? (b < c ? b : c) : 5) : c)
+               body({}, {Const32, 0xE8, 0x07, Get,  0,    0x04, I32,     Get,
+                         1,       0x04, I32,  Get,  1,    Get,  2,       Get,
+                         1,       Get,  2,    0x48, 0x1B, 0x05, Const32, 5,
+                         End,     0x05, Get,  2,    End,  0x6A, End}),
+               // block (type 3) a b (br_if 0 if a == 0) drop 9 end; a - b or
+               // a - 9
+               body({}, {0x02, 0x03, Get, 0, Get, 1, Get, 0, 0x45, 0x0D, 0x00,
+                         0x1A, Const32, 9, End, 0x6B, End}),
+               // block (result i32) a + 7 (br_if 0 if b > 0) * 3 end
+               body({}, {0x02, I32, Get, 0, Const32, 7, 0x6A, Get, 1, Const32,
+                         0, 0x4A, 0x0D, 0x00, Const32, 3, 0x6C, End, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  // The values WebAssembly's reference interpreter gives.
+  const std::string Driver = R"(
+int main(void) {
+  if (only(0) != 42 || only(5) != 42) return 1;
+  if (nest(0, 3, 8) != 1008 || nest(1, 0, 8) != 1005 ||
+      nest(1, 3, 8) != 1003 || nest(1, 9, -4) != 996) return 2;
+  if (pair(0, 5) != -5 || pair(10, 5) != 1) return 3;
+  if (brif(2, 1) != 9 || brif(2, 0) != 27) return 4;
+  return 0;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, LargeFunctionsKeepEveryLocalAndStackValue) {
+  // `last(x)` keeps x in the last of 5,000 locals across a loop's block;
+  // `deep()` leaves 1,100 ones on the stack across one and sums them;
+  // `busy(x)` makes 70,000 constants, each a temporary of its own, before
+  // it returns x: no temporary may be a local.
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+                      Bytes{FuncType} + vec({}) + vec({{I32}})}));
+  Bytes Deep;
+  for (unsigned K = 0; K < 1100; ++K)
+    Deep = Deep + Bytes{Const32, 1};
+  Deep = Deep + Bytes{0x03, 0x40, End};
+  for (unsigned K = 0; K + 1 < 1100; ++K)
+    Deep.push_back(0x6A);
+  Deep.push_back(End);
+  Bytes Busy;
+  for (unsigned K = 0; K < 70000; ++K)
+    Busy = Busy + Bytes{Const32, 5, 0x1A};
+  Busy = Busy + Bytes{Get, 0, End};
+  const Bytes Module = header() + Types +
+                       section(3, vec({{0x00}, {0x01}, {0x00}})) +
+                       section(7, vec({name("last") + Bytes{0x00, 0x00},
+                                       name("deep") + Bytes{0x00, 0x01},
+                                       name("busy") + Bytes{0x00, 0x02}})) +
+                       section(10, vec({body({unsignedLEB(5000) + Bytes{I32}},
+                                             {Get, 0, Set, 0x88, 0x27, 0x03,
+                                              0x40, End, Get, 0x88, 0x27, End}),
+                                        body({}, Deep), body({}, Busy)}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (last(7) != 7 || last(-3) != -3) return 1;
+  if (deep() != 1100) return 2;
+  if (busy(12345) != 12345) return 3;
+  return 0;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source.substr(0, 4000);
+    EXPECT_EQ(P.run(""), 0) << P.Error;
+  }
+}
+
+TEST(WasmRecovery, TheCTrapsWhereTheModuleTraps) {
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  auto Result = neverd::recoverWasmSource(arithmetic());
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  // Each argument runs one operation the module traps on; "none" runs
+  // operations at the edges that do not trap. A trap, an illegal
+  // instruction or a breakpoint, ends the program with status 99.
+  const std::string Driver = R"(
+#include <math.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+static void trapped(int signal) {
+  (void)signal;
+  _Exit(99);
+}
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  volatile int32_t zero = 0, minus = -1, low = (int32_t)0x80000000;
+  volatile double nan = NAN, high = 2147483648.0, under = -2147483649.0;
+  const char *what = argc > 1 ? argv[1] : "";
+  if (!strcmp(what, "div0")) return divs(1, zero);
+  if (!strcmp(what, "rem0")) return rems(1, zero);
+  if (!strcmp(what, "overflow")) return divs(low, minus);
+  if (!strcmp(what, "nan")) return trunc_s(nan);
+  if (!strcmp(what, "high")) return trunc_s(high);
+  if (!strcmp(what, "under")) return trunc_s(under);
+  return divs(low, 1) + rems(low, minus) + trunc_s(high - 1.0) -
+         (int32_t)0x80000000 - 2147483647;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run("none"), 0) << P.Error;
+    for (llvm::StringRef Trap :
+         {"div0", "rem0", "overflow", "nan", "high", "under"}) {
+      SCOPED_TRACE(Trap.str());
+      EXPECT_EQ(P.run(Trap), 99) << P.Error;
+    }
+  }
+}
+
+/// A module whose `dispatch(i, x)` calls slot i of its table with x: slots
+/// 1 and 2 hold `inc` and `dbl` of the call's type, slot 3 `pair` of
+/// another, slots 0 and 4 nothing.
+Bytes indirect() {
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+                      Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}})}));
+  const Bytes Elements = section(9, vec({Bytes{0x00, Const32, 0x01, End} +
+                                         vec({{0x00}, {0x01}, {0x02}})}));
+  return header() + Types + section(3, vec({{0x00}, {0x00}, {0x01}, {0x01}})) +
+         section(4, vec({{0x70, 0x00, 0x05}})) +
+         section(7, vec({name("inc") + Bytes{0x00, 0x00},
+                         name("dbl") + Bytes{0x00, 0x01},
+                         name("pair") + Bytes{0x00, 0x02},
+                         name("dispatch") + Bytes{0x00, 0x03}})) +
+         Elements +
+         section(10, vec({body({}, {Get, 0, Const32, 1, 0x6A, End}),
+                          body({}, {Get, 0, Const32, 2, 0x6C, End}),
+                          body({}, {Get, 0, Get, 1, 0x6A, End}),
+                          body({}, {Get, 1, Get, 0, 0x11, 0x00, 0x00, End})}));
+}
+
+TEST(WasmRecovery, AnIndirectCallChecksItsSlotAndCallsWithItsType) {
+  auto Result = neverd::recoverWasmSource(indirect());
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  // The call has the type the instruction names, and the carrier's
+  // pointer authentication stays out of the C.
+  EXPECT_NE(C.find("(int32_t (*)(int32_t))"), std::string::npos) << C;
+  EXPECT_EQ(C.find("__neverd_aarch64"), std::string::npos) << C;
+  EXPECT_NE(C.find("&inc"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+static void trapped(int signal) {
+  (void)signal;
+  _Exit(99);
+}
+int main(int argc, char **argv) {
+  signal(SIGILL, trapped);
+#ifdef SIGTRAP
+  signal(SIGTRAP, trapped);
+#endif
+  const char *what = argc > 1 ? argv[1] : "";
+  if (!strcmp(what, "null")) return dispatch(0, 5);
+  if (!strcmp(what, "type")) return dispatch(3, 5);
+  if (!strcmp(what, "last")) return dispatch(4, 5);
+  if (!strcmp(what, "past")) return dispatch(5, 5);
+  if (!strcmp(what, "negative")) return dispatch(-1, 5);
+  return dispatch(1, 5) != 6 || dispatch(2, 5) != 10;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run("none"), 0) << P.Error << C;
+    for (llvm::StringRef Trap : {"null", "type", "last", "past", "negative"}) {
+      SCOPED_TRACE(Trap.str());
+      EXPECT_EQ(P.run(Trap), 99) << P.Error;
+    }
+  }
+}
+
+TEST(WasmRecovery, AnImportedTableIsAnotherModulesStorage) {
+  // The same call through table `env.t`, which the host fills.
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+                      Bytes{FuncType} + vec({{I32}, {I32}}) + vec({{I32}})}));
+  const Bytes Module =
+      header() + Types +
+      section(2,
+              vec({name("env") + name("t") + Bytes{0x01, 0x70, 0x00, 0x02}})) +
+      section(3, vec({{0x01}})) +
+      section(7, vec({name("dispatch") + Bytes{0x00, 0x00}})) +
+      section(10, vec({body({}, {Get, 1, Get, 0, 0x11, 0x00, 0x00, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  ASSERT_EQ(Result->Functions.size(), 1u);
+  EXPECT_TRUE(Result->Functions[0].Refusal.empty())
+      << Result->Functions[0].Refusal;
+  // Its slots, their types and its size are all the host's.
+  EXPECT_NE(C.find("__asm__(\"t_size\")"), std::string::npos) << C;
+  EXPECT_NE(C.find("__asm__(\"t_types\")"), std::string::npos) << C;
+  EXPECT_NE(C.find("__asm__(\"t\")"), std::string::npos) << C;
+}
+
+TEST(WasmRecovery, AnImportIsTheHostsFunctionOfItsType) {
+  // `env.puts` of type (i32) -> i32, which `hello` calls with an address.
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}}),
+                      Bytes{FuncType} + vec({}) + vec({{I32}})}));
+  const Bytes Module =
+      header() + Types +
+      section(2, vec({name("env") + name("puts") + Bytes{0x00, 0x00}})) +
+      section(3, vec({{0x01}})) +
+      section(7, vec({name("hello") + Bytes{0x00, 0x01}})) +
+      section(10, vec({body({}, {Const32, 0x80, 0x08, 0x10, 0x00, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  // Not the C library's puts, which takes a pointer: the host's, apart.
+  EXPECT_NE(C.find("int32_t env_puts(int32_t)"), std::string::npos) << C;
+  EXPECT_NE(C.find("env_puts("), std::string::npos) << C;
+  EXPECT_EQ(C.find("<stdio.h>"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+  EXPECT_TRUE(P.build(C, "-O0", /*Link=*/false)) << P.Error << C;
+}
+
+/// A module with an imported global `g`, a global `h` that `g` sets, a
+/// global `k` of 5, data at 0x100 and 0x200, and a function that reads them
+/// and the byte at 0x150 between the data; its memory imported when
+/// \p ImportedMemory, else its own.
+Bytes globalsAndData(bool ImportedMemory) {
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}}) + vec({{I32}})}));
+  std::vector<Bytes> Imported = {name("env") + name("g") +
+                                 Bytes{0x03, I32, 0x00}};
+  if (ImportedMemory)
+    Imported.push_back(name("env") + name("memory") + Bytes{0x02, 0x00, 0x01});
+  Bytes Imports = unsignedLEB(Imported.size());
+  for (const Bytes &I : Imported)
+    Imports = Imports + I;
+  const Bytes Globals = section(6, vec({Bytes{I32, 0x01, 0x23, 0x00, End},
+                                        Bytes{I32, 0x01, Const32, 0x05, End}}));
+  // g + h + k + load8_u(a0 + 0x100) + load8_u(0x200) + load8_u(0x150)
+  const Bytes Code = {0x23, 0x00, 0x23, 0x01, 0x6A, 0x23, 0x02,    0x6A,
+                      Get,  0x00, 0x2D, 0x00, 0x80, 0x02, 0x6A,    Const32,
+                      0x00, 0x2D, 0x00, 0x80, 0x04, 0x6A, Const32, 0x00,
+                      0x2D, 0x00, 0xD0, 0x02, 0x6A, End};
+  const Bytes Data = section(
+      11, vec({Bytes{0x00, Const32, 0x80, 0x02, End} + vec({{'h'}, {'i'}}),
+               Bytes{0x00, Const32, 0x80, 0x04, End} + vec({{'x'}})}));
+  return header() + Types + section(2, Imports) + section(3, vec({{0x00}})) +
+         (ImportedMemory ? Bytes{} : section(5, vec({{0x00, 0x01}}))) +
+         Globals +
+         section(7, vec({name("peek") + Bytes{0x00, 0x00},
+                         name("h") + Bytes{0x03, 0x01},
+                         name("k") + Bytes{0x03, 0x02}})) +
+         section(10, vec({body({}, Code)})) + Data;
+}
+
+TEST(WasmRecovery, DataAndGlobalsHoldOnlyWhatTheModuleStates) {
+  auto Result = neverd::recoverWasmSource(globalsAndData(false));
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  // The import is another module's storage, with no value of this one's.
+  EXPECT_NE(C.find("__asm__(\"g\")"), std::string::npos) << C;
+  EXPECT_EQ(C.find("uint32_t g;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("uint32_t g ="), std::string::npos) << C;
+  // h's first value is g's, which the module does not know: no value.
+  EXPECT_EQ(C.find("uint32_t h"), std::string::npos) << C;
+  EXPECT_NE(C.find("uint32_t k = 5;"), std::string::npos) << C;
+  // The data's bytes; the module's own memory starts zero, so the byte
+  // between the segments is a zero object.
+  EXPECT_NE(C.find("= 0x78;"), std::string::npos) << C;
+  EXPECT_NE(C.find("uint8_t byte_150;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("*(uint8_t *)0x150"), std::string::npos) << C;
+}
+
+TEST(WasmRecovery, AnImportedMemoryHoldsOnlyTheSegmentsBytes) {
+  auto Result = neverd::recoverWasmSource(globalsAndData(true));
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  // The segments' bytes; the byte between them is the host's, read where
+  // it is, with no value.
+  EXPECT_NE(C.find("= 0x78;"), std::string::npos) << C;
+  EXPECT_NE(C.find("*(uint8_t *)0x150"), std::string::npos) << C;
+  EXPECT_EQ(C.find("byte_150"), std::string::npos) << C;
+}
+
+TEST(WasmRecovery, MemoryGrowsWithinItsMaximum) {
+  // A memory of one page, at most four; `size` and `grow` of it.
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({}) + vec({{I32}}),
+                      Bytes{FuncType} + vec({{I32}}) + vec({{I32}})}));
+  const Bytes Module = header() + Types + section(3, vec({{0x00}, {0x01}})) +
+                       section(5, vec({{0x01, 0x01, 0x04}})) +
+                       section(7, vec({name("size") + Bytes{0x00, 0x00},
+                                       name("grow") + Bytes{0x00, 0x01}})) +
+                       section(10, vec({body({}, {0x3F, 0x00, End}),
+                                        body({}, {Get, 0, 0x40, 0x00, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  EXPECT_NE(C.find("memory0_pages = 1;"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  const std::string Driver = R"(
+int main(void) {
+  if (size() != 1 || grow(2) != 1 || size() != 3) return 1;
+  if (grow(2) != -1 || size() != 3) return 2;
+  if (grow(1) != 3 || size() != 4 || grow(0) != 4) return 3;
+  return 0;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
+}
+
+TEST(WasmRecovery, BulkMemoryIsTheCLibrarysMoveAndSet) {
+  // `copy(d, s, n)` is memory.copy and `fill(d, v, n)` memory.fill.
+  const Bytes Types =
+      section(1, vec({Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({})}));
+  const Bytes Module =
+      header() + Types + section(3, vec({{0x00}, {0x00}})) +
+      section(5, vec({{0x00, 0x01}})) +
+      section(7, vec({name("copy") + Bytes{0x00, 0x00},
+                      name("fill") + Bytes{0x00, 0x01}})) +
+      section(
+          10,
+          vec({body({}, {Get, 0, Get, 1, Get, 2, 0xFC, 0x0A, 0x00, 0x00, End}),
+               body({}, {Get, 0, Get, 1, Get, 2, 0xFC, 0x0B, 0x00, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  const std::string &C = Result->Source;
+  for (const auto &F : Result->Functions)
+    EXPECT_TRUE(F.Refusal.empty()) << F.Name << ": " << F.Refusal;
+  EXPECT_NE(C.find("memmove("), std::string::npos) << C;
+  EXPECT_NE(C.find("memset("), std::string::npos) << C;
+  EXPECT_NE(C.find("<string.h>"), std::string::npos) << C;
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  Program P(Compiler);
+#ifdef __linux__
+  // Linear memory where the C reads it: a page at 0x10000.
+  const std::string Driver = R"(
+#include <sys/mman.h>
+int main(void) {
+  unsigned char *m = mmap((void *)0x10000, 0x10000, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+                          -1, 0);
+  if (m != (unsigned char *)0x10000)
+    return 2;
+  for (int i = 0; i < 256; ++i)
+    m[i] = (unsigned char)i;
+  copy(0x10010, 0x10000, 64);
+  for (int i = 0; i < 64; ++i)
+    if (m[0x10 + i] != i)
+      return 3;
+  fill(0x10200, 0x1AB, 8);
+  for (int i = 0; i < 8; ++i)
+    if (m[0x200 + i] != 0xAB || m[0x208] != 0)
+      return 4;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(C + Driver, Level)) << P.Error << C;
+    EXPECT_EQ(P.run(""), 0) << P.Error << C;
+  }
+#else
+  EXPECT_TRUE(P.build(C, "-O0", /*Link=*/false)) << P.Error << C;
+#endif
+}
+
+TEST(WasmRecovery, AFunctionItCannotLowerIsNamedNotGuessed) {
+  // memory.size, and a load from a 64-bit memory, refuse their functions
+  // alone.
+  const Bytes Types = section(1, vec({Bytes{FuncType} + vec({}) + vec({})}));
+  const Bytes Module =
+      header() + Types + section(3, vec({{0x00}, {0x00}, {0x00}})) +
+      section(5, vec({{0x04, 0x01}})) +
+      section(7, vec({name("plain") + Bytes{0x00, 0x00},
+                      name("size") + Bytes{0x00, 0x01},
+                      name("wide") + Bytes{0x00, 0x02}})) +
+      section(10, vec({body({}, {End}), body({}, {0x3F, 0x00, 0x1A, End}),
+                       body({}, {0x42, 0x00, 0x28, 0x02, 0x00, 0x1A, End})}));
+  auto Result = neverd::recoverWasmSource(Module);
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  ASSERT_EQ(Result->Functions.size(), 3u);
+  EXPECT_TRUE(Result->Functions[0].Refusal.empty());
+  EXPECT_EQ(Result->Functions[1].Name, "size");
+  EXPECT_NE(Result->Functions[1].Refusal.find("memory.size"), std::string::npos)
+      << Result->Functions[1].Refusal;
+  // Each names where its code lies: its first instruction.
+  EXPECT_EQ(Module.at(Result->Functions[1].CodeOffset), 0x3F);
+  EXPECT_EQ(Module.at(Result->Functions[2].CodeOffset), 0x42);
+  EXPECT_EQ(Result->Functions[2].Name, "wide");
+  EXPECT_NE(Result->Functions[2].Refusal.find("64-bit memory"),
+            std::string::npos)
+      << Result->Functions[2].Refusal;
+  EXPECT_NE(Result->Source.find("void plain(void)"), std::string::npos)
+      << Result->Source;
+  EXPECT_EQ(Result->Source.find("size("), std::string::npos) << Result->Source;
+  EXPECT_EQ(Result->Source.find("wide("), std::string::npos) << Result->Source;
+}
+
+} // namespace

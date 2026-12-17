@@ -53,6 +53,9 @@ struct X86LinuxCall {
   enum class Stack : uint8_t { None, Callback, Interrupt, SoftIRQ };
   Stack Transfer = Stack::None;
   uint16_t ResultBytes = 4;
+  // putuser.S has two entry points. Only the checked entry uses BX.
+  enum class Store : uint8_t { None, Checked, Unchecked };
+  Store UserStore = Store::None;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of
@@ -61,10 +64,24 @@ struct X86LinuxCalls {
   llvm::DenseMap<va_t, X86LinuxCall> Direct;
   llvm::DenseSet<va_t> Pairs;
   std::optional<va_t> XenTrampoline;
+  std::optional<va_t> ExceptionReturn;
+  // idtentry_body and the Xen pop/pop/jump shim have no return PC.
+  struct ExceptionFrame {
+    va_t Site;
+    va_t Target;
+    unsigned Words;
+    bool Tail;
+  };
+  llvm::DenseMap<va_t, ExceptionFrame> ExceptionFrames;
+  const ExceptionFrame *exceptionTransfer(va_t Entry, const MedOp &Op) const;
   llvm::DenseSet<va_t> TaskPrinters;
-  std::optional<X86LinuxCall>
-  siteCall(const MedFunc &Caller, const MedBlock &Block, const MedOp &Call,
-           std::optional<uint64_t> XenSelector) const;
+  std::optional<X86LinuxCall> siteCall(const MedFunc &Caller,
+                                       const MedBlock &Block, const MedOp &Call,
+                                       std::optional<uint64_t> XenSelector,
+                                       bool Source) const;
+  /// A selector carried through a preserved register can become an
+  /// exact integer only after SSA copy and constant propagation.
+  void refineXenArguments(MedFunc &Func) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *
@@ -91,7 +108,7 @@ struct X86LinuxCalls {
              ABI == Contract::PageStore;
     }
 
-    llvm::ArrayRef<uint64_t> argumentRegisters() const;
+    llvm::ArrayRef<uint64_t> argumentRegisters(Arch A) const;
 
     // PVOP_VCALL uses the ordinary caller-saved set. A native initializer
     // that happens to preserve more registers is not a slot-wide guarantee.
@@ -129,8 +146,13 @@ struct X86LinuxCalls {
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 
+/// The bound putuser.S definition, including its inner entry. The result
+/// is a status word, independent of the width of the incoming accumulator.
+bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
+
 /// A checked linked declaration. This excludes thunks with a separate ABI.
-bool isX86LinuxNullaryVoidHelper(const BinaryImage &Image, va_t Target);
+bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
+                             bool ReturnsWord);
 
 /// An exact linked void helper, including when the selected module has
 /// no call-argument pass for the omitted body.
@@ -148,8 +170,8 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// Preserve a word recheck on an x86 kernel warning or fatal guard.
-void markX86LinuxGuardReads(MedFunc &Func);
+/// Preserve repeated guard reads and discarded post-write readbacks.
+void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch);
 
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.

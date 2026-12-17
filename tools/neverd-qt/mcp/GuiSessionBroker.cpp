@@ -231,10 +231,17 @@ void GuiSessionBroker::handle(QLocalSocket *socket,
       return;
     }
     clients_[socket].authenticated = true;
+    // Only the workbench's worker knows which optional reads it implements.
+    // Never publish its unrelated (including write) capabilities.
+    QJsonArray reads;
+    for (const auto &operation : neverd::gui::sharedSessionReads())
+      if (workerCapabilities_.contains(operation))
+        reads.append(operation);
     write(socket, {{"type", "hello"},
                    {"protocol_major", 1},
                    {"protocol_minor", 0},
                    {"engine_version", "gui-session"},
+                   {"optional_reads", reads},
                    {"capabilities",
                     QJsonArray{"read_only", "selection", "navigation"}}});
     return;

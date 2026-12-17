@@ -79,6 +79,14 @@ placeSourceParameters(Arch A, BinaryFormat F, const TypeRef &ReturnType,
                       std::optional<unsigned> FixedCount = std::nullopt,
                       InstructionMode EntryMode = InstructionMode::Default);
 
+/// The placement of the parameters \p ParamTypes of Go code compiled for Go's
+/// internal register ABI on \p A (SourceParameterPlacementGo.cpp): each
+/// argument's scalars in Go's next registers when all of them fit, else the
+/// whole argument on the stack.  None on a target Go passes no register
+/// arguments on.
+std::optional<SourceParameterPlacement>
+placeGoParameters(Arch A, llvm::ArrayRef<TypeRef> ParamTypes);
+
 /// The placement of the parameters \p ParamTypes of an i386 function whose
 /// debug information says where they enter it, \p Entries
 /// (FunctionSym::ParamEntryLocations): one in a register in it, and those in

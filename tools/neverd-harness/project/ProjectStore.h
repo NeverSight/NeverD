@@ -1,4 +1,5 @@
-//===- ProjectStore.h - Harness project persistence ---------------*- C++ -*-===//
+//===- ProjectStore.h - Harness project persistence ---------------*- C++
+//-*-===//
 //
 // NeverD Decompiler
 //
@@ -10,6 +11,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_PROJECT_PROJECTSTORE_H
 #define NEVERD_TOOLS_HARNESS_PROJECT_PROJECTSTORE_H
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -73,10 +75,26 @@ public:
                         QString &error);
   static bool relocateObject(Project &project, const QString &objectId,
                              const FingerprintResult &input, QString &error);
+  /// Brings the shared files of the NeverD project beside \p from (what a
+  /// repository holds of it: load options and asserted function modes,
+  /// names, comments, types) to the project folder beside \p to, so that a
+  /// relocated file keeps them. Each user's own files (undo history, the
+  /// writer lock) stay. Nothing is brought when \p to has a project folder
+  /// already, which is then that file's own. \p carried lists the files
+  /// brought; false with \p error when one could not be written.
+  static bool carryNeverDProject(const QString &from, const QString &to,
+                                 QStringList &carried, QString &error);
+  // A caller binding an interrupted chat to its saved context can take
+  // the digest of the bytes already being read or committed.
   static bool readJson(const QString &path, QJsonObject &value, QString &error,
-                       bool optional = false);
+                       bool optional = false, QByteArray *digest = nullptr);
   static bool writeJson(const QString &path, const QJsonObject &value,
-                        QString &error);
+                        QString &error, QByteArray *digest = nullptr);
+  static QString reportPath(const QString &runId, const QString &reportId);
+  /// Reconcile an interrupted creation. A missing file is not a receipt.
+  static bool verifyReport(const QString &directory, const QString &runId,
+                           const QJsonObject &pending, QString &verifiedPath,
+                           QString &error);
   static bool readConversation(const Project &project, QJsonObject &value,
                                QString &error, const QString &sessionId = {});
   static bool saveConversation(const Project &project, const QJsonObject &value,

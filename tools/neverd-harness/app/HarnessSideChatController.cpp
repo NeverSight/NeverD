@@ -69,6 +69,11 @@ void HarnessController::connectSideChat(SideChat *chat,
   });
   connect(chat, &SideChat::operationError, this,
           &HarnessController::operationError);
+  connect(chat, &SideChat::compacted, this,
+          [this, chat](const QString &result) {
+            if (sideChat() == chat)
+              emit notice(result);
+          });
   connect(chat, &SideChat::titleChanged, this, [this, session] {
     if (session == activeSession())
       emit sideChatsChanged();
@@ -209,6 +214,22 @@ bool HarnessController::createSideChat() {
       }
     }
   }
+  // A fork inherits the conversation, not the parent's in-flight updates
+  // or the obligation to reconcile its separate research-plan.json.
+  context.remove("activePlan");
+  context.remove("investigationNotes");
+  auto groups = context.value("groups").toArray();
+  for (qsizetype i = 0; i < groups.size(); ++i) {
+    auto group = groups.at(i).toObject();
+    if (!group.contains("pendingEffect"))
+      continue;
+    group.remove("pendingEffect");
+    group["items"] = QJsonArray{
+        ProviderCodec::message("user", group["prompt"].toString()),
+        ProviderCodec::message("assistant", group["answer"].toString())};
+    groups[i] = group;
+    context["groups"] = groups;
+  }
   if (!chat->inherit(activeConversation(), context, error)) {
     emit operationError(error);
     return false;
@@ -271,6 +292,8 @@ bool HarnessController::submitSideRequest(const QString &mode) {
       emit operationError(error);
     return false;
   }
+  if (mode == "queue" && !chat->pendingInputs().isEmpty())
+    chat->chatRuntime()->discardCompaction();
   return true;
 }
 void HarnessController::quoteSideAnswer(const QString &messageId) {

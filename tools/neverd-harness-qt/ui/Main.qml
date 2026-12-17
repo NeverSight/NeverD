@@ -149,6 +149,20 @@ ApplicationWindow {
     }
     onClosing: close => { close.accepted = backend.prepareClose() }
 
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !settingsDialog.visible
+        onActivated: {
+            if (!details.findInFocusedChat()) mainChat.findInChat()
+        }
+    }
+    function zoomReading(step) {
+        zoomNotice.pixels = appearance.adjustReadingSize(step)
+        zoomNotice.restart()
+    }
+    Shortcut { enabled: !settingsDialog.visible; sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.zoomReading(1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+-"; onActivated: window.zoomReading(-1) }
+    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
@@ -194,7 +208,11 @@ ApplicationWindow {
         spacing: 0
         enabled: !startupError
         ProjectSidebar {
-            Layout.preferredWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+            id: projectSidebar
+            objectName: "projectSidebar"
+            Layout.preferredWidth: splitter.sidebarWidth
+            Layout.minimumWidth: splitter.sidebarWidth
+            Layout.maximumWidth: splitter.sidebarWidth
             Layout.fillHeight: true
             backend: controller
             windowActive: window.active
@@ -217,7 +235,63 @@ ApplicationWindow {
                 window.popupAt(unavailableMenu, origin)
             }
         }
-        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.softLine }
+        Rectangle {
+            id: splitter
+            Layout.fillHeight: true
+            Layout.preferredWidth: 1
+            z: 1
+            color: grip.pressed || grip.containsMouse ? Theme.accent : Theme.softLine
+            // The saved preference survives temporary constraints, e.g. a
+            // narrower window or a docked side chat.
+            readonly property int automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+            readonly property int maxWidth: Math.min(Theme.sidebarMaximumWidth,
+                shell.width - width - Theme.conversationMinimumWidth - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
+            readonly property int sidebarWidth: bounded(grip.dragWidth || appearance.preferences.sidebarWidth || automaticWidth)
+            function bounded(value) {
+                return Math.max(Theme.sidebarMinimumWidth, Math.min(maxWidth, Math.round(value)))
+            }
+            function save(value) {
+                const error = appearance.save(Object.assign({}, appearance.preferences, {sidebarWidth: value}))
+                if (error) {
+                    window.noticeText = error
+                    noticeTimer.restart()
+                }
+            }
+            // Keep the hairline, but give the pointer a wider target on both
+            // sides. Track in shell coordinates so moving the grip never
+            // feeds its own displacement back into the drag.
+            MouseArea {
+                id: grip
+                objectName: "projectSidebarResize"
+                anchors.centerIn: parent
+                width: 9
+                height: parent.height
+                cursorShape: Qt.SplitHCursor
+                hoverEnabled: true
+                preventStealing: true
+                property real pressX
+                property int pressWidth
+                property int dragWidth: 0
+                onPressed: mouse => {
+                    pressX = mapToItem(shell, mouse.x, mouse.y).x
+                    pressWidth = projectSidebar.width
+                }
+                onPositionChanged: mouse => {
+                    if (!pressed) return
+                    const dx = mapToItem(shell, mouse.x, mouse.y).x - pressX
+                    dragWidth = splitter.bounded(pressWidth + (projectSidebar.x < splitter.x ? dx : -dx))
+                }
+                onReleased: {
+                    if (dragWidth && dragWidth !== pressWidth) splitter.save(dragWidth)
+                    dragWidth = 0
+                }
+                onCanceled: dragWidth = 0
+                onDoubleClicked: {
+                    dragWidth = 0
+                    splitter.save(0)
+                }
+            }
+        }
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -251,8 +325,8 @@ ApplicationWindow {
                         text: (backend.activeProject.name || "")
                               + (backend.activeProject.sessionTitle ? "  /  " + backend.activeProject.sessionTitle : "")
                         color: window.active ? Theme.text : Theme.secondary
-                        font.weight: Font.DemiBold
-                        font.pointSize: Theme.titlePointSize
+                        font.weight: Font.Medium
+                        font.pointSize: Theme.basePointSize
                         elide: Text.ElideRight
                     }
                     RowLayout {
@@ -260,12 +334,19 @@ ApplicationWindow {
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        spacing: 3
+                        spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
+                        ActionButton {
+                            visible: mainChat.canFind
+                            glyph: "search"
+                            hint: qsTranslate("ChatFindBar", "Find in chat")
+                            onClicked: mainChat.findInChat()
+                        }
                         ActionButton {
                             visible: titleActions.inProject
                             text: window.width >= 1000 ? qsTr("Goal") : ""
                             glyph: "bookmark"
+                            compactFace: true
                             hint: qsTr("Set a persistent goal…")
                             checked: backend.goal.status === "active"
                             onClicked: goalEditor.open()
@@ -313,7 +394,7 @@ ApplicationWindow {
                             visible: !!backend.activeId
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: Theme.iconSize
-                            Layout.rightMargin: Theme.spaceTiny
+                            Layout.rightMargin: Theme.spaceSmall
                             color: Theme.softLine
                         }
                         WindowControl { kind: "minimize"; frame: windowFrame; appWindow: window; Layout.fillHeight: true }
@@ -329,6 +410,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Conversation {
+                            id: mainChat
                             anchors.fill: parent
                             backend: controller
                             onCreateRequested: createDialog.open()
@@ -336,14 +418,23 @@ ApplicationWindow {
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
                             onModelSettingsRequested: window.showModelSettings()
-                            onGoalRequested: goalEditor.open()
+                            onGoalRequested: objective => goalEditor.openWithObjective(objective)
+                            onSettingsRequested: window.showSettings()
+                            onPanelRequested: kind => window.openSide(kind,
+                                ["progress", "evidence", "memory"].includes(kind) ? backend.selectedObjectId : "")
                             onContextRequested: window.showContextPicker(false)
                         }
                         // What the application reports while it works, and
                         // what an action just did: a note that leaves again.
                         Rectangle {
                             id: notice
-                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…") : window.noticeText
+                            Timer {
+                                id: zoomNotice
+                                property int pixels: 0
+                                interval: 1500
+                            }
+                            readonly property string message: backend.busy ? qsTr("Reading file fingerprints…")
+                                : zoomNotice.running ? qsTr("Reading size · %1 px").arg(zoomNotice.pixels) : window.noticeText
                             visible: message.length > 0
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
@@ -398,6 +489,7 @@ ApplicationWindow {
         backend: controller
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
+        onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         currentView: window.sideIndex
         onViewSelected: index => window.selectSide(index)
         onViewDismissed: index => window.dismissSide(index)
@@ -430,6 +522,11 @@ ApplicationWindow {
         property string sessionId
         property string sessionTitle
         property bool busy
+        ThemedMenuItem {
+            objectName: "exportSession"
+            text: qsTr("Export conversation…")
+            onTriggered: exportDialog.showFor(sessionMenu.projectId, sessionMenu.sessionId, "")
+        }
         ThemedMenuItem {
             visible: sessionMenu.busy
             enabled: false
@@ -527,6 +624,24 @@ ApplicationWindow {
         id: guiFileDialog
         title: qsTr("Select the NeverD workbench executable")
         onAccepted: settingsDialog.setWorkbenchPath(backend.pathFromUrl(selectedFile.toString()))
+    }
+    FileDialog {
+        id: exportDialog
+        objectName: "exportSessionDialog"
+        property string projectId
+        property string sessionId
+        property string sideChatId
+        function showFor(project, session, side) {
+            projectId = project
+            sessionId = session
+            sideChatId = side
+            open()
+        }
+        title: qsTr("Export conversation…")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("Markdown files (*.md *.markdown)")]
+        defaultSuffix: "md"
+        onAccepted: backend.exportSession(projectId, sessionId, sideChatId, selectedFile)
     }
     FileDialog {
         id: memoryFileDialog
@@ -689,6 +804,7 @@ ApplicationWindow {
         backend: controller
         onChooseWorkbench: guiFileDialog.open()
         onOpenModel: window.showModelSettings()
+        onExportRequested: (projectId, sessionId) => exportDialog.showFor(projectId, sessionId, "")
         onDeleteRequested: (projectId, sessionId, title) => window.confirmDeleteSession(projectId, sessionId, title)
     }
     Sheet {

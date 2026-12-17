@@ -4869,6 +4869,24 @@ TEST(SourceCallReturnReads, RepeatedReadsShareCompleteByteHistories) {
       << Error;
 }
 
+TEST(SourceCallReturnReads, ALargeFunctionGetsWorkForEachOperation) {
+  // The proof's linear passes visit every operation, of which long runs of
+  // wide vector code have hundreds of thousands. The shared budget alone
+  // runs out before the proof starts; the function's own share does not.
+  auto Func = observedCallSlot();
+  auto &Ops = Func.Blocks[0].Ops;
+  Ops.erase(Ops.begin() + 5);
+  Ops.back().Inputs[0] = MedVar::makeConst(0, 8);
+  Ops.insert(Ops.begin() + 1, limits::ir::kSourceCallReturnReadWork,
+             op(NdOp::NOP, none(), {}));
+  std::string Error;
+  EXPECT_FALSE(validateSourceCallReturnReads(Func, callSlotImage(), Error));
+  EXPECT_NE(Error.find("work budget"), std::string::npos) << Error;
+  EXPECT_TRUE(validateSourceCallReturnReads(Func, callSlotImage(), Error,
+                                            sourceCallReturnReadWork(Func)))
+      << Error;
+}
+
 TEST(SourceCallReturnReads, NonMemoryOperationsDoNotMultiplyByteHistories) {
   for (unsigned Written : {4u, 8u}) {
     auto Func = observedCallSlot();

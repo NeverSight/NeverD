@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>有数据时，这里会显示每秒输出的 Token 数。</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>当前会话最近一次有效的输出速度。</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>搜索本次对话中提过的问题</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>还没有提过问题</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>定位到提问</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>回车  添加到草稿     %1  定位到提问</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>排队 %1 · 首段正文 %2 · 正文传输 %3 · 重试等待 %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>后台摘要</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>已使用预摘要</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未提供 · ≈ 估算 · ≥ 部分计量</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>耗时与用量</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>缓存未上报</translation>
@@ -95,11 +146,93 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 用时 %3</translation>
+        <translation>输入 %1 · 输出 %2 · 用时 %3</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>本轮回复结束后会请你确认。再次输入 /compact 可取消预约。切换会话或关闭应用将清除预约。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>正在准备摘要…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>当前历史的预摘要已就绪。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>未生成预摘要，原始历史未改变。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>后台预摘要（实验性）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消请求</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>导出会话 · 复制到剪贴板或指定文件名</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>压缩会话</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>要让模型总结之前的消息吗？这会消耗 token，原始会话记录会完整保留。</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>在对话中查找</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一个匹配项</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一个匹配项</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>关闭查找</translation>
     </message>
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>有新回复</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>查看 token 用量</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>收起 token 用量</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>编辑消息</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>已编辑</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>未能保存修改。</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · 主对话</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · 目标第 %1 轮</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>引用</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>已停止</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>上次运行已中断，未自动重试</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>已中断。此草稿未加入模型上下文。如需沿用，请复制所需内容。</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>本轮已中断，不会自动继续。</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>部分完成</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>添加到草稿</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>回到最新消息</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>已压缩 %1 次</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>保留了 %1 轮对话、%2 条早期请求</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推理 token：%1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>摘要：输入 %1 / 输出 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>其他输出：%1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>仅当前会话使用纯文本：早先的回复缺少原生推理数据。新建会话可从空白历史开始。</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>输入：估算 %1 / 实测 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>缓存命中 / 未命中：%1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>关闭</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 选择   Tab 补全   Enter 执行   Esc 收起</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>打开项目</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>描述问题，或继续追踪一条线索…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>输入问题，或输入 / 查看命令</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analysis revision %3 · %4</source>
         <translation>正在等待模型回复…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>第 %1 步 · 已收到 %2 次工具调用结果，其中 %3 次失败。已保存 %4 条证据。</translation>
+        <source>Writing reply…</source>
+        <translation>正在回复…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>正在核对回答…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>第 %1 步 · %2 项结果</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>读取项目文件</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>阅读字号 · %1 像素</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>侧边聊天 · 有待审批请求</translation>
@@ -912,6 +1104,14 @@ Analysis revision %3 · %4</source>
         <translation>移除并删除</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>导出会话…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown 文件 (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>归档会话</translation>
     </message>
@@ -950,6 +1150,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>代码</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>复制选中文字</translation>
@@ -1108,6 +1312,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>自动选择</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>模型与分析设置</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Fetch models</source>
         <translation>获取模型列表</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>额度说明</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>默认单次输出：%1 tokens</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>使用模型默认值</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>已使用内置额度</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>查询服务端上限</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Save</source>
         <translation>保存</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>对话输出上限：%1 · 服务端上限：%2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>带着主对话的上下文，在这里继续聊一个支线问题。</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>另一个问题…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>侧聊提问 · / 查看命令</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>函数模式已保存。新的分析将按这些模式读取对象。</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>此会话中没有可导出的消息。</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>此会话已不可用。</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>文件已重新定位，但其 NeverD 项目文件仍留在原位置：%1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>文件已重新定位，原对象记忆、对话与 NeverD 项目文件已保留。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>当前对话太短，压缩无法节省空间。未发送模型请求。</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>服务繁忙，等待 %1 秒</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>服务繁忙，将在 %1 秒后重试（%2/%3）</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>服务端资源不足，回复已中断。你可以在本会话中继续。</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>服务中断了本条回复。你可以在本会话中继续。</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>本次回复已达到时间上限。你可以在此对话中继续。</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>本条回复已达到模型输出上限。你可以在本会话中继续发消息。</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>模型服务中途断开了回复，正在重试（%1/%2）</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>模型服务未响应，正在重试（%1/%2）</translation>
@@ -2168,6 +2452,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>无法保存分析证据：%1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>中断的研究更新无效。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>中断的工具调用批次无效。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>中断的工具调用标识无效。</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>待处理的工具调用无效。</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>没有可供恢复的会话计划。</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>研究计划在保存检查点后已更改。</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>复核已中断，已保存部分结果。</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>摘要未能腾出足够空间，已保留原上下文。请增大上下文窗口或缩小请求范围。</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>输入超过了模型的上下文窗口。请缩短消息或新建会话。</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>没有可压缩的历史对话。</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>模型未返回文本回复。</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notes, scripts and reports appear here.</source>
         <translation>分析已取消。</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>模型响应超出了配置的大小上限。</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>模型响应超出了 %1 字节的上限。</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>已连接到服务器，但在 %1 秒内没有收到回复内容。</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notes, scripts and reports appear here.</source>
         <translation>分析对象已不存在。</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>无法恢复链接的报告：%1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>待处理的报告无效。</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>中断的报告与保存的写入记录不符：%1。请检查文件后再继续。</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>项目对话格式无效：%1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>无法删除 %1 中的会话数据。</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>计划在 %1 发起的重试尚未发送。请检查问题后再发送。</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>重试可能已发送，结果未知。没有再次发送。</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>子任务</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>只能压缩空闲的纯文本会话。</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI 发来的侧边聊天更新无效。</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>请选择本地 Markdown 文件。</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>无法导出到 %1：%2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>会话已复制到剪贴板。</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>会话已导出到 %1。</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>无法创建目录：%1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notes, scripts and reports appear here.</source>
         <translation>逐次审批</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>将会话恢复到原项目，或永久删除。</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>导出、恢复或永久删除会话。</translation>
     </message>
     <message>
         <source>Restore conversation</source>

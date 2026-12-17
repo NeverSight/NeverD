@@ -28,10 +28,10 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QEvent>
+#include <QFile>
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
-#include <QLinearGradient>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -44,7 +44,6 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -53,7 +52,9 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
+#include <QStyle>
 #include <QStyleHints>
+#include <QSvgRenderer>
 #include <QTextBlock>
 #include <QTimer>
 #include <QToolButton>
@@ -127,6 +128,8 @@ public:
     const auto is = [&name](const char *other) {
       return name == QLatin1StringView(other);
     };
+    if (is("Link"))
+      return palette.color(QPalette::Link);
     if (is("Menu"))
       return palette.color(QPalette::Window);
     if (is("Button"))
@@ -224,55 +227,34 @@ QPushButton#NeverDHarnessTeachingDone { border-radius: 8px; padding: 4px 12px; }
            QString::number(qRound(pixels * 0.94)), hex("Menu"));
 }
 
-/// The Harness's mark in a 16-unit box: a speech bubble with a spark, its
-/// outline \p stroke units wide.
-void paintHarnessMark(QPainter &painter, const QRectF &box, const QColor &color,
-                      qreal stroke = 1.5) {
-  painter.save();
-  painter.translate(box.topLeft());
-  painter.scale(box.width() / 16.0, box.height() / 16.0);
-  painter.setPen(
-      QPen(color, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  painter.setBrush(Qt::NoBrush);
-  QPainterPath bubble;
-  bubble.moveTo(4, 4);
-  bubble.lineTo(8.5, 4);
-  bubble.quadTo(11.5, 4, 11.5, 7);
-  bubble.lineTo(11.5, 9.5);
-  bubble.quadTo(11.5, 12, 9, 12);
-  bubble.lineTo(6.5, 12);
-  bubble.lineTo(3.8, 14.5);
-  bubble.lineTo(4.1, 12);
-  bubble.quadTo(1.5, 12, 1.5, 9.5);
-  bubble.lineTo(1.5, 6.5);
-  bubble.quadTo(1.5, 4, 4, 4);
-  bubble.closeSubpath();
-  painter.drawPath(bubble);
-  QPainterPath spark;
-  spark.moveTo(13.2, 0.3);
-  spark.quadTo(13.6, 2.7, 16, 3.1);
-  spark.quadTo(13.6, 3.5, 13.2, 5.9);
-  spark.quadTo(12.8, 3.5, 10.4, 3.1);
-  spark.quadTo(12.8, 2.7, 13.2, 0.3);
-  painter.setPen(Qt::NoPen);
-  painter.setBrush(color);
-  painter.drawPath(spark);
-  for (const qreal x : {4.3, 6.5, 8.7})
-    painter.drawEllipse(QPointF(x, 8), 0.95, 0.95);
-  painter.restore();
+// A single, opaque surface: text underneath a floating launcher must not
+// show through. Both endpoints come from the active workbench theme.
+QColor mix(QColor base, QColor ink, float fraction) {
+  return QColor::fromRgbF(std::lerp(base.redF(), ink.redF(), fraction),
+                          std::lerp(base.greenF(), ink.greenF(), fraction),
+                          std::lerp(base.blueF(), ink.blueF(), fraction));
 }
 
-/// Both the launcher and the welcome page use the same two-tone disc.
-void paintDisc(QPainter &painter, const QRectF &box, const Colors &color) {
-  const bool contrast = color("ButtonHoverBorder").alpha() > 0;
-  QLinearGradient fill(box.topLeft(), box.bottomRight());
-  fill.setColorAt(0, color("Accent").lighter(115));
-  fill.setColorAt(1, color("ButtonPrimary").darker(112));
-  painter.setPen(contrast ? QPen(color("ButtonPrimaryBorder"), 1)
-                          : QPen(Qt::NoPen));
-  painter.setBrush(contrast ? QBrush(color("ButtonPrimary")) : QBrush(fill));
-  painter.drawEllipse(box);
-}
+// The same 16-unit Microsoft Codicon as the standalone chat command. Keep
+// the path at vector resolution; only a change of ink needs a new renderer.
+class ConversationIcon {
+public:
+  void paint(QPainter &painter, const QRectF &box, const QColor &ink) {
+    if (Ink != ink) {
+      QFile file(":/neverd-harness-ui/icons/comment.svg");
+      if (!file.open(QIODevice::ReadOnly) ||
+          !Renderer.load(
+              file.readAll().replace("currentColor", ink.name().toLatin1())))
+        return;
+      Ink = ink;
+    }
+    Renderer.render(&painter, box);
+  }
+
+private:
+  QSvgRenderer Renderer;
+  QColor Ink;
+};
 
 /// A progress arc in place of the mark while the Harness works.
 void paintSpinner(QPainter &painter, const QRectF &box, const QColor &color,
@@ -287,8 +269,7 @@ void paintSpinner(QPainter &painter, const QRectF &box, const QColor &color,
   painter.restore();
 }
 
-/// The Harness entry at the workbench's corner: an accent "Ask Harness" button,
-/// or only its mark while docked at the side.
+/// The workbench's "Ask Harness" button, or its mark alone when docked.
 class Launcher final : public QAbstractButton {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::pluginui::Launcher)
 
@@ -337,10 +318,8 @@ public:
     const int height = buttonHeight();
     if (Docked)
       return {height, height};
-    QFont bold = font();
-    bold.setWeight(QFont::DemiBold);
-    const int text = QFontMetrics(bold).horizontalAdvance(label());
-    return {height + MarkGap + text + 14, height};
+    const int text = QFontMetrics(labelFont()).horizontalAdvance(label());
+    return {2 * horizontalPadding() + MarkSize + MarkGap + text, height};
   }
   QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -350,71 +329,71 @@ protected:
   void paintEvent(QPaintEvent *) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF outline = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-    const qreal radius = outline.height() / 2;
+    // The transparent margin keeps the full drag and click target without
+    // making the button as tall as the target. Only keyboard focus and the
+    // high-contrast themes need an outline.
+    constexpr int inset = 6;
+    const int side = Docked ? inset : 3;
+    const QRectF body = QRectF(rect()).adjusted(side, inset, -side, -inset);
+    const qreal radius = body.height() / 2;
     const bool hover = underMouse() || isDown();
     const bool open = isChecked();
     const bool contrast = Color("ButtonHoverBorder").alpha() > 0;
-    QColor face = open && contrast ? Color("ToolButtonChecked")
-                  : hover          ? Color("ToolBarHover")
-                  : open           ? Color("Button")
-                                   : Color("Menu");
-    if (isDown())
-      face = face.darker(112);
-    const QColor ink = Color(open && contrast ? "ToolButtonCheckedText" : "Text");
+    const auto ink = Color(open ? "ToolButtonCheckedText" : "Text");
+    const auto link = Color("Link");
+    const auto markInk = open ? ink
+                         : contrast || ink.lightnessF() < 0.5
+                             ? link
+                             : mix(link, ink, 0.30f);
+    const auto face = contrast ? Color(open ? "ToolButtonChecked" : "Menu")
+                               : mix(Color("Menu"), open ? ink : link,
+                                     isDown() ? 0.27f
+                                     : hover  ? 0.20f
+                                              : 0.12f);
     if (hasFocus() && FocusByKeyboard) {
       painter.setPen(QPen(Color("Focus"), 1.5));
       painter.setBrush(Qt::NoBrush);
-      painter.drawRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75),
-                              radius + 0.75, radius + 0.75);
+      painter.drawRoundedRect(body.adjusted(-2, -2, 2, 2), radius + 2,
+                              radius + 2);
     }
-    painter.setPen(QPen(Color(hover && contrast ? "ButtonHoverBorder"
-                              : open || hover   ? "Accent"
-                                                : "FloatingWindowBorder"), 1));
+    painter.setPen(contrast
+                       ? QPen(Color(hover ? "ButtonHoverBorder" : "Border"), 1)
+                       : QPen(Qt::NoPen));
     painter.setBrush(face);
-    painter.drawRoundedRect(outline.adjusted(1, 1, -1, -1), radius - 1,
-                            radius - 1);
-    const bool mirrored = layoutDirection() == Qt::RightToLeft;
-    const QPointF center(Docked     ? outline.center().x()
-                         : mirrored ? outline.right() - radius
-                                    : outline.left() + radius,
-                         outline.center().y());
-    const qreal discRadius = radius - (Docked ? 1.5 : 4);
-    paintDisc(painter, QRectF(center.x() - discRadius, center.y() - discRadius,
-                             2 * discRadius, 2 * discRadius), Color);
-    const QRectF mark(center.x() - MarkSize / 2.0,
-                      center.y() - MarkSize / 2.0, MarkSize, MarkSize);
+    painter.drawRoundedRect(body, radius, radius);
+
+    const auto direction = layoutDirection();
+    const int left = Docked ? (width() - MarkSize) / 2 : horizontalPadding();
+    const QRect mark = QStyle::visualRect(
+        direction, rect(),
+        QRect(left, (height() - MarkSize) / 2, MarkSize, MarkSize));
     if (Busy)
-      paintSpinner(painter, mark, Color("ButtonPrimaryText"), Angle);
+      paintSpinner(painter, mark, markInk, Angle);
     else
-      paintHarnessMark(painter, mark, Color("ButtonPrimaryText"), 1.3);
+      Icon.paint(painter, mark, markInk);
     if (!Docked) {
-      QFont bold = font();
-      bold.setWeight(QFont::DemiBold);
-      painter.setFont(bold);
+      painter.setFont(labelFont());
       painter.setPen(ink);
-      const QRectF text =
-          mirrored
-              ? QRectF(outline.left(), outline.top(),
-                       mark.left() - MarkGap - outline.left(), outline.height())
-              : QRectF(mark.right() + MarkGap, outline.top(),
-                       outline.right() - mark.right() - MarkGap,
-                       outline.height());
-      painter.drawText(
-          text, Qt::AlignVCenter | (mirrored ? Qt::AlignRight : Qt::AlignLeft),
-          label());
+      const auto text = rect().adjusted(left + MarkSize + MarkGap, 0, -left, 0);
+      painter.drawText(QStyle::visualRect(direction, rect(), text),
+                       Qt::AlignVCenter | Qt::AlignHCenter, label());
     }
     if (Unread) {
-      const QPointF badge(mirrored ? outline.left() + radius * 0.55
-                                   : outline.right() - radius * 0.55,
-                          outline.top() + radius * 0.55);
+      const bool mirrored = direction == Qt::RightToLeft;
+      const QPointF badge(mirrored ? body.left() + 6 : body.right() - 6,
+                          body.top() + 6);
       painter.setPen(QPen(face, 1.5));
-      painter.setBrush(ink);
+      painter.setBrush(markInk);
       painter.drawEllipse(badge, 3.5, 3.5);
     }
   }
   void focusInEvent(QFocusEvent *event) override {
-    FocusByKeyboard = event->reason() != Qt::MouseFocusReason;
+    // An initially empty workbench can give its first focus to the
+    // launcher when the window activates. That is not keyboard navigation.
+    const auto reason = event->reason();
+    FocusByKeyboard = reason == Qt::TabFocusReason ||
+                      reason == Qt::BacktabFocusReason ||
+                      reason == Qt::ShortcutFocusReason;
     QAbstractButton::focusInEvent(event);
   }
   void changeEvent(QEvent *event) override {
@@ -427,8 +406,16 @@ protected:
   }
 
 private:
-  static constexpr int MarkSize = 19;
-  static constexpr int MarkGap = 12;
+  static constexpr int MarkSize = 16;
+  static constexpr int MarkGap = 8;
+  ConversationIcon Icon;
+
+  QFont labelFont() const {
+    auto result = font();
+    result.setWeight(QFont::Medium);
+    return result;
+  }
+  int horizontalPadding() const { return std::max(16, buttonHeight() / 3); }
 
   int buttonHeight() const { return std::max(44, fontMetrics().height() + 20); }
   QString label() const { return Busy ? tr("Working…") : tr("Ask Harness"); }
@@ -831,13 +818,12 @@ private:
   QPointer<QWidget> Field;
 };
 
-/// The Harness's mark at a size, in the secondary text color, as VS Code draws
-/// its chat welcome's icon. Its outline is a unit wide, which at 40 pixels is
-/// as heavy as the one pixel lines of a 16 pixel icon drawn that large.
+/// The welcome view uses the launcher's conversation mark, not a second
+/// filled action.
 class Mark final : public QWidget {
 public:
   Mark(int size, const AppearanceContext *appearance, QWidget *parent)
-      : QWidget(parent), Size(size), Color(appearance) {
+      : QWidget(parent), Color(appearance) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFixedSize(size, size);
   }
@@ -845,16 +831,13 @@ public:
 protected:
   void paintEvent(QPaintEvent *) override {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const auto disc = QRectF(rect()).adjusted(1, 1, -1, -1);
-    paintDisc(painter, disc, Color);
-    const auto inset = disc.width() * 0.23;
-    paintHarnessMark(painter, disc.adjusted(inset, inset, -inset, -inset),
-                     Color("ButtonPrimaryText"), 1.2);
+    const auto inset = width() / 4;
+    Icon.paint(painter, QRectF(rect()).adjusted(inset, inset, -inset, -inset),
+               Color("SecondaryText"));
   }
 
 private:
-  int Size;
+  ConversationIcon Icon;
   Colors Color;
 };
 

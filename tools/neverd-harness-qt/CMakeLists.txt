@@ -12,17 +12,18 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network)
 qt_standard_project_setup(REQUIRES 6.12)
 
-qt_add_executable(neverd-harness-qt WIN32 MACOSX_BUNDLE
-  main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
-  platform/HarnessWindowFrame.cpp
+set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
+qt_add_executable(neverd-harness-qt WIN32 MACOSX_BUNDLE
+  main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
+  platform/HarnessWindowFrame.cpp ${harness_client_sources})
 target_compile_features(neverd-harness-qt PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-qt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-qt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
 target_link_libraries(neverd-harness-qt PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-  Qt6::Network neverd-harness-translations)
+  Qt6::Network neverd-harness-translations neverd-harness-model-defaults)
 add_dependencies(neverd-harness-qt neverd-harness)
 if(MSVC)
   target_compile_options(neverd-harness-qt PRIVATE /utf-8 /W4)
@@ -55,15 +56,22 @@ qt_add_qml_module(neverd-harness-qt
   URI NeverD.Harness
   VERSION 1.0
   NO_GENERATE_QTCONF
-  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Surface.qml
-    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
+  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Surface.qml
+    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/PromptHistory.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
-    ui/ChatTranscript.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
+    ui/ChatTranscript.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/ThemedToolTip.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
-# Brand artwork is shared; action glyphs belong to ui/Icon.qml.
+# Keep attribution alongside the path data, including standalone packages.
+set(_harness_icon_notices
+  "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/resources/icons/Codicons-LICENSE.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md")
+qt_add_resources(neverd-harness-qt harness_notices PREFIX "/harness/licenses"
+  BASE "${CMAKE_CURRENT_SOURCE_DIR}/../.." FILES ${_harness_icon_notices})
+install(FILES ${_harness_icon_notices} DESTINATION share/neverd-harness-qt/licenses/icons)
+
 set(_harness_logo "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-dark.svg")
 set_source_files_properties("${_harness_logo}" PROPERTIES QT_RESOURCE_ALIAS "brand.svg")
 qt_add_resources(neverd-harness-qt harness_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
@@ -72,7 +80,8 @@ set(_harness_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/resources/fonts"
 qt_add_resources(neverd-harness-qt harness_fonts PREFIX "/harness/fonts" BASE "${_harness_font_dir}"
   FILES "${_harness_font_dir}/NotoSans.ttf" "${_harness_font_dir}/NotoSansCJK.ttc"
         "${_harness_font_dir}/JetBrainsMonoNL-Regular.ttf"
-        "${_harness_font_dir}/JetBrainsMonoNL-Medium.ttf")
+        "${_harness_font_dir}/JetBrainsMonoNL-Medium.ttf"
+        "${_harness_font_dir}/JetBrainsMonoNL-Bold.ttf")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${_harness_font_dir}/NotoSans-OFL.txt" "${_harness_font_dir}/NotoSansCJK-OFL.txt"
   "${_harness_font_dir}/JetBrainsMonoNL-OFL.txt" DESTINATION share/neverd-harness-qt/licenses/fonts)
@@ -115,12 +124,13 @@ if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
     platform/HarnessAppearance.cpp app/MarkdownDocument.cpp ${harness_contrast}
-    "${harness_dir}/platform/Translation.cpp" "${harness_dir}/platform/WorkbenchSettings.cpp")
+    ${harness_client_sources})
+  add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
   target_include_directories(NeverDHarnessAppearanceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
-  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Test neverd-harness-translations)
+  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Test neverd-harness-translations neverd-harness-model-defaults)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)
@@ -131,7 +141,8 @@ if(BUILD_TESTING)
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp app/MarkdownDocument.cpp)
   target_compile_features(NeverDHarnessMarkdownTests PRIVATE cxx_std_20)
-  target_include_directories(NeverDHarnessMarkdownTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(NeverDHarnessMarkdownTests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
   target_link_libraries(NeverDHarnessMarkdownTests PRIVATE Qt6::Quick Qt6::Gui Qt6::Test)
   if(MSVC)
     target_compile_options(NeverDHarnessMarkdownTests PRIVATE /utf-8)

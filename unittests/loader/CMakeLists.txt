@@ -52,3 +52,21 @@ add_neverd_unittest(NeverDIDADatabaseTests
   IDADatabaseTests.cpp
   LINK_COMPONENTS Loader Support
 )
+
+add_neverd_unittest(NeverDWasmModuleTests
+  WasmCodeTests.cpp
+  WasmModuleTests.cpp
+  LINK_COMPONENTS Loader Support
+)
+
+add_neverd_unittest(NeverDNEModuleTests
+  NECodeTests.cpp
+  NEModuleTests.cpp
+  LINK_COMPONENTS Loader Support
+)
+
+add_neverd_unittest(NeverDCILMetadataTests
+  CILCodeTests.cpp
+  CILMetadataTests.cpp
+  LINK_COMPONENTS Loader Support
+)

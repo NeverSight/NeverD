@@ -24,6 +24,7 @@
 #include "project/ProjectStore.h"
 
 #include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <functional>
@@ -44,16 +45,27 @@ QString text(const QJsonObject &modes);
 /// Says that an object takes no function modes.
 QString unsupported();
 
-/// Whether the tool result \p result is NeverD's refusal to decode for want
-/// of an ARM or Thumb mode.
-bool refusedForMode(const QJsonObject &result);
+/// The entry of the function the tool result \p result says NeverD could
+/// not decode for want of an ARM or Thumb mode. Nothing for another result,
+/// including a refusal at a bare address, whose bytes may be data.
+std::optional<QString> refusedFunction(const QJsonObject &result);
 
 /// Whether \p text names a function mode to assert, as ADDRESS:mode.
 bool namesMode(const QString &text);
 
-/// What a model is asked to add to its answer once reads of \p objects were
-/// refused for want of a mode: the person can assert one only if told which.
+/// What a model is asked to add to its answer once NeverD named functions of
+/// \p objects it could not decode for want of a mode: the person can assert
+/// one only if told which.
 QString deliveryRequest(const QStringList &objects);
+/// The modes a successful assume_arm_modes \p result says the session now
+/// assumes, as {"0xADDRESS": "arm" | "thumb"}; nothing for another result.
+std::optional<QJsonObject> assumedModes(const QJsonObject &result);
+/// Whether \p text names every mode of \p modes as ADDRESS:mode.
+bool namesEvery(const QString &text, const QJsonObject &modes);
+/// What a model is asked to add to its answer when it decoded objects with
+/// modes it assumed, \p assumed by object name: they are its reading, and
+/// the person checks and asserts them only if the answer lists them.
+QString assumptionRequest(const QMap<QString, QJsonObject> &assumed);
 
 /// Reads how NeverD loads \p object: {"supported", "modes", "text"}, or
 /// {"error"}. Only a 32-bit ARM image loaded by its own format takes

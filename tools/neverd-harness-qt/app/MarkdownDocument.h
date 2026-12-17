@@ -25,10 +25,18 @@ public:
   QQuickTextDocument *document() const { return Target; }
   void setDocument(QQuickTextDocument *document);
   Q_INVOKABLE void render(const QString &source, bool markdown, QColor text,
-                          QColor code, QColor link, QColor border,
-                          const QFont &font = QFont(), qreal codePointSize = 0);
+                          QColor codeText, QColor link, QColor emphasis,
+                          const QFont &font = QFont(), qreal codePointSize = 0,
+                          const QVariantMap &syntax = {});
+  // Same theme and font, growing Markdown only. False asks the caller
+  // for a normal Qt parse (including on every structural change).
+  Q_INVOKABLE bool extendStream(const QString &source, QColor codeText,
+                                const QVariantMap &syntax);
   Q_INVOKABLE void copySource() const;
   Q_INVOKABLE QVariantList codePanels() const;
+  Q_INVOKABLE QVariantList quoteBars() const;
+  Q_INVOKABLE QVariantList inlineCodeRects() const;
+  Q_INVOKABLE QVariantList tableRules() const;
   Q_INVOKABLE bool hasCodeAt(int position) const;
   Q_INVOKABLE void copyCodeAt(int position) const;
   const QTextDocument &textDocument() const { return Document; }
@@ -50,6 +58,9 @@ private:
   QPointer<QQuickTextDocument> Target;
   QString Source;
   QList<CodeBlock> CodeBlocks;
+  QList<int> QuotePositions;
+  QList<QPair<int, int>> InlineCode;
+  QList<int> TableStarts;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_APP_MARKDOWNDOCUMENT_H

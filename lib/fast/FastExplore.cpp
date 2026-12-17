@@ -1061,6 +1061,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           LeaveUnread(Failure.what());
           break;
         }
+        if (Image.Arch == Arch::X86 && Image.Format == BinaryFormat::COFF &&
+            llvm::any_of(Relocations.Addresses,
+                         [&](const RelocatedAddressOperand &Field) {
+                           return Field.FieldVA >= Cur &&
+                                  Field.FieldVA < Next &&
+                                  Field.Width > Next - Field.FieldVA;
+                         }))
+          return Refuse(std::string(Failure.what()) +
+                        ", relocation extends past the decoded instruction");
         return Refuse(Failure.what());
       }
       // A call or a jump through a slot that always holds one of the

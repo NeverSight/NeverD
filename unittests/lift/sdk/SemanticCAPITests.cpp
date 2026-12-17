@@ -8,15 +8,20 @@
 
 #include "neverd/sdk/NeverDCAPI.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -126,6 +131,238 @@ TEST(NeverDSemanticCAPI, StableEnumsAndNamesArePinned) {
   EXPECT_STREQ(neverd_optimization_stop_name(
                    static_cast<neverd_optimization_stop_t>(255)),
                "invalid");
+}
+
+TEST(NeverDSemanticCAPI, EmulationFeaturesMatchLibraryConfiguration) {
+  const auto Features = neverd_emulation_features_v1();
+  EXPECT_EQ(bool(Features & NEVERD_EMULATION_PROCESS),
+            bool(TEST_CPU_EMULATION || TEST_DRIVER_EMULATION));
+  EXPECT_EQ(bool(Features & NEVERD_EMULATION_DRIVER),
+            bool(TEST_DRIVER_EMULATION));
+}
+
+TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
+  auto Solve = [](const char *Expression) {
+    const char *JSON = neverd_solve_constraints_json_v1(Expression, 0);
+    auto Object = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Object;
+  };
+  const auto Sat = Solve("x#64 + 1#64 == 0#64");
+  EXPECT_EQ(Sat.getString("status"), "sat");
+  const auto *Model = Sat.getArray("model");
+  ASSERT_NE(Model, nullptr);
+  ASSERT_EQ(Model->size(), 1u);
+  const auto *Assignment = Model->front().getAsObject();
+  ASSERT_NE(Assignment, nullptr);
+  EXPECT_EQ(Assignment->getString("name"), "x");
+  EXPECT_EQ(Assignment->getInteger("width"), 64);
+  EXPECT_EQ(Assignment->getString("value"), "0xffffffffffffffff");
+
+  const auto Unsat = Solve("x == 0 && x == 1");
+  EXPECT_EQ(Unsat.getString("status"), "unsat");
+  EXPECT_EQ(Unsat.get("model"), nullptr);
+  // Legal syntax beyond the bounded bit-blaster's width is not a proof.
+  const auto Unknown = Solve("x#512 == 1#512");
+  EXPECT_EQ(Unknown.getString("status"), "unknown");
+  EXPECT_EQ(Unknown.get("model"), nullptr);
+  for (const char *Text : {static_cast<const char *>(nullptr), "x +"}) {
+    const auto Invalid = Solve(Text);
+    EXPECT_EQ(Invalid.getBoolean("ok"), false);
+    EXPECT_TRUE(Invalid.getString("error"));
+    EXPECT_TRUE(Invalid.getInteger("offset"));
+    EXPECT_EQ(Invalid.get("status"), nullptr);
+  }
+}
+
+// A WebAssembly module decompiles to C without a session, the module read
+// and never run: all of it, the functions named, or only their names. A
+// file that is no module, a function it does not define, invalid options
+// and a cancelled recovery say why.
+TEST(NeverDSemanticCAPI, WasmModuleDecompilesWithoutASession) {
+  // add(i32, i32) -> i32 and sub(i32, i32) -> i32, exported, a memory, and
+  // "key" placed at 0x400.
+  const unsigned char Module[] = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01,
+      0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x03, 0x03, 0x02, 0x00, 0x00,
+      0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x0d, 0x02, 0x03, 0x61, 0x64,
+      0x64, 0x00, 0x00, 0x03, 0x73, 0x75, 0x62, 0x00, 0x01, 0x0a, 0x11,
+      0x02, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b, 0x07, 0x00,
+      0x20, 0x00, 0x20, 0x01, 0x6b, 0x0b, 0x0b, 0x0a, 0x01, 0x00, 0x41,
+      0x80, 0x08, 0x0b, 0x03, 0x6b, 0x65, 0x79};
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("module", "wasm", Path));
+  const auto Write = [&](size_t Size) {
+    std::error_code Error;
+    llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+    ASSERT_FALSE(Error) << Error.message();
+    Out.write(reinterpret_cast<const char *>(Module), Size);
+  };
+  Write(sizeof(Module));
+  const auto Recover = [&](const std::string &Input, const char *Options,
+                           neverd_cancel_probe_fn Stop = nullptr) {
+    const char *JSON =
+        neverd_wasm_recover_json_v1(Input.c_str(), Options, Stop, nullptr);
+    auto Report = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Report;
+  };
+  const std::string Input(Path);
+  auto Report = Recover(Input, nullptr);
+  EXPECT_EQ(Report.getBoolean("ok"), true);
+  auto Source = Report.getString("source").value_or("").str();
+  EXPECT_NE(Source.find("int32_t add(int32_t a0, int32_t a1)"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("int32_t sub(int32_t a0, int32_t a1)"),
+            std::string::npos)
+      << Source;
+  const auto *Functions = Report.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  ASSERT_EQ(Functions->size(), 2u);
+  const auto *Add = (*Functions)[0].getAsObject();
+  ASSERT_NE(Add, nullptr);
+  EXPECT_EQ(Add->getString("name"), "add");
+  EXPECT_EQ(Add->getInteger("index"), 0);
+  EXPECT_EQ(Add->getInteger("body_size"), 7);
+  EXPECT_FALSE(Add->get("refusal"));
+  EXPECT_FALSE(Add->get("selected"));
+  const auto *Data = Report.getArray("data");
+  ASSERT_NE(Data, nullptr);
+  ASSERT_EQ(Data->size(), 1u);
+  const auto *Key = (*Data)[0].getAsObject();
+  ASSERT_NE(Key, nullptr);
+  EXPECT_EQ(Key->getString("address"), "0x400");
+  EXPECT_EQ(Key->getInteger("size"), 3);
+  const auto FileOffset = std::stoull(
+      Key->getString("file_offset").value_or("0").str(), nullptr, 16);
+  ASSERT_LE(FileOffset + 3, sizeof(Module));
+  EXPECT_EQ(std::string(reinterpret_cast<const char *>(Module) + FileOffset, 3),
+            "key");
+
+  // A function named by its C name or its index: only it is read.
+  for (const char *Options :
+       {R"({"functions":["sub"]})", R"({"functions":[1]})"}) {
+    SCOPED_TRACE(Options);
+    Report = Recover(Input, Options);
+    EXPECT_EQ(Report.getBoolean("ok"), true);
+    Source = Report.getString("source").value_or("").str();
+    EXPECT_NE(Source.find("int32_t sub(int32_t a0, int32_t a1) {"),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("int32_t add(int32_t a0, int32_t a1) {"),
+              std::string::npos)
+        << Source;
+    Functions = Report.getArray("functions");
+    ASSERT_NE(Functions, nullptr);
+    ASSERT_EQ(Functions->size(), 2u);
+    EXPECT_EQ((*Functions)[0].getAsObject()->getBoolean("selected"), false);
+    EXPECT_FALSE((*Functions)[1].getAsObject()->get("selected"));
+  }
+  // Only the names: no code is read and no C written.
+  Report = Recover(Input, R"({"source":false})");
+  EXPECT_EQ(Report.getBoolean("ok"), true);
+  EXPECT_FALSE(Report.get("source"));
+  Functions = Report.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  ASSERT_EQ(Functions->size(), 2u);
+  EXPECT_EQ((*Functions)[1].getAsObject()->getString("name"), "sub");
+  ASSERT_NE(Report.getArray("data"), nullptr);
+  EXPECT_EQ(Report.getArray("data")->size(), 1u);
+
+  // What it cannot do, and why.
+  Report = Recover(Input, nullptr, [](void *) { return 1; });
+  EXPECT_EQ(Report.getBoolean("ok"), false);
+  EXPECT_EQ(Report.getBoolean("cancelled"), true);
+  for (const char *Options : {R"({"functions":["mul"]})",
+                              R"({"functions":[2]})", R"({"functions":[true]})",
+                              R"({"source":1})", R"({"pages":1})", "[]", "{"}) {
+    SCOPED_TRACE(Options);
+    Report = Recover(Input, Options);
+    EXPECT_EQ(Report.getBoolean("ok"), false);
+    EXPECT_FALSE(Report.getString("error").value_or("").empty());
+    EXPECT_FALSE(Report.get("cancelled"));
+  }
+  Write(4);
+  for (const std::string &File : {Input, Input + ".missing"}) {
+    SCOPED_TRACE(File);
+    Report = Recover(File, nullptr);
+    EXPECT_EQ(Report.getBoolean("ok"), false);
+    EXPECT_FALSE(Report.getString("error").value_or("").empty());
+    EXPECT_FALSE(Report.get("source"));
+  }
+  llvm::sys::fs::remove(Path);
+}
+
+TEST(NeverDSemanticCAPI, ConstraintListsSayWhetherOthersExist) {
+  auto Solve = [](const char *Expression, unsigned Width,
+                  const neverd_solve_constraints_options_v2 *Options) {
+    const char *JSON =
+        neverd_solve_constraints_json_v2(Expression, Width, Options);
+    auto Object = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Object;
+  };
+  auto Values = [](const llvm::json::Object &Report) {
+    std::vector<std::string> Found;
+    if (const auto *Models = Report.getArray("models"))
+      for (const auto &Model : *Models)
+        Found.push_back(Model.getAsArray()
+                            ->front()
+                            .getAsObject()
+                            ->getString("value")
+                            ->str());
+    return Found;
+  };
+  neverd_solve_constraints_options_v2 Options{};
+  Options.struct_size = sizeof(Options);
+  // x * x == 4 has exactly eight 8-bit roots, the x equal to 2 or -2
+  // modulo 64.
+  Options.models = 9;
+  const auto All = Solve("x * x == 4", 8, &Options);
+  EXPECT_EQ(All.getString("status"), "sat");
+  auto Roots = Values(All);
+  std::sort(Roots.begin(), Roots.end());
+  EXPECT_EQ(Roots, (std::vector<std::string>{"0x2", "0x3e", "0x42", "0x7e",
+                                             "0x82", "0xbe", "0xc2", "0xfe"}));
+  EXPECT_EQ(All.getBoolean("exhausted"), true);
+  EXPECT_EQ(*All.get("model"), All.getArray("models")->front());
+  // Asked for fewer, the answer does not claim there are no others.
+  Options.models = 2;
+  const auto Some = Solve("x * x == 4", 8, &Options);
+  EXPECT_EQ(Values(Some).size(), 2u);
+  EXPECT_EQ(Some.getBoolean("exhausted"), false);
+  // An odd factor is invertible: one root, proved unique.
+  const auto Unique = Solve("x * 3 == 7", 8, &Options);
+  EXPECT_EQ(Values(Unique), (std::vector<std::string>{"0xad"}));
+  EXPECT_EQ(Unique.getBoolean("exhausted"), true);
+
+  // A caller built against a shorter struct is read only that far: budgets
+  // beyond it, which would leave the search undecided, are not read.
+  Options.max_conflicts = 1;
+  Options.max_propagations = 1;
+  Options.max_watch_visits = 1;
+  Options.struct_size = offsetof(neverd_solve_constraints_options_v2, models) +
+                        sizeof(Options.models);
+  EXPECT_EQ(Solve("x * x == 4", 8, &Options).getString("status"), "sat");
+
+  // A cancel probe stops a search that needs one.
+  Options = {};
+  Options.struct_size = sizeof(Options);
+  Options.cancel = [](void *) { return 1; };
+  const auto Stopped =
+      Solve("x * y == 0x7fffffff && x > 1 && y > 1", 32, &Options);
+  EXPECT_EQ(Stopped.getString("status"), "unknown");
+  EXPECT_EQ(Stopped.getBoolean("stopped"), true);
+  EXPECT_TRUE(Stopped.getString("reason"));
+
+  Options.cancel = nullptr;
+  Options.models = NEVERD_SOLVE_CONSTRAINTS_MAX_MODELS_V2 + 1;
+  EXPECT_EQ(Solve("x == 1", 8, &Options).getBoolean("ok"), false);
+  // No options reads as version 1, with the list added.
+  const auto Plain = Solve("x == 1", 8, nullptr);
+  EXPECT_EQ(Plain.getString("status"), "sat");
+  EXPECT_EQ(Values(Plain), (std::vector<std::string>{"0x1"}));
 }
 
 TEST(NeverDSemanticCAPI, LegacySimplificationRemainsMBAOnly) {

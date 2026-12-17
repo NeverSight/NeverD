@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>データが得られると、ここに毎秒の出力トークン数を表示します。</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>この会話で最後に計測した出力速度です。</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>このチャットでの質問を検索</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>まだ質問がありません</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>質問に移動</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  下書きに追加     %1  質問に移動</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>待機 %1 · 最初の本文 %2 · 本文転送 %3 · 再試行待ち %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>要約</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>バックグラウンド要約</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>準備済みの要約を使用</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未報告 · ≈ 推定 · ≥ 一部のみ</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>時間と使用量</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>キャッシュ情報なし</translation>
@@ -95,11 +146,93 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · 所要時間 %3</translation>
+        <translation>入力 %1 · 出力 %2 · 所要時間 %3</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>この返信の後に確認します。/compact を再度入力すると予約を取り消せます。チャットを切り替えるかアプリを閉じると予約が解除されます。</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>要約を準備中…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>この履歴の要約を準備しました。</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>要約は作成されませんでした。元の履歴はそのままです。</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>バックグラウンドで準備（試験機能）</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>予約を取り消す</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>会話をエクスポート · クリップボードまたは [ファイル]</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>会話を圧縮</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>モデルで以前のメッセージを要約しますか？ トークンを消費します。元の会話はそのまま残ります。</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>チャット内を検索</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致項目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>検索を閉じる</translation>
     </message>
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>新しい返信</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>トークン使用量を表示</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>トークン使用量を隠す</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>メッセージを編集</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>編集済み</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>変更を保存できませんでした。</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · メイン会話</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · 目標ラウンド %1</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>引用</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>停止済み</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>前回の実行は中断され、自動的には再試行されませんでした。</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>中断しました。この下書きはモデルのコンテキストに追加されませんでした。再利用する部分をコピーしてください。</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>このターンは中断されました。自動では再開されません。</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>一部完了</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>下書きに追加</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>最新のメッセージに移動</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>圧縮回数：%1</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>保持：%1 ターン、以前のリクエスト %2 件</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推論トークン：%1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>要約：入力 %1 / 出力 %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>その他の出力：%1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>この会話のみテキスト専用です。以前の回答に元の推論データがありません。新しい会話では履歴なしで開始できます。</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>入力：推定 %1 / 実測 %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>キャッシュヒット / ミス：%1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>閉じる</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ 選択   Tab 補完   Enter 実行   Esc 閉じる</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>プロジェクトを開く…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>質問や追いたい手がかりを入力…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>質問を入力するか、/ でコマンドを表示</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analysis revision %3 · %4</source>
         <translation>モデルの応答を待っています…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>ステップ %1 · ツールの結果 %2 件、うち失敗 %3 件。証拠を %4 件保存しました。</translation>
+        <source>Writing reply…</source>
+        <translation>回答を作成中…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>回答を確認中…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>ステップ %1 · 結果 %2 件</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>プロジェクトファイルの読み取り</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>文字サイズ · %1 px</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>サイドチャット · 承認待ちのリクエストあり</translation>
@@ -912,6 +1104,14 @@ Analysis revision %3 · %4</source>
         <translation>記録ごと削除</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>会話をエクスポート…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Markdown ファイル (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>会話をアーカイブ</translation>
     </message>
@@ -950,6 +1150,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>コード</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>選択したテキストをコピー</translation>
@@ -1108,6 +1312,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>自動</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>モデルと解析の設定</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Fetch models</source>
         <translation>モデル一覧を取得</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>上限について</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>既定の出力：%1 トークン</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>モデルの既定値を使用</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>組み込みの上限を使用中</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>サーバーの上限を確認</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Save</source>
         <translation>保存</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>チャット出力上限：%1 · サーバー上限：%2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>オフ</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>メイン会話のコンテキストを引き継いで、ここで別の疑問を掘り下げられます。</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>別の質問…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>質問を入力 · / でコマンド</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>関数モードを保存しました。新しい解析はこのモードで解析対象を読み込みます。</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>エクスポートするメッセージがありません。</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>この会話は利用できなくなりました。</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>ファイルの場所を再指定しましたが、NeverD プロジェクトファイルは元の場所に残っています: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>ファイルの場所を再指定しました。解析対象の記憶、会話、NeverD プロジェクトファイルは保持されています。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>サービスが混雑しています。%1 秒待機します</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>サービスが混雑しています。%1 秒後に再試行します（%2/%3）</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>サービスのリソースが不足しています。このチャットで続行できます。</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>サービスによって応答が中断されました。このチャットで続行できます。</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>この返信は制限時間に達しました。このチャットで続行できます。</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>モデルの出力上限に達しました。この会話で引き続きメッセージを送信できます。</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>モデルサービスが応答を途中で打ち切りました。再試行中（%1/%2）</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>モデルサービスから応答がありません。再試行中（%1/%2）</translation>
@@ -2168,6 +2452,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>解析の証拠を保存できません：%1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>中断された調査の更新が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>中断されたツール呼び出しのバッチが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>中断されたツール呼び出しの識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>保留中のツール呼び出しが無効です。</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>復元できる会話プランがありません。</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>チェックポイントの保存後に調査プランが変更されました。</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>確認を中断しました。途中までの結果を保存しました。</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>要約しても十分な空きができなかったため、元のコンテキストを保持しました。コンテキストウィンドウを広げるか、リクエストの範囲を絞ってください。</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>入力がモデルのコンテキストウィンドウを超えています。メッセージを短くするか、新しい会話を始めてください。</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>圧縮できる過去の会話がありません。</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>モデルからテキストの応答がありませんでした。</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notes, scripts and reports appear here.</source>
         <translation>解析をキャンセルしました。</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>モデルの応答が設定されたサイズ上限を超えています。</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>モデルの応答が %1 バイトの上限を超えました。</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>サーバーに接続しましたが、%1 秒以内に応答が始まりませんでした。</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notes, scripts and reports appear here.</source>
         <translation>解析対象はもう存在しません。</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>リンクされたレポートを復元できません：%1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>保留中のレポートが無効です。</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>中断されたレポートが保存済みの書き込み記録と一致しません：%1。続行する前にファイルを確認してください。</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>プロジェクトの会話の形式が無効です：%1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>%1 の会話データを削除できませんでした。</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>%1 に予定されていた再試行は送信されませんでした。再送信する前に質問を確認してください。</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>再試行は送信済みの可能性があり、結果は不明です。再送信はしていません。</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>サブタスク</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>圧縮できるのは処理中でないテキストのみの会話です。</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>NeverD Harness CLI から受信したサイドチャットの会話記録の更新が無効です。</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>ローカルの Markdown ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>%1 にエクスポートできません：%2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>会話をクリップボードにコピーしました。</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>会話を %1 にエクスポートしました。</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>ディレクトリを作成できません：%1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notes, scripts and reports appear here.</source>
         <translation>毎回承認が必要</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>元のプロジェクトに会話を復元するか、完全に削除します。</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>会話をエクスポート、復元、または完全に削除します。</translation>
     </message>
     <message>
         <source>Restore conversation</source>

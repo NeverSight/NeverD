@@ -22,6 +22,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86SegmentedBlock.h"
 #include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/lift/X86/X86PadLock.h"
 #include "neverd/support/ISAEncoding.h"
 
 #define DEBUG_TYPE "neverd-lift-x86"
@@ -618,46 +619,13 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
   case X86_INS_XSHA1:
   case X86_INS_XSHA256:
   case X86_INS_MONTMUL:
-  case X86_INS_XSTORE: {
-    Intrinsic Id;
-    switch (InsnId) {
-    case X86_INS_XCRYPTECB:
-      Id = Intrinsic::Xcryptecb;
-      break;
-    case X86_INS_XCRYPTCBC:
-      Id = Intrinsic::Xcryptcbc;
-      break;
-    case X86_INS_XCRYPTCTR:
-      Id = Intrinsic::Xcryptctr;
-      break;
-    case X86_INS_XCRYPTCFB:
-      Id = Intrinsic::Xcryptcfb;
-      break;
-    case X86_INS_XCRYPTOFB:
-      Id = Intrinsic::Xcryptofb;
-      break;
-    case X86_INS_XSHA1:
-      Id = Intrinsic::Xsha1;
-      break;
-    case X86_INS_XSHA256:
-      Id = Intrinsic::Xsha256;
-      break;
-    case X86_INS_MONTMUL:
-      Id = Intrinsic::Montmul;
-      break;
-    case X86_INS_XSTORE:
-      Id = Intrinsic::Xstore;
-      break;
-    default:
-      Id = Intrinsic::Xcryptecb;
-      break;
-    }
-    S.emitIntrinsic(Id);
-    for (uint64_t RO : {x86reg::RSI, x86reg::RDI, x86reg::RCX}) {
-      S.emit(NdOp::COPY, NdVar::reg(RO, 8), {S.makeTemp(8)});
-    }
-    break;
-  }
+  case X86_INS_XSTORE:
+    // The marker alone models neither the implicit memory effects nor
+    // the output registers. Copying fresh temporaries into those registers
+    // would introduce reads with no definition.
+    if (!Insn->illegal)
+      throw UnliftedPadLock(Insn->address, Insn->mnemonic, Insn->op_str);
+    throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
 
   // ========================================================================
   // xsave 64-bit variants.

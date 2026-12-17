@@ -13,6 +13,7 @@
 
 #include "Engine.h"
 #include "Protocol.h"
+#include "common/binary/ARMModes.h"
 
 #include <filesystem>
 
@@ -38,9 +39,12 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     Json Metadata;
     std::unique_ptr<binary_tools::Backend> Next;
     if (Attachment.empty()) {
-      Metadata = Session.execute(
-          "open", {{"path", Path}, {"read_only", true}, {"warm", true}});
-      Next = std::make_unique<binary_tools::EngineBackend>(Session);
+      // An input the engine cannot load is still a file a reader may read.
+      Next = binary_tools::openInput(Session, Path);
+      auto Response = Next->query("metadata", Json::object(), std::nullopt);
+      if (Response.value("status", "") != "ok")
+        throw Error("load_failed", "Could not read the input's metadata");
+      Metadata = std::move(Response.at("payload"));
     } else {
       auto Attached =
           std::make_unique<binary_tools::AttachBackend>(std::filesystem::path(
@@ -61,16 +65,33 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     // reader without the host's file system, so they name files.
     Files = std::make_unique<binary_tools::NamedFilesBackend>(*Backend);
     Queries = std::make_unique<binary_tools::Queries>(*Files);
-    return Queries->listTools();
+    auto Catalog = Queries->listTools();
+    // A model can already have requested an image tool in the batch that
+    // opened this file. Let the client explain its absence without calling it.
+    if (!Backend->attached() && Metadata.contains("load_error")) {
+      Catalog["load_error"] = std::move(Metadata["load_error"]);
+      // And name the tools that read such a file instead.
+      if (Metadata.contains("readers"))
+        Catalog["readers"] = std::move(Metadata["readers"]);
+    }
+    return Catalog;
   }
   if (!Queries)
     throw Error("no_session", "Open a binary tool session first");
   if (!Backend->attached() && ProjectId != Session.projectId())
     throw Error("stale_project", "The binary tool session's project changed");
   try {
-    if (Operation == "analysis_tool_call")
-      return Queries->invoke(binary_tools::member(Arguments, "name"),
-                             Arguments.value("arguments", Json::object()));
+    if (Operation == "analysis_tool_call") {
+      const auto &Name = binary_tools::member(Arguments, "name");
+      auto Result =
+          Queries->invoke(Name, Arguments.value("arguments", Json::object()));
+      // Assumed modes decode the image again, as a project of this
+      // session's own making.
+      if (Name == binary_tools::arm_modes::AssumeOperation &&
+          !Backend->attached())
+        ProjectId = Session.projectId();
+      return Result;
+    }
     return Queries->readResource(binary_tools::member(Arguments, "uri"));
   } catch (const binary_tools::QueryError &Failure) {
     throw Error(Failure.Code == -32602 ? "invalid_request"

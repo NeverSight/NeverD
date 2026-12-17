@@ -8,6 +8,7 @@
 /// exceptional exits have been accounted for. Keep sibling results independent.
 //===----------------------------------------------------------------------===//
 
+#include "Operands.h"
 #include "SourceDetail.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -438,6 +439,7 @@ void neverd::python::render(Job &J, std::vector<Function> &Functions,
           F.BindingName.empty() ? "unavailable" : "function_binding";
     }
     attachInstructionRows(J, F, Row);
+    attachOperandTables(J, C, Row);
     if (C.Version >= 311) {
       Row["exception_regions"] = std::move(F.ExceptionRegions);
       Row["qualified_name"] = C.QualifiedName->Data.str();

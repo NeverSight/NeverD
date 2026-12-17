@@ -12,6 +12,7 @@ Popup {
     required property var frame
     signal chooseWorkbench()
     signal openModel()
+    signal exportRequested(string projectId, string sessionId)
     signal deleteRequested(string projectId, string sessionId, string title)
 
     anchors.centerIn: parent
@@ -33,12 +34,14 @@ Popup {
         || JSON.stringify(appearancePage.values()) !== originalAppearance)
     readonly property string query: search.text.trim().toLowerCase()
     readonly property bool narrow: width < 960
+    // Keep the footer on the form's edges as the scroll view settles.
+    readonly property int formInset: Math.max(narrow ? 24 : 48, Math.round((content.availableWidth - 720) / 2))
     readonly property var names: [qsTr("General"), qsTr("Appearance"), qsTr("Memory"), qsTr("Archived conversations")]
     readonly property var descriptions: [
         qsTr("Manage the model, permissions and local paths."),
         qsTr("Choose a language, theme and font sizes."),
         qsTr("Choose what Harness remembers and shares across projects."),
-        qsTr("Restore a conversation to its project or delete it permanently.")
+        qsTr("Export, restore or permanently delete a conversation.")
     ]
     readonly property var archives: {
         const result = []
@@ -101,6 +104,7 @@ Popup {
     }
     component SearchBox: Field {
         Layout.fillWidth: true
+        implicitHeight: Theme.navigationHeight + 2
         font.pointSize: Theme.smallPointSize
         leftPadding: mirrored ? 12 : 34
         rightPadding: mirrored ? 34 : 12
@@ -125,7 +129,9 @@ Popup {
         property string keywords: ""
         Layout.fillWidth: true
         text: settings.names[number]
-        font.weight: checked ? Font.DemiBold : Font.Normal
+        implicitHeight: Theme.navigationHeight
+        // The fill marks selection without widening or eliding the label.
+        font.weight: Font.Normal
         checked: settings.page === number
         visible: settings.matches(number, keywords)
         onClicked: settings.page = number
@@ -170,24 +176,24 @@ Popup {
     contentItem: RowLayout {
         spacing: 0
         Rectangle {
-            color: Theme.surface
+            color: Theme.navigationSurface
             Layout.fillHeight: true
-            Layout.preferredWidth: settings.narrow ? 214 : 256
+            Layout.preferredWidth: settings.narrow ? 214 : Theme.sidebarWidth
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             ColumnLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.leftMargin: Theme.spaceSmall
+                anchors.rightMargin: Theme.spaceSmall
                 spacing: 6
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Theme.topBarHeight + 6
+                    Layout.preferredHeight: Theme.topBarHeight
                     WindowDrag { anchors.fill: parent }
                     ActionButton {
                         glyph: "back"
                         text: qsTr("Workspace settings")
-                        font.weight: Font.DemiBold
+                        font.weight: Font.Normal
                         width: Math.min(implicitWidth, parent.width)
                         anchors.verticalCenter: parent.verticalCenter
                         onClicked: settings.close()
@@ -209,7 +215,7 @@ Popup {
                     clip: true
                     ColumnLayout {
                         width: parent.width
-                        spacing: 3
+                        spacing: 1
                         Caption {
                             visible: generalTab.visible || appearanceTab.visible
                             text: qsTr("Application")
@@ -278,7 +284,7 @@ Popup {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    spacing: 3
+                    spacing: 0
                     WindowControl { kind: "minimize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                     WindowControl { kind: "maximize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                     WindowControl { kind: "close"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
@@ -292,8 +298,8 @@ Popup {
                 contentWidth: availableWidth
                 clip: true
                 ColumnLayout {
-                    width: Math.min(720, content.availableWidth - (settings.narrow ? 48 : 96))
-                    x: Math.round((content.availableWidth - width) / 2)
+                    width: content.availableWidth - 2 * settings.formInset
+                    x: settings.formInset
                     spacing: Theme.spaceMedium
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -302,7 +308,7 @@ Popup {
                         spacing: Theme.spaceSmall
                         Heading {
                             text: settings.names[settings.page]
-                            font.pointSize: Theme.basePointSize * 1.65
+                            font.pointSize: Theme.basePointSize * 1.43
                         }
                         Caption {
                             text: settings.descriptions[settings.page]
@@ -436,6 +442,12 @@ Popup {
                                         onClicked: settings.backend.restoreSession(entry.modelData.projectId, entry.modelData.id)
                                     }
                                     ActionButton {
+                                        objectName: "exportConversation"
+                                        glyph: "file_produce"
+                                        hint: qsTranslate("Main", "Export conversation…")
+                                        onClicked: settings.exportRequested(entry.modelData.projectId, entry.modelData.id)
+                                    }
+                                    ActionButton {
                                         objectName: "deleteConversation"
                                         glyph: "trash"
                                         hint: qsTranslate("Main", "Delete conversation…")
@@ -468,10 +480,9 @@ Popup {
             }
             ColumnLayout {
                 visible: settings.page !== 3 || settings.edited || settings.saveError.length > 0
-                Layout.fillWidth: false
-                Layout.preferredWidth: Math.min(720, content.availableWidth - (settings.narrow ? 48 : 96))
-                Layout.maximumWidth: Layout.preferredWidth
-                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: true
+                Layout.leftMargin: settings.formInset
+                Layout.rightMargin: settings.formInset
                 Layout.bottomMargin: Theme.spaceLarge
                 spacing: Theme.spaceMedium
                 Rule {}

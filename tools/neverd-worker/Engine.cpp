@@ -6,6 +6,7 @@
 #include "Contributions.h"
 #include "EngineSymbols.h"
 #include "GraphSnapshot.h"
+#include "InputBytes.h"
 #include "InterpreterRecoveryView.h"
 #include "LineageService.h"
 #include "Listing.h"
@@ -17,6 +18,8 @@
 #include "TablePage.h"
 #include "TextFold.h"
 #include "UnwindQuery.h"
+#include "common/binary/ARMModes.h"
+#include "common/binary/Tools.h"
 
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
@@ -154,17 +157,6 @@ std::string efiImageDisplayName(std::string_view processor,
 int cancellationRequested(void *context) {
   const auto &probe = *static_cast<const std::function<bool()> *>(context);
   return probe && probe();
-}
-
-std::string hexBytes(const unsigned char *bytes, std::size_t count) {
-  constexpr char digits[] = "0123456789abcdef";
-  std::string text;
-  text.reserve(count * 2);
-  for (std::size_t i = 0; i < count; ++i) {
-    text += digits[bytes[i] >> 4];
-    text += digits[bytes[i] & 15];
-  }
-  return text;
 }
 
 std::vector<unsigned char> sectionBytes(const std::string &hex) {
@@ -3466,13 +3458,17 @@ Json Engine::parsedBackendText(const std::string &text) const {
     throw Error("engine_error", "Engine returned malformed JSON");
   }
 }
-ProjectHistory &Engine::history() {
-  const auto path = utf8Path(ownedString(neverd_session_file_path(session_)));
+std::string Engine::checkedInputPath(const char *changed) const {
+  const auto input = ownedString(neverd_session_file_path(session_));
+  const auto path = utf8Path(input);
   if (fs::file_size(path) != loadedSize_ ||
       fs::last_write_time(path) != loadedTime_)
-    throw Error(
-        "input_changed",
-        "Input changed while the Session was open; reopen it before editing");
+    throw Error("input_changed", changed);
+  return input;
+}
+ProjectHistory &Engine::history() {
+  const auto input = checkedInputPath(
+      "Input changed while the Session was open; reopen it before editing");
   if (!history_) {
     const auto arch = folded(ownedString(neverd_session_arch_name(session_)));
     if (arch == "evm" || arch == "sbf")
@@ -3487,8 +3483,7 @@ ProjectHistory &Engine::history() {
                                       .value("hashes", Json::object())
                                       .value("sha256", std::string());
     history_ = std::make_unique<ProjectHistory>(
-        utf8Path(ownedString(neverd_session_file_path(session_))), hash,
-        version(), readOnly_, atomicWrite);
+        utf8Path(input), hash, version(), readOnly_, atomicWrite);
     // What the record says, the input's name, size and hash, holds while the
     // session keeps the input: once recorded, a later commit records it again.
     history_->onCommit([this, recorded = false]() mutable {
@@ -4293,10 +4288,7 @@ Json Engine::updateAnalysisNames(const Json &snapshot) {
         input.at("stamp"))
       throw Error("input_changed",
                   "A loaded debug file changed; restore analysis again");
-  const auto path = ownedString(neverd_session_file_path(session_));
-  if (fs::file_size(utf8Path(path)) != loadedSize_ ||
-      fs::last_write_time(utf8Path(path)) != loadedTime_)
-    throw Error("input_changed", "The analysis input changed; reopen it");
+  const auto path = checkedInputPath();
   // An owner that answered before its write reached the disk says so: the
   // replica takes what changed as the owner did, and reads the disk only for
   // what it cannot take so, once the write is there (awaitOwnerWrite).
@@ -5257,6 +5249,11 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               mnemonic.c_str(), language.empty() ? nullptr : language.c_str()),
         true));
   }
+  // An analysis query whose request carries all it reads (a constraint, an
+  // expression, an IR module) needs no image, as instruction_help does not.
+  if (const auto *query = binary_tools::findAnalysisQuery(operation);
+      query && !query->ReadsImage)
+    return analysisQuery(*query, p);
   if (operation == "ir_help") {
     // What a LowIR or MedIR operation does, from the engine's built-in
     // reference. It needs no loaded binary and no model at all. A name asks
@@ -7155,45 +7152,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     return Json{{"language", options.value("language", "c")},
                 {"source", reply}};
   }
-  if (operation == "file_bytes") {
-    const auto offset = parseAddress(stringField(p, "file_offset"));
-    const auto size = sizeField(
-        p, "size",
-        ::neverd::limits::worker::
-            kEngineExecuteImplBytesSizeSizeSizeFieldDefault,
-        ::neverd::limits::worker::kEngineExecuteImplBytesSizeSizeSizeFieldMax);
-    if (!size || offset > loadedSize_)
-      throw Error(
-          "invalid_request",
-          "Size must be positive and the file offset must be within the input");
-    const auto path = utf8Path(ownedString(neverd_session_file_path(session_)));
-    const auto checkInput = [&] {
-      std::error_code ec;
-      if (fs::file_size(path, ec) != loadedSize_ || ec ||
-          fs::last_write_time(path, ec) != loadedTime_ || ec)
-        throw Error("input_changed", "The original input changed; reopen it");
-    };
-    checkInput();
-    std::ifstream input(path, std::ios::binary);
-    const auto count = std::min<std::uintmax_t>(size, loadedSize_ - offset);
-    std::vector<unsigned char> buffer(count);
-    if (!input.seekg(static_cast<std::streamoff>(offset)) ||
-        (count && !input.read(reinterpret_cast<char *>(buffer.data()),
-                              static_cast<std::streamsize>(count))))
-      throw Error("read_failed",
-                  "Cannot read the requested original-file range");
-    checkInput();
-    const auto end = offset + count;
-    return {{"file_offset", hexAddress(offset)},
-            {"file_size", hexAddress(loadedSize_)},
-            {"requested_size", size},
-            {"bytes_read", count},
-            {"encoding", "hex"},
-            {"data", hexBytes(buffer.data(), buffer.size())},
-            {"eof", end == loadedSize_},
-            {"next_file_offset",
-             end < loadedSize_ ? Json(hexAddress(end)) : Json(nullptr)}};
-  }
+  if (operation == "file_bytes")
+    return readInputBytes(
+        utf8Path(ownedString(neverd_session_file_path(session_))), loadedSize_,
+        loadedTime_, p);
   if (operation == "binary_layout") {
     const auto view = stringField(p, "view");
     SessionJsonFunction query = nullptr;
@@ -7946,6 +7908,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     sectionsDirty_ = false;
     return metadata();
   }
+  if (const auto *query = binary_tools::findAnalysisQuery(operation))
+    return analysisQuery(*query, p);
   if (operation == "call_paths" || operation == "call_tree") {
     const auto query =
         operation == "call_paths" ? callPathsFunction() : callTreeFunction();
@@ -8033,8 +7997,17 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         ::neverd::limits::worker::kEngineExecuteImplDisasmLimitSizeFieldMax);
     if (!limit)
       throw Error("invalid_request", "limit must be at least 1");
-    auto items = backendJson(
-        neverd_disasm_json(session_, address, static_cast<int>(limit)), true);
+    const char *owned =
+        neverd_disasm_json(session_, address, static_cast<int>(limit));
+    // The engine decodes up to the first address whose ARM or Thumb mode it
+    // does not know and keeps the rows before it. A window that runs past a
+    // function into such bytes still reads that function.
+    const bool modeStop =
+        error().find(binary_tools::arm_modes::UndecodedModeText) !=
+        std::string::npos;
+    auto items = backendJson(owned, !modeStop);
+    if (modeStop && items.empty())
+      throw Error("engine_error", error());
     for (auto &item : items) {
       item["address"] = item.at("addr");
       item["operands"] = item.value("op_str", "");
@@ -8049,13 +8022,16 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
           parseAddress(items.back().at("address").get<std::string>());
       const auto size = items.back().at("size").get<std::uint64_t>();
       if (size && size <= std::numeric_limits<std::uint64_t>::max() - last &&
-          items.size() == limit)
+          (items.size() == limit || modeStop))
         next = hexAddress(last + size);
     }
-    return {{"items", items},
-            {"address", hexAddress(address)},
-            {"next_address", next},
-            {"complete", next.is_null()}};
+    Json page{{"items", items},
+              {"address", hexAddress(address)},
+              {"next_address", next},
+              {"complete", next.is_null()}};
+    if (modeStop && !next.is_null())
+      page["stopped"] = "no instruction mode at " + next.get<std::string>();
+    return page;
   }
   if (operation == "bytes") {
     auto size = sizeField(

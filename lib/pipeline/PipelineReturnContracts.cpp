@@ -56,6 +56,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/c/MsvcCallee.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceParameterPlacement.h"
@@ -297,8 +298,9 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
-  if (Op.IsTailCall && !Op.DoesNotReturn &&
-      isX86LinuxBoundVoidHelper(Image, Op))
+  // HighC can consume the call-info list before return recovery. A
+  // validated signature on the operation survives in either projection.
+  if (!Op.DoesNotReturn && isX86LinuxBoundVoidHelper(Image, Op))
     return true;
   return Image.X86LinuxSites && Op.Opcode == NdOp::CALL && !Op.DoesNotReturn &&
          !Op.Output.Size && Op.NumInputs && Op.Inputs[0].isConst() &&
@@ -1519,7 +1521,7 @@ public:
       State &S = States.emplace_back();
       S.Func = &Func;
       S.Function = I;
-      S.Declared = declaredNoValue(Func);
+      S.Declared = declaredNoValue(Func, S.NameOnly);
       S.Settles = !S.Declared && settles(Func);
       S.IntegerResult = returnsInIntegerRegister(Func);
       if (S.Declared)
@@ -1534,6 +1536,8 @@ public:
         States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
                                        ArgumentSources, OmittedBodyDemand);
     });
+    if (Projection == MedStackProjection::Source)
+      bindEmbeddedReturns();
     for (size_t I = 0; I < States.size(); ++I) {
       if (Projection == MedStackProjection::Source && States[I].Settles)
         States[I].PreservesInput = returnsIncomingX0(States[I].Facts);
@@ -1653,6 +1657,8 @@ private:
     FunctionFacts Facts;
     /// What its declaration says: true for none.
     std::optional<bool> Declared;
+    /// The answer came only from the function name, not a typed definition.
+    bool NameOnly = false;
     /// Whether this pass settles it: nothing declares it and its type is an
     /// integer the lift inferred (settles).
     bool Settles = false;
@@ -1696,6 +1702,45 @@ private:
   std::set<va_t> TerminationHandlers;
   std::set<va_t> ExceptionFilters;
   std::set<va_t> CxxUnwindFunclets;
+
+  // The first regparm argument can reach RET in EAX unchanged while another
+  // edge leaves scratch data. A join on AMD64 can likewise merge unrelated
+  // call clobbers. Only a matching C definition can settle such a return
+  // from embedded debug data. Never change the machine projection.
+  void bindEmbeddedReturns() {
+    if (Dbg || (Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
+        !Img.hasSection(".debug_aranges") || !isLinuxKernelTypeImage(Img))
+      return;
+    std::vector<va_t> Entries;
+    for (auto [Entry, Index] : IndexOf) {
+      const State &S = States[Index];
+      // A kernel definition can share a name with a userspace library
+      // function. A matching definition outranks that spelling, including
+      // for a tail transfer with no independent return instruction.
+      if (S.NameOnly && S.Declared == false && settles(*S.Func)) {
+        Entries.push_back(Entry);
+        continue;
+      }
+      if (!S.Settles)
+        continue;
+      if (llvm::any_of(S.Facts.Returns, [&](const auto &Site) {
+            return Site.Origin == ReturnRegister::Origin::Entry ||
+                   Site.Origin == ReturnRegister::Origin::Unresolved ||
+                   (Site.Value && !Site.Value->isConst() &&
+                    (Site.Value->Kind == MedVar::Reg ||
+                     S.Facts.Phis.count(keyOf(*Site.Value))));
+          }))
+        Entries.push_back(Entry);
+    }
+    for (va_t Entry :
+         DWARFDebugContext::embeddedVoidDefinitions(Img, Entries)) {
+      State &S = States[IndexOf.at(Entry)];
+      S.Declared = true;
+      S.NameOnly = false;
+      S.Settles = false;
+      Declared.insert_or_assign(Entry, true);
+    }
+  }
 
   // A disabled idle tracepoint can leave the poll's own frame address in
   // x0 after rcu_idle_exit. That address dies at RET and is not the poll's
@@ -2098,7 +2143,8 @@ private:
   /// writers read it: a bound source signature, else debug information, else
   /// the target ABI/runtime prototype of an unpatched definition. None when
   /// nothing declares it.
-  std::optional<bool> declaredNoValue(const MedFunc &Func) const {
+  std::optional<bool> declaredNoValue(const MedFunc &Func,
+                                      bool &NameOnly) const {
     if (Func.SourceTypeHint && Func.SourceTypeHint->ReturnType)
       return Func.SourceTypeHint->ReturnType->Kind == NdTypeKind::Void;
     if (Dbg)
@@ -2139,7 +2185,9 @@ private:
         if (const Import *Stub = Img.findImportStubAt(Func.Entry))
           if (auto None = namedNoValue(Stub->Name))
             return None;
-      return namedNoValue(Func.Name, /*ByProgramPrototype=*/false);
+      auto Result = namedNoValue(Func.Name, /*ByProgramPrototype=*/false);
+      NameOnly = Result.has_value();
+      return Result;
     }
     return std::nullopt;
   }
@@ -2641,6 +2689,13 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      // SCAS and CMPS both read memory and define a cursor. When copied to
+      // the ABI result register, that cursor can reach a shared exit alongside
+      // the original pointer (zero count) or an adjusted pointer (match).
+      if (Id == Intrinsic::X86RepScasState || Id == Intrinsic::X86RepCmpsState)
+        return Record(x86RepShapeIsValid(Id, x86RepMedShape(Op, Img.Arch))
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       // A real system-instruction completion remains a value even when the
       // instruction also owns memory or processor effects. Use the same
       // shape contracts as lowering; an invented output on a void effect

@@ -16,7 +16,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -85,13 +88,24 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
       llvm::SHA256::hash(llvm::arrayRefFromStringRef((*Bytes)->getBuffer()));
   const std::string Hash(Digest.begin(), Digest.end());
   constexpr uint64_t Nowhere = 0x7FFF0000;
+  // Between the four bytes the database gives inc and twice: a comment
+  // outside every function, a tail chunk with a comment, and a function
+  // under the name IDA makes up from its address.
+  ASSERT_GE(Twice, Inc + 8);
+  const neverd_va_t Outside = Inc + 4, Tail = Inc + 5, Unnamed = Inc + 6;
+  const std::string MadeUp = "sub_" + llvm::utohexstr(Unnamed);
   const auto Write = [&](const std::string &InputHash) {
     Records Contents{
         {key(Inc, 'N'), "plus_one"},
+        {key(Outside, 'S', 0), std::string("a loader's note\0", 16)},
+        {key(Tail, 'S', 0), std::string("in a tail\0", 10)},
+        {key(Unnamed, 'N'), MadeUp},
         {key(Twice, 'N'), "double_it"},
         {key(Nowhere, 'N'), "nowhere"},
         {key(Inc, 'S', 0), std::string("adds one\0", 9)},
         functionRange(Inc, 4),
+        functionRange(Tail, 1, TailFlags),
+        functionRange(Unnamed, 2),
         functionRange(Twice, 4),
         functionRange(Nowhere, 4),
         {"N$ funcs", le64(FunctionsNode)},
@@ -109,10 +123,45 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
       neverd_ida_database_json(Path.c_str(), R"({"kind":"names"})")));
   ASSERT_TRUE(bool(Names)) << llvm::toString(Names.takeError());
   ASSERT_TRUE(Names->getAsObject()->getArray("items"));
-  EXPECT_EQ(Names->getAsObject()->getArray("items")->size(), 3u);
+  EXPECT_EQ(Names->getAsObject()->getArray("items")->size(), 4u);
+  auto Functions = llvm::json::parse(takeString(
+      neverd_ida_database_json(Path.c_str(), R"({"kind":"functions"})")));
+  ASSERT_TRUE(bool(Functions)) << llvm::toString(Functions.takeError());
+  EXPECT_EQ(*Functions->getAsObject()->getInteger("total"), 4);
 
-  // Held for the session: the names and the comment apply, and the address
-  // the image does not map is listed, not named.
+  // Wrong option types are rejected before importing, even for a matching
+  // image.
+  for (const auto &[Options, Key] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {R"({"dry_run":"true"})", "dry_run"},
+           {R"({"persist":0})", "persist"},
+           {R"({"comments":null})", "comments"},
+           {R"({"comments":"code"})", "comments"},
+           {R"({"names":false})", "names"}}) {
+    SCOPED_TRACE(Options);
+    const char *Unexpected =
+        neverd_ida_import_json(Session, Path.c_str(), Options);
+    EXPECT_EQ(Unexpected, nullptr);
+    neverd_free_string(Unexpected);
+    EXPECT_NE(std::string(neverd_last_error(Session)).find(Key),
+              std::string::npos);
+    EXPECT_EQ(Entry("inc"), Inc);
+    EXPECT_EQ(Entry("plus_one"), 0u);
+    EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
+  }
+
+  auto Preview = llvm::json::parse(takeString(
+      neverd_ida_import_json(Session, Path.c_str(), R"({"dry_run":true})")));
+  ASSERT_TRUE(bool(Preview)) << llvm::toString(Preview.takeError());
+  ASSERT_TRUE(Preview->getAsObject());
+  EXPECT_EQ(Preview->getAsObject()->getBoolean("dry_run"), true);
+  EXPECT_EQ(Entry("inc"), Inc);
+  EXPECT_EQ(Entry("plus_one"), 0u);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
+
+  // Held for the session: the names and the comments in the functions' code
+  // apply, a tail chunk's included. The address the image does not map and
+  // the name made up from its address are listed, not named.
   auto Imported = llvm::json::parse(takeString(
       neverd_ida_import_json(Session, Path.c_str(), R"({"persist":false})")));
   ASSERT_TRUE(bool(Imported)) << llvm::toString(Imported.takeError());
@@ -122,14 +171,24 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
   ASSERT_TRUE(Applied);
   EXPECT_EQ(Applied->getInteger("applied"), 2);
   ASSERT_TRUE(Applied->getArray("refused"));
-  ASSERT_EQ(Applied->getArray("refused")->size(), 1u);
-  EXPECT_EQ(
-      *(*Applied->getArray("refused"))[0].getAsObject()->getString("name"),
-      "nowhere");
-  EXPECT_EQ(Result->getObject("comments")->getInteger("applied"), 1);
+  std::set<std::string> Refused;
+  for (const auto &Row : *Applied->getArray("refused"))
+    Refused.insert(Row.getAsObject()->getString("name")->str());
+  EXPECT_EQ(Refused, (std::set<std::string>{"nowhere", MadeUp}));
+  EXPECT_EQ(Result->getObject("comments")->getInteger("applied"), 2);
   EXPECT_EQ(Entry("plus_one"), Inc);
   EXPECT_EQ(Entry("double_it"), Twice);
   EXPECT_EQ(takeString(neverd_annotation_get(Session, Inc)), "adds one");
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, Tail)), "in a tail");
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, Outside)), "");
+  // Every comment, when asked: only the one outside the functions is new.
+  auto All = llvm::json::parse(takeString(neverd_ida_import_json(
+      Session, Path.c_str(),
+      R"({"comments":"all","dry_run":true,"persist":false})")));
+  ASSERT_TRUE(bool(All)) << llvm::toString(All.takeError());
+  ASSERT_TRUE(All->getAsObject()) << neverd_last_error(Session);
+  EXPECT_EQ(All->getAsObject()->getObject("comments")->getInteger("applied"),
+            1);
   neverd_session_destroy(Session);
 
   // Nothing was saved: a new session of the same file has the old names.
@@ -137,6 +196,7 @@ TEST_F(IDADatabaseCAPI, NamesTheFileItDescribesAndNoOther) {
   ASSERT_EQ(neverd_session_load(Session, Library.string().c_str()), 1);
   EXPECT_EQ(Entry("plus_one"), 0u);
   EXPECT_EQ(Entry("inc"), Inc);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Inc)).empty());
 
   // A database of another input names nothing.
   const std::string Other = Write(std::string(32, '\x5A'));

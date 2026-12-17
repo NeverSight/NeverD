@@ -29,7 +29,7 @@ public:
 
 signals:
   /// Zero means the server supplied no usable limit for the requested model.
-  void resolved(int tokens);
+  void resolved(int tokens, const QJsonObject &capabilities = {});
   void listed(const QJsonArray &models, const QString &error);
 
 private:
@@ -45,6 +45,7 @@ private:
   QString Model;
   QUrl ModelsUrl;
   QJsonArray Models;
+  QJsonObject Capabilities;
   QSet<QString> ModelIds;
   qint64 RemainingBytes = model_limits::kMaxResponseBytes;
 };

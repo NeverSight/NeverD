@@ -8,7 +8,7 @@ Surface {
     // A card beside the conversation, in its ground; over a narrow window it
     // floats and takes a floating surface's outline.
     property bool floating: false
-    color: Theme.surface
+    color: Theme.navigationSurface
     border.width: floating || Theme.highContrast ? 1 : 0
     border.color: Theme.borderStrong
     radius: Theme.radius
@@ -21,6 +21,7 @@ Surface {
     signal addMemoryRequested(string objectId)
     signal editMemoryRequested(string objectId, string id, string text)
     signal transferRequested(string objectId, bool importing)
+    signal exportRequested(string sideChatId)
     signal contextRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
@@ -107,11 +108,21 @@ Surface {
                 delegate: ActionButton {
                     required property var modelData
                     width: fileList.width
-                    text: (modelData.directory ? (modelData.expanded ? "⌄ " : "› ") : "") + modelData.name
-                    glyph: modelData.directory ? "folder" : "file"
+                    id: fileRow
+                    readonly property int indent: Theme.spaceSmall + modelData.depth * 14
+                    text: modelData.name
+                    glyph: modelData.directory ? (modelData.expanded ? "open" : "folder") : "file"
                     elideMode: Text.ElideMiddle
                     hint: modelData.path
-                    leftPadding: 8 + modelData.depth * 14
+                    leftPadding: mirrored ? Theme.spaceSmall : indent + 20
+                    rightPadding: mirrored ? indent + 20 : Theme.spaceSmall
+                    Icon {
+                        visible: fileRow.modelData.directory
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: fileRow.indent
+                        name: fileRow.modelData.expanded ? "chevron_down" : "chevron_right"
+                    }
                     onClicked: modelData.directory ? panel.backend.toggleDirectory(modelData.path) : panel.backend.previewFile(modelData.path)
                 }
                 Label {
@@ -184,7 +195,7 @@ Surface {
                             required property var modelData
                             visible: !modelData.objectId || modelData.objectId === panel.backend.selectedObjectId
                             Layout.fillWidth: true
-                            Label { textFormat: Text.PlainText; text: modelData.label + " · " + ({queued: qsTr("Queued"), running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped")}[modelData.state] || qsTr("Preparing")); color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            Label { textFormat: Text.PlainText; text: modelData.label + " · " + ({queued: qsTr("Queued"), running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), interrupted: qsTranslate("GoalStrip", "Last run interrupted")}[modelData.state] || qsTr("Preparing")); color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             Label { textFormat: Text.PlainText; text: modelData.activity; color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             ContextMeter { usage: modelData.context || ({}) }
                         }
@@ -233,11 +244,23 @@ Surface {
             }
         }
         SideChatView {
+            id: sideConversation
             visible: panel.activeView.kind === "chat"
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
             onContextRequested: panel.contextRequested()
+            onExportRequested: sideChatId => panel.exportRequested(sideChatId)
         }
+    }
+    function findInFocusedChat() {
+        if (!sideConversation.visible) return false
+        for (let item = Window.activeFocusItem; item; item = item.parent) {
+            if (item === sideConversation) {
+                sideConversation.findInChat()
+                return true
+            }
+        }
+        return false
     }
     function syncObject() {
         objectPicker.currentIndex = objectPicker.indexOfValue(panel.backend.selectedObjectId)

@@ -8,7 +8,7 @@ import NeverD.Harness
 // settings at its foot.
 Surface {
     id: sidebar
-    color: Theme.surface
+    color: Theme.navigationSurface
     radius: Theme.workspaceRadius
     required property var backend
     property bool windowActive: true
@@ -44,6 +44,7 @@ Surface {
         spacing: 2
         ActionButton {
             objectName: group.groupKey
+            implicitHeight: Theme.navigationHeight
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             glyph: group.expanded ? "chevron_down" : "chevron_right"
@@ -90,24 +91,26 @@ Surface {
                     textFormat: Text.PlainText
                     text: "NeverD Harness"
                     color: sidebar.windowActive ? Theme.text : Theme.secondary
-                    font.pointSize: Theme.titlePointSize
-                    font.weight: Font.DemiBold
+                    font.pointSize: Theme.basePointSize
+                    font.weight: Font.Medium
                 }
             }
         }
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.rightMargin: Theme.spaceSmall
             Layout.topMargin: Theme.spaceTiny
-            spacing: Theme.spaceTiny
+            spacing: 1
             ActionButton {
+                implicitHeight: Theme.navigationHeight
                 glyph: "folder_new"
                 text: qsTr("New project")
                 Layout.fillWidth: true
                 onClicked: sidebar.createRequested()
             }
             ActionButton {
+                implicitHeight: Theme.navigationHeight
                 glyph: "open"
                 text: qsTr("Open project…")
                 Layout.fillWidth: true
@@ -118,10 +121,10 @@ Surface {
             textFormat: Text.PlainText
             text: qsTr("Projects")
             color: Theme.quiet
-            font.weight: Font.DemiBold
+            font.weight: Font.Medium
             font.pointSize: Theme.smallPointSize
             Layout.fillWidth: true
-            Layout.leftMargin: 20
+            Layout.leftMargin: Theme.spaceMedium
             Layout.rightMargin: Theme.spaceMedium
             Layout.topMargin: Theme.spaceLarge
             Layout.bottomMargin: 8
@@ -162,7 +165,7 @@ Surface {
                             menuHint: qsTr("Project menu")
                             marked: projectNode.waiting
                             selected: projectNode.open && !projectNode.expanded
-                            weight: projectNode.open ? Font.DemiBold : Font.Medium
+                            weight: Font.Medium
                             onClicked: sidebar.backend.selectProject(projectNode.modelData.id)
                             onFoldRequested: sidebar.setExpanded("project:" + projectNode.projectId, !projectNode.expanded)
                             onMenuRequested: origin => sidebar.menuRequested(projectNode.modelData.id, "", origin)
@@ -252,7 +255,6 @@ Surface {
                                     projectNode.projectId, modelData.id, text, running || marked, origin)
                                 hint: text + (awaitingApproval ? "\n" + qsTr("Approval request pending")
                                              : modelData.running ? "\n" + qsTr("Analyzing…") : "")
-                                weight: selected ? Font.Medium : Font.Normal
                                 onClicked: sidebar.backend.selectSession(projectNode.projectId, modelData.id)
                             }
                         }
@@ -296,9 +298,10 @@ Surface {
         }
         ActionButton {
             text: qsTr("Workspace settings…")
-            glyph: "options"
+            glyph: "settings"
             Layout.fillWidth: true
-            Layout.margins: 12
+            implicitHeight: Theme.navigationHeight
+            Layout.margins: Theme.spaceSmall
             onClicked: sidebar.settingsRequested()
         }
     }

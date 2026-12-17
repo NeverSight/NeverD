@@ -52,8 +52,7 @@ template <typename T> struct Inventory {
 class Database {
 public:
   /// The database \p Buffer holds. Fails clearly for any other file,
-  /// another header version, a packed (compressed) database or a malformed
-  /// tree.
+  /// another header version, a compressed database or a malformed tree.
   static llvm::Expected<Database>
   parse(std::unique_ptr<llvm::MemoryBuffer> Buffer);
   /// The database at \p Path, mapped, at most
@@ -76,6 +75,9 @@ public:
   llvm::Expected<Inventory<AddressComment>> comments() const;
   /// The functions' main ranges, by start.
   llvm::Expected<Inventory<AddressRange>> functions() const;
+  /// The tail chunks of functions (IDA's FUNC_TAIL), by start: code of a
+  /// function whose main range lies elsewhere.
+  llvm::Expected<Inventory<AddressRange>> functionTails() const;
   /// The segments, by start.
   llvm::Expected<Inventory<AddressRange>> segments() const;
   /// The MD5 and SHA-256 of the input file, as raw bytes, from the root
@@ -95,8 +97,11 @@ private:
   llvm::Expected<std::optional<std::string>> value(llvm::StringRef Key) const;
   /// The node a name ('N' record) gives, if the database names one.
   llvm::Expected<std::optional<uint64_t>> nodeNamed(llvm::StringRef Name) const;
-  llvm::Expected<Inventory<AddressRange>> rangesOf(llvm::StringRef Node,
-                                                   llvm::StringRef What) const;
+  /// The ranges \p Node's records state; for functions (\p Tails set),
+  /// those whose tail flag is \p Tails.
+  llvm::Expected<Inventory<AddressRange>>
+  rangesOf(llvm::StringRef Node, llvm::StringRef What,
+           std::optional<bool> Tails) const;
   /// Root node supval \p Index when it holds \p Bytes bytes, else empty.
   llvm::Expected<std::string> rootSupval(uint64_t Index, size_t Bytes) const;
 };

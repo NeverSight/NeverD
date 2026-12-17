@@ -13,6 +13,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -319,6 +320,69 @@ TEST(MedDCE, ReturnQueriesKeepX87SlotsAfterCallStackPointerQueries) {
   EXPECT_EQ(Func.Blocks[0].Ops[0].Output.RegOff, TRI.StackPointer);
   EXPECT_EQ(Func.Blocks[0].Ops[1].Output.RegOff, x86reg::ST7);
   EXPECT_EQ(Func.Blocks[0].Ops[2].Output.RegOff, x86reg::ST6);
+}
+
+TEST(MedDCE, RepCountProofUsesBlockIdsNotVectorIndices) {
+  for (bool Nonempty : {false, true}) {
+    MedFunc F;
+    F.Blocks.resize(3);
+    auto &Pred = F.Blocks[0];
+    auto &Scan = F.Blocks[1];
+    auto &Skip = F.Blocks[2];
+    Pred.Id = 1;
+    Scan.Id = 17;
+    Skip.Id = 2;
+    Pred.Succs = {Scan.Id, Skip.Id};
+    Scan.Preds = Skip.Preds = {Pred.Id};
+    Scan.StartAddr = 4;
+    Skip.StartAddr = 6;
+    const auto Temp = [](int Id, uint16_t Size) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.Id = Id;
+      V.Size = Size;
+      return V;
+    };
+    const auto Count = reg(1, 0, 4, x86reg::RCX);
+    auto &Test = Pred.Ops.emplace_back();
+    Test.Opcode = Nonempty ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL;
+    Test.Output = Temp(2, 1);
+    Test.addInput(Count);
+    Test.addInput(MedVar::makeConst(0, 4));
+    auto &Branch = Pred.Ops.emplace_back();
+    Branch.Opcode = NdOp::COND_BR;
+    Branch.addInput(MedVar::makeConst(Skip.StartAddr, 8));
+    Branch.addInput(Temp(2, 1));
+
+    auto &Pack = Scan.Ops.emplace_back();
+    Pack.Addr = Scan.StartAddr;
+    Pack.Opcode = NdOp::INT_OR;
+    Pack.Output = Temp(3, 4);
+    Pack.addInput(MedVar::makeConst(1u << X86RepDirectionShift, 4));
+    Pack.addInput(MedVar::makeConst(X86RepFlagsMask, 4));
+    constexpr auto Id = Intrinsic::X86RepScasState;
+    auto &Op = Scan.Ops.emplace_back();
+    Op.Addr = Scan.StartAddr;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Output = Temp(4, 4);
+    Op.IntrinsicOutputs = {Temp(5, 4), Temp(6, X86RepFlagBytes)};
+    Op.addInput(MedVar::makeConst(uint16_t(Id), 2));
+    Op.addInput(reg(7, 0, 4, x86reg::RDI));
+    Op.addInput(Count);
+    Op.addInput(MedVar::makeConst(0, 4));
+    Op.addInput(Temp(3, 4));
+    Op.addInput(
+        MedVar::makeConst(*x86RepDescriptor(Id, Arch::X86, 1, 4, 0, true), 4));
+
+    LowToMedConverter Converter;
+    Converter.setSourceReturnProjectionEnabled(true);
+    Converter.runRegisterDce(F, Arch::X86);
+    ASSERT_EQ(Scan.Ops.size(), Nonempty ? 1u : 2u);
+    const auto &Status = Scan.Ops.back().Inputs[4];
+    ASSERT_EQ(Status.isConst(), Nonempty);
+    if (Nonempty)
+      EXPECT_EQ(Status.ConstVal, 1u << X86RepDirectionShift);
+  }
 }
 
 TEST(MedDCE, DuplicateBlockIdsRetainQueryLocalVisitation) {

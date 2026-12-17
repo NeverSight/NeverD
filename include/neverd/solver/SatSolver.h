@@ -117,6 +117,13 @@ struct SatOptions {
   /// the better guess for the encodings this engine is fed, where most gate
   /// outputs are false in most assignments.
   bool DefaultPhase = false;
+
+  /// Asked with \c InterruptContext every so many decisions; true abandons
+  /// the search as \c SatResult::Unknown.  Budgets bound the work a search
+  /// may do; this lets a caller stop one it no longer waits for.  Null never
+  /// asks.
+  bool (*Interrupt)(void *Context) = nullptr;
+  void *InterruptContext = nullptr;
 };
 
 /// Counters describing what a search did.  Diagnostic only: no decision is

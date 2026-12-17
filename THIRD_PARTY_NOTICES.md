@@ -19,8 +19,14 @@ are kept with the icon resources, and *About NeverD* credits the icons and
 links the license. The notices also ship beside the executable under
 `licenses/icons` and in installed desktop packages. The license grants no rights
 to Microsoft's names, logos or trademarks. The icons for operand formats are
-glyph outlines of the JetBrains Mono NL font above; the control chrome, the
-quick start's glyphs and the logo are NeverD's.
+glyph outlines of the JetBrains Mono NL font above. The logo, quick start
+glyphs and other custom controls are NeverD's.
+
+The workbench caption uses Microsoft's `chrome-close`. NeverD Harness uses
+the same Codicons release and license. [Harness glyphs](tools/neverd-harness-qt/ui/Codicons.js)
+retain the upstream SVG path data, combined by glyph and tinted for the current
+theme in Qt Quick. Comments identify each original icon. Notices and license
+are embedded in Harness and installed under `share/neverd-harness-qt/licenses/icons`.
 
 ## SQLite
 
@@ -36,11 +42,16 @@ continues to use Qt SQL's driver and Qt's distributed notices.
 NeverD Harness ships a native build of Pydantic's Monty interpreter for local
 calculations. Its source is the `third_party/monty` submodule, the `neverd`
 branch of the [NeverSight fork](https://github.com/NeverSight/monty). That
-branch starts at upstream's bytearray work, commit
-`1bb51277758cd3b957baff77345b3bd39a3f0c1c`, and carries NeverD's additions
-for bytes, integers and `struct` in analysis scripts. The MIT license and
-build-generated CycloneDX component inventory, with the fork commit and the
-executable hash, are installed under `share/neverd-harness/licenses/monty`.
+branch carries upstream release 1.8.0b2, commit
+`6c4fbacaa05e9b096a5c6785f9e3c68129d47f95`, with upstream's bytearray pull
+request merged, and NeverD's
+additions for analysis scripts: the `struct` and `zlib` modules, `fractions`,
+user ordering methods and `randint` bounds of any size. The interpreter embeds
+modules of the CPython standard library and typeshed stubs. Its license file,
+Monty's MIT license followed by the Python Software Foundation license and
+the typeshed licenses, and the build-generated CycloneDX component inventory,
+with the fork commit and the executable hash, are installed under
+`share/neverd-harness/licenses/monty`.
 [License](tools/neverd-harness/runtime/Monty-LICENSE.txt).
 
 ## Capstone
@@ -664,3 +675,35 @@ The owned-context QEMU guest adapts three NeverC bootstrap/linker fixture files
 at `880d1e96ff48f41c5069c6d8f9839eaa8f37d64a` (Copyright (C) 2026 NeverC
 contributors, AGPL-3.0-only). [Source and modifications](unittests/fixtures/x86/3dnow-context/README.md)
 are retained beside the fixtures. They are test inputs, not a runtime dependency.
+
+## CLIProxyAPI model limits
+
+The offline Harness defaults in `tools/neverd-harness/models/models.json`
+include model identifiers and numeric limits adapted from
+[CLIProxyAPI's bundled model registry](https://github.com/router-for-me/CLIProxyAPI/blob/88bc4f757c09e2604cd84a1215f2c0dc0d5ff461/internal/registry/models/models.json).
+NeverD combines routes conservatively and maintains DeepSeek aliases separately.
+
+```text
+MIT License
+
+Copyright (c) 2025-2005.9 Luis Pater
+Copyright (c) 2025.9-present Router-For.ME
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

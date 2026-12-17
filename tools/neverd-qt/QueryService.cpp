@@ -95,7 +95,14 @@ bool readable(const QString &operation) {
                                         "binary_layout",
                                         "file_bytes",
                                         "classes",
-                                        "call_arguments"};
+                                        "call_arguments",
+                                        "symbolic_explore",
+                                        "concolic_execute",
+                                        "emulate_process",
+                                        "emulate_driver_init",
+                                        "simplify_expression",
+                                        "solve_constraints",
+                                        "optimize_llvm_ir"};
   return operation == QLatin1String(neverd::gui::unwind_info::kOperation) ||
          cacheable(operation) || operations.contains(operation);
 }

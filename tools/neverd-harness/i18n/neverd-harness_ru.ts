@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>Здесь появится число выходных токенов в секунду, когда будут доступны данные.</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>Последняя известная скорость вывода для этого диалога.</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Поиск по моим вопросам в этом чате</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Предыдущих вопросов нет</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>Перейти к вопросу</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  Добавить в черновик     %1  Перейти к вопросу</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>Ожидание %1 · Первый текст %2 · Передача %3 · Пауза до повтора %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Ответ</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Сводка</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повтор</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>Фоновая сводка</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>Использована готовая сводка</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— нет данных · ≈ оценка · ≥ частично</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>Время и расход</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>Нет данных о кэше</translation>
@@ -95,11 +146,93 @@
     </message>
     <message>
         <source>%1 in / %2 out · %3 elapsed</source>
-        <translation>%1 in / %2 out · Время %3</translation>
+        <translation>Ввод %1 · вывод %2 · время %3</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>После ответа потребуется подтверждение. Повторите /compact для отмены. При смене чата или закрытии приложения запрос отменяется.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>Подготовка сводки…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>Сводка этой истории готова.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>Сводка не создана. История не изменилась.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>Подготовить в фоне (эксперимент)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Отменить запрос</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>Экспорт диалога · буфер обмена или [файл]</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>Сжать беседу</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>Создать сводку предыдущих сообщений с помощью модели? На это потребуются токены. Исходная беседа останется без изменений.</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>Найти в чате</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Закрыть поиск</translation>
     </message>
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>Новый ответ</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Показать расход токенов</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Скрыть расход токенов</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Изменить сообщение</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>Не удалось сохранить изменения.</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · Основная беседа</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · Раунд цели %1</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>Цитировать</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>Остановлено</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>Последний запуск был прерван и не перезапускался автоматически.</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>Ответ прерван. Этот черновик не добавлен в контекст модели. Скопируйте текст, который хотите использовать повторно.</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>Текущий запрос прерван. Он не возобновится автоматически.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>Частично завершено</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>Добавить в черновик</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>К последнему сообщению</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>Сжатий: %1</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>Сохранено реплик: %1, предыдущих запросов: %2</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Токены рассуждения: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>Сводка: вход %1 / выход %2</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>Другой вывод: %1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>В этом чате доступен только текст: в прошлых ответах нет исходных данных рассуждений. Начните новый чат без истории.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>Ввод: оценка %1 / измерено %2</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>Кэш, попадания / промахи: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>Закрыть</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ Выбор   Tab Дополнить   Enter Выполнить   Esc Закрыть</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>Открыть проект…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>Опишите вопрос или проследите зацепку…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>Задайте вопрос или введите / для выбора команды</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analysis revision %3 · %4</source>
         <translation>Ожидание ответа модели…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>Шаг %1 · Результатов инструментов — %2, ошибок — %3. Сохранено свидетельств — %4.</translation>
+        <source>Writing reply…</source>
+        <translation>Подготовка ответа…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>Проверка ответа…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>Шаг %1 · Результаты: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>Чтение файла проекта</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>Размер текста · %1 пикс.</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>Побочный чат · Ожидает подтверждения</translation>
@@ -912,6 +1104,14 @@ Analysis revision %3 · %4</source>
         <translation>Убрать и удалить</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>Экспортировать диалог…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>Файлы Markdown (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>Архивировать диалог</translation>
     </message>
@@ -950,6 +1150,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>Код</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>Копировать выделенный текст</translation>
@@ -1108,6 +1312,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>Автоматически</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>Настройки модели и анализа</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Fetch models</source>
         <translation>Получить модели</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>О лимитах</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>Вывод по умолчанию: %1 токенов</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>Использовать настройки модели</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>Применены встроенные лимиты</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>Проверять лимиты сервера</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Save</source>
         <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>Вывод чата: %1 · Максимум сервера: %2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выкл.</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Обсудите здесь побочный вопрос с учётом контекста основной беседы.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>Другой вопрос…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>Вопрос · / команды</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>Режимы функций сохранены. Новый анализ читает объект с ними.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>Нет сообщений для экспорта.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>Этот диалог больше недоступен.</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>Расположение файла обновлено, но его файлы проекта NeverD остались в прежнем месте: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>Расположение файла обновлено. Память, беседы и файлы проекта NeverD объекта сохранены.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>Сервис занят. Ожидание: %1 с</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>Сервис занят. Повтор через %1 с (%2 из %3)</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>Сервису не хватило ресурсов. Вы можете продолжить в этом чате.</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>Сервис прервал ответ. Вы можете продолжить в этом чате.</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>Время для этого ответа истекло. Вы можете продолжить в этом чате.</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>Достигнут лимит вывода модели. Вы можете отправить ещё одно сообщение в этом чате.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>Сервис модели оборвал ответ. Повтор (%1 из %2)</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>Сервис модели не ответил. Повтор (%1 из %2)</translation>
@@ -2168,6 +2452,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>Не удалось сохранить свидетельства анализа: %1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>Недопустимое прерванное обновление исследования.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>Недопустимый пакет прерванных вызовов инструментов.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>Недопустимый идентификатор прерванного вызова инструмента.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>Недопустимый ожидающий вызов инструмента.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>Нет плана беседы для восстановления.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>План исследования изменился после сохранения контрольной точки.</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>Проверка прервана. Промежуточные результаты сохранены.</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>Сводка не освободила достаточно места. Исходный контекст сохранён. Увеличьте окно контекста или сузьте запрос.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>Ввод превышает окно контекста модели. Сократите сообщение или начните новую беседу.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>Нет предыдущих сообщений для сжатия.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>Модель не вернула текстовый ответ.</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notes, scripts and reports appear here.</source>
         <translation>Анализ отменён.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>Ответ модели превышает заданный лимит размера.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>Ответ модели превышает ограничение в %1 байт.</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>Соединение с сервером установлено, но ответ не начался в течение %1 с.</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notes, scripts and reports appear here.</source>
         <translation>Объект анализа больше не существует.</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>Не удалось восстановить связанный отчёт: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>Недопустимый ожидающий отчёт.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>Прерванный отчёт не соответствует сохранённым данным записи: %1. Перед продолжением проверьте файл.</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>Некорректный формат беседы проекта: %1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>Не удалось удалить данные диалога в %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>Повторный запрос на %1 не отправлен. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>Повторный запрос мог быть отправлен. Результат неизвестен. Новых отправок не было.</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>Подзадача</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>Сжать можно только текстовую беседу без активных задач.</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>Некорректное обновление журнала побочного чата от NeverD Harness CLI.</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>Выберите локальный файл Markdown.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>Не удалось экспортировать в %1: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>Диалог скопирован в буфер обмена.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>Диалог экспортирован в %1.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>Не удалось создать каталог: %1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Каждый раз запрашивать подтверждение</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>Верните диалог в исходный проект или удалите его навсегда.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>Экспортируйте, восстановите или навсегда удалите диалог.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

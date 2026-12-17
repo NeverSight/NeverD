@@ -91,6 +91,10 @@ HARNESS_ACTION(bool, removeProject,
                (const QString &directory, bool deleteRecords),
                (directory, deleteRecords))
 HARNESS_ACTION(bool, selectProject, (const QString &id), (id))
+HARNESS_ACTION(QString, sessionMarkdown,
+               (const QString &projectId, const QString &sessionId,
+                const QString &sideChatId),
+               (projectId, sessionId, sideChatId))
 HARNESS_ACTION(bool, archiveSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(bool, restoreSession,
@@ -166,6 +170,13 @@ HARNESS_ACTION(void, requestModelList,
                (requestId, settings, key, clearKey))
 HARNESS_ACTION(void, cancelModelList, (), ())
 HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
+HARNESS_ACTION(bool, compactSession, (bool side), (side))
+HARNESS_ACTION(bool, manageCompaction,
+               (bool side, const QString &runId, const QString &action),
+               (side, runId, action))
+HARNESS_ACTION(bool, editMessage,
+               (const QString &id, const QString &text, bool side),
+               (id, text, side))
 // The controller's verbatim flag is reserved for headless prompts.
 HARNESS_ACTION(bool, submitRequest,
                (const QString &objectId, const QString &mode),

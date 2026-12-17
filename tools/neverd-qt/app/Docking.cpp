@@ -352,6 +352,8 @@ class DockWindowButton final : public KDDockWidgets::QtWidgets::Button {
 public:
   DockWindowButton(KDDockWidgets::TitleBarButtonType type, QWidget *parent)
       : Button(parent), type_(type) {
+    // Don't also paint the QToolButton face under this custom caption.
+    setProperty("windowControl", true);
     setFocusPolicy(Qt::NoFocus);
     setAttribute(Qt::WA_Hover);
   }
@@ -380,10 +382,7 @@ protected:
                                                 Kind::Maximize);
       break;
     default:
-      if (isDown() || underMouse())
-        painter.fillRect(
-            rect(), Theme::instance().chrome(isDown() ? "WindowControlPressed"
-                                                      : "WindowControlHover"));
+      neverd::gui::TitleBar::paintWindowControlFace(painter, *this, false);
       constexpr int size = ::neverd::limits::gui_config::kTitleBarIconSize;
       neverd::gui::icon("restore").paint(
           &painter,

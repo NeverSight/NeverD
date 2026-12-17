@@ -13,6 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "FunctionAuditReason.h"
 #include "FunctionDeclaration.h"
 #include "JSONText.h"
 #include "LocalTypesDebugContext.h"
@@ -218,8 +219,18 @@ currentDeclaration(neverd_session_t Sess, Session &S, va_t Entry,
     // A C tag alone loses namespaces and template arguments; resolving that
     // projection against the whole type catalog can select another record.
     const char *Page = neverd_ir_view_json(Sess, Entry, "c", 0, 1);
-    if (!Page) {
-      const std::string SourceError = S.LastError;
+    const auto *Source =
+        Page ? S.findFunctionSource(Entry, Session::SourceRoute::ImageViewC)
+             : nullptr;
+    neverd_free_string(Page);
+    // A partial listing is readable but has no signature. Only the actual
+    // C definition can take precedence over a recorded prototype.
+    if (!Source) {
+      const std::string SourceError =
+          S.LastError.empty()
+              ? missingPipelineFunctionReason(
+                    S.PipeResult, Entry, "the decompiler supplied no signature")
+              : S.LastError;
       if (auto Prototype = entryPrototype(S, Entry)) {
         auto Read = types::parseFunctionDeclaration(
             Prototype->PrototypeDeclaration, Library);
@@ -232,10 +243,7 @@ currentDeclaration(neverd_session_t Sess, Session &S, va_t Entry,
       S.setError(SourceError);
       return std::nullopt;
     }
-    neverd_free_string(Page);
-    const auto *Source =
-        S.findFunctionSource(Entry, Session::SourceRoute::ImageViewC);
-    if (!Source || !Source->Map) {
+    if (!Source->Map) {
       S.setError("the decompiler supplied no source type identities");
       return std::nullopt;
     }

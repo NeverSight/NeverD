@@ -37,7 +37,6 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
-#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
@@ -2186,13 +2185,13 @@ MedFunc LowToMedConverter::convertFunction(
       MOp.IsTailCall = TailCall && (MOp.Opcode == NdOp::CALL ||
                                     MOp.Opcode == NdOp::INDIR_CALL ||
                                     MOp.Opcode == NdOp::RETURN);
-      if (MOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
-          LOp.Inputs[0].isConst() && LOp.Inputs[1].isConst() &&
-          canMarkTerminalTrap(static_cast<Intrinsic>(LOp.Inputs[0].Offset),
-                              LOp.Inputs[1].Offset) &&
+      // The verified LowIR boundary owns the image-specific proof. Only
+      // its terminal operation inherits it, not any materialized inputs.
+      if (MOp.Opcode == NdOp::INTRINSIC &&
           BoundaryIndex < LB.InstructionBoundaries.size()) {
         const auto &Boundary = LB.InstructionBoundaries[BoundaryIndex];
-        if (Boundary.FirstOp <= LowOpIndex &&
+        if (Boundary.Control == LowInstructionControl::Terminator &&
+            Boundary.FirstOp <= LowOpIndex &&
             LowOpIndex - Boundary.FirstOp + 1 == Boundary.OpCount)
           MOp.DoesNotReturn = isUnconditionalNoReturn(Boundary);
       }
@@ -2601,7 +2600,10 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
-      if (LinuxCalls && LinuxCalls->Callbacks && Image &&
+      if (LinuxCalls && Image &&
+          (LinuxCalls->Callbacks ||
+           (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
+            Physical.Opcode == NdOp::CALL)) &&
           SourceReturnProjectionEnabled && !CachedTarget &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -2645,24 +2647,28 @@ MedFunc LowToMedConverter::convertFunction(
           (!UserPrototypeCallees ||
            !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
         const auto Target = MOp.Inputs[0].ConstVal;
+        const auto LinkedVoid = [&](const X86LinuxCall &ABI) {
+          if (!SourceReturnProjectionEnabled || !Image || ABI.Result ||
+              ABI.Preserved ||
+              (TailCall && ABI.Transfer != X86LinuxCall::Stack::None) ||
+              (SourceEntryTypeHints && SourceEntryTypeHints->contains(Target)))
+            return false;
+          const auto *S = Image->findSymbolAt(Target);
+          return S && x86LinuxVoidParameters(S->Name, TheArch) ==
+                          ABI.Arguments.Parameters.size();
+        };
         if (MOp.IntegerCallSignature) {
           // An earlier integer carrier plan specifies only the inputs.
           // A matching linked C declaration still owns the void result
           // when the caller was selected without the definition.
-          if (SourceReturnProjectionEnabled && Image && !TailCall &&
-              MOp.Opcode == NdOp::CALL && MOp.Output.Size &&
-              (!SourceEntryTypeHints ||
-               !SourceEntryTypeHints->contains(Target))) {
+          if (MOp.Opcode == NdOp::CALL && MOp.Output.Size) {
             const auto It = LinuxCalls->Direct.find(Target);
-            if (It != LinuxCalls->Direct.end() && !It->second.Result &&
-                !It->second.Preserved &&
-                It->second.Arguments == *MOp.IntegerCallSignature)
-              if (const auto *S = Image->findSymbolAt(Target);
-                  S && x86LinuxVoidParameters(S->Name, TheArch) ==
-                           MOp.IntegerCallSignature->Parameters.size()) {
-                MOp.Output = MedVar{};
-                MOp.Output.Id = -1;
-              }
+            if (It != LinuxCalls->Direct.end() &&
+                It->second.Arguments == *MOp.IntegerCallSignature &&
+                LinkedVoid(It->second)) {
+              MOp.Output = MedVar{};
+              MOp.Output.Id = -1;
+            }
           }
         } else if (MOp.Opcode == NdOp::CALL) {
           const auto BindKernel = [&](const X86LinuxCall &ABI) {
@@ -2677,13 +2683,27 @@ MedFunc LowToMedConverter::convertFunction(
             if (!ABI.Result)
               MOp.Output.Id = -1;
           };
-          // Sibling jumps to linked void(void) helpers have the same
+          // The range-checked user store can fall through to its
+          // separately selected inner label. Only this pair transfers
+          // the CX result convention through a sibling call.
+          const auto StoreContinuation = [&](const X86LinuxCall &Callee) {
+            if (Callee.UserStore != X86LinuxCall::Store::Unchecked)
+              return false;
+            const auto Parent = LinuxCalls->Direct.find(Func.Entry);
+            return Parent != LinuxCalls->Direct.end() &&
+                   Parent->second.UserStore == X86LinuxCall::Store::Checked &&
+                   Parent->second.Arguments == Callee.Arguments;
+          };
+          // Sibling jumps to linked void or nullary C helpers have the same
           // declaration. Do not apply ordinary call rules to assembly
           // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
               It != LinuxCalls->Direct.end() &&
-              (!TailCall ||
-               (Image && isX86LinuxNullaryVoidHelper(*Image, Target)))) {
+              (!TailCall || StoreContinuation(It->second) ||
+               LinkedVoid(It->second) ||
+               (Image && It->second.Arguments.Parameters.empty() &&
+                isX86LinuxNullaryHelper(*Image, Target,
+                                        It->second.Result.has_value())))) {
             BindKernel(It->second);
             if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
               LinuxWideSites.push_back(MOp.Addr);
@@ -2694,7 +2714,9 @@ MedFunc LowToMedConverter::convertFunction(
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
-          } else if (!TailCall && Image && TheArch == Arch::X64) {
+          } else if (Image && TheArch == Arch::X64 &&
+                     (!TailCall || Target == LinuxCalls->ExceptionReturn ||
+                      LinuxCalls->ExceptionFrames.contains(Func.Entry))) {
             // The selector can be copied or scheduled before unrelated
             // stores. Prove the complete AX value at the original occurrence
             // once per function, not from the bytes adjacent to each call.
@@ -2711,11 +2733,14 @@ MedFunc LowToMedConverter::convertFunction(
               if (auto It = XenSelectors->find(&LOp); It != XenSelectors->end())
                 Selector = It->second;
             }
-            if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector))
+            const bool SourceSite = SourceReturnProjectionEnabled &&
+                                    (!SourceEntryTypeHints ||
+                                     !SourceEntryTypeHints->contains(Target));
+            if (auto ABI =
+                    LinuxCalls->siteCall(Func, MB, MOp, Selector, SourceSite))
               BindKernel(*ABI);
           }
-        } else if (!TailCall && TheArch == Arch::X64 &&
-                   MOp.Opcode == NdOp::INDIR_CALL) {
+        } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {
           if (auto It = LinuxCalls->ParavirtSites.find(MOp.Addr);
               It != LinuxCalls->ParavirtSites.end() &&
               It->second.Slot == Target) {
@@ -2726,15 +2751,19 @@ MedFunc LowToMedConverter::convertFunction(
             MOp.Inputs[0].Provenance = ConstantAddressProvenance::DataAddress;
             MOp.Inputs[0].AddressOwnerVA = Target;
             FixedIntegerCallArguments Args;
-            for (uint64_t Reg : It->second.argumentRegisters())
-              Args.Parameters.push_back(
-                  {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+            for (uint64_t Reg : It->second.argumentRegisters(TheArch))
+              Args.Parameters.push_back({SourceABICarrierKind::IntegerRegister,
+                                         Reg, 0, ConventionRegs.PointerSize});
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, Args, false);
             // PVOP_*CALLEE preserves GPRs, not the flags or vector file.
-            if (It->second.calleeSave())
-              MOp.CallPreservedGPRs =
-                  ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            if (It->second.calleeSave()) {
+              if (TheArch == Arch::X86)
+                MOp.CallPreservedGPRs = 1u << (x86reg::RCX / 8);
+              else
+                MOp.CallPreservedGPRs =
+                    ABI == Contract::CalleeSaveVoid ? 0xffffu : 0xfffeu;
+            }
             if (It->second.returnsVoid()) {
               MOp.Output = MedVar{};
               MOp.Output.Id = -1;
@@ -2850,6 +2879,8 @@ MedFunc LowToMedConverter::convertFunction(
             // definitions carry proved scalar machine state into SSA before
             // either C route can replace a volatile register with unknown.
             if (TheArch != Arch::X64 || ConventionRegs.isReturnReg(Register) ||
+                (MOp.Output.Kind == MedVar::Reg &&
+                 MOp.Output.RegOff == Register) ||
                 Register == x86reg::RSP || !gprFamilyOf(TheArch, Register) ||
                 Register % sizeof(uint64_t))
               continue;
@@ -3293,19 +3324,26 @@ MedFunc LowToMedConverter::convertFunction(
          !UserPrototypeCallees->contains(Func.Entry))) {
       auto It = LinuxCalls->Direct.find(Func.Entry);
       if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty())) {
+          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+           It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
-        if (!ABI.Result || ABI.ResultBytes == 1)
+        if (!ABI.Result || ABI.ResultBytes == 1 ||
+            ABI.UserStore != X86LinuxCall::Store::None)
           for (auto &Block : Func.Blocks)
             for (auto &Op : Block.Ops) {
               if (Op.Opcode != NdOp::RETURN)
                 continue;
               if (!ABI.Result)
                 Op.NumInputs = 0;
-              else if (Op.NumInputs == 1 && Op.Inputs[0].Kind == MedVar::Reg &&
-                       Op.Inputs[0].RegOff == *ABI.Result &&
-                       Op.Inputs[0].Size == 4)
+              else if (ABI.UserStore != X86LinuxCall::Store::None) {
+                Op.NumInputs = 0;
+                Op.addInput(
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
+              } else if (Op.NumInputs == 1 &&
+                         Op.Inputs[0].Kind == MedVar::Reg &&
+                         Op.Inputs[0].RegOff == *ABI.Result &&
+                         Op.Inputs[0].Size == 4)
                 Op.Inputs[0] =
                     ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
             }
@@ -3630,6 +3668,8 @@ MedFunc LowToMedConverter::convertFunction(
 
     propagate(Func);
     debugVerifyMedFunc(Func, "propagate");
+    if (XenSelectors)
+      LinuxCalls->refineXenArguments(Func);
     if (LinuxCalls && SourceReturnProjectionEnabled)
       bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the
@@ -3799,7 +3839,7 @@ MedFunc LowToMedConverter::convertFunction(
       // unused carry/borrow calculations look like escaping cursor uses.
       if (HasSegmentAccess)
         bindPerCpuOffsets(Func, *Image);
-      markX86LinuxGuardReads(Func);
+      markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

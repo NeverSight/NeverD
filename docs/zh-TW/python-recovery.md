@@ -82,6 +82,7 @@ neverd python entry.marshal --profile=cpython-3.10
 
 - `components` 儲存邏輯成員名稱、父層、ID、大小、內容 SHA-256 與後端；壓縮成員還記錄儲存大小與雜湊。`stored_offset` 相對於直接容器，已知後備檔案中的實體位置時，會提供 `stored_file_offset` 與 `data_file_offset`。onedir 根節點對有序的名稱與檔案識別求雜湊。
 - `functions` 給出展開後的元件中程式碼物件與位元組碼的位移；解碼完成時，每條指令都有位元組 PC、元件位移、編碼長度與經過驗證的控制流程後繼。`original_line` 指編譯器的行表，`source_line` 指所顯示的函式。對 3.11，`opcode_pc` 標出任何運算元前綴之後的運算碼，`cache_units` 統計尾端的兩位元組單元，`exception_regions` 給出受保護的左閉右開位元組區間、處理常式目標、回溯深度與已儲存指令旗標。
+- 運算元指向程式碼物件表項的指令帶有 `argument`：以 Python 寫法表示的常數，名稱、區域變數、cell 或自由變數，比較運算，或 `BINARY_OP`、`IS_OP`、`CONTAINS_OP` 的運算子。超過 48 位元組的表項以其位置表示，例如 `constants[6]`。每個函式列出其運算元索引的表：`constants`（每項最多顯示 1,024 位元組並標明截斷處；超出整個作業 256 KiB 常數文字後為 `null`，並帶 `constants_complete: false`）、`names`、`locals`，3.11 之前還有 `cells` 與 `free`。
 - `reconstructed_source` 與 `extracted_source` 發布來源不同的原始碼，`disassembly_only` 發布解碼證據。`available` 標示可選取的已封裝模組，`metadata_only` 描述清單或原生路徑。部分完成、格式錯誤、不支援、缺少、已取消、I/O 與預算耗盡等結果都有明確的狀態。對於保留位元組的擷取，`source_base64` 優先於選用的顯示文字。
 - 單一工作最多接受 256 MiB 輸入、每個解壓後的成員 32 MiB，以及累計 128 MiB 的展開量。其他上限包括 4,096 個元件、深度 64、131,072 個 marshal 物件與槽位、1,024 個程式碼物件、16,384 個指令字、1 MiB 的原始碼產生工作預算，以及 4 MiB 的序列化報告。預算診斷會指出未能完成的工作。
 

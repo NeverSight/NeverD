@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "DevicePixels.h"
+#include "Icons.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
@@ -176,6 +177,23 @@ protected:
                      name);
   }
 };
+
+// Fit the 16-unit caption Codicon to the other controls' stroke weight.
+// Tint the cached SVG's alpha mask to follow the window's state.
+void paintClose(QPainter &painter, QPoint origin, const QColor &glyph) {
+  constexpr int side = ::neverd::limits::gui_config::kTitleBarCloseIconSize;
+  constexpr int inset =
+      (side - ::neverd::limits::gui_config::kTitleBarGlyphSize) / 2;
+  QPixmap mask =
+      icon(QStringLiteral("chrome_close"))
+          .pixmap(QSize(side, side), painter.device()->devicePixelRatioF());
+  QPainter tint(&mask);
+  tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+  tint.fillRect(QRect(0, 0, side, side), glyph);
+  tint.end();
+  painter.drawPixmap(origin - QPoint(inset, inset), mask);
+}
+
 /// A window control's glyph at a fractional scale, its one-pixel strokes on
 /// whole device pixels: the same lines in a box \p origin's glyph size wide.
 void paintSnappedGlyph(QPainter &painter, QPoint origin, const QColor &glyph,
@@ -203,38 +221,37 @@ void paintSnappedGlyph(QPainter &painter, QPoint origin, const QColor &glyph,
       stroke(0, 0, size, size, all);
     }
     break;
-  case TitleBar::WindowControl::Close: {
-    DevicePixels device(painter);
-    const QRect box = device.rect(QRect(origin, QSize(size, size)));
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(glyph, device.width(1)));
-    const QPointF topLeft = box.topLeft();
-    const QPointF bottomRight = topLeft + QPointF(box.width(), box.height());
-    painter.drawLine(topLeft, bottomRight);
-    painter.drawLine(QPointF(bottomRight.x(), topLeft.y()),
-                     QPointF(topLeft.x(), bottomRight.y()));
+  case TitleBar::WindowControl::Close:
+    paintClose(painter, origin, glyph);
     break;
-  }
   }
 }
 } // namespace
+
+void TitleBar::paintWindowControlFace(QPainter &painter,
+                                      const QAbstractButton &button,
+                                      bool close) {
+  if (!button.isDown() && !button.underMouse())
+    return;
+  DeviceBox face;
+  face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  if (button.isDown())
+    face.fill = chrome(close ? "WindowClosePressed" : "WindowControlPressed");
+  else
+    face.fill = chrome(close ? "WindowCloseHover" : "WindowControlHover");
+  if (!close && Theme::instance().highContrast())
+    face.border = chrome("ToolBarHoverBorder");
+  else
+    face.borderWidth = 0;
+  paintDeviceBox(painter, iconButtonFaceRect(button.rect()), face);
+}
 
 void TitleBar::paintWindowControl(QPainter &painter,
                                   const QAbstractButton &button,
                                   const QWidget &window,
                                   WindowControl control) {
   const bool close = control == WindowControl::Close;
-  // The fill reaches every device pixel of the button at any scale.
-  if (button.isDown())
-    paintDeviceBox(
-        painter, button.rect(),
-        DeviceBox{chrome(close ? "WindowClosePressed" : "WindowControlPressed"),
-                  QColor(), 0});
-  else if (button.underMouse())
-    paintDeviceBox(
-        painter, button.rect(),
-        DeviceBox{chrome(close ? "WindowCloseHover" : "WindowControlHover"),
-                  QColor(), 0});
+  paintWindowControlFace(painter, button, close);
   const QColor glyph = close && (button.underMouse() || button.isDown())
                            ? chrome("WindowCloseText")
                            : titleText(window);
@@ -273,14 +290,7 @@ void TitleBar::paintWindowControl(QPainter &painter,
     }
     break;
   case WindowControl::Close:
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.drawLine(
-        QPointF(left, top),
-        QPointF(left + ::neverd::limits::gui_config::kTitleBarGlyphSize,
-                top + ::neverd::limits::gui_config::kTitleBarGlyphSize));
-    painter.drawLine(
-        QPointF(left + ::neverd::limits::gui_config::kTitleBarGlyphSize, top),
-        QPointF(left, top + ::neverd::limits::gui_config::kTitleBarGlyphSize));
+    paintClose(painter, QPoint(int(left), int(top)), glyph);
     break;
   }
 }

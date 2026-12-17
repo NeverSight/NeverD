@@ -508,6 +508,25 @@ void SourceDefaults::setFast(bool enabled) {
   emit fastChanged();
 }
 
+QString SourceDefaults::assemblySyntax() {
+  const auto syntax =
+      QSettings().value(settings::InlineAssemblySyntax).toString();
+  return syntax == "intel" || syntax == "att" ? syntax : QStringLiteral("auto");
+}
+
+bool SourceDefaults::assemblyATT(const QString &format) {
+  const auto syntax = assemblySyntax();
+  return syntax == "att" ||
+         (syntax == "auto" && (format == "ELF" || format == "Mach-O"));
+}
+
+void SourceDefaults::setAssemblySyntax(const QString &syntax) {
+  if (syntax == assemblySyntax())
+    return;
+  QSettings().setValue(settings::InlineAssemblySyntax, syntax);
+  emit assemblyChanged();
+}
+
 QJsonObject SourceDefaults::options(const QString &representation) {
   if (CodeView::isSource(representation) && instance().symbolic())
     return {{"symbolic", true}};
@@ -608,6 +627,16 @@ CodeText::CodeText(Session &session, QWidget *parent)
   // refuses the name.
   connect(&session_, &Session::renaming, this, &CodeText::readAheadOf);
   connect(&session_, &Session::renameRefused, this, &CodeText::takeBack);
+  connect(
+      &SourceDefaults::instance(), &SourceDefaults::assemblyChanged, this,
+      [this] {
+        if (!complete() || !library_.hasAssembly())
+          return;
+        library_.setAssemblyATT(SourceDefaults::assemblyATT(session_.format()));
+        rebuildLines();
+        cursorColumn_ = std::min(cursorColumn_, int(cursorLineText().size()));
+        anchor_.reset();
+      });
   // A new default reaches the shown function too, whatever this window
   // chose for it; a hidden window takes it when it shows again.
   connect(&SourceDefaults::instance(), &SourceDefaults::changed, this, [this] {
@@ -996,7 +1025,7 @@ void CodeText::makeReadyFor(Address address, const QString &name, int most) {
   readyLines_.clear();
   if (!isVisible() || !complete() || !editMetadata_ || lines_.isEmpty())
     return;
-  const bool folding = library_.canFold();
+  const bool folding = library_.hasProjection();
   const int first = verticalScrollBar()->value();
   const int last = std::min(int(lines_.size()) - 1, first + visibleLines());
   // The places the viewport's lines link the address's name, in the text's
@@ -1210,7 +1239,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
     // while the replacement was loading. No partial page is painted.
     const auto original = [this](int line, int column) {
       const int at = displayPosition(line, column);
-      return library_.canFold() ? library_.originalPosition(at) : at;
+      return library_.hasProjection() ? library_.originalPosition(at) : at;
     };
     refreshPlace = RefreshPlace{
         original(cursorLine_, cursorColumn_),
@@ -1255,6 +1284,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
     // Folding needs the whole function: regions span pages.  The
     // function and what of it is folded are projected once.
     const LibraryCodeView::Hold projection(library_);
+    library_.setAssemblyATT(SourceDefaults::assemblyATT(session_.format()));
     library_.reset(source_, sourceRows_,
                    regionsValid_ ? foldRegions() : QJsonArray(), byteOffset_,
                    false, CodeView::isSource(representation_));
@@ -1272,7 +1302,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
   }
   // Unfolded pages are already colored and mapped. Only a changed
   // projection requires rebuilding earlier lines.
-  rebuildLines(!library_.anyFolded());
+  rebuildLines(!library_.anyFolded() && !library_.hasAssembly());
   emit foldingChanged();
   if (refreshPlace && !lines_.isEmpty()) {
     // Local-name metadata tracks each occurrence across changes in
@@ -1310,7 +1340,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
       return position + shift;
     };
     const auto projected = [&](int original) {
-      const int at = library_.canFold()
+      const int at = library_.hasProjection()
                          ? library_.projectedPosition(mapped(original))
                          : mapped(original);
       const int line = std::clamp(
@@ -1333,7 +1363,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
           highlight_ = newNames[i].name;
           break;
         }
-    verticalScrollBar()->setValue(library_.canFold()
+    verticalScrollBar()->setValue(library_.hasProjection()
                                       ? library_.displayLine(refreshPlace->top)
                                       : refreshPlace->top);
     horizontalScrollBar()->setValue(refreshPlace->horizontal);
@@ -1624,7 +1654,7 @@ QJsonArray CodeText::foldRegions() const {
 }
 
 void CodeText::rebuildLines(bool append) {
-  const bool folding = (!loading_ || refreshPages_) && library_.canFold();
+  const bool folding = (!loading_ || refreshPages_) && library_.hasProjection();
   const QString display = folding ? library_.text() : source_;
   const int previousLine = cursorLine_;
   if (!append) {
@@ -1963,6 +1993,19 @@ bool CodeText::event(QEvent *event) {
                       .arg(region.value(QStringLiteral("display_name"))
                                .toString()),
             this);
+        return true;
+      }
+    }
+    // Operand constraints belong to the compiler template, not the
+    // instruction spelling. Keep that template available on hover.
+    if (const int line = lineAt(local.y());
+        complete() && line >= 0 && line < lines_.size()) {
+      const auto raw = library_.assemblySource(
+          displayPosition(line, columnAt(line, local.x())));
+      if (!raw.isEmpty()) {
+        QToolTip::showText(help->globalPos(),
+                           tr("Original source:\n%1").arg(raw.toString()),
+                           this);
         return true;
       }
     }
@@ -2786,10 +2829,11 @@ std::optional<QJsonObject> CodeText::renameTarget() const {
   if (!function_ || loading_ || interrupted_)
     return std::nullopt;
   const auto display = displayPosition(cursorLine_, cursorColumn_);
-  if (!library_.regionAt(display).isEmpty())
+  if (!library_.regionAt(display).isEmpty() ||
+      !library_.assemblySource(display).isEmpty())
     return std::nullopt;
   const auto position =
-      library_.canFold() ? library_.originalPosition(display) : display;
+      library_.hasProjection() ? library_.originalPosition(display) : display;
   for (const auto &name : editNames_)
     if (position >= name.begin && position < name.end)
       return targetOf(name);
@@ -2868,8 +2912,9 @@ bool CodeText::selectLocalReference(const QJsonObject &target,
     rebuildLines();
     emit foldingChanged();
   }
-  const int line = library_.canFold() ? library_.displayLine(reference.line)
-                                      : reference.line;
+  const int line = library_.hasProjection()
+                       ? library_.displayLine(reference.line)
+                       : reference.line;
   if (line < 0 || line >= lines_.size())
     return false;
   const int endColumn = reference.column + reference.end - reference.begin;
@@ -2906,7 +2951,7 @@ std::optional<QJsonObject> CodeText::commentTarget() const {
   if (!library_.regionAt(position).isEmpty())
     return std::nullopt;
   const int line =
-      library_.canFold() ? library_.sourceLineAt(position) : cursorLine_;
+      library_.hasProjection() ? library_.sourceLineAt(position) : cursorLine_;
   for (const auto &value : sourceRows_) {
     const auto row = value.toMap();
     if (row.value("line").toInt() != line || !row.contains("code_anchor"))
@@ -2935,10 +2980,11 @@ std::optional<CodeText::NumberTarget> CodeText::numberTarget() const {
       cursorLine_ >= lines_.size())
     return std::nullopt;
   const auto display = displayPosition(cursorLine_, cursorColumn_);
-  if (!library_.regionAt(display).isEmpty())
+  if (!library_.regionAt(display).isEmpty() ||
+      !library_.assemblySource(display).isEmpty())
     return std::nullopt;
   const int position =
-      library_.canFold() ? library_.originalPosition(display) : display;
+      library_.hasProjection() ? library_.originalPosition(display) : display;
   const int start =
       position > 0
           ? int(source_.lastIndexOf(QLatin1Char('\n'), position - 1)) + 1
@@ -3103,7 +3149,7 @@ QString CodeText::allText() const {
 bool CodeText::findText(const QString &text, bool forward) {
   if (text.isEmpty())
     return false;
-  const bool folding = (!loading_ || refreshPages_) && library_.canFold();
+  const bool folding = (!loading_ || refreshPages_) && library_.hasProjection();
   QVector<int> starts{0};
   for (int i = 0; i + 1 < source_.size(); ++i)
     if (source_[i] == '\n')
@@ -3150,7 +3196,7 @@ std::pair<int, int> CodeText::searchSelection() const {
     return {0, 0};
   const auto original = [this](int line, int column) {
     const int at = displayPosition(line, column);
-    return library_.canFold() ? library_.originalPosition(at) : at;
+    return library_.hasProjection() ? library_.originalPosition(at) : at;
   };
   const int cursor = original(cursorLine_, cursorColumn_);
   const int anchor =
@@ -3186,7 +3232,7 @@ bool CodeText::selectSearchRange(int begin, int length) {
   }
   const auto projected = [this](int at) {
     const int position =
-        library_.canFold() ? library_.projectedPosition(at) : at;
+        library_.hasProjection() ? library_.projectedPosition(at) : at;
     const int row =
         std::clamp(int(std::upper_bound(lineStarts_.cbegin(),
                                         lineStarts_.cend(), position) -
@@ -3776,7 +3822,7 @@ void CodeText::goToLabel(const QString &name, int sourceLine, Address address) {
     emit foldingChanged();
   }
   const int line =
-      library_.canFold() ? library_.displayLine(sourceLine) : sourceLine;
+      library_.hasProjection() ? library_.displayLine(sourceLine) : sourceLine;
   if (line < 0 || line >= lines_.size())
     return;
   highlight_ = name;
@@ -3796,7 +3842,8 @@ bool CodeText::goToDeclaration(const QString &name) {
     setPreludeFolded(false);
   if (hasEpilogue() && epilogueFolded() && *source >= epilogueLine())
     setEpilogueFolded(false);
-  const int line = library_.canFold() ? library_.displayLine(*source) : *source;
+  const int line =
+      library_.hasProjection() ? library_.displayLine(*source) : *source;
   if (line < 0 || line >= lines_.size())
     return false;
   highlight_ = name;

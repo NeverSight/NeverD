@@ -36,6 +36,16 @@ struct QueryError {
   std::string Message;
 };
 
+/// The operation a WebAssembly input's C is read with, which only the file
+/// backend of such an input answers.
+inline constexpr char WasmSourceOperation[] = "wasm_source";
+/// The operation that lists such an input's functions and data segments.
+inline constexpr char WasmModuleOperation[] = "wasm_module";
+/// The operations that read a Python bytecode input's code objects, and
+/// list them, which only the file backend of such an input answers.
+inline constexpr char PythonCodeOperation[] = "python_code";
+inline constexpr char PythonListOperation[] = "python_code_list";
+
 struct Tool {
   /// The worker operation the tool runs.
   std::string Operation;
@@ -47,6 +57,24 @@ struct Tool {
   }
   const Json &schema() const { return Listed.at("inputSchema"); }
 };
+
+/// Bounded SDK calls, available only through an explicit tool request.
+/// The raw worker request and the public tool share the same parameters.
+struct AnalysisQuery {
+  const char *Name;
+  const char *Symbol;
+  const char *Description;
+  Json Schema;
+  /// Whether the query reads the opened image; one that does not answers for
+  /// a file the engine could not load as well.
+  bool ReadsImage = true;
+};
+const std::vector<AnalysisQuery> &analysisQueries();
+const AnalysisQuery *findAnalysisQuery(std::string_view Operation);
+
+/// Schemas shared by the catalog and the Harness's direct actions.
+Json address();
+Json sourceOptionsSchema();
 
 /// The tools of every session.
 const std::vector<Tool> &projectTools();
@@ -77,10 +105,13 @@ bool truthy(const Json &Value);
 bool hexAddress(std::string_view Text);
 
 /// The text an agent reads for one worker response, and whether it reports
-/// an error.  \p Arguments are the tool's, for the shape they ask for.
+/// an error. An analysis report with ok=false is a tool error even when its
+/// transport succeeded. \p Arguments are the tool's, for the shape they ask
+/// for.
 std::pair<std::string, bool>
 compactResult(const std::string &Operation, const Json &Arguments,
-              const Json &Response, const reading::TemporaryNames *Numbers = nullptr);
+              const Json &Response,
+              const reading::TemporaryNames *Numbers = nullptr);
 
 } // namespace neverd::binary_tools
 

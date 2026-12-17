@@ -42,12 +42,9 @@ struct SubPatInfo {
 /// Classify a sub-expression within a compound flag pattern.
 /// Walks backward from \p SearchStart looking for the definition of \p Var
 /// and determines whether it is a direct flag read, inverted flag, or a
-/// flag-equality test.
+/// sign/overflow equality test.
 SubPatInfo classifySubPat(const std::vector<MedOp> &Ops, const MedVar &Var,
-                          int SearchStart);
-
-/// Check whether both inputs of \p Op are flag or constant variables.
-bool areBothFlags(const MedOp &Op);
+                          int SearchStart, const TargetRegInfo &TRI);
 
 /// Whether \p Op is any floating-point comparison opcode.  A scalar FP compare
 /// (COMISS/COMISD/UCOMISx/FCOMI/FUCOMI/FCOM/FTST) writes EFLAGS through a

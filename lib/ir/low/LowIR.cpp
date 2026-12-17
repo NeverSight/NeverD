@@ -457,7 +457,9 @@ llvm::Error validateControl(const LowBlock &Block,
     if (IsBranch || IsConditional || IsCall || IsReturn || IsIndirect ||
         !IsTerminator || (IsNoReturn && IsResumable))
       return invalid("opaque terminator has inconsistent control flags");
-    if (IsNoReturn && !isNoReturnBreakpoint(Ops, Boundary.Mode, Boundary.Size))
+    if (IsNoReturn &&
+        !isNoReturnBreakpoint(Ops, Boundary.Mode, Boundary.Size) &&
+        !isX86Ud2(Ops, Boundary.Size))
       return invalid("invalid no-return trap shape");
     break;
   default:

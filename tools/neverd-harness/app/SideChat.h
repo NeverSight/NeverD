@@ -29,6 +29,7 @@ public:
             const QString &mode = "queue");
   bool startNext(const ModelProfile &profile, QString key, QString mcp,
                  QJsonArray sharedMemory, QString &error);
+  bool compact(const ModelProfile &profile, const QString &key, QString &error);
   QString projectId() const { return ProjectValue.Id; }
   QVariantList pendingInputs() const {
     return Conversation["pendingInputs"].toArray().toVariantList();
@@ -41,10 +42,12 @@ public:
   QString id() const { return Id; }
   QString title() const { return Title; }
   QString draft() const { return Conversation["draft"].toString(); }
+  QJsonArray transcript() const { return Conversation["messages"].toArray(); }
   QVariantList messages() const;
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }
   bool running() const { return Runtime.running(); }
+  ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
   QVariantMap contextUsage() const;
@@ -57,6 +60,7 @@ public:
   void setDraft(const QString &text);
   void cancel();
   void resumeQueue();
+  bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
   QString answer(const QString &messageId) const;
 signals:
@@ -65,6 +69,7 @@ signals:
   void titleChanged();
   void runChanged();
   void operationError(const QString &error);
+  void compacted(const QString &message);
   void finished();
   void nextInputRequested();
   void artifactsChanged();

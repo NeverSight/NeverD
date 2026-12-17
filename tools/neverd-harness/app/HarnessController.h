@@ -115,6 +115,8 @@ public:
   bool openProject(const QString &directory);
   bool removeProject(const QString &directory, bool deleteRecords = false);
   bool selectProject(const QString &id);
+  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
+                          const QString &sideChatId);
   bool archiveSession(const QString &projectId, const QString &id);
   bool restoreSession(const QString &projectId, const QString &id);
   bool deleteSession(const QString &projectId, const QString &id);
@@ -165,6 +167,9 @@ public:
                         const QString &key, bool clearKey);
   void cancelModelList();
   bool sendRequest(const QString &objectId);
+  bool compactSession(bool side);
+  bool manageCompaction(bool side, const QString &runId, const QString &action);
+  bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
   }
@@ -209,7 +214,8 @@ signals:
   void memoryChanged();
   void credentialChanged();
   void modelSettingsSaved();
-  void modelContextResolved(int requestId, int tokens, const QString &error);
+  void modelContextResolved(int requestId, int tokens, const QString &error,
+                            const QJsonObject &capabilities = {});
   void modelListResolved(int requestId, const QJsonArray &models,
                          const QString &error);
   void busyChanged();
@@ -246,6 +252,8 @@ private:
   SessionKey activeSession() const {
     return {ActiveId, SessionIndexes.value(ActiveId).Active};
   }
+  ResearchRuntime *chatRuntime(bool side) const;
+  void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {
     return Conversations.value(activeSession());
   }
@@ -375,6 +383,7 @@ private:
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;
+  QJsonObject StartupCapabilities;
   QHash<SessionKey, ResearchRuntime *> Runtimes;
   std::shared_ptr<const AnswerSchema> HeadlessOutputSchema;
   bool UseAnalysisRole = true;

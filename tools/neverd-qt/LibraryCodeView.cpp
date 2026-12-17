@@ -33,6 +33,33 @@ void LibraryCodeView::reset(const QString &original,
   for (int i = 0; i < original_.size(); ++i)
     if (original_[i] == '\n')
       sourceLines_.push_back(i + 1);
+  assembly_.clear();
+  if (sourceBlocks && original_.contains(QLatin1String("__asm"))) {
+    // A worker can decorate source with names and comments. Bind only
+    // the exact fragment still present once on its original physical row.
+    for (const auto &item : mappings) {
+      const auto row = item.toMap();
+      const auto spelling = row.value(QStringLiteral("x86_asm")).toMap();
+      if (spelling.isEmpty())
+        continue;
+      const int line = row.value(QStringLiteral("line"), -1).toInt();
+      if (line < 0 || line >= sourceLines_.size())
+        continue;
+      const int first = sourceLines_[line];
+      const int end = sourceLines_.value(line + 1, original_.size());
+      const auto text = QStringView(original_).mid(first, end - first);
+      const auto source = spelling.value(QStringLiteral("source")).toString();
+      const auto intel = spelling.value(QStringLiteral("intel")).toString();
+      const auto att = spelling.value(QStringLiteral("att")).toString();
+      const int at = text.indexOf(source);
+      if (source.isEmpty() || at < 0 || at != text.lastIndexOf(source) ||
+          source.contains('\n') || intel.isEmpty() || att.isEmpty() ||
+          intel.contains('\n') || att.contains('\n'))
+        continue;
+      assembly_.append(
+          {{first + at, first + at + int(source.size())}, intel, att});
+    }
+  }
   const QByteArray bytes = original.toUtf8();
   auto position = [&](const QJsonValue &value) -> int {
     // Reject absent, fractional, negative and overflowing offsets. No rounding
@@ -464,6 +491,24 @@ void LibraryCodeView::setFolded(bool folded) {
   rebuild();
 }
 
+void LibraryCodeView::setAssemblyATT(bool att) {
+  if (assemblyATT_ == att)
+    return;
+  assemblyATT_ = att;
+  if (hasAssembly())
+    rebuild();
+}
+
+QStringView LibraryCodeView::assemblySource(int position) const {
+  if (hasAssembly())
+    for (const auto &segment : segments_)
+      if (segment.replacement && segment.region.isEmpty() &&
+          position >= segment.begin && position < segment.end)
+        return QStringView(original_).mid(
+            segment.sourceBegin, segment.sourceEnd - segment.sourceBegin);
+  return {};
+}
+
 void LibraryCodeView::rebuild() {
   if (holds_ > 0) {
     held_ = true;
@@ -479,6 +524,15 @@ void LibraryCodeView::rebuild() {
     if (region.available && folded_.contains(region.id))
       for (const auto &span : region.spans)
         folds.push_back({span, region.id, region.summary, region.header >= 0});
+  // Empty ids are display substitutions, not collapsible regions. The
+  // enclosing block or library operation still wins when it is folded.
+  for (const auto &assembly : std::as_const(assembly_)) {
+    const auto &text = assemblyATT_ ? assembly.att : assembly.intel;
+    if (QStringView(original_).mid(assembly.span.begin,
+                                   assembly.span.end - assembly.span.begin) !=
+        text)
+      folds.push_back({assembly.span, {}, text, false});
+  }
   std::sort(folds.begin(), folds.end(), [](const auto &a, const auto &b) {
     if (a.span.begin != b.span.begin)
       return a.span.begin < b.span.begin;
@@ -490,13 +544,13 @@ void LibraryCodeView::rebuild() {
   segments_.clear();
   int cursor = 0;
   auto append = [&](int begin, int end, const QString &text, const QString &id,
-                    bool block = false) {
+                    bool block = false, bool replacement = false) {
     if (text.isEmpty())
       return;
     const int start = text_.size();
     text_ += text;
-    segments_.push_back(
-        {start, static_cast<int>(text_.size()), begin, end, id, block});
+    segments_.push_back({start, static_cast<int>(text_.size()), begin, end, id,
+                         block, replacement});
   };
   for (const auto &fold : folds) {
     // Keep a hidden child's folded state, but project only the outermost
@@ -506,8 +560,9 @@ void LibraryCodeView::rebuild() {
     append(cursor, fold.span.begin,
            original_.mid(cursor, fold.span.begin - cursor), {});
     append(fold.span.begin, fold.span.end,
-           fold.block ? fold.summary : "/* " + fold.summary + " … */", fold.id,
-           fold.block);
+           fold.block || fold.id.isEmpty() ? fold.summary
+                                           : "/* " + fold.summary + " … */",
+           fold.id, fold.block, true);
     cursor = fold.span.end;
   }
   append(cursor, original_.size(), original_.mid(cursor), {});
@@ -561,9 +616,8 @@ int LibraryCodeView::displayPosition(int position) const {
   if (next == segments_.cbegin() || position >= original_.size())
     return int(text_.size());
   const auto &segment = *(next - 1);
-  return segment.region.isEmpty()
-             ? segment.begin + position - segment.sourceBegin
-             : segment.begin;
+  return !segment.replacement ? segment.begin + position - segment.sourceBegin
+                              : segment.begin;
 }
 
 int LibraryCodeView::sourcePosition(int position, bool end) const {
@@ -576,9 +630,8 @@ int LibraryCodeView::sourcePosition(int position, bool end) const {
   const auto &segment = *(next - 1);
   if (position == segment.begin)
     return segment.sourceBegin;
-  return segment.region.isEmpty()
-             ? segment.sourceBegin + position - segment.begin
-             : (end ? segment.sourceEnd : segment.sourceBegin);
+  return !segment.replacement ? segment.sourceBegin + position - segment.begin
+                              : (end ? segment.sourceEnd : segment.sourceBegin);
 }
 
 QVector<QPair<int, int>> LibraryCodeView::foldedRanges() const {

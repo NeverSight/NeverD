@@ -67,9 +67,9 @@ NphTools::NphTools(QString project, QString session, QObject *parent)
             if (!done)
               return;
             Operations.removeAll(QString::fromStdString(operation.Id));
-            auto receipt = object(tools::describeOperation(operation));
             if (Receipt)
-              Receipt(receipt);
+              Receipt(object(tools::describeOperation(operation)),
+                      operation.Tool.Action.Effect);
             if (operation.Result.Phase == plugin::ActionPhase::Succeeded)
               done(object(operation.Result.Data));
             else
@@ -182,7 +182,8 @@ bool NphTools::activate(QString &error) {
   if (!Eager && !Aliases.isEmpty() &&
       !add(
           "tool_search",
-          "Find tools by task or exact name. Use matches on the next turn.",
+          "Find tools by task or comma-separated exact names. Use matches "
+          "on the next turn.",
           {stringParameter("query", {})},
           [this](const auto &call) {
             succeed(call, search(object(call->request().Parameters)
@@ -202,7 +203,7 @@ QJsonArray NphTools::resolve(int step, QString &error,
   Set.release();
   Tokens.clear();
   Searchable.clear();
-  Deferred = {};
+  Deferred.clear();
   plugin::Diagnostic diagnostic;
   auto set = Registry.resolve(Session.toStdString(), std::to_string(step),
                               plugin::Json::object(), plugin::Json::object(),
@@ -222,6 +223,22 @@ QJsonArray NphTools::resolve(int step, QString &error,
     const auto available = Available.constFind(name);
     if (available != Available.cend() && !(*available)())
       continue;
+    const auto aliases = Aliases.constFind(name);
+    const bool deferred = !Eager && aliases != Aliases.cend();
+    if (deferred) {
+      // Search needs the description, not a serialized parameter schema.
+      // Materialize the full definition only for an active registration.
+      Searchable.insert(name, tool.Token);
+      Deferred.append({name, QString::fromStdString(tool.Action.Description)});
+      if (!initialRequest.isEmpty() &&
+          (mentions(task, name) ||
+           std::any_of(
+               aliases->cbegin(), aliases->cend(),
+               [&](const auto &alias) { return mentions(task, alias); })))
+        load(name, tool.Token);
+      if (!Loaded.contains(name) || Loaded.value(name) != tool.Token)
+        continue;
+    }
     auto value = object(tools::describeTool(tool));
     value["name"] = name;
     if (const auto schema = QuerySchemas.constFind(name);
@@ -249,18 +266,8 @@ QJsonArray NphTools::resolve(int step, QString &error,
       input["properties"] = properties;
       value["input_schema"] = input;
     }
-    if (!Eager && Aliases.contains(name)) {
-      Searchable.insert(name, tool.Token);
-      Deferred.append(value);
-      const auto &aliases = Aliases.value(name);
-      if (!initialRequest.isEmpty() &&
-          (mentions(task, name) || std::any_of(aliases.cbegin(), aliases.cend(),
-                                               [&](const auto &alias) {
-                                                 return mentions(task, alias);
-                                               })))
-        load(name, tool.Token);
-      if (Loaded.contains(name) && Loaded.value(name) == tool.Token)
-        loadedDefinitions.insert(name, value);
+    if (deferred) {
+      loadedDefinitions.insert(name, value);
       continue;
     }
     Tokens.insert(name, tool.Token);
@@ -286,27 +293,65 @@ QJsonObject NphTools::search(const QString &query) {
   if (normalized.isEmpty())
     return {
         {"error", "Supply a tool name or a short description of the task."}};
+  // An explicit list is a selection, not a bag of keywords. In particular,
+  // never substitute a related tool for one that disappeared on discovery.
+  static const QRegularExpression separators(QStringLiteral("[,，、]"));
+  static const QRegularExpression identifier(
+      QStringLiteral("^[a-z][a-z0-9]*(_[a-z0-9]+)+$"));
+  auto names = query.toCaseFolded().split(separators, Qt::SkipEmptyParts);
+  for (auto &name : names)
+    name = name.trimmed();
+  names.removeDuplicates();
+  if (!names.isEmpty() &&
+      std::all_of(names.cbegin(), names.cend(), [&](const auto &name) {
+        return identifier.match(name).hasMatch() || Aliases.contains(name) ||
+               Tokens.contains(name);
+      })) {
+    if (names.size() > model_limits::kToolSearchResultCount)
+      return {{"error", QString("Request at most %1 tool names at a time.")
+                            .arg(model_limits::kToolSearchResultCount)}};
+    QJsonArray found, unavailable;
+    for (const auto &name : names) {
+      if (auto token = Searchable.constFind(name); token != Searchable.cend()) {
+        load(name, *token);
+        found.append(name);
+      } else if (Tokens.contains(name)) {
+        found.append(name);
+      } else {
+        unavailable.append(name);
+      }
+    }
+    QJsonObject result{{"tools", found}};
+    if (!unavailable.isEmpty())
+      result["unavailable"] = unavailable;
+    return result;
+  }
   auto words = normalized.split(' ', Qt::SkipEmptyParts);
   words.removeDuplicates();
   struct Match {
     QString Name;
     int Score;
+    bool ExactAlias;
   };
   QList<Match> matches;
-  for (const auto &value : Deferred) {
-    const auto tool = value.toObject();
-    const auto name = tool["name"].toString();
+  bool hasExactAlias = false;
+  for (const auto &tool : Deferred) {
+    const auto &name = tool.Name;
     const auto id = searchText(name);
     if (normalized == id) {
       load(name, Searchable.value(name));
       return {{"tools", QJsonArray{name}}};
     }
     int score = normalized.contains(id) ? 8 : 0;
+    bool exactAlias = false;
     for (const auto &alias : Aliases.value(name))
       if (const auto phrase = searchText(alias);
-          !phrase.isEmpty() && normalized.contains(phrase))
+          !phrase.isEmpty() && normalized.contains(phrase)) {
         score += 4;
-    const auto description = searchText(tool["description"].toString());
+        exactAlias |= phrase == normalized;
+      }
+    hasExactAlias |= exactAlias;
+    const auto description = searchText(tool.Description);
     const auto nameWords = id.split(' ');
     const auto descriptionWords = description.split(' ');
     for (const auto &word : words) {
@@ -316,7 +361,7 @@ QJsonObject NphTools::search(const QString &query) {
         ++score;
     }
     if (score)
-      matches.append({name, score});
+      matches.append({name, score, exactAlias});
   }
   std::sort(matches.begin(), matches.end(), [](const auto &a, const auto &b) {
     if (a.Score != b.Score)
@@ -325,6 +370,8 @@ QJsonObject NphTools::search(const QString &query) {
   });
   QJsonArray found;
   for (const auto &match : matches) {
+    if (hasExactAlias && !match.ExactAlias)
+      continue;
     load(match.Name, Searchable.value(match.Name));
     found.append(match.Name);
     if (found.size() == model_limits::kToolSearchResultCount)

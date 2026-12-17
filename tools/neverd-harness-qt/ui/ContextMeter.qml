@@ -6,6 +6,7 @@ import NeverD.Harness
 ToolButton {
     id: meter
     property var usage: ({})
+    property var sessionBackend: null
     property bool compact: false
     property bool pinned: false
     readonly property bool known: usage.tokens !== undefined
@@ -56,7 +57,7 @@ ToolButton {
     Popup {
         id: details
         parent: Overlay.overlay
-        width: 236
+        width: 296
         height: contentItem.implicitHeight + topPadding + bottomPadding
         // mapToItem is not reactive; place the card each time it opens.
         onAboutToShow: {
@@ -88,12 +89,75 @@ ToolButton {
                 color: Theme.secondary; font.pointSize: Theme.smallPointSize
             }
             RunBudgetLabel { run: meter.usage.run || null; Layout.fillWidth: true }
-            Label {
+            component Detail: Label {
                 textFormat: Text.PlainText
-                visible: (meter.usage.compactions || 0) > 0
                 Layout.fillWidth: true
-                text: qsTr("Compactions: %1").arg(meter.usage.compactions || 0)
+                wrapMode: Text.Wrap
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
+            }
+            Detail {
+                visible: !!meter.usage.awaitingOutput
+                text: qsTranslate("ExecutionView", "Waiting for the model…")
+            }
+            Detail {
+                visible: !!meter.usage.compactionIntent || !!meter.usage.backgroundSummary
+                text: meter.usage.compactionIntent ? qsTranslate("ChatComposer", "We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.")
+                    : meter.usage.backgroundSummary === "preparing" ? qsTranslate("ChatComposer", "Preparing a summary…")
+                    : meter.usage.backgroundSummary === "ready" ? qsTranslate("ChatComposer", "Summary ready for this history.")
+                    : qsTranslate("ChatComposer", "No summary prepared. The original history is unchanged.")
+            }
+            TurnUsageLabel {
+                Layout.fillWidth: true
+                phases: meter.usage.manualUsage || (meter.usage.backgroundUsage ? {background: meter.usage.backgroundUsage} : null)
+            }
+            Detail {
+                visible: !!meter.usage.textOnlyHistory
+                text: qsTr("Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.")
+            }
+            ActionButton {
+                visible: !!meter.usage.textOnlyHistory && !!meter.sessionBackend
+                text: qsTranslate("ProjectSidebar", "New conversation")
+                glyph: "plus"
+                onClicked: {
+                    details.close()
+                    meter.sessionBackend.createSession(meter.sessionBackend.activeId)
+                }
+            }
+            Detail {
+                visible: !!meter.usage.estimatedInput
+                text: qsTr("Input: %1 estimated / %2 measured").arg(meter.number(meter.usage.estimatedInput)).arg(meter.number(meter.usage.input))
+            }
+            Detail {
+                visible: !!meter.usage.beforeCache && !!meter.usage.afterCache
+                text: qsTr("Cache hit / miss: %1 / %2 → %3 / %4")
+                    .arg(meter.number(meter.usage.beforeCache?.hit)).arg(meter.number(meter.usage.beforeCache?.miss))
+                    .arg(meter.number(meter.usage.afterCache?.hit)).arg(meter.number(meter.usage.afterCache?.miss))
+            }
+            Detail {
+                visible: meter.usage.reasoningTokens !== undefined || meter.usage.output > 0
+                text: meter.usage.reasoningTokens === undefined
+                      ? qsTr("Reasoning tokens: %1").arg("—")
+                      : qsTr("Reasoning tokens: %1").arg(meter.number(meter.usage.reasoningTokens))
+                        + " · " + qsTr("Other output: %1").arg(meter.number(meter.usage.otherOutputTokens))
+            }
+            Detail {
+                visible: meter.usage.summaryInput !== undefined
+                text: qsTr("Summary: %1 in / %2 out").arg(meter.number(meter.usage.summaryInput)).arg(meter.number(meter.usage.summaryOutput))
+            }
+            Detail {
+                visible: (meter.usage.compactions || 0) > 0
+                text: qsTr("Compactions: %1").arg(meter.usage.compactions || 0)
+                      + " · " + meter.number(meter.usage.before) + " → ≈" + meter.number(meter.usage.after)
+            }
+            Detail {
+                visible: (meter.usage.compactions || 0) > 0
+                text: qsTr("Kept: %1 turns, %2 earlier requests").arg(meter.usage.retainedTurns || 0).arg(meter.usage.preservedRequests || 0)
+            }
+            Detail {
+                visible: !!meter.usage.checkpointPreview
+                text: meter.usage.checkpointPreview || ""
+                maximumLineCount: 3
+                elide: Text.ElideRight
             }
         }
     }

@@ -19,6 +19,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/COFFStackProbe.h"
 #include "neverd/loader/ExceptionFunction.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -308,8 +309,9 @@ int main(void) {
 )C");
 }
 
-BinaryImage probedAllocationImage(unsigned Change = 0,
-                                  bool TouchObject = false) {
+BinaryImage probedAllocationImage(unsigned Change = 0, bool TouchObject = false,
+                                  bool RuntimeProbe = false,
+                                  bool NamedProbe = true) {
   // A negative signed allocation could put the second CALL over saved R13.
   // The first CALL probes the unsigned size before it can reach that point.
   std::vector<uint8_t> Code = {
@@ -348,12 +350,24 @@ BinaryImage probedAllocationImage(unsigned Change = 0,
   Code.resize(128, 0xcc);
   // Independently retained machine bytes from a MinGW page probe. The
   // original execution below uses these bytes, including both memory touches.
-  Code.insert(Code.end(),
-              {0x51, 0x50, 0x48, 0x3d, 0,    0x10, 0,    0,    0x48, 0x8d,
-               0x4c, 0x24, 0x18, 0x72, 0x19, 0x48, 0x81, 0xe9, 0,    0x10,
-               0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
-               0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
-               0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+  if (!RuntimeProbe)
+    Code.insert(Code.end(),
+                {0x51, 0x50, 0x48, 0x3d, 0,    0x10, 0,    0,    0x48, 0x8d,
+                 0x4c, 0x24, 0x18, 0x72, 0x19, 0x48, 0x81, 0xe9, 0,    0x10,
+                 0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
+                 0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
+                 0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+  // The MSVC runtime's probe, which walks down from the thread's stack limit.
+  else
+    Code.insert(Code.end(),
+                {0x48, 0x83, 0xec, 0x10, 0x4c, 0x89, 0x14, 0x24, 0x4c, 0x89,
+                 0x5c, 0x24, 0x08, 0x4d, 0x33, 0xdb, 0x4c, 0x8d, 0x54, 0x24,
+                 0x18, 0x4c, 0x2b, 0xd0, 0x4d, 0x0f, 0x42, 0xd3, 0x65, 0x4c,
+                 0x8b, 0x1c, 0x25, 0x10, 0,    0,    0,    0x4d, 0x3b, 0xd3,
+                 0x73, 0x16, 0x66, 0x41, 0x81, 0xe2, 0,    0xf0, 0x4d, 0x8d,
+                 0x9b, 0,    0xf0, 0xff, 0xff, 0x41, 0xc6, 3,    0,    0x4d,
+                 0x3b, 0xd3, 0x75, 0xf0, 0x4c, 0x8b, 0x14, 0x24, 0x4c, 0x8b,
+                 0x5c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0xc3});
   if (Change == 1)
     Code[128 + 13] = 0x7c; // signed, not unsigned, size comparison
   if (Change == 2)
@@ -371,8 +385,10 @@ BinaryImage probedAllocationImage(unsigned Change = 0,
   Image.ExceptionMetadata.Functions[0].CodeRange.End = End;
   Image.ExceptionMetadata.rebuildIndex();
   auto Probe = Symbol::makeFunc(Entry + 128);
-  Probe.Name = "___chkstk_ms";
-  Probe.Origin = Change == 4 ? NameOrigin::Analysis : NameOrigin::Stated;
+  if (NamedProbe) {
+    Probe.Name = RuntimeProbe ? "__chkstk" : "___chkstk_ms";
+    Probe.Origin = Change == 4 ? NameOrigin::Analysis : NameOrigin::Stated;
+  }
   Image.Symbols.push_back(Probe);
   auto Callee = Symbol::makeFunc(Entry + 96);
   Callee.Name = "probed_frame_helper";
@@ -406,7 +422,11 @@ TEST(SourceCallReturnWrites, OnlyTheCompleteProbeBodySuppliesAReturnBound) {
         Options.NoOpt = NoOpt;
         Options.OnlyFunctionEntries = {Entry};
         const auto Result = Pipeline().run(Changed, Context, Options);
-        EXPECT_FALSE(Result.Success) << "an unproved allocation was admitted";
+        // The helper's bytes prove it, whatever name an analysis gave it.
+        if (Change == 4)
+          EXPECT_TRUE(Result.Success) << Result.Error;
+        else
+          EXPECT_FALSE(Result.Success) << "an unproved allocation was admitted";
       }
 }
 
@@ -461,6 +481,36 @@ int main(void) {
 )C";
     checkComputedSource(Image, Harness, false, Prelude);
   }
+}
+
+TEST(SourceCallReturnWrites, TheRuntimeProbeBoundsItsAllocationToo) {
+  // The MSVC runtime's probe clamps a borrowed top to zero and walks down from
+  // the thread's committed stack limit; its normal return bounds RAX too. Its
+  // bytes prove it where nothing names it.
+  auto Image = probedAllocationImage(0, false, true);
+  ASSERT_TRUE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
+  EXPECT_EQ(libc::stackProbeEffect(probedAllocationImage(0, false, true, false),
+                                   Entry + 128),
+            libc::StackProbeEffect::Probe);
+  for (size_t I = 128; I < Image.Segments[0].Data.size(); ++I) {
+    SCOPED_TRACE(I);
+    Image.Segments[0].Data[I] ^= 1;
+    EXPECT_FALSE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
+    Image.Segments[0].Data[I] ^= 1;
+  }
+  // Its original bytes read GS, so only the decompiled source runs here.
+  for (bool Named : {true, false})
+    checkComputedSource(probedAllocationImage(0, false, true, Named), R"C(
+static unsigned calls;
+__typeof__(probed_frame_helper()) probed_frame_helper(void) {
+  ++calls; return 7;
+}
+int main(void) {
+  for (unsigned size = 0; size <= 16384; size += 16)
+    if ((uint64_t)sub_140001000(size) != size) return 1;
+  return calls != 1025;
+}
+)C");
 }
 
 TEST(WindowsKernelABI, ResumeThreadDoesNotTakeTheDispatchersAmbientRegisters) {

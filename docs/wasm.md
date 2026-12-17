@@ -1,0 +1,179 @@
+**Languages**: [English](wasm.md) | [简体中文](zh-CN/wasm.md)
+
+# WebAssembly decompilation
+
+`neverd-wasm` decompiles the functions of a WebAssembly binary module to C.
+They go through the same pipeline as native code: they are read and validated,
+lowered to LowIR, then go through MedIR, HighIR and HighC.
+
+```sh
+cmake --build build-release --target neverd-wasm
+build-release/bin/neverd-wasm module.wasm -o module.c
+```
+
+Without a session, `neverd_wasm_recover_json_v1` (in
+`neverd/sdk/NeverDCAPISession.h`) returns the same C as a JSON report: the
+source, each function the module defines with its index, name, file offsets
+and any `refusal`, and each data segment with where its bytes lie in the file
+and, for an active one, the memory address they are placed at. Its options
+read only some functions, named by C name or index, or name the functions
+without reading any code. Its cancel probe is polled between functions.
+
+An agent session for a module the native loader does not read offers two
+tools. `list_wasm_module` pages the functions, filtered by name, or the data
+segments, showing the bytes of a small one; `read_file_bytes` reads a larger
+one. `read_wasm_source` pages the C of the whole module, or of one function by
+name. A module with more functions than one read covers
+(`kToolsWasmWholeSourceMaxFunctions` in
+`tools/common/binary/ResourceLimits.h`) is read a function at a time.
+
+## Components
+
+| Part | Owner | Role |
+|---|---|---|
+| Module reader | `lib/loader/Wasm/WasmModule.cpp` | Reads every section of a version 1 module, its constant expressions and its name section |
+| Code reader | `lib/loader/Wasm/WasmCode.cpp` | Validates each function body with the specification's algorithm. It records each instruction's operand height, its block, and its branch targets |
+| Lowering | `lib/lift/Wasm/WasmLowering.cpp` | Lowers one validated function to LowIR |
+| Recovery | `lib/pipeline/WasmRecovery.cpp` | Builds the module's image, lowers each function and writes the C |
+
+The readers fail clearly on a malformed module. They do the same for a
+proposal they do not read. The message says where the problem is and why.
+The limits they apply are in `neverd/loader/Limits.h`, and the image's
+limits are in `neverd/pipeline/Limits.h`.
+
+## What the readers accept
+
+- The WebAssembly 1.0 binary format.
+- Sign-extension instructions.
+- Non-trapping float-to-integer conversions.
+- Multi-value block types.
+- Bulk-memory data counts and passive segments.
+- Imported and exported mutable globals.
+- Reference-typed tables and element segments of function indices.
+- 64-bit memories.
+- Extended constant expressions: integer arithmetic on constants, and one
+  global plus or minus a constant.
+- Tags, which the readers record.
+
+The readers refuse the following, with a message:
+
+- Garbage-collected types.
+- A table with an initializer.
+- An extended constant that multiplies a global, combines two globals or
+  subtracts a global.
+- Function bodies that use SIMD, atomics, exception handling, tail calls,
+  typed function references, reference or table instructions.
+
+## How the C reads
+
+Functions take the names the module gives them, in this order:
+
+1. The name section.
+2. An export.
+3. For an import, its field name. A module other than `env` is added as a
+   prefix: `wasi_snapshot_preview1_fd_write`.
+4. Otherwise `funcN`.
+
+An imported function whose name is a C library routine's takes its module's
+prefix too: `env.puts` is `env_puts`, declared with its WebAssembly type
+(`int32_t env_puts(int32_t)`), because it is the host's function and not the
+C library's. Globals take their export or import names, or `globalN`. A
+defined function or global whose name is a C keyword, or that a C library
+header declares, steps aside in the same way as a native image's name. A
+`main` whose signature C rejects becomes `main_<address>`.
+
+Types and values:
+
+- `i32`, `i64`, `f32` and `f64` are `int32_t`, `int64_t`, `float` and
+  `double`.
+- A function's parameters are `a0`, `a1`, and so on, in the module's order.
+- Integer operations wrap. Comparisons and divisions take the signedness of
+  their instruction.
+- Shift and rotate counts are masked as WebAssembly masks them.
+
+Traps:
+
+- A division by zero, `INT_MIN / -1`, and a float-to-integer conversion of
+  NaN or of a value out of range each trap as WebAssembly does, at
+  `__builtin_trap()`. `INT_MIN % -1` is 0.
+- `unreachable` is `__builtin_trap()`.
+- The saturating conversions clamp, and send NaN to 0.
+
+Floating-point:
+
+- `min` and `max` propagate NaN and order -0 below +0.
+- `nearest` rounds half to even.
+
+Linear memory and globals:
+
+- Memory 0 is plain memory at address 0. An access reads the 32-bit address
+  zero-extended, plus the instruction's offset.
+- The C's data is memory 0 as instantiation leaves it. A memory the module
+  defines starts zero, so its first pages are zeros under the active data
+  segments with constant offsets, a later segment over an earlier one: its
+  static storage (`.bss`) is C objects of value zero. An imported memory's
+  only known bytes are the segments'; the rest is the host's and has no
+  value in the C.
+- The memory's size in pages is a C variable (`memory_pages`, after the
+  memory's export or import name, else `memory0_pages`). `memory.size`
+  reads it. `memory.grow` adds the pages asked for when they fit below the
+  memory's maximum and returns the old size, else returns -1. An engine may
+  also refuse pages that fit; the C never does.
+- `memory.copy` is the C library's `memmove`, overlapping regions included,
+  and `memory.fill` its `memset`, of the addresses as loads and stores take
+  them.
+- A global with a constant initial value is a C global with that value.
+- An imported global is declared `extern`, as another module's storage.
+- A global whose first value is an imported global's has no value in the C.
+  The C reads it at its address.
+
+Tables and indirect calls:
+
+- Each table is three C objects: its slots (`table0`), each slot's type
+  identity (`table0_types`) and its size (`table0_size`). A type's identity
+  is the index of the first type equal to it.
+- A defined table starts as its active element segments fill it, a slot
+  holding `&function`. If a segment's offset is not a constant, the table
+  has no value in the C. An imported table's three objects are declared
+  `extern`, as another module's storage.
+- `call_indirect` traps, as WebAssembly does, when the index is not below
+  the table's size, or when the slot's type identity is not the call's (a
+  null slot has none). Then it calls the slot's function as a pointer of
+  the call's type. It reads all three objects at the call, so a host that
+  changes the table changes what the call reaches.
+
+Each function's `neverd.entry` comment gives the address the carrier gave it:
+2^32 plus its first instruction's file offset shifted left by 16.
+
+## Functions left out
+
+A function the lowering cannot read is left out of the C. The rest of the
+module is still decompiled. `neverd-wasm` names each function it leaves out
+at the head of the unit, with its index, its code's file offset and the
+reason:
+
+```c
+/* neverd.not-decompiled: init (function 7, code at file offset 0x1A3): WebAssembly lowering: memory.init (FC08) is not lowered yet */
+```
+
+## Limitations
+
+- These are not lowered yet: functions with more than one result,
+  `memory.init` and `data.drop`,
+  accesses to a memory other than memory 0 or to a 64-bit memory, and v128
+  or reference values in locals, globals and block types.
+- The C reads and writes linear memory, `memmove` and `memset` included,
+  without WebAssembly's bounds check. An access that would trap in the
+  module is undefined in the C.
+- Linear memory is at address 0, so the C's pointers are the module's 32-bit
+  addresses. The C is meant to be read; it can run only where those
+  addresses are mapped. Functions that do not touch memory compile and run
+  as they are. The tests run them against the values the specification
+  gives, and check that each trap stops the program at an illegal
+  instruction or breakpoint.
+- Local, label and type names in the name section are not read.
+- The image maps at most 64 MiB of memory, run by run in address order
+  (`kMaxWasmMappedDataBytes`). Later runs have no value in the C.
+- A table holds as many slots as its minimum size, and no more than
+  `kMaxWasmMappedTableElements` of them are mapped; a host that grows a
+  table past them is not modeled.

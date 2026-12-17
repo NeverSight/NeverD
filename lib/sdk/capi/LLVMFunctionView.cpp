@@ -10,6 +10,7 @@
 #include "JSONText.h"
 #include "SessionImpl.h"
 
+#include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -205,7 +206,7 @@ llvm::GlobalValue *declareIn(llvm::Module &Slice,
 
 /// \p F moved into a module of its own, as `llvm-extract` moves it: \p F
 /// defined, every global it refers to declared, and the original module's
-/// flags.  The original module's other named metadata stays behind.
+/// flags and contract schema. Other named metadata stays behind.
 std::unique_ptr<llvm::Module> sliceFunction(const llvm::Function &F) {
   const llvm::Module &Original = *F.getParent();
   auto Slice = std::make_unique<llvm::Module>(Original.getModuleIdentifier(),
@@ -255,11 +256,18 @@ std::unique_ptr<llvm::Module> sliceFunction(const llvm::Function &F) {
   if (llvm::NamedMDNode *Units = Slice->getNamedMetadata("llvm.dbg.cu");
       Units && Units->getNumOperands() == 0)
     Slice->eraseNamedMetadata(Units);
-  if (const llvm::NamedMDNode *Flags = Original.getModuleFlagsMetadata()) {
-    llvm::NamedMDNode *Copied = Slice->getOrInsertModuleFlagsMetadata();
-    for (const llvm::MDNode *Flag : Flags->operands())
+  // CloneFunctionInto keeps the per-function contract. Preserve its original
+  // schema too, so consumers of the printed IR can validate the pair. Never
+  // synthesize a marker for an unmarked or malformed input.
+  for (const llvm::NamedMDNode *Named :
+       {Original.getModuleFlagsMetadata(),
+        Original.getNamedMetadata(exception_rewrite::ModuleSchemaMetadata)}) {
+    if (!Named)
+      continue;
+    auto *Copied = Slice->getOrInsertNamedMetadata(Named->getName());
+    for (const llvm::MDNode *Node : Named->operands())
       Copied->addOperand(
-          llvm::MapMetadata(Flag, Map, llvm::RF_NullMapMissingGlobalValues));
+          llvm::MapMetadata(Node, Map, llvm::RF_NullMapMissingGlobalValues));
   }
   return Slice;
 }

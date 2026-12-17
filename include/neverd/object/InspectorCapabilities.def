@@ -63,6 +63,9 @@ NEVERD_OBJECT_PROFILE("native", "firmware", "extracted-members", "selected",
 NEVERD_OBJECT_PROFILE("native", "firmware", "outer-container", "selected",
                       "container", false, false, false, false,
                       "No common outer writer or container reader")
+NEVERD_OBJECT_PROFILE("native", "ne", "windows,os2", "x86-16", "image", false,
+                      false, false, false,
+                      "Structure and 16-bit code listed by neverd ne")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")

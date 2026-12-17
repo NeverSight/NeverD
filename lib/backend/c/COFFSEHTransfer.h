@@ -13,6 +13,7 @@
 #ifndef NEVERD_LIB_BACKEND_C_COFFSEHTRANSFER_H
 #define NEVERD_LIB_BACKEND_C_COFFSEHTRANSFER_H
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 
@@ -25,6 +26,25 @@ namespace neverd::c_stub {
 
 inline constexpr llvm::StringLiteral ClangWinEH =
     "#if defined(__clang__) && defined(_MSC_VER)\n";
+
+/// In Win32 EH funclets Clang can reserve the base register both for
+/// realignment and for inline assembly. Align the address inside byte
+/// storage so FWAIT and the callee saves can stay in their original scope.
+inline std::string win32AlignedRecord(llvm::StringRef Tag,
+                                      llvm::StringRef Pointer) {
+  constexpr uint64_t Mask = kSyntheticStackAlignment - 1;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  OS << ClangWinEH;
+  OS << "    uint8_t __neverd_frame[sizeof(" << Tag << ") + " << Mask
+     << "];\n    " << Tag << " *const " << Pointer << " = (" << Tag
+     << " *)(((uintptr_t)__neverd_frame + " << Mask << ") & ~(uintptr_t)"
+     << Mask << ");\n#else\n";
+  OS << "    _Alignas(" << kSyntheticStackAlignment << ") " << Tag
+     << " __neverd_frame;\n    " << Tag << " *const " << Pointer
+     << " = &__neverd_frame;\n#endif\n";
+  return Text;
+}
 
 /// Clang emits EH3 records on i386 even for C projected from EH4. Keep
 /// _setjmp3 in its caller and read the level installed by that compiler.

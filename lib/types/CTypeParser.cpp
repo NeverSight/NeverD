@@ -19,6 +19,7 @@
 
 #include "neverd/types/Limits.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -30,6 +31,7 @@
 #include "llvm/Support/StringSaver.h"
 
 #include <cassert>
+#include <iterator>
 #include <utility>
 
 namespace neverd::types {
@@ -786,6 +788,7 @@ bool declspecWord(llvm::StringRef Word) {
 struct HeaderReferences {
   std::vector<TypeExprRef> Builtins;
   std::vector<TypeExprRef> Named;
+  llvm::DenseMap<const TypeExpr *, TypeExprRef> Pointers;
 };
 
 class Parser {
@@ -1712,7 +1715,8 @@ private:
                                           : "expected a type");
       return false;
     }
-    Spec.Type = qualified(Spec.Type, Spec.Const, Spec.Volatile);
+    if (Spec.Const || Spec.Volatile)
+      Spec.Type = qualified(std::move(Spec.Type), Spec.Const, Spec.Volatile);
     return true;
   }
 
@@ -2289,6 +2293,21 @@ private:
     uint32_t Bytes = 0;
   };
 
+  TypeExprRef pointerReference(TypeExprRef Type, const DeclaratorPointer &P) {
+    if (!Refs || !Type || P.Const || P.Volatile || P.Reference ||
+        P.Bytes != pointerSize() || Type->Const || Type->Volatile ||
+        (Type->Kind != TypeExprKind::Builtin &&
+         Type->Kind != TypeExprKind::Named))
+      return qualified(makePointer(std::move(Type), P.Bytes, P.Reference),
+                       P.Const, P.Volatile);
+    // Each pointer owns its pointee, keeping the identity key alive. Only
+    // plain pointers to the shared header leaves use this cache.
+    auto &Pointer = Refs->Pointers[Type.get()];
+    if (!Pointer)
+      Pointer = makePointer(std::move(Type), P.Bytes);
+    return Pointer;
+  }
+
   struct DeclaratorPart {
     enum class Kind { Pointer, Array, Function };
     Kind TheKind = Kind::Pointer;
@@ -2311,9 +2330,7 @@ private:
     for (auto It = Parts.rbegin(); It != Parts.rend(); ++It) {
       switch (It->TheKind) {
       case DeclaratorPart::Kind::Pointer:
-        Type = qualified(makePointer(std::move(Type), It->Pointer.Bytes,
-                                     It->Pointer.Reference),
-                         It->Pointer.Const, It->Pointer.Volatile);
+        Type = pointerReference(std::move(Type), It->Pointer);
         break;
       case DeclaratorPart::Kind::Array:
         Type = makeArray(std::move(Type), It->Count);
@@ -2512,11 +2529,14 @@ private:
       take();
       return Function;
     }
+    // Keep the growing list local. A library retains each prototype, so
+    // allocate only the finished list in its parameter vector.
+    llvm::SmallVector<Parameter, 4> Parameters;
     while (!Failed) {
       if (accept("...")) {
         Function->Variadic = true;
         expect(")", "after '...'");
-        return Function;
+        break;
       }
       // The parameter's type and declarator are a parameter's.
       const bool Enclosing = InParameter;
@@ -2524,12 +2544,13 @@ private:
       auto Leave = llvm::make_scope_exit([&] { InParameter = Enclosing; });
       Specifiers Spec;
       if (!specifiers(Spec))
-        return Function;
+        break;
       Parameter Param;
       Token NameToken = peek();
-      Param.Type = declarator(Spec.Type, Param.Name, NameToken, true);
+      Param.Type =
+          declarator(std::move(Spec.Type), Param.Name, NameToken, true);
       if (Failed)
-        return Function;
+        break;
       // An array or a function passes as a pointer to it.
       if (Param.Type->Kind == TypeExprKind::Array)
         Param.Type = makePointer(Param.Type->Element, pointerSize());
@@ -2538,12 +2559,14 @@ private:
       // A default argument says nothing of the type.
       if (accept("="))
         constant();
-      Function->Params.push_back(std::move(Param));
+      Parameters.push_back(std::move(Param));
       if (accept(","))
         continue;
       expect(")", "after the parameters");
       break;
     }
+    Function->Params.assign(std::make_move_iterator(Parameters.begin()),
+                            std::make_move_iterator(Parameters.end()));
     return Function;
   }
 

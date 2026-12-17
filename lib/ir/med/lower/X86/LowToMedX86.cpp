@@ -14,6 +14,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include <algorithm>
@@ -367,6 +368,15 @@ void LowToMedConverter::fixupPartialWritesX86(MedFunc &Func) {
         MOp.Inputs[I] = Cur;
         Pending2.push_back({OI, std::move(Ops)});
       }
+
+      // The call reads the old bytes, but subsequent wide reads must not
+      // splice a killed byte (e.g. AL) back into the clobbered register.
+      if ((MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) &&
+          !MOp.PreservesCallerSaved)
+        std::erase_if(LastW, [&](const auto &Write) {
+          const auto &[Off, Size] = Write.first;
+          return callClobbersRegister(MOp, Off, Size, TRI, TargetFormat);
+        });
 
       // Record this op's output write (after rewriting its inputs).
       if (MOp.Output.Kind == MedVar::Reg && MOp.Output.Size > 0) {

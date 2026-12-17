@@ -37,6 +37,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/Go/GoInterfaceMethods.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 
@@ -872,6 +873,11 @@ public:
   /// first, so another signature cannot type them by position.
   bool positionalDebugSignature(const FunctionSym &FS,
                                 const HighExpr *Call = nullptr) const;
+  /// The portable declaration the unit declares \p FS by under
+  /// \p Identifier (debugExternPrototype), whose parameters' spellings a
+  /// call's arguments convert to, or empty.
+  llvm::StringRef portableExternDeclaration(const FunctionSym &FS,
+                                            llvm::StringRef Identifier) const;
   TypeRef debugParamType(const MedVar &V) const;
   TypeRef declaredRecordPointee(const HighExpr &Base) const;
   std::optional<std::pair<const HighExpr *, uint64_t>>
@@ -1037,6 +1043,19 @@ public:
   TypeRef fixedCalleeFunctionType(const FunctionSym &Callee) const;
   std::string authenticatedCalleeStr(const HighExpr &E,
                                      llvm::StringRef FunctionPointerType);
+  /// The Go interface method a call through \p SlotAddr calls, as
+  /// `main.Shape.Area`: the slot is the k-th word of an itab's `fun`, the itab
+  /// the first word of a parameter the debug information types as that
+  /// interface, whose methods the module's type metadata lists
+  /// (goInterfaceMethods).  None otherwise.
+  std::optional<std::string> goInterfaceMethodCalled(const HighExpr &SlotAddr);
+  /// The Go interface whose itab \p Value is, by the name the debug
+  /// information gives it: an interface parameter's first word, an
+  /// interface member's of a record parameter or of a typed record a load
+  /// reads, or what a variable is forwarded from.  Empty otherwise.
+  std::string goInterfaceOfTab(const HighExpr &Value, unsigned Depth);
+  /// The methods of the image's Go interfaces, read on first use.
+  std::optional<std::map<std::string, std::vector<std::string>>> GoInterfaces;
   std::string indirectCalleeStr(const HighExpr &E,
                                 const TypeRef &ReturnType = nullptr,
                                 const TypeRef &FunctionType = nullptr);
@@ -1314,9 +1333,13 @@ public:
   /// string or an address to an integer one.  \p Spelled is the type the
   /// declaration spells the parameter by where that is a typedef (a function
   /// this unit defines, declaredAs), which a conversion names too.
+  /// \p Declared says \p Expected is the type the callee's own declaration in
+  /// the unit gives the parameter, which an object pointer of another type
+  /// converts to.
   std::string
   exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
-                    const std::optional<std::string> &Spelled = std::nullopt);
+                    const std::optional<std::string> &Spelled = std::nullopt,
+                    bool Declared = false);
   /// The text \p E passes to a parameter of type \p Expected, spelled
   /// \p Spelled, before a pointer converts to an integer parameter.
   std::string
@@ -1578,6 +1601,8 @@ public:
   void hideInteriorRecordFieldSlots();
   void overlayPackedValueHomes(const HighFunc &Func);
   void collectFieldLoadTypes(const HighFunc &Func);
+  /// Spells each forwarded field again once the declarations are settled.
+  void respellFieldForwards();
   void collectFieldLoadForward(const HighFunc &Func);
   void collectEnumConstForward(const HighFunc &Func);
   void collectTypedPointerArgDests(const HighFunc &Func);
@@ -1710,6 +1735,11 @@ public:
   /// Whether the signature \p Func is emitted with is one C takes for a
   /// hosted program's main.
   bool takesMainSignature(const HighFunc &Func) const;
+  /// Whether an indirect call's raw machine target takes the AArch64
+  /// pointer authentication wrapper (__neverd_aarch64_raw_call).
+  bool wrapsRawAArch64Calls() const {
+    return Opts.TheArch == Arch::AArch64 && !Opts.PortableCarrier;
+  }
   /// The C name each defined function's symbol spells, for its comment.
   std::map<const HighFunc *, std::string> FunctionSymbolNames;
   std::map<std::string, std::string, std::less<>>
@@ -2221,6 +2251,12 @@ public:
   mutable std::optional<std::set<va_t>> OutOfLineSEHCallbacks;
   const std::vector<HighFunc> *SEHCallbackUnit = nullptr;
   bool InEHClauseBody = false;
+  bool InSEHFinally = false;
+  bool IndirectFrameRecord = false;
+  std::string frameMemberName(const std::string &Member) const {
+    return kFrameStorageName.str() + (IndirectFrameRecord ? "->" : ".") +
+           Member;
+  }
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.
   bool InCxxCleanupBody = false;

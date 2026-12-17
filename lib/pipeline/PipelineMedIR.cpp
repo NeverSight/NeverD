@@ -192,8 +192,8 @@ void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
   bool NeedsCalleeFacts = false;
   if (!CallFreeMachineSource &&
       !preserveSourceCallReturnWrites(
-          Func, Image, Diagnostic, limits::ir::kSourceCallReturnReadWork,
-          &Source, CallReturns, &Func.CallReturnReads,
+          Func, Image, Diagnostic, sourceCallReturnReadWork(Func), &Source,
+          CallReturns, &Func.CallReturnReads,
           WaitForCalleeFacts ? &NeedsCalleeFacts : nullptr))
     throw LowToMedConversionError(Diagnostic);
   // A callee's return range may bound the dynamic stack below such a CALL and
@@ -1756,7 +1756,7 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
       std::string Diagnostic;
       if (!validateObservedCallReturnReads(
               Result.MedFuncs[Pending[J]], Image, Diagnostic,
-              limits::ir::kSourceCallReturnReadWork, &Arity))
+              sourceCallReturnReadWork(Result.MedFuncs[Pending[J]]), &Arity))
         Observations[J] = std::move(Diagnostic);
     }
   });

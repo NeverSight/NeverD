@@ -1,12 +1,168 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import NeverD.Harness
 
 TextArea {
     id: composer
-    readonly property bool canSubmit: enabled && text.trim().length > 0
-    ContextMenu.menu: EditMenu { editor: composer }
+    property var commands: []
+    property Item commandAnchor: composer
+    readonly property var exportCommand: ({
+        key: "export", icon: "file_produce", acceptsText: true,
+        label: qsTr("Export conversation · clipboard or [file]"),
+        run: fileName => composer.exportRequested(fileName)
+    })
+    readonly property bool editingExportPath: commandMenu.query === exportCommand.key
+    readonly property var compactCommand: ({
+        key: "compact", icon: "archive", label: qsTr("Compact conversation"),
+        run: () => {
+            if (chatRunning && !intent) composer.compactionAction(runId, "defer")
+            else composer.showCompaction()
+        }
+    })
+    property var contextUsage: ({})
+    property bool chatRunning: false
+    readonly property string intent: contextUsage.compactionIntent || ""
+    readonly property string preview: contextUsage.backgroundSummary || ""
+    readonly property string previewStatus: preview === "preparing" ? qsTr("Preparing a summary…")
+        : preview === "ready" ? qsTr("Summary ready for this history.")
+        : preview === "failed" ? qsTr("No summary prepared. The original history is unchanged.") : ""
+    readonly property string runId: contextUsage.run?.id || ""
+    readonly property string pendingHint: qsTr("We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.")
+    function showCompaction() {
+        compactDialog.run = runId
+        compactDialog.stage = intent
+        compactDialog.open()
+    }
+    onIntentChanged: {
+        if (intent === "waiting" && visible) ToolTip.show(pendingHint, 6000)
+        else ToolTip.hide()
+        if (intent === "confirm") {
+            Qt.callLater(() => {
+                if (visible && intent === "confirm") showCompaction()
+            })
+        } else if (!intent && compactDialog.stage) compactDialog.close()
+    }
+    onPreviewStatusChanged: if (visible && previewStatus && !compactDialog.visible)
+        ToolTip.show(previewStatus, 4000)
+    onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
+    property ChatTranscript transcript: null
+    property string conversationKey: ""
+    property bool insertingPrompt: false
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible
+                                      && !commandMenu.local && text.trim().length > 0
+    textFormat: TextEdit.PlainText
+    CommandMenu { id: commandMenu; editor: composer }
+    PromptHistory { id: history; editor: composer }
+    ContextMenu.menu: EditMenu {
+        editor: composer
+        ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTranslate("PromptHistory", "Search prompts in this chat")
+            onTriggered: composer.searchPrompts()
+        }
+    }
     signal submitRequested()
+    signal exportRequested(string fileName)
+    signal compactRequested()
+    signal compactionAction(string run, string action)
+    onConversationKeyChanged: { history.close(); compactDialog.close() }
+    onVisibleChanged: {
+        if (!visible) { history.close(); compactDialog.close() }
+        else if (intent === "confirm") showCompaction()
+    }
+
+    Dialog {
+        id: compactDialog
+        property string run: ""
+        property string stage: ""
+        objectName: "compactConversationDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent ? parent.width - 48 : 460)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onAccepted: {
+            if (stage === "confirm") composer.compactionAction(run, "confirm")
+            else composer.compactRequested()
+        }
+        onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                textFormat: Text.PlainText
+                text: compactDialog.stage === "waiting" ? composer.pendingHint
+                    : qsTr("Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: Theme.text
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: composer.contextUsage.tokens !== undefined
+                text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
+                color: Theme.secondary
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: !!composer.preview
+                text: composer.previewStatus
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: Theme.secondary
+            }
+            ActionButton {
+                visible: !!composer.contextUsage.canPrepare && !composer.intent
+                    && (!composer.preview || composer.preview === "failed")
+                text: qsTr("Prepare in background (experimental)")
+                onClicked: {
+                    compactDialog.close()
+                    composer.compactionAction(compactDialog.run, "prepare")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    visible: composer.preview !== "ready"
+                    text: compactDialog.stage === "waiting" || composer.preview === "preparing"
+                        ? qsTranslate("WindowControl", "Close") : qsTranslate("Main", "Cancel")
+                    onClicked: compactDialog.reject()
+                }
+                ActionButton {
+                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || composer.preview === "ready"
+                    text: qsTr("Cancel request")
+                    onClicked: {
+                        compactDialog.close()
+                        composer.compactionAction(compactDialog.run, "cancel")
+                    }
+                }
+                ActionButton {
+                    visible: compactDialog.stage !== "waiting" && composer.preview !== "preparing"
+                    text: composer.compactCommand.label; primary: true; onClicked: compactDialog.accept()
+                }
+            }
+        }
+    }
+
+    function searchPrompts(query = "") {
+        if (!transcript || !enabled || inputMethodComposing) return
+        history.showPrompts(transcript.promptHistory(), query)
+    }
+    function insertPrompt(prompt) {
+        // Insert once for Undo. Never replace a draft or replay a previous
+        // turn's context, even when the old question ends with an @.
+        forceActiveFocus()
+        insertingPrompt = true
+        insert(length, (length && !text.endsWith("\n") ? "\n" : "") + prompt)
+        cursorPosition = length
+        insertingPrompt = false
+        if (commandMenu.local) commandMenu.dismissed = true
+    }
 
     // Leave a steady mark in the padding beside an empty prompt. Once there
     // is text, Qt positions the delegate and the desktop sets its blink rate.
@@ -38,8 +194,23 @@ TextArea {
     }
 
     Keys.onPressed: event => {
-        if (inputMethodComposing || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
-                || (event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+        if (inputMethodComposing) return
+        if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
+            searchPrompts()
+            event.accepted = true
+            return
+        }
+        if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) return
+        if (event.key === Qt.Key_Up && length === 0 && transcript && transcript.count) {
+            searchPrompts()
+            event.accepted = true
+            return
+        }
+        if (commandMenu.handleKey(event)) {
+            event.accepted = true
+            return
+        }
+        if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
             return
         event.accepted = true
         if (!event.isAutoRepeat && canSubmit)

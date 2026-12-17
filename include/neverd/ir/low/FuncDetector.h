@@ -102,11 +102,17 @@ private:
   /// probes that exhaust their budget remain candidates for the formal audit;
   /// definite decode or mapping failures are still rejected. Relocation-only
   /// evidence additionally needs a supported, bounded CFG with a callable exit;
-  /// trap-only bytes and an exhausted proof do not establish that role.
+  /// trap-only bytes and an exhausted proof do not establish that role.  When
+  /// \p PaddingOnly, a prologue after padding is the entry's only evidence:
+  /// an entry that is itself a trap is more padding, and a straight-line
+  /// decode that ends in a terminal state transfer
+  /// (Decoder::isTerminalStateTransfer) returns to no caller, so the entry
+  /// also needs that callable exit.
   bool verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                             bool KeepInconclusive = false,
                             bool RequireCallableExit = false,
-                            const libc::NoReturnTargetIndex *Names = nullptr);
+                            const libc::NoReturnTargetIndex *Names = nullptr,
+                            bool PaddingOnly = false);
 
   std::set<va_t> MarkedAArch64Entries;
   /// Function starts only padding suggested (boundaryGuessFunctionStarts),

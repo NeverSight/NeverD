@@ -205,6 +205,12 @@ cl::opt<unsigned> LuaPrototype("prototype",
 cl::SubCommand IdentifyCmd("identify",
                            "List the ways NeverD can load a file, as the load "
                            "dialog does");
+cl::SubCommand NECmd("ne", "List a 16-bit NE module's segments, relocations, "
+                           "entry points, imports and resources");
+cl::opt<bool> NECode("code",
+                     cl::desc("List the module's 16-bit code as well, decoded "
+                              "from its entry points"),
+                     cl::sub(NECmd));
 cl::SubCommand StringsCmd("strings", "Scan binary for strings");
 cl::SubCommand XrefsCmd("xrefs", "Show cross-references for address");
 cl::SubCommand FuncsCmd("funcs", "List discovered functions");
@@ -362,7 +368,7 @@ cl::opt<std::string> InputFile(
     cl::Positional, cl::desc("<binary>"), cl::Required, cl::sub(PatchBytesCmd),
     cl::sub(ObjeditCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
     cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd),
-    cl::sub(JavaCmd), cl::sub(IdentifyCmd), cl::sub(StringsCmd),
+    cl::sub(JavaCmd), cl::sub(IdentifyCmd), cl::sub(NECmd), cl::sub(StringsCmd),
     cl::sub(XrefsCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
     cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd),
     cl::sub(ImportsCmd), cl::sub(ExportsCmd), cl::sub(SegmentsCmd),
@@ -1640,8 +1646,8 @@ cl::opt<std::string>
 cl::opt<bool> JsonOutput(
     "json", cl::desc("Output as JSON"), cl::sub(ObjdumpCmd), cl::sub(InfoCmd),
     cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd), cl::sub(IdentifyCmd),
-    cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd),
-    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+    cl::sub(NECmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd),
+    cl::sub(HexCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
     cl::sub(CallTreeCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
     cl::sub(SegmentsCmd), cl::sub(PluginsCmd), cl::sub(BookmarksCmd),
     cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),

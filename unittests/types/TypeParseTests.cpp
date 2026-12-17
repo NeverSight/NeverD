@@ -2067,6 +2067,34 @@ TEST(TypeParse, FreshHeaderSharesOnlyUnqualifiedLeavesWithinTheLibrary) {
   EXPECT_FALSE(B->Params[0].Type->Element->Const);
 }
 
+TEST(TypeParse, FreshHeaderReusesPlainPointersOnlyForTheSameType) {
+  constexpr auto Source =
+      "typedef unsigned long Count; typedef unsigned long Size;"
+      "void plain(Count *a, Count *b, Size *c, int *d, int *e);"
+      "void others(const Count *a, Count *const b, Count * __ptr32 c);";
+  TypeLibrary Header, Other;
+  ASSERT_FALSE(readFreshHeader(Source, Header));
+  ASSERT_FALSE(readFreshHeader(Source, Other));
+  const auto *Plain = Header.findPrototype("plain");
+  const auto *Others = Header.findPrototype("others");
+  const auto *Separate = Other.findPrototype("plain");
+  ASSERT_TRUE(Plain && Others && Separate);
+  ASSERT_EQ(Plain->Params.size(), 5u);
+  ASSERT_EQ(Others->Params.size(), 3u);
+  ASSERT_EQ(Separate->Params.size(), 5u);
+  const auto &P = Plain->Params;
+  EXPECT_EQ(P[0].Type, P[1].Type);
+  EXPECT_NE(P[0].Type, P[2].Type);
+  EXPECT_EQ(P[3].Type, P[4].Type);
+  EXPECT_NE(P[0].Type, Separate->Params[0].Type);
+  ASSERT_TRUE(Others->Params[0].Type->Element);
+  EXPECT_TRUE(Others->Params[0].Type->Element->Const);
+  EXPECT_TRUE(Others->Params[1].Type->Const);
+  EXPECT_EQ(Others->Params[2].Type->PointerBytes, 4u);
+  EXPECT_FALSE(P[0].Type->Const);
+  EXPECT_EQ(P[0].Type->PointerBytes, 8u);
+}
+
 TEST(TypeParse, FreshHeaderBatchesKeepMacrosPackingAndDiagnostics) {
   constexpr auto Batch = neverd::limits::types::kFreshHeaderBatchTokens;
   std::string Source = "#define COUNT 7\n#pragma pack(push, 1)\n"

@@ -7928,6 +7928,50 @@ join:
   }
 }
 
+TEST(LLVMCValues, ImageUTF16StringsKeepTheirCodeUnits) {
+  // UTF-16 text is a wide literal only where wchar_t is 16 bits wide
+  // (Windows); elsewhere a wide literal would be UTF-32, so the text is a
+  // UTF-16 literal, whose code units are the image's bytes.
+  const struct {
+    neverd::BinaryFormat Format;
+    const char *Literal;
+  } Cases[] = {{neverd::BinaryFormat::COFF, "L\"hi, CIL\""},
+               {neverd::BinaryFormat::ELF, "u\"hi, CIL\""},
+               {neverd::BinaryFormat::MachO, "u\"hi, CIL\""},
+               {neverd::BinaryFormat::Unknown, "u\"hi, CIL\""}};
+  const char Text[] = "hi, CIL";
+  for (const auto &Case : Cases) {
+    SCOPED_TRACE(Case.Literal);
+    neverd::BinaryImage Image;
+    Image.Arch = neverd::Arch::AArch64;
+    Image.Bits = neverd::Bitness::Bits64;
+    Image.Format = Case.Format;
+    neverd::Segment Segment;
+    Segment.VA = 0x1000;
+    Segment.Size = Segment.FileSz = 32;
+    Segment.Flags = neverd::SegmentFlags::Readable;
+    Segment.Data.resize(32);
+    for (unsigned I = 0; I + 1 < sizeof(Text); ++I)
+      Segment.Data[2 * I] = static_cast<uint8_t>(Text[I]);
+    Image.Segments.push_back(std::move(Segment));
+    const auto Literal = neverd::imageStringLiteral(&Image, 0x1000);
+    ASSERT_EQ(Literal, std::optional<std::string>(Case.Literal));
+    if (Case.Format == neverd::BinaryFormat::COFF)
+      continue;
+    // The literal's bytes are the image's, as the program read them.
+    compileAndRun(
+        "#include <string.h>\n"
+        "int main(void) {\n"
+        "  static const unsigned char image[] = {'h', 0, 'i', 0, ',', "
+        "0, ' ', 0, 'C', 0, 'I', 0, 'L', 0, 0, 0};\n"
+        "  return sizeof(" +
+            *Literal + ") != sizeof(image) || memcmp(" + *Literal +
+            ", image, sizeof(image)) != 0;\n"
+            "}\n",
+        "-O0");
+  }
+}
+
 TEST(LLVMCValues, ImageStringsRejectOverlappingRelocationStorage) {
   for (bool Wide : {false, true}) {
     neverd::BinaryImage Image;
@@ -7943,8 +7987,9 @@ TEST(LLVMCValues, ImageStringsRejectOverlappingRelocationStorage) {
     for (unsigned I = 0; I < 5; ++I)
       Segment.Data[16 + I * Stride] = "hello"[I];
     Image.Segments.push_back(std::move(Segment));
+    // An image of no stated format spells UTF-16 as such (u"").
     const std::optional<std::string> Expected =
-        Wide ? "L\"hello\"" : "\"hello\"";
+        Wide ? "u\"hello\"" : "\"hello\"";
     ASSERT_EQ(neverd::imageStringLiteral(&Image, Address), Expected);
 
     // A fixup can overlap the first byte from the preceding pointer slot,
@@ -11650,7 +11695,31 @@ TEST(LLVMCValues, SegmentedLoadsKeepFullOffsetsAndPointerBits) {
   write_segment_narrow(0x76543210);
   failed |= bytes[1] != 0x10 || bytes[2] != 0x32 ||
             bytes[3] != 0x54 || bytes[4] != 0x76;
+  // A float read through GS keeps its bits, and a double written through it
+  // writes its bits.
+  if (syscall(SYS_arch_prctl, ARCH_SET_GS,
+              (uintptr_t)bytes + 1 - UINT64_C(0x20))) return 3;
+  failed |= read_segment_float(0x20) != UINT64_C(0x76543210);
+  if (syscall(SYS_arch_prctl, ARCH_SET_GS,
+              (uintptr_t)bytes + 1 - UINT64_C(0x10))) return 3;
+  write_segment_double(-2.0);
+  failed |= bytes[1] != 0 || bytes[7] != 0 || bytes[8] != 0xc0;
 )";
+  auto *ReadFloat = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt64Ty(), {B.getInt64Ty()}, false),
+      llvm::GlobalValue::ExternalLinkage, "read_segment_float", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", ReadFloat));
+  auto *Float = B.CreateLoad(B.getFloatTy(),
+                             B.CreateIntToPtr(ReadFloat->getArg(0), Pointer));
+  B.CreateRet(
+      B.CreateZExt(B.CreateBitCast(Float, B.getInt32Ty()), B.getInt64Ty()));
+  auto *WriteDouble = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), {B.getDoubleTy()}, false),
+      llvm::GlobalValue::ExternalLinkage, "write_segment_double", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", WriteDouble));
+  B.CreateStore(WriteDouble->getArg(0),
+                B.CreateIntToPtr(B.getInt64(0x10), Pointer));
+  B.CreateRetVoid();
   ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
   // A 32-bit observer matches the Windows intrinsic's offset contract while
   // executing real GS memory on the host. Expected bytes are independent of

@@ -554,7 +554,8 @@ private:
     std::string Body;
     bool Wide = false;
     auto Append = [&](llvm::StringRef Text) {
-      Wide |= Text.starts_with("L");
+      // A wide or UTF-16 literal (imageStringLiteral).
+      Wide |= Text.starts_with("L") || Text.starts_with("u\"");
       Text = Text.drop_until([](char C) { return C == '"'; });
       Text = Text.drop_front().drop_back();
       for (size_t I = 0; I < Text.size(); ++I) {

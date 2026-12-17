@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -153,6 +154,7 @@ struct Channel {
   }
 
   void respond(Server &Service, const Job &Next) {
+    std::optional<Json> Answer;
     if (!Next.Cancelled->load()) {
       Json Response;
       try {
@@ -166,12 +168,19 @@ struct Channel {
       }
       // A notification has no response, unless it was no request at all.
       const bool Invalid = member(member(Response, "error"), "code") == -32600;
-      if (!Next.Cancelled->load() &&
-          (Invalid || !Next.Request.is_object() || Next.Request.contains("id")))
-        emit(Response);
+      if (Invalid || !Next.Request.is_object() || Next.Request.contains("id"))
+        Answer = std::move(Response);
     }
-    std::lock_guard Guard(Lock);
-    Pending.erase(Next.Slot);
+    {
+      std::lock_guard Guard(Lock);
+      if (Next.Cancelled->load())
+        Answer.reset();
+      Pending.erase(Next.Slot);
+    }
+    // The id is free before its answer goes out: a client may send it again
+    // as soon as it has read the answer.
+    if (Answer)
+      emit(*Answer);
   }
 };
 } // namespace

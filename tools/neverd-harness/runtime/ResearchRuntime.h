@@ -14,6 +14,7 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMap>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -29,6 +30,7 @@ using RequestObjectImport = std::function<void(
 
 struct ResearchRunOptions {
   QString SessionId;
+  bool CompactOnly = false;
   bool SideConversation = false;
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
@@ -47,6 +49,22 @@ class ResearchRuntime final : public QObject {
   Q_OBJECT
 public:
   explicit ResearchRuntime(QObject *parent = nullptr);
+  // Only the on-disk transcript carries the receipt for an in-flight reply.
+  static QJsonObject autosave(QJsonObject conversation,
+                              const ResearchRuntime *runtime);
+  static bool recoverChat(const Project &project, const QString &session,
+                          QJsonObject &conversation, QString &error);
+  bool compact(const Project &project, const ModelProfile &profile,
+               const QString &key, const QString &session, bool side,
+               QString &error);
+  bool compactOnly() const { return Root && Root->CompactOnly; }
+  bool deferCompaction();
+  bool awaitingConfirmation() const { return CompactIntent && !Running; }
+  bool prepareSummary(const ModelProfile &profile, const QString &key);
+  bool discardCompaction();
+  QString rejectedPrompt() const {
+    return Root ? Root->RejectedPrompt : QString{};
+  }
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,
@@ -153,6 +171,11 @@ private:
   /// The objects whose reads NeverD refused in this run for want of an ARM
   /// or Thumb mode, and whether the answer was asked to name the modes.
   QStringList ModeRefusals;
+  /// The ARM/Thumb modes the model assumes, by object name.
+  QMap<QString, QJsonObject> AssumedModes;
+  /// Objects with a function NeverD named but could not decode for want of
+  /// a mode: only they are offered assumed modes.
+  QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
   struct Subtask {
     std::optional<AnalysisObject> Object;
@@ -163,8 +186,15 @@ private:
   QList<Subtask> Subtasks;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
+  bool PlainTurn = false, CompactIntent = false;
+  QPointer<HarnessLoop> Preview;
+  PreparedChat Prepared;
+  QJsonObject BackgroundUsage;
+  bool canPrepare() const;
   QFile AuditFile;
   ExecutionTrace Trace;
+  QMap<qsizetype, QString> ActiveTools;
+  QString LastTool;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
   QJsonObject TurnUsage;

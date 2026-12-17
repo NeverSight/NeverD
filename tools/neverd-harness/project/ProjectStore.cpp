@@ -1,4 +1,5 @@
-//===- ProjectStore.cpp - Harness project persistence -----------------------===//
+//===- ProjectStore.cpp - Harness project persistence
+//-----------------------===//
 //
 // NeverD Decompiler
 //
@@ -15,6 +16,8 @@
 #include "EvidenceStore.h"
 #include "MemoryStore.h"
 #include "platform/AppPaths.h"
+
+#include "neverd/support/ProjectFiles.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -75,7 +78,8 @@ QString ProjectStore::stateDirectory(const QString &directory) {
   const QDir root(directory);
   const auto current = root.filePath(".nd-harness");
   const auto legacy = root.filePath(".nd-agent");
-  return !QFileInfo::exists(current) && QFileInfo::exists(legacy) ? legacy : current;
+  return !QFileInfo::exists(current) && QFileInfo::exists(legacy) ? legacy
+                                                                  : current;
 }
 
 QString ProjectStore::stateDirectory(const Project &project) {
@@ -99,9 +103,52 @@ QString ProjectStore::objectDirectory(const Project &project,
   return QDir(stateDirectory(project)).filePath("objects/" + object.Id);
 }
 
+QString ProjectStore::reportPath(const QString &runId,
+                                 const QString &reportId) {
+  return "reports/" + runId + "-" + reportId + ".md";
+}
+
+bool ProjectStore::verifyReport(const QString &directory, const QString &runId,
+                                const QJsonObject &pending,
+                                QString &verifiedPath, QString &error) {
+  verifiedPath.clear();
+  const auto id = pending.value("id");
+  const auto size = pending.value("bytes").toInteger(-1);
+  if (directory.isEmpty() || !validId(runId) || !validId(id) ||
+      !validHash(pending.value("sha256")) || size <= 0 ||
+      size > kMaxStateBytes) {
+    error = Text::tr("Invalid pending report.");
+    return false;
+  }
+  // Never take a filesystem path from the interrupted tool or the model.
+  const auto path = reportPath(runId, id.toString());
+  const QFileInfo file(QDir(directory).filePath(path));
+  const QFileInfo parent(file.absolutePath());
+  if (parent.isSymLink() || parent.isJunction() || file.isSymLink() ||
+      file.isJunction()) {
+    error = Text::tr("Cannot recover a linked report: %1").arg(path);
+    return false;
+  }
+  if (!file.exists())
+    return true;
+  if (!file.isFile() || file.size() != size ||
+      fingerprint(file.absoluteFilePath()).Sha256 !=
+          pending["sha256"].toString()) {
+    error =
+        Text::tr("The interrupted report does not match the saved write: %1. "
+                 "Check the file before continuing.")
+            .arg(path);
+    return false;
+  }
+  verifiedPath = path;
+  return true;
+}
+
 bool ProjectStore::readJson(const QString &path, QJsonObject &value,
-                            QString &error, bool optional) {
+                            QString &error, bool optional, QByteArray *digest) {
   value = {};
+  if (digest)
+    digest->clear();
   if (optional && !QFileInfo::exists(path))
     return true;
   QFile file(path);
@@ -116,18 +163,21 @@ bool ProjectStore::readJson(const QString &path, QJsonObject &value,
     return false;
   }
   QJsonParseError parse;
-  const auto document = QJsonDocument::fromJson(file.readAll(), &parse);
+  const auto bytes = file.readAll();
+  const auto document = QJsonDocument::fromJson(bytes, &parse);
   if (parse.error != QJsonParseError::NoError || !document.isObject()) {
     error = Text::tr("Invalid JSON state file %1: %2")
                 .arg(path, parse.errorString());
     return false;
   }
   value = document.object();
+  if (digest)
+    *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   return true;
 }
 
 bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
-                             QString &error) {
+                             QString &error, QByteArray *digest) {
   const QByteArray bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
   if (bytes.size() > kMaxStateBytes) {
     error = Text::tr("State exceeds %1 bytes; the existing file was not "
@@ -146,6 +196,8 @@ bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
     error = Text::tr("Cannot save %1: %2").arg(path, file.errorString());
     return false;
   }
+  if (digest)
+    *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   return true;
 }
 
@@ -179,7 +231,8 @@ std::optional<Project> ProjectStore::open(const QString &directory,
                                           QString &error) {
   const QString root = QFileInfo(localPath(directory)).absoluteFilePath();
   QJsonObject value;
-  if (!readJson(QDir(stateDirectory(root)).filePath("project.json"), value, error))
+  if (!readJson(QDir(stateDirectory(root)).filePath("project.json"), value,
+                error))
     return std::nullopt;
   if (value.value("version").toInt(-1) != kStorageVersion ||
       !validId(value.value("id")) ||
@@ -316,6 +369,56 @@ bool ProjectStore::relocateObject(Project &project, const QString &objectId,
   }
   error = Text::tr("The analysis object no longer exists.");
   return false;
+}
+
+bool ProjectStore::carryNeverDProject(const QString &from, const QString &to,
+                                      QStringList &carried, QString &error) {
+  namespace files = neverd::project_files;
+  namespace fs = std::filesystem;
+  const auto source = QFileInfo(from).filesystemAbsoluteFilePath();
+  const auto target = QFileInfo(to).filesystemAbsoluteFilePath();
+  if (source == target)
+    return true;
+  std::error_code status;
+  // exists() answers a missing path without an error; is_directory() would
+  // report one.
+  const bool kept = fs::exists(files::folder(source), status) &&
+                    fs::is_directory(files::folder(source), status);
+  // A project folder beside the new location is that file's own.
+  const bool owned = !status && fs::exists(files::folder(target), status);
+  if (status) {
+    error = QString::fromStdString(status.message());
+    return false;
+  }
+  if (!kept || owned)
+    return true;
+  QList<const files::Description *> present;
+  for (const auto &file : files::Files) {
+    std::error_code absent;
+    if (file.Shared &&
+        fs::is_regular_file(files::path(source, file.Id), absent))
+      present.append(&file);
+  }
+  if (present.isEmpty())
+    return true;
+  if (const auto prepared = files::prepare(target)) {
+    error = QString::fromStdString(prepared.message());
+    return false;
+  }
+  for (const auto *file : present) {
+    const auto destination = files::path(target, file->Id);
+    fs::create_directories(destination.parent_path(), status);
+    if (!status)
+      fs::copy_file(files::path(source, file->Id), destination,
+                    fs::copy_options::none, status);
+    if (status) {
+      error = QString::fromUtf8(file->Path.data(), file->Path.size()) + ": " +
+              QString::fromStdString(status.message());
+      return false;
+    }
+    carried.append(QString::fromUtf8(file->Path.data(), file->Path.size()));
+  }
+  return true;
 }
 
 bool SessionIndex::save(const Project &project, QString &error) const {
@@ -526,6 +629,9 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
              .contains(message.value("status").toString()) ||
         (message["status"] == "partial" && message["role"] != "assistant") ||
         (message.contains("inherited") && !message["inherited"].isBool()) ||
+        (message.contains("edited") && !message["edited"].isBool()) ||
+        (message.contains("contextSkipped") &&
+         !message["contextSkipped"].isBool()) ||
         !message.value("objectId").isString() ||
         !QDateTime::fromString(message.value("createdAt").toString(),
                                Qt::ISODateWithMs)
@@ -535,6 +641,63 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
               .arg(path);
       return false;
     }
+  }
+  // Only the interrupted run belonging to this conversation is relevant.
+  // Forks, completed turns and the pending-input queue never resume a POST.
+  auto messages = value["messages"].toArray();
+  for (qsizetype i = messages.size(); i > 0; --i) {
+    auto message = messages[i - 1].toObject();
+    if (message["role"] != "assistant" || message["status"] != "running" ||
+        !validId(message["runId"]))
+      continue;
+    const auto file =
+        QDir(stateDirectory(project))
+            .filePath("runs/" + message["runId"].toString() + "/retry.json");
+    if (!QFileInfo::exists(file))
+      break;
+    // This projection isn't the conversation. A damaged or unreadable
+    // record must neither hide saved messages nor restore a resend draft.
+    QJsonObject retry;
+    QString journalError;
+    const bool loaded = readJson(file, retry, journalError);
+    if (loaded &&
+        (retry["state"] == "ended" ||
+         (validId(retry["sessionId"]) && retry["sessionId"] != sessionId)))
+      break;
+    const auto due = QDateTime::fromMSecsSinceEpoch(retry["dueMs"].toInteger());
+    const bool known =
+        loaded && retry["sessionId"] == sessionId && validId(retry["id"]) &&
+        retry["dueMs"].toInteger() > 0 && due.isValid() &&
+        (retry["state"] == "scheduled" || retry["state"] == "started");
+    const bool waiting = known && retry["state"] == "scheduled";
+    const auto notice =
+        waiting ? Text::tr("Retry scheduled for %1 was not sent. Review the "
+                           "question before sending again.")
+                      .arg(due.toString(Qt::ISODate))
+                : Text::tr("The retry may have been sent. Its result is "
+                           "unknown. Nothing was sent again.");
+    auto text = message["text"].toString();
+    if (!text.isEmpty())
+      text += "\n\n";
+    message["text"] = text + notice;
+    message["retryState"] = waiting ? "paused" : "unknown";
+    if (known) {
+      message["retryId"] = retry["id"];
+      message["retryDueMs"] = retry["dueMs"];
+    }
+    messages[i - 1] = message;
+    value["messages"] = messages;
+    if (waiting && i == messages.size() && i > 1 &&
+        value["draft"].toString().isEmpty() &&
+        value["context"].toArray().isEmpty() &&
+        value["pendingInputs"].toArray().isEmpty()) {
+      const auto prompt = messages[i - 2].toObject();
+      if (prompt["role"] == "user" && prompt["status"] == "saved" &&
+          prompt["objectId"].toString().isEmpty() &&
+          prompt["context"].toArray().isEmpty())
+        value["draft"] = prompt["text"];
+    }
+    break;
   }
   return true;
 }

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.36"
+  version: "1.47"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Measure wrapped rows and translated actions at the usable minimum size. Size the About logo to its two text lines, and check Quick Start keys against every action state."
+  changelog: "Preserve a reader's place through reflow, separate prompt jumps from insertion, and disclose usage without crowding reply status."
 ---
 # Qt UI Design
 
@@ -23,6 +23,15 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
+rather than the workbench's dense command colors. Check both chat inputs,
+their keyboard paths, and a rendered answer, not just the welcome page.
+Compare primary, secondary, hover, press, focus and disabled faces on each
+actual surface. Check that finding text and recalling a prompt remain separate.
+Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
+as well: a plain reply, a tool round, and a growing code block with the
+reader scrolled away from the end. Zoom in that state, jump to a question
+without inserting it and expand the elapsed time in a narrow side chat.
 For other products, use the general guidance without importing NeverD's palette
 or screen dimensions.
 
@@ -195,6 +204,7 @@ Every desktop and web interface must support multiple input methods. Do not desi
 - **Full keyboard navigability is required.** Tab order must follow the visual reading order (top-left to bottom-right for LTR). Always render a visible focus indicator — in QML, drive it from `activeFocus` (for example a `Rectangle` border or scale bound to `activeFocus`) or use the style-specific focus visuals on `Control`. On the web, do not remove the focus ring without a styled replacement.
 - **No keyboard traps.** Users navigating by keyboard must always be able to exit any modal, popover, or overlay using Escape or a keyboard-accessible close control.
 - **Every interactive element** must be reachable by pointer, keyboard, and — where Qt's accessibility APIs expose it — screen reader. This is a requirement, not a recommendation.
+- **Separate hit area from paint.** Center an icon, its hover or press fill and keyboard focus ring together inside the original button. Test the unpainted margin too. A tooltip is a hint, not a second window: use a distinct surface and reserve its outline for high contrast. Check a translated label beside the window edge.
 - **Hover states are an enhancement, not the primary disclosure mechanism.** Any information shown on hover must also be accessible without a pointer (e.g. a visible label, a dedicated info button, or keyboard-triggered tooltip).
 - **Touch and pointer coexist.** On touch devices that also support a stylus or pointer, do not remove touch targets when a pointer is detected.
 ### 1.4 Semantic colour

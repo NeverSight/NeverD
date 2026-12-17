@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Artifacts.h"
+#include "Operands.h"
 
 #include <array>
 #include <limits>
@@ -254,6 +255,31 @@ void neverd::python::decode311(Job &J, Function &F) {
       malformed(At, "Fallthrough leaves code object");
     auto &Row =
         Rows.emplace_back(InstructionRecord{L.Name, At, Start, PC, ID, Arg});
+    // What the checked operand designates.
+    switch (L.Domain) {
+    case Operand::Constant:
+      Row.Argument = constantOperand(C, Arg);
+      break;
+    case Operand::Name:
+      Row.Argument = nameOperand(*C.Names, "names", Arg);
+      break;
+    case Operand::Global:
+      Row.Argument = nameOperand(*C.Names, "names", Arg >> 1);
+      break;
+    case Operand::Local:
+    case Operand::Closure:
+      Row.Argument = nameOperand(*C.Vars, "locals", Arg);
+      break;
+    case Operand::Compare:
+      Row.Argument = comparisonOperand(C, Arg);
+      break;
+    case Operand::Binary:
+    case Operand::Bit:
+      Row.Argument = operatorOperand(L.Name, Arg);
+      break;
+    default:
+      break;
+    }
     Row.Target = Target;
     Row.OriginalLine = Lines[Start / 2];
     Row.OpcodePC = OpcodePC;

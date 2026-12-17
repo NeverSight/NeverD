@@ -158,7 +158,7 @@ proveSEHEstablisherFrame(const LowFunc &Low, const MedFunc &Med, va_t Handler,
           continue;
         if (HasFrameRegister &&
             (!ProtectedBlock[B] || Proof->HasVaryingEntrySP) &&
-            (B != 0 || Op.Addr >= PrologueEnd)) {
+            (!Proof->PrologueBlocks[B] || Op.Addr >= PrologueEnd)) {
           DynamicSP = true;
           continue;
         }

@@ -30,8 +30,9 @@ NEVERD_CHROME_COLOR(Button, "#E7E7E7", "#3A3D41", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(ButtonText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(Highlight, "#0060C0", "#04395E", "#0F4A85", "#008000")
 NEVERD_CHROME_COLOR(HighlightedText, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF")
-NEVERD_CHROME_COLOR(ToolTipBase, "#F3F3F3", "#252526", "#FFFFFF", "#0C141F")
-NEVERD_CHROME_COLOR(ToolTipText, "#3B3B3B", "#CCCCCC", "#292929", "#FFFFFF")
+// A tooltip sits one tone away from the surface without a window outline.
+NEVERD_CHROME_COLOR(ToolTipBase, "#E5E8EC", "#353538", "#FFFFFF", "#0C141F")
+NEVERD_CHROME_COLOR(ToolTipText, "#33363A", "#E4E4E6", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(PlaceholderText, "#656C73", "#A0A6AC", "#B2292929",
                     "#B2FFFFFF")
 NEVERD_CHROME_COLOR(Link, "#006AB1", "#3794FF", "#0F4A85", "#21A6FF")
@@ -144,7 +145,7 @@ NEVERD_CHROME_COLOR(WindowControlHover, "#DBDBDB", "#424242", "#1A0F4A85",
 NEVERD_CHROME_COLOR(WindowControlPressed, "#C2C2C2", "#575757", "#330F4A85",
                     "#33FFFFFF")
 // Close keeps the neutral title glyph at rest. A rose tint gives the cross
-// priority over the fill; high contrast themes also distinguish the whole key.
+// priority over the fill; high contrast themes use a solid contrasting face.
 NEVERD_CHROME_COLOR(WindowCloseHover, "#F1DFDF", "#50393E", "#902A3D",
                     "#F5B6B9")
 NEVERD_CHROME_COLOR(WindowClosePressed, "#E9CBCD", "#684249", "#711E30",

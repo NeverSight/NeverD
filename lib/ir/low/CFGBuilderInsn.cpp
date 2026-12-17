@@ -17,6 +17,7 @@
 
 #include "IndirectTailFrame.h"
 #include "LowInstructionSlice.h"
+#include "X86/LinuxPatchSites.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -272,8 +273,14 @@ CFGBuilder::makeInstructionBoundary(const InsnRecord &Rec,
     Boundary.Control = LowInstructionControl::Terminator;
     Boundary.ControlFlags = LowInstructionControlFlag::Terminator;
     AddFlag(Rec.IsResumableTerminator, LowInstructionControlFlag::Resumable);
+    // A fatal linked BUG leaves UD2 visible. Only its validated record
+    // allows the all-path callee proof to stop here.
+    const bool FatalBug = CurrentImg && CurrentImg->X86LinuxSites &&
+                          isX86Ud2(Rec.Ops, Rec.Size) &&
+                          x86LinuxBugAt(*CurrentImg, Rec.Addr,
+                                        CurrentImg->X86LinuxSites->FatalBugs);
     AddFlag(!Rec.IsResumableTerminator &&
-                isNoReturnBreakpoint(Rec.Ops, Rec.Mode, Rec.Size),
+                (FatalBug || isNoReturnBreakpoint(Rec.Ops, Rec.Mode, Rec.Size)),
             LowInstructionControlFlag::NoReturn);
     return Boundary;
   }

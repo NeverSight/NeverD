@@ -7,7 +7,21 @@ Dialog {
     id: dialog
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
-    property var efforts: ["", "low", "medium", "high", "max"]
+    readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
+    property var capabilities: ({})
+    readonly property bool nativeChat: protocols[protocol.currentIndex] === "chat-completions" && !!defaults.deepSeekServer
+    property string selectedEffort: ""
+    readonly property var efforts: {
+        const levels = capabilities.effort?.supported_levels || ["low", "medium", "high", "max"]
+        if (!nativeChat) return [""].concat(levels)
+        return ["", "off"].concat(["low", "high", "max"].filter(key =>
+            levels.includes(key) || (key === "high" && levels.includes("medium"))))
+    }
+    readonly property var effortLabels: ({"": qsTr("Server default"), off: qsTr("Off"), low: qsTr("Low"), medium: qsTr("Medium"),
+                                          high: qsTr("High"), max: qsTr("Maximum")})
+    function applyCapabilities(caps) {
+        capabilities = caps || {}
+    }
     property var baseline: ({})
     property int lookupId: 0
     property int listId: 0
@@ -17,7 +31,14 @@ Dialog {
     property bool verifiedLimit: false
     property string limitMessage: ""
     property string manualLimit: ""
-    readonly property bool contextReady: !followLimit.checked || verifiedLimit
+    property bool usingDefaults: false
+    property int serverWindow: 0
+    readonly property var defaults: backend.modelDefaults(modelName.text.trim(), endpoint.text.trim(),
+                                                          serverWindow, capabilities.max_output_tokens || 0)
+    readonly property bool invalidLimits: contextReady && !validTokenPair
+    readonly property bool validTokenPair: outputSize.acceptableInput && contextSize.acceptableInput
+                                           && Number(outputSize.text) < Number(contextSize.text)
+    readonly property bool contextReady: !followLimit.checked || verifiedLimit || (usingDefaults && !checkingLimit)
     modal: true
     anchors.centerIn: parent
     Overlay.modal: ModalDim {}
@@ -30,11 +51,11 @@ Dialog {
     function values() {
         return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(), model: modelName.text.trim(),
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,
-            outputTokens: Number(outputSize.text),
+            outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
             maxDepth: Number(depth.text), anthropicVersion: version.text,
-            completionTokenField: tokenField.currentIndex === 0 ? "max_completion_tokens" : "max_tokens",
-            reasoningEffort: efforts[effort.currentIndex]}
+            completionTokenField: tokenFields[tokenField.currentIndex] || "auto",
+            capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
     }
     function serverSettings() {
         return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(),
@@ -49,16 +70,35 @@ Dialog {
         picker.models = []
     }
     function serverChanged() {
+        applyCapabilities({})
+        serverWindow = 0
         invalidateModels()
         invalidateLimit()
+        if (usingDefaults) useDefaults()
     }
     function fetchModels() {
         invalidateModels()
         fetchingModels = true
         backend.requestModelList(listId, serverSettings(), secret.text, removeKey.checked)
     }
+    function useDefaults() {
+        usingDefaults = defaults.known
+        contextSize.text = String(defaults.contextTokens)
+        outputSize.text = String(defaults.outputTokens)
+        manualLimit = contextSize.text
+    }
+    function selectModel(tokens, caps, keepManual) {
+        applyCapabilities(caps)
+        serverWindow = tokens
+        invalidateLimit()
+        // Never carry a large automatic budget to an unrelated model.
+        if (!keepManual && (defaults.known || usingDefaults)) useDefaults()
+        if (followLimit.checked && tokens > 0) setLimit(tokens)
+    }
     function setLimit(tokens) {
-        contextSize.text = String(tokens)
+        serverWindow = tokens
+        if (usingDefaults) useDefaults()
+        else contextSize.text = String(tokens)
         verifiedLimit = true
         limitMessage = qsTr("Server limit · %1 tokens").arg(tokens.toLocaleString(Qt.locale(), "f", 0))
     }
@@ -70,9 +110,10 @@ Dialog {
         checkingLimit = false
         verifiedLimit = false
         limitMessage = ""
-        if (followLimit.checked) contextSize.text = manualLimit
+        if (!usingDefaults && followLimit.checked) contextSize.text = manualLimit
     }
     function useManualLimit() {
+        usingDefaults = false
         followLimit.checked = false
         manualLimit = contextSize.text
         invalidateLimit()
@@ -95,16 +136,20 @@ Dialog {
     // every field starts blank instead of failing.
     function load() {
         baseline = backend.modelSettings || ({})
+        limitsHelp.checked = false
         const text = value => value === undefined || value === null ? "" : String(value)
         protocol.currentIndex = Math.max(0, protocols.indexOf(baseline.protocol))
         endpoint.text = text(baseline.url); modelName.text = text(baseline.model)
         contextSize.text = text(baseline.contextTokens); outputSize.text = text(baseline.outputTokens)
-        manualLimit = baseline.followModelContext ? "" : contextSize.text
+        manualLimit = baseline.followModelContext && !baseline.useModelDefaults ? "" : contextSize.text
         timeout.text = text(baseline.timeoutSeconds)
         agents.text = text(baseline.maxAgents); depth.text = text(baseline.maxDepth)
         version.text = text(baseline.anthropicVersion)
-        tokenField.currentIndex = baseline.completionTokenField === "max_tokens" ? 1 : 0
-        effort.currentIndex = Math.max(0, efforts.indexOf(baseline.reasoningEffort || ""))
+        tokenField.currentIndex = Math.max(0, tokenFields.indexOf(baseline.completionTokenField))
+        capabilities = baseline.capabilities || {}
+        usingDefaults = !!baseline.useModelDefaults && defaults.known
+        serverWindow = usingDefaults ? baseline.contextTokens : 0
+        selectedEffort = baseline.reasoningEffort || ""
         mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
         followLimit.checked = !!baseline.followModelContext || !modelName.text
         checkLimit()
@@ -132,11 +177,21 @@ Dialog {
                 picker.show(modelName.text.trim())
             }
         }
-        function onModelContextResolved(requestId, tokens, error) {
+        function onModelContextResolved(requestId, tokens, error, caps) {
             if (requestId !== dialog.lookupId || !dialog.checkingLimit || !dialog.visible) return
             dialog.checkingLimit = false
+            if (tokens > 0 || caps?.max_output_tokens) {
+                const current = Object.assign({}, caps || {})
+                if (dialog.usingDefaults && !current.max_output_tokens && dialog.capabilities.max_output_tokens)
+                    current.max_output_tokens = dialog.capabilities.max_output_tokens
+                dialog.applyCapabilities(current)
+            }
             if (tokens > 0) {
                 dialog.setLimit(tokens)
+            } else if (dialog.usingDefaults) {
+                dialog.useDefaults()
+                dialog.verifiedLimit = true
+                dialog.limitMessage = error || qsTr("Using built-in limits")
             } else {
                 followLimit.checked = false
                 dialog.manualLimit = contextSize.text
@@ -146,29 +201,48 @@ Dialog {
     }
     contentItem: ScrollView {
         clip: true
+        // Software-rendered vector glyphs can escape the viewport clip.
+        // Bound the scrolling surface, not the dialog's fixed actions.
+        layer.enabled: contentHeight > availableHeight && GraphicsInfo.api === GraphicsInfo.Software
         implicitHeight: contentHeight
         contentWidth: availableWidth
         ColumnLayout {
             width: parent.width
             spacing: 8
-            Label { textFormat: Text.PlainText; text: qsTr("API protocol"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            ChoiceField {
-                id: protocol
-                model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+            GridLayout {
                 Layout.fillWidth: true
-                onActivated: { dialog.serverChanged(); dialog.checkLimit() }
-            }
-            Label { textFormat: Text.PlainText; text: qsTr("API URL"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
-            Field {
-                id: endpoint; Layout.fillWidth: true
-                onTextEdited: {
-                    dialog.invalidateModels()
-                    // A key typed for the previous address needs an explicit new choice.
-                    if (secret.text) dialog.useManualLimit()
-                    else dialog.invalidateLimit()
+                // Keep the protocol picker legible when the window narrows.
+                columns: dialog.availableWidth >= Math.max(520, Theme.baseMetrics.height * 24) ? 2 : 1
+                columnSpacing: Theme.spaceMedium
+                rowSpacing: Theme.spaceSmall
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 2
+                    spacing: Theme.spaceSmall
+                    Label { textFormat: Text.PlainText; text: qsTr("API protocol"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+                    ChoiceField {
+                        id: protocol
+                        model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+                        Layout.fillWidth: true
+                        onActivated: { dialog.serverChanged(); dialog.checkLimit() }
+                    }
                 }
-                onEditingFinished: dialog.checkLimit()
-                placeholderText: protocol.currentIndex === 1 ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 3
+                    spacing: Theme.spaceSmall
+                    Label { textFormat: Text.PlainText; text: qsTr("API URL"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+                    Field {
+                        id: endpoint; Layout.fillWidth: true
+                        onTextEdited: {
+                            // A key typed for the previous address needs an explicit new choice.
+                            if (secret.text) followLimit.checked = false
+                            dialog.serverChanged()
+                        }
+                        onEditingFinished: dialog.checkLimit()
+                        placeholderText: protocol.currentIndex === 1 ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
+                    }
+                }
             }
             Label { textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
             Label { textFormat: Text.PlainText; text: qsTr("API key"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
@@ -206,7 +280,7 @@ Dialog {
                     onTextEdited: {
                         if (dialog.fetchingModels) dialog.invalidateModels()
                         dialog.listError = ""
-                        dialog.invalidateLimit()
+                        dialog.selectModel(0, {}, false)
                         if (followLimit.checked) lookupDelay.restart()
                     }
                     onEditingFinished: dialog.checkLimit()
@@ -222,6 +296,7 @@ Dialog {
                 }
                 ActionButton {
                     objectName: "fetchModels"
+                    glyph: "refresh"
                     text: dialog.fetchingModels ? qsTr("Fetching…") : qsTr("Fetch models")
                     enabled: !dialog.fetchingModels && !dialog.backend.credentialBusy && !!endpoint.text.trim()
                     onClicked: dialog.fetchModels()
@@ -229,11 +304,15 @@ Dialog {
                 ModelPicker {
                     id: picker
                     parent: modelRow
-                    onSelected: (modelId, tokens) => {
+                    onSelected: (modelId, tokens, caps) => {
+                        // An ID-only list must not forget a lower limit already
+                        // reported for this model on this server.
+                        const same = modelName.text.trim() === modelId
+                        const window = tokens || (same ? dialog.serverWindow : 0)
+                        const metadata = same ? Object.assign({}, dialog.capabilities, caps) : caps
                         modelName.text = modelId
-                        dialog.invalidateLimit()
-                        if (followLimit.checked && tokens > 0) dialog.setLimit(tokens)
-                        else dialog.checkLimit()
+                        dialog.selectModel(window, metadata, same && !dialog.usingDefaults)
+                        dialog.checkLimit()
                         modelName.forceActiveFocus()
                     }
                 }
@@ -253,7 +332,7 @@ Dialog {
                 CheckField {
                     id: followLimit
                     objectName: "followModelContext"
-                    text: qsTr("Follow model context limit")
+                    text: dialog.usingDefaults ? qsTr("Check server limits") : qsTr("Follow model context limit")
                     onToggled: {
                         dialog.invalidateLimit()
                         if (checked) dialog.checkLimit()
@@ -292,17 +371,80 @@ Dialog {
                     id: contextSize
                     objectName: "contextWindow"
                     label: contextLabel.text
+                    Layout.alignment: Qt.AlignTop
+                    showPresets: !dialog.usingDefaults
                     onManualSelection: dialog.useManualLimit()
                     Layout.fillWidth: true
                 }
-                Field {
+                ContextWindowField {
                     id: outputSize
-                    Accessible.name: outputLabel.text
-                    Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
-                    validator: IntValidator { bottom: 1 }
+                    output: true
+                    showPresets: !dialog.usingDefaults
+                    onManualSelection: dialog.usingDefaults = false
+                    contextTokens: Number(contextSize.text)
+                    label: outputLabel.text
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
                 }
             }
             Label {
+                textFormat: Text.PlainText
+                objectName: "tokenLimitError"
+                visible: dialog.invalidLimits && !!dialog.baseline.outputTokens
+                text: qsTranslate("neverd::harness::ModelProfile", "The context window must be larger than the output limit, and both must be positive integers.")
+                color: Theme.error
+                font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Label {
+                textFormat: Text.PlainText
+                objectName: "chatOutputLimit"
+                readonly property int ceiling: dialog.capabilities.max_output_tokens || 0
+                visible: ceiling > 0 && dialog.validTokenPair
+                text: qsTr("Chat output: %1 · Server maximum: %2")
+                      .arg(Math.min(Number(outputSize.text), ceiling).toLocaleString(Qt.locale(), "f", 0))
+                      .arg(ceiling.toLocaleString(Qt.locale(), "f", 0))
+                color: Theme.secondary; font.pointSize: Theme.smallPointSize; wrapMode: Text.Wrap; Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                ActionButton {
+                    id: limitsHelp
+                    text: qsTr("How limits work")
+                    glyph: checked ? "chevron_down" : "chevron_right"
+                    checkable: true
+                    font.pointSize: Theme.smallPointSize
+                    implicitHeight: Theme.navigationHeight
+                    Layout.maximumWidth: dialog.availableWidth / 2
+                }
+                Item { visible: dialog.defaults.known; Layout.fillWidth: true }
+                CheckField {
+                    objectName: "useModelDefaults"
+                    visible: dialog.defaults.known
+                    Layout.maximumWidth: dialog.availableWidth / 2
+                    text: qsTr("Use model defaults")
+                    checked: dialog.usingDefaults
+                    onToggled: {
+                        if (checked) dialog.useDefaults()
+                        else dialog.usingDefaults = false
+                    }
+                }
+                Label {
+                    objectName: "outputDefault"
+                    visible: !dialog.defaults.known && !!dialog.baseline.outputTokens
+                    text: qsTr("Default output: %1 tokens").arg(dialog.defaults.outputTokens.toLocaleString(Qt.locale(), "f", 0))
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    font.pointSize: Theme.smallPointSize
+                    horizontalAlignment: Text.AlignRight
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+            }
+            Label {
+                visible: limitsHelp.checked
                 textFormat: Text.PlainText
                 text: qsTr("Output space is reserved, and context is compacted automatically at 80% of the available input allowance. Compaction keeps the current question, key evidence and the latest complete calls; the original records stay in the project. Server-reported usage calibrates the local estimate.")
                 color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true
@@ -310,7 +452,13 @@ Dialog {
             Label { textFormat: Text.PlainText; text: qsTr("External MCP server executable"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
             Field { id: mcp; Layout.fillWidth: true; placeholderText: qsTr("Leave empty to use built-in NeverD tools") }
             Label { textFormat: Text.PlainText; text: qsTr("Analysis uses NeverD tools. Each object runs in its own process, and files are opened read-only."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            CheckField { id: advanced; text: qsTr("Advanced run settings"); Layout.topMargin: 8 }
+            ActionButton {
+                id: advanced
+                text: qsTr("Advanced run settings")
+                checkable: true
+                glyph: checked ? "chevron_down" : "chevron_right"
+                Layout.topMargin: Theme.spaceSmall
+            }
             GridLayout {
                 visible: advanced.checked; columns: 2; Layout.fillWidth: true; columnSpacing: 16; rowSpacing: 8
                 Label { textFormat: Text.PlainText; text: qsTr("Request timeout · seconds"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
@@ -320,7 +468,16 @@ Dialog {
                 Label { textFormat: Text.PlainText; text: qsTr("Maximum subtask depth"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Label { textFormat: Text.PlainText; text: qsTr("Reasoning effort"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
-                ChoiceField { id: effort; model: [qsTr("Server default"), qsTr("Low"), qsTr("Medium"), qsTr("High"), qsTr("Maximum")]; Layout.fillWidth: true }
+                ChoiceField {
+                    id: effort
+                    readonly property string defaultKey: dialog.nativeChat ? "high" : (dialog.capabilities.effort?.default_level || "")
+                    model: dialog.efforts.map(key => key === "" && defaultKey
+                        ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
+                        : dialog.effortLabels[key])
+                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeChat && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
+                    onActivated: index => dialog.selectedEffort = dialog.efforts[index]
+                    Layout.fillWidth: true
+                }
                 Label { textFormat: Text.PlainText; text: qsTr("Anthropic API version"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Label { textFormat: Text.PlainText; text: qsTr("Chat output field"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
                 Field {
@@ -328,7 +485,11 @@ Dialog {
                     onTextEdited: dialog.serverChanged()
                     onEditingFinished: dialog.checkLimit()
                 }
-                ChoiceField { id: tokenField; model: ["max_completion_tokens", "max_tokens"]; Layout.fillWidth: true }
+                ChoiceField {
+                    id: tokenField
+                    model: [qsTr("Automatic")].concat(dialog.tokenFields.slice(1))
+                    Layout.fillWidth: true
+                }
             }
             Label {
                 textFormat: Text.PlainText
@@ -346,14 +507,17 @@ Dialog {
         spacing: 8
         ActionButton {
             Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
+            quiet: !backend.testingConnection
             text: backend.testingConnection ? qsTr("Stop test") : qsTr("Test connection")
+            enabled: backend.testingConnection || dialog.validTokenPair
             onClicked: backend.testingConnection ? backend.cancelConnectionTest() : backend.testConnection(dialog.values(), secret.text, removeKey.checked)
         }
         Item { Layout.fillWidth: true }
         ActionButton { text: qsTr("Cancel"); Layout.bottomMargin: Theme.dialogPadding - 4; onClicked: dialog.close() }
         ActionButton {
+            objectName: "saveModelSettings"
             text: qsTr("Save"); primary: true; Layout.rightMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
-            enabled: !backend.credentialBusy && dialog.contextReady
+            enabled: !backend.credentialBusy && dialog.contextReady && dialog.validTokenPair
             onClicked: backend.updateModelSettings(dialog.values(), secret.text, removeKey.checked, mcp.text)
         }
     }

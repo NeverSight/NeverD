@@ -25,6 +25,17 @@ namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
                                             const QString &key);
 
+/// Explicit server minimum shared by chats on this Qt event loop. Never
+/// infer a common account across credentials, models or proxy routes.
+int chatCooldownMs(const ModelProfile &profile);
+/// Whether a request that failed with \p error got no answer because the
+/// connection broke or never opened, so the same request may go out again.
+/// A wrong host name or a failed TLS handshake is a setting to correct, not
+/// a moment to wait out. A stream that had started is never replayed.
+bool transientFailure(QNetworkReply::NetworkError error);
+void recordChatCooldown(const ModelProfile &profile, int httpStatus,
+                        int retryAfterSeconds);
+
 class ModelClient final : public QObject {
   Q_OBJECT
 public:
@@ -36,8 +47,15 @@ public:
                     const QJsonObject &body);
   void cancel();
   bool running() const { return !Reply.isNull(); }
+  bool streamingText() const {
+    return running() && Streaming && Codec->plainTextStream();
+  }
+  bool awaitingOutput() const {
+    return running() && Streaming && Codec->progressEvents() == 0;
+  }
   double liveTps() const { return LiveTps; }
 signals:
+  void awaitingOutputChanged();
   void outputRateChanged();
   void textDelta(const QString &text);
   void finished(const neverd::harness::ModelTurn &turn);
@@ -46,9 +64,10 @@ private:
   void read();
   QNetworkAccessManager Network;
   QPointer<QNetworkReply> Reply;
-  QTimer Timer;
+  QTimer Timer, QueueDeadline;
   QTimer RateTimer;
   QElapsedTimer RequestClock;
+  qint64 FirstProgressMs = -1, FirstTextMs = -1;
   struct Sample {
     qint64 Bytes = 0, Ms = 0;
   } Previous, Latest;
@@ -56,7 +75,6 @@ private:
   std::unique_ptr<ProviderCodec> Codec;
   QByteArray Body;
   QString Key, Failure;
-  qint64 Received = 0;
   bool Streaming = false, Cancelled = false, TimedOut = false;
 };
 } // namespace neverd::harness

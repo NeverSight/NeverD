@@ -14,6 +14,7 @@
 #include "neverd/tools/ToolRegistry.h"
 
 #include <QHash>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -44,7 +45,7 @@ public:
   void call(const ModelToolCall &call, Done done);
   void cancel();
   void close(std::function<void()> done);
-  std::function<void(QJsonObject)> Receipt;
+  std::function<void(QJsonObject, plugin::ActionEffect)> Receipt;
   static QJsonObject
   stringParameter(const QString &id, const QString &title,
                   int maxLength = plugin::limits::kMaxParameterCharacters);
@@ -68,7 +69,10 @@ private:
   QHash<QString, QStringList> Aliases;
   QHash<QString, QJsonObject> QuerySchemas;
   QHash<QString, QJsonObject> ParameterSchemas;
-  QJsonArray Deferred;
+  struct SearchEntry {
+    QString Name, Description;
+  };
+  QList<SearchEntry> Deferred;
   QHash<QString, Done> Pending;
   QStringList Operations;
   QSet<QString> Concurrent;

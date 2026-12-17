@@ -11,6 +11,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/Twine.h"
 
 #include <algorithm>
 
@@ -51,9 +52,11 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
                         const DebugContext *Dbg, InstructionMode EntryMode) {
   DebugParamBindings Bindings;
   Bindings.Params.assign(Sites.size(), {});
-  // A function of a language with conventions of its own, such as Go, has
-  // no rules that say where its parameters arrive.
-  if (!Signature.PlatformConvention)
+  // A function of a language with conventions of its own has no rules that
+  // say where its parameters arrive, but Go code compiled for Go's register
+  // ABI, which has Go's (placeGoParameters).
+  const bool Go = Signature.CallConv == DebugCallConv::GoRegisterABI;
+  if (!Signature.PlatformConvention && !Go)
     return Bindings;
   std::vector<TypeRef> Types;
   for (const auto &[Name, Type] : Signature.Params) {
@@ -81,6 +84,7 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
   // an i386 local function's do, they are there, whatever the convention.
   const auto Placement =
       !Located ? std::nullopt
+      : Go     ? placeGoParameters(A, Types)
       : !Signature.ParamEntryLocations.empty()
           ? placeEnteredParameters(A, F, Signature.ReturnType, Types,
                                    Signature.ParamEntryLocations)
@@ -91,7 +95,7 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
   if (!Placement) {
     // A function that takes values in registers takes them in no order its
     // positions describe.
-    if (!Signature.ParamEntryLocations.empty())
+    if (!Signature.ParamEntryLocations.empty() || Go)
       return Bindings;
     // Without rules or locations, a debug parameter is the one at its
     // position only while each before it fills one integer slot, as in
@@ -110,7 +114,10 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
   Bindings.Placed = true;
   for (size_t PI = 0; PI < Sites.size(); ++PI) {
     const RecoveredParamSite &Site = Sites[PI];
-    const std::optional<int64_t> Stack = stackParamOffset(A, F, Sites, PI);
+    // A stack argument is numbered after the platform's registers, which are
+    // not Go's: Go's stack pieces bind no recovered parameter.
+    const std::optional<int64_t> Stack =
+        Go ? std::nullopt : stackParamOffset(A, F, Sites, PI);
     auto At = [&](const SourceABIValueLocation &Where, int64_t &Delta) {
       Delta = 0;
       if (Where.Kind == SourceABICarrierKind::Stack) {
@@ -143,6 +150,7 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
         DebugParamBinding &B = Bindings.Params[PI];
         B.Index = static_cast<int>(DI);
         B.Offset = static_cast<uint16_t>(Piece.Offset + Delta);
+        B.Bytes = Delta == 0 ? Piece.Location.ValueBytes : 0;
         B.Whole = Bytes && !Piece.Indirect && Piece.Offset == 0 && Delta == 0 &&
                   Piece.Location.ValueBytes >= Size &&
                   (Piece.Location.Kind != SourceABICarrierKind::Stack ||
@@ -173,17 +181,54 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
   return Bindings;
 }
 
+std::optional<DebugParamMember>
+neverd::debugParamMember(const FunctionSym &Signature,
+                         const DebugParamBinding &Binding,
+                         const DebugContext *Dbg) {
+  if (Binding.Whole || !Binding.Bytes || Binding.Index < 0 ||
+      static_cast<size_t>(Binding.Index) >= Signature.Params.size() || !Dbg)
+    return std::nullopt;
+  const TypeRef &Record = Signature.Params[Binding.Index].second;
+  if (!Record || Record->Kind != NdTypeKind::Struct || Record->IsEnum)
+    return std::nullopt;
+  Dbg->completeType(Record);
+  const auto Path = Record->displayFieldPathAt(Binding.Offset, Binding.Bytes,
+                                               /*EnterNestedAtZero=*/true,
+                                               /*ArrayElements=*/false);
+  const TypeRef Member = Record->displayFieldTypeAt(
+      Binding.Offset, Binding.Bytes, /*ArrayElements=*/false);
+  if (!Path || !Member || Member->Size != Binding.Bytes ||
+      !llvm::all_of(*Path, [](char C) {
+        return llvm::isAlnum(C) || C == '_' || C == '.';
+      }))
+    return std::nullopt;
+  DebugParamMember Found{*Path, Member};
+  std::replace(Found.Spelled.begin(), Found.Spelled.end(), '.', '_');
+  return Found;
+}
+
+std::string
+neverd::debugPieceName(llvm::StringRef Name, const DebugParamBinding &Binding,
+                       const std::optional<DebugParamMember> &Member) {
+  // A piece of a record, such as a string's length in its second register,
+  // is named after the value and the member it holds (`a_len`); a later
+  // piece no one member is, after where it starts in the value (`p_8`).
+  if (Name.empty() || Binding.Whole)
+    return Name.str();
+  if (Member)
+    return (Name + "_" + Member->Spelled).str();
+  return Binding.Offset == 0 ? Name.str()
+                             : (Name + "_" + llvm::Twine(Binding.Offset)).str();
+}
+
 std::string neverd::debugParamName(const FunctionSym &Signature,
-                                   const DebugParamBinding &Binding) {
+                                   const DebugParamBinding &Binding,
+                                   const DebugContext *Dbg) {
   if (Binding.Result)
     return "result";
   if (Binding.Index < 0 ||
       static_cast<size_t>(Binding.Index) >= Signature.Params.size())
     return {};
-  // A later piece of a value, such as a record's second register, is named
-  // after the value and where the piece starts in it.
-  const std::string &Name = Signature.Params[Binding.Index].first;
-  return Name.empty() || Binding.Whole || Binding.Offset == 0
-             ? Name
-             : Name + "_" + std::to_string(Binding.Offset);
+  return debugPieceName(Signature.Params[Binding.Index].first, Binding,
+                        debugParamMember(Signature, Binding, Dbg));
 }

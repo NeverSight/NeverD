@@ -275,7 +275,7 @@ int run(const std::vector<std::string> &Arguments) {
     const int Output = protocolOutput();
     std::unique_ptr<Backend> Session;
     if (File)
-      Session = std::make_unique<EngineBackend>(pathOf(*File));
+      Session = openInput(pathOf(*File));
     else
       Session = std::make_unique<AttachBackend>(pathOf(*Attach));
     Server Service(*Session);

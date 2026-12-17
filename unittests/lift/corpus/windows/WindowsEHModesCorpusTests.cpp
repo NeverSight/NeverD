@@ -796,6 +796,29 @@ TEST(WindowsEHModesCorpus, RegistrationFinallyInsideFinally) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Win32AlignedCleanupSavesTheCallersRegisters) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86/native";
+  for (bool GS : {false, true}) {
+    SCOPED_TRACE(GS);
+    const std::string Mode = GS ? "gs" : "no-gs";
+    const auto Input = Root / Mode / "o0/windows-seh-tests" /
+                       ("xcpt4-msvc-x86-native-" + Mode + "-o0.exe");
+    // Test81 returns from an access violation. Test82 reuses the pointer
+    // the caller held in EDI across that call.
+    const StringRef Select = GS ? "--func=0x405CA0" : "--func=0x405A70";
+    auto Source = decompileToSource(Input, 120, {Select, "--no-opt"}, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const auto Text = StringRef(*Source);
+    EXPECT_TRUE(Text.contains("__except (EXCEPTION_EXECUTE_HANDLER)"));
+    EXPECT_TRUE(Text.contains("__finally {"));
+    EXPECT_TRUE(Text.contains("frame0->var_m20"));
+    EXPECT_TRUE(Text.contains("((uintptr_t)__neverd_frame + 15)"));
+    EXPECT_TRUE(Text.split("__try {").first.contains(
+        R"(__asm__ volatile ("" ::: "esi", "edi", "ebx"))"));
+  }
+}
+
 TEST(WindowsEHModesCorpus, Win32CallerOwnedRegistrationFrame) {
   const auto Root =
       std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
@@ -1643,6 +1666,48 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindSharesTheResumeValueOnlyWithExits) {
   }
 }
 
+TEST(WindowsEHModesCorpus, Win32RawEntrySpillsLeaveTheHandlersIntact) {
+  const auto Root =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / "corpus/windows-eh";
+  const struct {
+    const char *Image;
+    StringRef Select;
+    StringRef Observable;
+  } Cases[] = {{"clang-cl/x86/native/gs/o0/abi-probe/"
+                "seh_probe-clang-cl-x86-native-gs-o0.exe",
+                "--func=0x401290", "var_m8 ="},
+               {"msvc/vs2019/x86/native/gs/o2/windows-seh-tests/"
+                "xframe_eh_exe-msvc-x86-native-gs-o2.exe",
+                "--func=0x401000", "__debugbreak()"},
+               {"msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/"
+                "nested_collided-msvc-x86-native-no-gs-o0.exe",
+                "--func=0x401180", "__finally {"}};
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Image);
+    auto Source =
+        decompileToSource(Root / C.Image, 120, {C.Select, "--no-opt"}, true);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    EXPECT_TRUE(StringRef(*Source).contains(C.Observable));
+    EXPECT_FALSE(StringRef(*Source).contains("no recovered"));
+  }
+}
+
+TEST(WindowsEHModesCorpus, Win32FinallyArgumentsAndIndirectTargetsSurvive) {
+  const auto Input =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+      "windows-seh-tests/nested_collided-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 120, {"--no-opt"});
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  const StringRef Code(*Source);
+  EXPECT_FALSE(Code.contains("incoming register has no definition"));
+  EXPECT_TRUE(Code.contains("RaiseException(0x4001, var_m20, var_m1C,"));
+  // The whole image reads the puts import slot at 0x4030bc in both arms.
+  EXPECT_EQ(Code.count("= *(int32_t *)(uintptr_t)(&g_403000_bytes.b[188]);"),
+            2u);
+  EXPECT_TRUE(Code.contains(")(\"PASSED.\");"));
+}
+
 TEST(WindowsEHModesCorpus,
      Win32FinallyLoadsThePreservedPointerBeforeUpdatingIt) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
@@ -1673,10 +1738,34 @@ TEST(WindowsEHModesCorpus,
     ASSERT_FALSE(OS.has_error());
     auto Source = decompileToSource(Path.str().str(), 120, {"--func=0x401530"});
     ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    if (!RVA) {
+      const auto FP = StringRef(*Source)
+                          .rsplit("test62...")
+                          .second.split("test63...")
+                          .first;
+      EXPECT_EQ(FP.count("= (int32_t)_imp___controlfp_s;"), 3u);
+      EXPECT_FALSE(FP.contains("__builtin_trap"));
+    }
     const auto Sequence =
         StringRef(*Source).rsplit("test65...").second.split("test68...").first;
     ASSERT_TRUE(Sequence.contains("test66...") &&
                 Sequence.contains("test67..."));
+    EXPECT_TRUE(StringRef(*Source).contains(
+        "__neverd_frame[sizeof(struct frame_401530) + 15]"));
+    const auto Nested = Sequence.rsplit("test67...").second;
+    ASSERT_EQ(Nested.count("__finally {"), 2u);
+    const auto After = Nested.rsplit("__finally {").second;
+    const auto Boundary =
+        After.find("__asm__ __volatile__(\"\" ::: \"memory\");");
+    ASSERT_NE(Boundary, StringRef::npos);
+    // The overlapping edit combines the two words in one byte range.
+    // The faulting load still reads the word at entry ESP minus 0x58.
+    const auto Access =
+        RVA == 0x39d9 ? "&stack_storage->var_m5C[4]" : "stack_storage->var_m58";
+    EXPECT_TRUE(After.substr(Boundary).contains(Access));
+    EXPECT_FALSE(
+        Sequence.split("test67...")
+            .first.contains("__asm__ __volatile__(\"\" ::: \"memory\");"));
     EXPECT_EQ(Sequence.count("__finally {"), 4u);
     EXPECT_EQ(Sequence.contains("no recovered semantics at 0x403A5C"),
               RVA != 0);

@@ -2,6 +2,7 @@
 #include "../../../lib/ir/high/lower/VariadicStackArguments.h"
 #include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "../../../lib/ir/high/structure/HighCFSimplifyDetail.h"
+#include "../../../lib/ir/high/structure/X86/X86RegistrationDisplay.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -2887,6 +2888,78 @@ TEST(HighControlFlowSemantics, ABlockAfterAThrowKeepsItsJoinValue) {
   EXPECT_TRUE(Zero) << "the continuation's own `v = 0` was dropped";
 }
 
+TEST(HighControlFlowSemantics, AnImpliedTestAJumpEntersKeepsItsLabel) {
+  // A CIL field store after a conditional value, each null test of the
+  // object raising its exception and a checked operation in each arm:
+  //   if (o == 0) throw; if (!d) goto other;
+  //   if (o == 0) throw; if (e) throw; v = 2; goto join;
+  //   other: if (o == 0) throw; if (f) throw; v = 3; goto join;
+  //   join: if (o == 0) throw; *o = v; return;
+  // The last test of o holds wherever the first one did, but jumps enter it:
+  // dropping it as implied would leave them without its label.
+  const auto Null = [] {
+    return HighExpr::makeBinop(NdOp::INT_EQUAL, local(0),
+                               HighExpr::makeConst(0, 8));
+  };
+  const auto Test = [&](va_t Address, ExprPtr Cond, va_t Target) {
+    HighStmt S = conditional(Address, Target);
+    S.Cond = std::move(Cond);
+    return S;
+  };
+  const auto Raise = [](va_t Address) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.Addr = Address;
+    S.CallExpr = HighExpr::makeCall("raise", 0x5000, {});
+    S.CallExpr->Type = NdType::makeVoid();
+    S.CallExpr->DoesNotReturn = true;
+    return S;
+  };
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.Addr = 0x1604;
+  Store.StoreAddr = local(0);
+  Store.StoreVal = local(2);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.Addr = 0x1608;
+  HighFunc F;
+  F.Body = {Test(0x1000, Null(), 0x1700),
+            Test(0x1004, HighExpr::makeUnary(NdOp::BOOL_NOT, local(3)), 0x1400),
+            Test(0x1008, Null(), 0x1710),
+            Test(0x100C, local(4), 0x1720),
+            assign(0x1010, 2, 2),
+            jump(0x1014, 0x1600),
+            Test(0x1400, Null(), 0x1730),
+            Test(0x1404, local(5), 0x1740),
+            assign(0x1408, 2, 3),
+            jump(0x140C, 0x1600),
+            Test(0x1600, Null(), 0x1750),
+            Store,
+            Return,
+            Raise(0x1700),
+            Raise(0x1710),
+            Raise(0x1720),
+            Raise(0x1730),
+            Raise(0x1740),
+            Raise(0x1750)};
+  structureIfElse(F, 10);
+  std::set<va_t> Starts, Targets;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Goto)
+      Targets.insert(S.GotoTarget);
+    else if (S.Addr && S.Addr != InvalidVA)
+      Starts.insert(S.Addr);
+  });
+  std::string Text;
+  for (const auto &S : F.Body)
+    Text += S.str() + "\n";
+  for (va_t Target : Targets)
+    EXPECT_TRUE(Starts.count(Target))
+        << "a jump to 0x" << std::hex << Target << " lost its label\n"
+        << Text;
+}
+
 TEST(HighControlFlowSemantics, TargetReturnIsNotAnEarlyFallthroughReturn) {
   HighFunc F;
   auto Nested = conditional(0x1004, 0x1040);
@@ -3008,6 +3081,43 @@ TEST(HighControlFlowSemantics, DeepStableContainersPreserveEveryReturnPath) {
     for (uint64_t Input : {0u, 1u, 2u, 255u})
       EXPECT_EQ(execute(F, Input), Before[Index++]);
   }
+}
+
+TEST(HighControlFlowSemantics, ImpliedTestsWithElseArmsDoNotRevisitTheirTree) {
+  // `if (x) { if (x) A else B }`: the outer test proves the inner one, whose
+  // else arm keeps it a test.  Reporting that as a change sent every list
+  // above back over its children: each level of such nesting multiplied the
+  // work by four, and a method of fourteen levels took minutes.
+  HighStmt Leaf = result(0x9000, HighExpr::makeConst(7, 8));
+  for (unsigned Depth = 0; Depth < 14; ++Depth) {
+    HighStmt Inner;
+    Inner.Kind = StmtKind::IfElse;
+    Inner.Addr = 0x2000 + 8 * Depth;
+    Inner.Cond = local(0);
+    Inner.Body.push_back(std::move(Leaf));
+    Inner.ElseBody.push_back(
+        result(0x3000 + 8 * Depth, HighExpr::makeConst(100 + Depth, 8)));
+    HighStmt Outer;
+    Outer.Kind = StmtKind::If;
+    Outer.Addr = 0x1000 + 8 * Depth;
+    Outer.Cond = local(0);
+    Outer.Body.push_back(std::move(Inner));
+    Leaf = std::move(Outer);
+  }
+  HighFunc F;
+  F.Body = {Leaf, result(0x8000, HighExpr::makeConst(99, 8))};
+  std::vector<std::optional<uint64_t>> Before;
+  for (uint64_t Input : {0u, 1u})
+    Before.push_back(execute(F, Input));
+  ASSERT_EQ(Before[0], 99u);
+  ASSERT_EQ(Before[1], 7u);
+  const auto Started = std::chrono::steady_clock::now();
+  structureIfElse(F, 10);
+  EXPECT_LT(std::chrono::steady_clock::now() - Started,
+            std::chrono::seconds(5));
+  size_t Index = 0;
+  for (uint64_t Input : {0u, 1u})
+    EXPECT_EQ(execute(F, Input), Before[Index++]);
 }
 
 TEST(HighControlFlowSemantics, ExternalElseTailIsNotCloned) {
@@ -11488,6 +11598,58 @@ TEST(HighControlFlowSemantics, CodeAfterALoopInAnArmMovesToItsOnlyBreak) {
   EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
   for (size_t I = 0; I < 4; ++I)
     EXPECT_EQ(execute(F, Inputs[I]), Results[I]) << Inputs[I];
+}
+
+TEST(HighControlFlowSemantics, FinallyArgumentsOnlyReplaceFullyCoveredSaves) {
+  enum Case { Covered, Early, Partial, OtherPath, Interrupted };
+  for (Case Kind : {Covered, Early, Partial, OtherPath, Interrupted}) {
+    SCOPED_TRACE(Kind);
+    RegistrationDisplayFacts Facts;
+    Facts.FrameFromEntry = -4;
+    Facts.StackFromEntry = -20;
+    HighFunc F;
+    F.FrameSize = 40;
+    MedVar SP;
+    SP.Kind = MedVar::Reg;
+    SP.TheArch = Arch::X86;
+    SP.RegOff = x86reg::RSP;
+    SP.Size = 4;
+    MedVar Saved = SP;
+    Saved.RegOff = x86reg::RBX;
+    const auto Word = HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
+                                          HighExpr::makeConst(32, 4));
+    HighStmt Save;
+    Save.Kind = StmtKind::Store;
+    Save.Addr = 0x1000;
+    Save.StoreAddr = Word;
+    Save.StoreVal = HighExpr::makeVar(Saved, NdType::makeInt(4));
+    HighStmt Argument = Save;
+    Argument.Addr = 0x1020;
+    Argument.StoreVal = HighExpr::makeConst(0, Kind == Partial ? 2 : 4);
+    HighStmt Load = assign(0x1030, 1, 0);
+    Load.Val = HighExpr::makeLoad(Word, NdType::makeInt(4));
+    HighStmt Try;
+    Try.Kind = StmtKind::SEHTry;
+    Try.EHClauses.resize(1);
+    Try.EHClauses.front().Kind = HighEHClauseKind::SEHFinally;
+    Try.EHClauseBodies = {{Argument, Load}};
+    auto &Body = Try.EHClauseBodies.front();
+    if (Kind == Early)
+      std::swap(Body.front(), Body.back());
+    if (Kind == OtherPath)
+      Try.Body.push_back(Load);
+    if (Kind == Interrupted) {
+      HighStmt Call;
+      Call.Kind = StmtKind::Call;
+      Call.CallExpr = HighExpr::makeCall("observe", 0x2000, {});
+      Body.insert(Body.begin() + 1, Call);
+    }
+    F.Body = {Save, Try};
+    dropUnreadRegistrationStackWrites(F, Facts, Arch::X86);
+    ASSERT_FALSE(F.Body.empty());
+    EXPECT_EQ(F.Body.front().Kind == StmtKind::SEHTry, Kind == Covered);
+    EXPECT_EQ(F.Body.back().EHClauseBodies.front().size(), Body.size());
+  }
 }
 
 TEST(HighControlFlowSemantics, BackwardJumpsAroundATryBecomeALoop) {

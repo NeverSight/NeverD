@@ -18,6 +18,12 @@ namespace neverd {
 
 struct BinaryImage;
 
+/// Capture a low byte or word through its 32-bit carrier. Keep the
+/// original view's width and SSA identity on the recovered value.
+inline constexpr uint16_t x86LinuxEntryCaptureBytes(uint16_t Bytes) {
+  return Bytes == 1 || Bytes == 2 ? 4 : Bytes;
+}
+
 /// SP is owned by the stack model. The 32-bit view also occurs in code32
 /// entry stubs inside x86-64 kernels.
 inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {

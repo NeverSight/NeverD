@@ -67,8 +67,8 @@
 <context>
     <name>OutputRateLabel</name>
     <message>
-        <source>Output tokens per second will appear here when available.</source>
-        <translation>سيظهر هنا عدد رموز الإخراج في الثانية عند توفر البيانات.</translation>
+        <source>Last available output rate for this conversation.</source>
+        <translation>آخر سرعة إخراج متاحة لهذه المحادثة.</translation>
     </message>
     <message>
         <source>Estimated output tokens per second over the last second, across active streams.</source>
@@ -80,7 +80,58 @@
     </message>
 </context>
 <context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>البحث في أسئلتي في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>لا توجد أسئلة سابقة</translation>
+    </message>
+    <message>
+        <source>Go to question</source>
+        <translation>الانتقال إلى السؤال</translation>
+    </message>
+    <message>
+        <source>Enter  Add to draft     %1  Go to question</source>
+        <translation>Enter  إضافة إلى المسودة     %1  الانتقال إلى السؤال</translation>
+    </message>
+</context>
+<context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
+        <translation>الانتظار %1 · أول نص %2 · نقل النص %3 · انتظار إعادة المحاولة %4</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>الإجابة</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>الملخص</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Background summary</source>
+        <translation>ملخص في الخلفية</translation>
+    </message>
+    <message>
+        <source>Prepared summary used</source>
+        <translation>استُخدم الملخص المعدّ مسبقًا</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— غير متاح · ≈ تقديري · ≥ جزئي</translation>
+    </message>
+    <message>
+        <source>Timing and usage</source>
+        <translation>الوقت والاستخدام</translation>
+    </message>
     <message>
         <source>Cache unavailable</source>
         <translation>بيانات التخزين المؤقت غير متاحة</translation>
@@ -99,7 +150,89 @@
     </message>
 </context>
 <context>
+    <name>ChatComposer</name>
+    <message>
+        <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
+        <translation>سنطلب تأكيدك بعد هذا الرد. استخدم ‎/compact مجددًا للإلغاء. يُلغى الطلب عند تبديل المحادثة أو إغلاق التطبيق.</translation>
+    </message>
+    <message>
+        <source>Preparing a summary…</source>
+        <translation>جارٍ إعداد الملخص…</translation>
+    </message>
+    <message>
+        <source>Summary ready for this history.</source>
+        <translation>الملخص جاهز لهذا السجل.</translation>
+    </message>
+    <message>
+        <source>No summary prepared. The original history is unchanged.</source>
+        <translation>لم يُعدّ ملخص. بقي السجل الأصلي كما هو.</translation>
+    </message>
+    <message>
+        <source>Prepare in background (experimental)</source>
+        <translation>إعداد في الخلفية (تجريبي)</translation>
+    </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>إلغاء الطلب</translation>
+    </message>
+    <message>
+        <source>Export conversation · clipboard or [file]</source>
+        <translation>تصدير المحادثة · الحافظة أو [ملف]</translation>
+    </message>
+    <message>
+        <source>Compact conversation</source>
+        <translation>ضغط المحادثة</translation>
+    </message>
+    <message>
+        <source>Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.</source>
+        <translation>هل تريد تلخيص الرسائل السابقة باستخدام النموذج؟ سيستهلك ذلك رموزًا وستبقى المحادثة الأصلية كما هي.</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>Find in chat</source>
+        <translation>البحث في المحادثة</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>النتيجة السابقة</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>النتيجة التالية</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>إغلاق البحث</translation>
+    </message>
+</context>
+<context>
     <name>ChatTranscript</name>
+    <message>
+        <source>New reply</source>
+        <translation>رد جديد</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>عرض استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>إخفاء استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>تعديل الرسالة</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>تم التعديل</translation>
+    </message>
+    <message>
+        <source>Could not save this edit.</source>
+        <translation>تعذّر حفظ التعديل.</translation>
+    </message>
     <message>
         <source>%1 · Main conversation</source>
         <translation>%1 · المحادثة الرئيسية</translation>
@@ -115,10 +248,6 @@
     <message>
         <source>NeverD · Goal round %1</source>
         <translation>NeverD · جولة الهدف %1</translation>
-    </message>
-    <message>
-        <source>Quote</source>
-        <translation>اقتباس</translation>
     </message>
     <message>
         <source>Quote in the main conversation draft</source>
@@ -149,8 +278,12 @@
         <translation>متوقف</translation>
     </message>
     <message>
-        <source>The last run was interrupted and not retried automatically.</source>
-        <translation>انقطع التشغيل الأخير ولم تُعَد محاولته تلقائيًا.</translation>
+        <source>Interrupted. This draft was not added to the model context. Copy any text you want to reuse.</source>
+        <translation>انقطع الرد. لم تُضف هذه المسودة إلى سياق النموذج. انسخ أي نص ترغب في استخدامه مجددًا.</translation>
+    </message>
+    <message>
+        <source>Interrupted. This turn will not resume automatically.</source>
+        <translation>انقطعت هذه الجولة ولن تُستأنف تلقائيًا.</translation>
     </message>
     <message>
         <source>Partial reply captured when the side chat was created</source>
@@ -167,6 +300,14 @@
     <message>
         <source>Partially completed</source>
         <translation>اكتمل جزئيًا</translation>
+    </message>
+    <message>
+        <source>Add to draft</source>
+        <translation>إضافة إلى المسودة</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>الانتقال إلى أحدث رسالة</translation>
     </message>
 </context>
 <context>
@@ -226,6 +367,34 @@
         <source>Compactions: %1</source>
         <translation>مرات الضغط: %1</translation>
     </message>
+    <message>
+        <source>Kept: %1 turns, %2 earlier requests</source>
+        <translation>المحفوظ: %1 من الجولات و%2 من الطلبات السابقة</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>رموز الاستدلال: %1</translation>
+    </message>
+    <message>
+        <source>Summary: %1 in / %2 out</source>
+        <translation>الملخص: %1 إدخال / %2 إخراج</translation>
+    </message>
+    <message>
+        <source>Other output: %1</source>
+        <translation>مخرجات أخرى: %1</translation>
+    </message>
+    <message>
+        <source>Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.</source>
+        <translation>النص فقط في هذه المحادثة لأن الردود السابقة لا تحتوي على بيانات الاستدلال الأصلية. ابدأ محادثة جديدة بلا سجل.</translation>
+    </message>
+    <message>
+        <source>Input: %1 estimated / %2 measured</source>
+        <translation>الإدخال: %1 تقديري / %2 فعلي</translation>
+    </message>
+    <message>
+        <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
+        <translation>إصابات ذاكرة التخزين المؤقت / إخفاقاتها: %1 / %2 → %3 / %4</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -260,6 +429,13 @@
     <message>
         <source>Close</source>
         <translation>إغلاق</translation>
+    </message>
+</context>
+<context>
+    <name>CommandMenu</name>
+    <message>
+        <source>↑↓ Select   Tab Complete   Enter Run   Esc Close</source>
+        <translation>↑↓ تحديد   Tab إكمال   Enter تنفيذ   Esc إغلاق</translation>
     </message>
 </context>
 <context>
@@ -309,8 +485,8 @@
         <translation>فتح مشروع…</translation>
     </message>
     <message>
-        <source>Describe a question, or follow a lead…</source>
-        <translation>صِف سؤالًا، أو تتبّع خيطًا…</translation>
+        <source>Ask a question, or type / for commands</source>
+        <translation>اطرح سؤالًا أو اكتب / لعرض الأوامر</translation>
     </message>
     <message>
         <source>Add context… · @</source>
@@ -560,8 +736,20 @@ Analysis revision %3 · %4</source>
         <translation>في انتظار رد النموذج…</translation>
     </message>
     <message>
-        <source>Step %1 · %2 tool results, %3 failed. %4 evidence records saved.</source>
-        <translation>الخطوة %1 · عدد نتائج الأدوات %2، منها %3 فاشلة. تم حفظ %4 من الأدلة.</translation>
+        <source>Writing reply…</source>
+        <translation>جارٍ كتابة الرد…</translation>
+    </message>
+    <message>
+        <source>Checking answer…</source>
+        <translation>جارٍ التحقق من الإجابة…</translation>
+    </message>
+    <message>
+        <source>Step %1 · Results: %2</source>
+        <translation>الخطوة %1 · النتائج: %2</translation>
+    </message>
+    <message>
+        <source>Read project file</source>
+        <translation>قراءة ملف المشروع</translation>
     </message>
 </context>
 <context>
@@ -695,6 +883,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Reading size · %1 px</source>
+        <translation>حجم خط القراءة · %1 بكسل</translation>
+    </message>
     <message>
         <source>Side chat · Approval request pending</source>
         <translation>الدردشة الجانبية · طلب موافقة معلّق</translation>
@@ -912,6 +1104,14 @@ Analysis revision %3 · %4</source>
         <translation>إزالة وحذف</translation>
     </message>
     <message>
+        <source>Export conversation…</source>
+        <translation>تصدير المحادثة…</translation>
+    </message>
+    <message>
+        <source>Markdown files (*.md *.markdown)</source>
+        <translation>ملفات Markdown (*.md *.markdown)</translation>
+    </message>
+    <message>
         <source>Archive conversation</source>
         <translation>أرشفة المحادثة</translation>
     </message>
@@ -950,6 +1150,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Code</source>
+        <translation>رمز برمجي</translation>
+    </message>
     <message>
         <source>Copy selected text</source>
         <translation>نسخ النص المحدد</translation>
@@ -1108,6 +1312,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
+        <source>Automatic</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
         <source>Model and analysis settings</source>
         <translation>إعدادات النموذج والتحليل</translation>
     </message>
@@ -1162,6 +1370,26 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Fetch models</source>
         <translation>جلب النماذج</translation>
+    </message>
+    <message>
+        <source>How limits work</source>
+        <translation>شرح الحدود</translation>
+    </message>
+    <message>
+        <source>Default output: %1 tokens</source>
+        <translation>حد الإخراج الافتراضي: %1 رمز</translation>
+    </message>
+    <message>
+        <source>Use model defaults</source>
+        <translation>استخدام إعدادات النموذج الافتراضية</translation>
+    </message>
+    <message>
+        <source>Using built-in limits</source>
+        <translation>الحدود المضمّنة قيد الاستخدام</translation>
+    </message>
+    <message>
+        <source>Check server limits</source>
+        <translation>التحقق من حدود الخادم</translation>
     </message>
     <message>
         <source>Follow model context limit</source>
@@ -1278,6 +1506,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Save</source>
         <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Chat output: %1 · Server maximum: %2</source>
+        <translation>إخراج المحادثة: %1 · حد الخادم: %2</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>إيقاف</translation>
     </message>
 </context>
 <context>
@@ -1580,8 +1816,8 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>استكشف سؤالًا جانبيًا هنا، مع سياق المحادثة الرئيسية.</translation>
     </message>
     <message>
-        <source>Another question…</source>
-        <translation>سؤال آخر…</translation>
+        <source>Ask here · / for commands</source>
+        <translation>اسأل هنا · / للأوامر</translation>
     </message>
     <message>
         <source>Add context…</source>
@@ -2138,9 +2374,57 @@ Notes, scripts and reports appear here.</source>
         <source>Function modes saved. New analysis reads the object with them.</source>
         <translation>حُفظت أوضاع الدوال. تقرأ التحليلات الجديدة الكائن بها.</translation>
     </message>
+    <message>
+        <source>There are no messages to export.</source>
+        <translation>لا توجد رسائل لتصديرها.</translation>
+    </message>
+    <message>
+        <source>This conversation is no longer available.</source>
+        <translation>لم تعد هذه المحادثة متاحة.</translation>
+    </message>
+    <message>
+        <source>The file was relocated, but its NeverD project files stayed beside the old location: %1</source>
+        <translation>أُعيد تحديد موقع الملف، لكن ملفات مشروع NeverD الخاصة به بقيت بجوار الموقع القديم: %1</translation>
+    </message>
+    <message>
+        <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
+        <translation>أُعيد تحديد موقع الملف. يُحتفَظ بذاكرة الكائن ومحادثاته وملفات مشروع NeverD الخاصة به.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>This conversation is too short to compact. No model request was sent.</source>
+        <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>Service busy. Waiting %1 s</source>
+        <translation>الخدمة مشغولة. انتظار %1 ث</translation>
+    </message>
+    <message>
+        <source>Service busy. Retrying in %1 s (%2 of %3)</source>
+        <translation>الخدمة مشغولة. إعادة المحاولة بعد %1 ث (%2 من %3)</translation>
+    </message>
+    <message>
+        <source>The service ran out of resources. You can continue in this chat.</source>
+        <translation>نفدت موارد الخدمة. يمكنك المتابعة في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>The service interrupted this reply. You can continue in this chat.</source>
+        <translation>أوقفت الخدمة هذا الرد. يمكنك المتابعة في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>This reply reached its time limit. You can continue in this chat.</source>
+        <translation>بلغ هذا الرد الحد الزمني. يمكنك المتابعة في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>The model reached its output limit. You can send another message here.</source>
+        <translation>بلغ النموذج حد الإخراج. يمكنك إرسال رسالة أخرى هنا.</translation>
+    </message>
+    <message>
+        <source>The model service broke off its reply. Retrying (%1 of %2)</source>
+        <translation>قطعت خدمة النموذج ردّها. إعادة المحاولة (%1 من %2)</translation>
+    </message>
     <message>
         <source>No answer from the model service. Retrying (%1 of %2)</source>
         <translation>لم تستجب خدمة النموذج. إعادة المحاولة (%1 من %2)</translation>
@@ -2168,6 +2452,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Unable to save analysis evidence: %1</source>
         <translation>تعذّر حفظ أدلة التحليل: %1</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted research update.</source>
+        <translation>تحديث البحث المتوقف غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool batch.</source>
+        <translation>دفعة استدعاءات الأدوات المتوقفة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid interrupted tool identity.</source>
+        <translation>معرّف استدعاء الأداة المتوقف غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid pending tool call.</source>
+        <translation>استدعاء الأداة المعلّق غير صالح.</translation>
+    </message>
+    <message>
+        <source>No conversation plan is available for recovery.</source>
+        <translation>لا تتوفر خطة محادثة لاستعادتها.</translation>
+    </message>
+    <message>
+        <source>The research plan changed since the saved checkpoint.</source>
+        <translation>تغيّرت خطة البحث منذ حفظ نقطة التحقق.</translation>
     </message>
     <message>
         <source>Invalid saved Harness context.</source>
@@ -2224,6 +2532,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Review interrupted. Partial results saved.</source>
         <translation>توقفت المراجعة. حُفظت النتائج الجزئية.</translation>
+    </message>
+    <message>
+        <source>Context summary did not free enough space. Original context was retained; increase the context window or narrow the request.</source>
+        <translation>لم يوفر الملخص مساحة كافية. تم الاحتفاظ بالسياق الأصلي. وسّع نافذة السياق أو قلّل نطاق الطلب.</translation>
+    </message>
+    <message>
+        <source>The input exceeds the model's context window. Shorten the message or start a new conversation.</source>
+        <translation>يتجاوز الإدخال نافذة سياق النموذج. اختصر الرسالة أو ابدأ محادثة جديدة.</translation>
+    </message>
+    <message>
+        <source>There is no earlier conversation to compact.</source>
+        <translation>لا توجد رسائل سابقة لضغطها.</translation>
+    </message>
+    <message>
+        <source>The model did not return a text reply.</source>
+        <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
     </message>
 </context>
 <context>
@@ -2415,8 +2739,12 @@ Notes, scripts and reports appear here.</source>
         <translation>أُلغي التحليل.</translation>
     </message>
     <message>
-        <source>Model response exceeds the configured size limit.</source>
-        <translation>تتجاوز استجابة النموذج حد الحجم المُكوَّن.</translation>
+        <source>Model response exceeds the %1-byte limit.</source>
+        <translation>تجاوز رد النموذج الحد البالغ %1 بايت.</translation>
+    </message>
+    <message>
+        <source>The server connected but did not start replying within %1 seconds.</source>
+        <translation>تم الاتصال بالخادم لكنه لم يبدأ بالرد خلال %1 ثانية.</translation>
     </message>
 </context>
 <context>
@@ -2560,6 +2888,18 @@ Notes, scripts and reports appear here.</source>
         <translation>لم يعد كائن التحليل موجودًا.</translation>
     </message>
     <message>
+        <source>Cannot recover a linked report: %1</source>
+        <translation>تعذّر استرداد تقرير مرتبط: %1</translation>
+    </message>
+    <message>
+        <source>Invalid pending report.</source>
+        <translation>التقرير المعلّق غير صالح.</translation>
+    </message>
+    <message>
+        <source>The interrupted report does not match the saved write: %1. Check the file before continuing.</source>
+        <translation>لا يطابق التقرير المتوقف سجل الكتابة المحفوظ: %1. تحقّق من الملف قبل المتابعة.</translation>
+    </message>
+    <message>
         <source>Invalid project conversation format: %1</source>
         <translation>تنسيق محادثة المشروع غير صالح: %1</translation>
     </message>
@@ -2570,6 +2910,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Could not remove conversation data at %1.</source>
         <translation>تعذر حذف بيانات المحادثة في %1.</translation>
+    </message>
+    <message>
+        <source>Retry scheduled for %1 was not sent. Review the question before sending again.</source>
+        <translation>لم تُرسَل المحاولة المجدولة في %1. راجع السؤال قبل إعادة الإرسال.</translation>
+    </message>
+    <message>
+        <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
+        <translation>ربما أُرسلت المحاولة ونتيجتها غير معروفة. لم يُعَد إرسال أي شيء.</translation>
     </message>
 </context>
 <context>
@@ -2601,6 +2949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Subtask</source>
         <translation>مهمة فرعية</translation>
+    </message>
+    <message>
+        <source>Compaction requires an idle text conversation.</source>
+        <translation>يتطلب الضغط محادثة نصية بلا مهام جارية.</translation>
     </message>
 </context>
 <context>
@@ -2635,6 +2987,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid side chat transcript update from NeverD Harness CLI.</source>
         <translation>تحديث غير صالح لسجل الدردشة الجانبية من NeverD Harness CLI.</translation>
+    </message>
+    <message>
+        <source>Choose a local Markdown file.</source>
+        <translation>اختر ملف Markdown محليًا.</translation>
+    </message>
+    <message>
+        <source>Cannot export to %1: %2</source>
+        <translation>تعذّر التصدير إلى %1: %2</translation>
+    </message>
+    <message>
+        <source>Conversation copied to the clipboard.</source>
+        <translation>نُسخت المحادثة إلى الحافظة.</translation>
+    </message>
+    <message>
+        <source>Conversation exported to %1.</source>
+        <translation>صُدّرت المحادثة إلى %1.</translation>
+    </message>
+    <message>
+        <source>Cannot create directory: %1</source>
+        <translation>تعذّر إنشاء المجلد: %1</translation>
     </message>
 </context>
 <context>
@@ -2740,8 +3112,8 @@ Notes, scripts and reports appear here.</source>
         <translation>طلب الموافقة في كل مرة</translation>
     </message>
     <message>
-        <source>Restore a conversation to its project or delete it permanently.</source>
-        <translation>استعد المحادثة إلى مشروعها أو احذفها نهائيًا.</translation>
+        <source>Export, restore or permanently delete a conversation.</source>
+        <translation>تصدير محادثة أو استعادتها أو حذفها نهائيًا.</translation>
     </message>
     <message>
         <source>Restore conversation</source>

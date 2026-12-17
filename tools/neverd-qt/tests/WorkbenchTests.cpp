@@ -1693,11 +1693,12 @@ private slots:
         QVERIFY(bar);
         auto *close = bar->findChild<QAbstractButton *>("closeButton");
         QVERIFY(close && close->isVisible());
-        const auto background = [&] {
+        const auto background = [&](QPoint point) {
           const QImage painted = bar->grab().toImage();
-          return painted.pixelColor(close->mapTo(bar, QPoint(1, 1)) *
+          return painted.pixelColor(close->mapTo(bar, point) *
                                     painted.devicePixelRatio());
         };
+        const QPoint face(close->width() / 2 - 9, close->height() / 2);
         QVERIFY(activateTestWindow(bench.window.get()));
         const auto movePointer = [&](QPoint position) {
 #ifdef Q_OS_MACOS
@@ -1716,11 +1717,12 @@ private slots:
         QVERIFY(movePointer(
             close->mapTo(bench.window.get(), close->rect().center())));
         QTRY_VERIFY(close->underMouse());
-        QCOMPARE(background(),
+        QCOMPARE(background(face),
                  theme.chrome(QStringLiteral("WindowCloseHover")));
+        QCOMPARE(background({1, 1}), theme.chrome(QStringLiteral("TitleBar")));
         QVERIFY(movePointer(bench.window->rect().center()));
         QTRY_VERIFY(!close->underMouse() && !close->isDown());
-        QCOMPARE(background(), theme.chrome(QStringLiteral("TitleBar")));
+        QCOMPARE(background(face), theme.chrome(QStringLiteral("TitleBar")));
       }
     }
     if (nativePointerUnavailable)
@@ -6122,6 +6124,53 @@ private slots:
   }
 
 #ifdef TEST_REAL_WORKER
+  void inlineAssemblySwitchesInTheOpenPseudocodeWindow() {
+    QTemporaryDir directory;
+    QFile image(directory.filePath(QStringLiteral("inline-assembly.bin")));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    const auto bytes = QByteArray::fromHex("89f0f2f00fc107b82a000000c3");
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    auto &defaults = SourceDefaults::instance();
+    const auto before = defaults.assemblySyntax();
+    const bool fast = defaults.fast();
+    const QScopeGuard restore([&] {
+      defaults.setAssemblySyntax(before);
+      defaults.setFast(fast);
+    });
+    defaults.setAssemblySyntax("auto");
+    defaults.setFast(false);
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    LoadOptions options;
+    options.loader = "binary";
+    options.processor = "x86_64";
+    options.platform = "windows";
+    options.entry = options.base = 0x1000;
+    bench.session.open(image.fileName(), options);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.window->disassembly()->navigate(0x1000);
+    QTRY_COMPARE_WITH_TIMEOUT(bench.window->disassembly()->currentFunction(),
+                              std::optional<Address>(0x1000), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.codeView("source"), OpenTimeoutMs);
+    auto *code = bench.codeView("source")->text();
+    QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+    code->selectAddress(0x1002);
+    const auto intel = code->cursorLineText();
+    QVERIFY2(intel.contains("xadd dword ptr [rdi], eax"), qPrintable(intel));
+    const auto source = code->allText();
+    const int line = code->cursorLine();
+    defaults.setAssemblySyntax("att");
+    QCOMPARE(code->cursorLine(), line);
+    QVERIFY2(code->cursorLineText().contains("xaddl %eax, (%rdi)"),
+             qPrintable(code->cursorLineText()));
+    QVERIFY(code->cursorLineText().contains("effects unknown"));
+    QCOMPARE(code->allText(), source);
+    defaults.setAssemblySyntax("intel");
+    QCOMPARE(code->cursorLineText(), intel);
+  }
+
   void fastOnUnmarkedArmMachO() {
     QTemporaryDir directory;
     const auto path = directory.filePath(QStringLiteral("add7.o"));
@@ -6288,6 +6337,50 @@ private slots:
     }
     QCOMPARE(choose(false, true), std::make_pair(true, true));
     QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
+  }
+
+  void inlineAssemblyFollowsTheImageUnlessOverridden() {
+    const QScopeGuard forget([] {
+      SourceDefaults::instance().setAssemblySyntax(QStringLiteral("auto"));
+      QSettings().remove(settings::InlineAssemblySyntax);
+    });
+    QSettings().remove(settings::InlineAssemblySyntax);
+    auto &defaults = SourceDefaults::instance();
+    QCOMPARE(defaults.assemblySyntax(), QStringLiteral("auto"));
+    QVERIFY(!defaults.assemblyATT("PE"));
+    QVERIFY(!defaults.assemblyATT("COFF"));
+    QVERIFY(!defaults.assemblyATT("Raw"));
+    QVERIFY(defaults.assemblyATT("ELF"));
+    QVERIFY(defaults.assemblyATT("Mach-O"));
+
+    Workbench bench;
+    QSignalSpy changed(&defaults, &SourceDefaults::assemblyChanged);
+    const auto answer = [&](const QString &key, bool accept) {
+      QTimer::singleShot(0, this, [key, accept] {
+        auto *dialog =
+            qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        auto *box = dialog->findChild<QComboBox *>("optionsInlineAssembly");
+        if (!box)
+          dialog->reject();
+        QVERIFY(box);
+        box->setCurrentIndex(box->findData(key));
+        accept ? dialog->accept() : dialog->reject();
+      });
+      bench.action(ActionId::OptionsGeneral)->trigger();
+    };
+    answer("att", false);
+    QCOMPARE(changed.count(), 0);
+    answer("att", true);
+    QVERIFY(defaults.assemblyATT("PE"));
+    QCOMPARE(QSettings().value(settings::InlineAssemblySyntax).toString(),
+             QStringLiteral("att"));
+    answer("intel", true);
+    QVERIFY(!defaults.assemblyATT("ELF"));
+    answer("auto", true);
+    QVERIFY(!defaults.assemblyATT("PE"));
+    QVERIFY(defaults.assemblyATT("ELF"));
+    QCOMPARE(changed.count(), 3);
   }
 
   void optionsSayWhetherEachStartIsFast() {

@@ -726,6 +726,91 @@ TEST(MedSEHEstablisherFrame, NormalHandlerAndJoinUseTheSameLocalSlot) {
   EXPECT_EQ(Seen, Expected);
 }
 
+// A shrink-wrapped function tests an argument before it makes its frame and
+// returns at once on one outcome: `cmp edx,1; jne <early exit>` ends the entry
+// block inside the range the unwind codes describe, and the rest of the
+// prologue is the block its fall-through enters. \p EarlyExit is the jne's
+// displacement.
+BinaryImage makeShrinkWrappedSEHFrameImage(uint8_t EarlyExit) {
+  auto Img = makeFixedSEHFrameImage();
+  auto &Text = Img.Segments.front().Data;
+  std::fill(Text.begin(), Text.end(), 0xcc);
+  // cmp edx,1; jne <early exit>; push rdi; sub rsp,128;
+  // mov dword [rsp+36],1; protected nop; jmp join.
+  const uint8_t Prologue[] = {0x83, 0xfa, 0x01, 0x75, EarlyExit, 0x57,
+                              0x48, 0x81, 0xec, 0x80, 0,         0,
+                              0,    0xc7, 0x44, 0x24, 0x24,      1,
+                              0,    0,    0,    0x90, 0xeb,      0x18};
+  std::copy(std::begin(Prologue), std::end(Prologue), Text.begin());
+  // Handler: eax=[rsp+36]; eax+=20; [rsp+36]=eax; jmp join.
+  const uint8_t Handler[] = {0x8b, 0x44, 0x24, 0x24, 0x83, 0xc0, 20,
+                             0x89, 0x44, 0x24, 0x24, 0xeb, 3};
+  std::copy(std::begin(Handler), std::end(Handler), Text.begin() + 0x20);
+  // Join: eax=[rsp+36]; add rsp,128; pop rdi; ret, which a jne displacement
+  // of 0x37 shares with the early exit.
+  const uint8_t Join[] = {0x8b, 0x44, 0x24, 0x24, 0x48, 0x81, 0xc4,
+                          0x80, 0,    0,    0,    0x5f, 0xc3};
+  std::copy(std::begin(Join), std::end(Join), Text.begin() + 0x30);
+  auto &EH = Img.ExceptionMetadata.Functions.front();
+  EH.PrologueSize = 0x0d;
+  for (UnwindOperation &Op : EH.UnwindOperations)
+    Op.CodeOffset = Op.Kind == UnwindOperationKind::AllocateLarge ? 0x0d : 0x06;
+  EH.SEH->Scopes.front().GuardedRange = {Img.Entry + 0x15, Img.Entry + 0x16};
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+TEST(MedSEHEstablisherFrame, AShrinkWrappedPrologueKeepsTheFrame) {
+  auto Img = makeShrinkWrappedSEHFrameImage(0x37);
+  auto Low = decodeFixedSEHFrame(Img);
+  ASSERT_FALSE(Low.Blocks.empty());
+  ASSERT_LT(Low.Blocks.front().EndAddr, Img.Entry + 0x0d);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
+  EXPECT_EQ(Proof->FrameBytes, 136u);
+  auto Med = LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "shrink-wrapped-seh"));
+  std::set<va_t> Seen;
+  const std::set<va_t> Expected = {Img.Entry + 0x0d, Img.Entry + 0x20,
+                                   Img.Entry + 0x27, Img.Entry + 0x30};
+  for (const MedBlock &B : Med.Blocks)
+    for (const MedOp &Op : B.Ops)
+      if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) &&
+          Expected.count(Op.Addr)) {
+        ASSERT_GT(Op.NumInputs, 0u);
+        EXPECT_EQ(entrySPOffset(Med, Op.Inputs[0]), -100) << Op.Addr;
+        Seen.insert(Op.Addr);
+      }
+  EXPECT_EQ(Seen, Expected);
+}
+
+TEST(MedSEHEstablisherFrame, AnEarlyExitIntoTheProtectedScopeRefuses) {
+  // The jne enters the protected nop with the entry SP.
+  auto Img = makeShrinkWrappedSEHFrameImage(0x10);
+  auto Low = decodeFixedSEHFrame(Img);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_FALSE(bool(Proof));
+  EXPECT_NE(llvm::toString(Proof.takeError()).find("leaves the prologue early"),
+            std::string::npos);
+}
+
+TEST(MedSEHEstablisherFrame, AJumpIntoTheSplitPrologueRefuses) {
+  // The handler's jmp enters the prologue at its `sub rsp,128`.
+  auto Img = makeShrinkWrappedSEHFrameImage(0x37);
+  Img.Segments.front().Data[0x2c] = 0xd9;
+  auto Low = decodeFixedSEHFrame(Img);
+  size_t Work = limits::kMaxSEHEstablisherFrameWork;
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Img.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work);
+  ASSERT_FALSE(bool(Proof));
+  EXPECT_NE(llvm::toString(Proof.takeError()).find("nonlinear prologue"),
+            std::string::npos);
+}
+
 TEST(MedSEHEstablisherFrame, CallBeforeStackRestoreKeepsHandlerFrameLive) {
   for (bool Indirect : {false, true}) {
     SCOPED_TRACE(Indirect);
@@ -2165,6 +2250,141 @@ TEST(MedSEHEstablisherFrame,
             Stale, Image, Error, limits::ir::kSourceCallReturnReadWork, &Low));
       }
     }
+}
+
+TEST(MedSEHEstablisherFrame, AHandlerBranchItDecidesSkipsTheOrdinarySPReads) {
+  // An alloca inside the guard gives faults before and after it different
+  // SPs. The handler clears RCX and joins the ordinary path, whose test of
+  // RCX then skips the only explicit SP read, an outgoing argument store.
+  enum class Handler { ClearsRCX, SetsRCX, LeavesRCX };
+  for (Handler Kind :
+       {Handler::ClearsRCX, Handler::SetsRCX, Handler::LeavesRCX}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    auto Image = makeDynamicFramePointerSEHImage();
+    auto &Bytes = Image.Segments.front().Data;
+    Bytes.resize(0x40, 0xcc);
+    Image.Segments.front().Size = Bytes.size();
+    Image.Sections.front().Size = Bytes.size();
+    Image.Symbols.front().Size = Bytes.size();
+    auto &Function = Image.ExceptionMetadata.Functions.front();
+    Function.CodeRange.End = Image.Entry + Bytes.size();
+    Function.SEH->Scopes.front().GuardedRange = {Image.Entry + 0x0a,
+                                                 Image.Entry + 0x1a};
+    // xor ecx,ecx / mov ecx,1 / nop; then jmp join.
+    const uint8_t Clear[] = {0x31, 0xc9, 0x90, 0x90, 0x90};
+    const uint8_t Set[] = {0xb9, 1, 0, 0, 0};
+    const uint8_t Leave[] = {0x90, 0x90, 0x90, 0x90, 0x90};
+    const uint8_t *Body = Kind == Handler::ClearsRCX ? Clear
+                          : Kind == Handler::SetsRCX ? Set
+                                                     : Leave;
+    std::copy(Body, Body + 5, Bytes.begin() + 0x20);
+    Bytes[0x25] = 0xeb;
+    Bytes[0x26] = 0x09;
+    // Join: test rcx,rcx; je out; [rsp+32]=ecx; nop; out: rsp=rbp; pop; ret.
+    const uint8_t Join[] = {0x48, 0x85, 0xc9, 0x74, 0x05, 0x89, 0x4c, 0x24,
+                            0x20, 0x90, 0x48, 0x8d, 0x65, 0,    0x5d, 0xc3};
+    std::copy(std::begin(Join), std::end(Join), Bytes.begin() + 0x30);
+    Image.ExceptionMetadata.rebuildIndex();
+    const auto Low = decodeFixedSEHFrame(Image);
+    size_t Work = limits::kMaxSEHEstablisherFrameWork;
+    auto Proof = proveLowSEHEstablisherFrame(
+        Low, Image.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
+        false, LowSEHFrameUse::SourceProjection);
+    LowToMedConverter Source;
+    Source.setBinaryImage(&Image);
+    Source.setSEHSourceProjectionEnabled(true);
+    if (Kind != Handler::ClearsRCX) {
+      ASSERT_FALSE(bool(Proof));
+      EXPECT_NE(llvm::toString(Proof.takeError()).find("SP is not stable"),
+                std::string::npos);
+      EXPECT_THROW(Source.convert(Low, Arch::X64, BinaryFormat::COFF),
+                   LowToMedConversionError);
+      continue;
+    }
+    ASSERT_TRUE(bool(Proof)) << llvm::toString(Proof.takeError());
+    EXPECT_TRUE(Proof->HasVaryingEntrySP);
+    EXPECT_TRUE(Proof->DynamicSP);
+    LowToMedConverter Machine;
+    Machine.setBinaryImage(&Image);
+    EXPECT_THROW(Machine.convert(Low, Arch::X64, BinaryFormat::COFF),
+                 LowToMedConversionError);
+    MedFunc Med;
+    ASSERT_NO_THROW(Med = Source.convert(Low, Arch::X64, BinaryFormat::COFF));
+    ASSERT_TRUE(verifyMedFunc(Med, "decided-handler-branch"));
+    EXPECT_TRUE(Med.HasUnresolvedSEHFrame);
+  }
+}
+
+TEST(MedSEHEstablisherFrame, AProbedAllocationInTheGuardBoundsTheHandlerSP) {
+  // A probed `_alloca` inside `__try`: faults before and after it resume the
+  // handler with different SPs, and the join's CALL runs with either. The
+  // probe's normal return bounds the allocation in the guarded block, and so
+  // the handler's SP, which keeps that CALL's slot off the frame's local.
+  for (bool Probed : {true, false}) {
+    SCOPED_TRACE(Probed);
+    auto Image = makeFramePointerSEHFrameImage();
+    const va_t Entry = Image.Entry;
+    std::vector<uint8_t> Code = {
+        0x55,                               // push rbp
+        0x48, 0x83, 0xec, 0x40,             // sub rsp,64
+        0x48, 0x8d, 0x6c, 0x24, 0x40,       // lea rbp,[rsp+64]
+        0x48, 0x63, 0xc1,                   // movsxd rax,ecx
+        0xe8, 0x6e, 0,    0,    0,          // call probe
+        0x48, 0x29, 0xc4,                   // sub rsp,rax
+        0xc7, 0x45, 0xfc, 1,    0,    0, 0, // mov dword [rbp-4],1
+        0xeb, 0x12};                        // jmp join
+    if (!Probed)
+      std::fill(Code.begin() + 13, Code.begin() + 18, 0x90);
+    Code.resize(0x20, 0xcc);
+    Code.insert(Code.end(), {0xeb, 0x0e}); // handler: jmp join
+    Code.resize(0x30, 0xcc);
+    // Join: call helper; eax=[rbp-4]; rsp=rbp; pop rbp; ret.
+    Code.insert(Code.end(), {0xe8, 0x2b, 0, 0, 0, 0x8b, 0x45, 0xfc, 0x48, 0x8d,
+                             0x65, 0, 0x5d, 0xc3});
+    const size_t FunctionSize = Code.size();
+    Code.resize(0x60, 0xcc);
+    Code.insert(Code.end(), {0xb8, 7, 0, 0, 0, 0xc3});
+    Code.resize(0x80, 0xcc);
+    // A MinGW page probe.
+    Code.insert(Code.end(),
+                {0x51, 0x50, 0x48, 0x3d, 0,    0x10, 0,    0,    0x48, 0x8d,
+                 0x4c, 0x24, 0x18, 0x72, 0x19, 0x48, 0x81, 0xe9, 0,    0x10,
+                 0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
+                 0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
+                 0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+    Segment &Text = Image.Segments.front();
+    Text.Data = Code;
+    Text.Size = Text.FileSz = Code.size();
+    Image.Sections.front().Size = Image.Sections.front().FileSz = Code.size();
+    Image.Symbols.front() = Symbol::makeFunc(Entry, FunctionSize);
+    auto Probe = Symbol::makeFunc(Entry + 0x80, 50);
+    Probe.Name = "___chkstk_ms";
+    Image.Symbols.push_back(Probe);
+    auto Helper = Symbol::makeFunc(Entry + 0x60, 6);
+    Helper.Name = "guarded_frame_helper";
+    Image.Symbols.push_back(Helper);
+    ExceptionFunction &Function = Image.ExceptionMetadata.Functions.front();
+    Function.CodeRange = {Entry, Entry + FunctionSize};
+    Function.SEH->Scopes.front().GuardedRange = {Entry + 0x0a, Entry + 0x1c};
+    Image.ExceptionMetadata.rebuildIndex();
+    const auto Low = decodeFixedSEHFrame(Image);
+    LowToMedConverter Source;
+    Source.setBinaryImage(&Image);
+    Source.setSEHSourceProjectionEnabled(true);
+    MedFunc Med;
+    ASSERT_NO_THROW(Med = Source.convert(Low, Arch::X64, BinaryFormat::COFF));
+    ASSERT_TRUE(verifyMedFunc(Med, "probed-guarded-allocation"));
+    EXPECT_TRUE(Med.HasUnresolvedSEHFrame);
+    std::string Error;
+    EXPECT_EQ(
+        validateSourceCallReturnReads(
+            Med, Image, Error, limits::ir::kSourceCallReturnReadWork, &Low),
+        Probed)
+        << Error;
+    if (!Probed)
+      EXPECT_NE(Error.find("physical CALL return slot"), std::string::npos)
+          << Error;
+  }
 }
 
 // The fixed frame whose handler starts with fninit. The CFG builder carries

@@ -39,7 +39,13 @@
 namespace neverd {
 
 inline bool isCProjectionKeyword(llvm::StringRef Name) {
+  // C's keywords, and the names C99 and GNU C predefine in every function
+  // (`__func__`), which a compiler reads as those names wherever they stand,
+  // as a record's tag too: Go's `[]func()` would spell `struct __func__`.
   static constexpr llvm::StringLiteral Keywords[] = {
+      "__FUNCTION__",
+      "__PRETTY_FUNCTION__",
+      "__func__",
       "_Alignas",
       "_Alignof",
       "_Atomic",

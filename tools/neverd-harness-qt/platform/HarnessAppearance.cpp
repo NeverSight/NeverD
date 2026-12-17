@@ -1,4 +1,4 @@
-//===- HarnessAppearance.cpp - Standalone appearance settings --------------===//
+//===- HarnessAppearance.cpp - Standalone appearance settings -------------===//
 //
 // NeverD Decompiler
 //
@@ -42,6 +42,8 @@ const QVariantMap DefaultPreferences{{"language", "workbench"},
                                      {"codePx", 0}};
 
 bool validPreferences(const QJsonObject &values) {
+  if (values.contains("sidebarWidth") && values["sidebarWidth"].toInt(-1) < 0)
+    return false;
   const auto language = values["language"].toString();
   if (language != "workbench" && language != "system" &&
       !interfaceLanguages().contains(language))
@@ -149,11 +151,17 @@ QString HarnessAppearance::systemLanguage(const QStringList &preferred) {
   return "en";
 }
 
+// Give the wider monospace face one logical pixel less than prose. Derive
+// both from the desktop, never from another role's saved override.
+qreal HarnessAppearance::defaultCodePoints() const {
+  return DesktopFont.pointSizeF() - PointsPerPixel;
+}
+
 QVariantMap HarnessAppearance::defaults() const {
-  const auto px = DesktopFont.pointSizeF() / PointsPerPixel;
-  return {{"interfacePx", qRound(px)},
-          {"conversationPx", qRound(px * 1.1)},
-          {"codePx", qRound(px * 1.1 * 0.94)}};
+  const auto px = qRound(DesktopFont.pointSizeF() / PointsPerPixel);
+  return {{"interfacePx", px},
+          {"conversationPx", px},
+          {"codePx", qRound(defaultCodePoints() / PointsPerPixel)}};
 }
 
 qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
@@ -161,12 +169,36 @@ qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
   return px ? px * PointsPerPixel : automatic;
 }
 
+int HarnessAppearance::adjustReadingSize(int step) {
+  const int base = qRound(points("conversationPx", DesktopFont.pointSizeF()) /
+                          PointsPerPixel);
+  const int offset = step ? qBound(FirstPixelSize - base, ReadingOffset + step,
+                                   LastPixelSize - base)
+                          : 0;
+  if (ReadingOffset != offset) {
+    emit readingSizeAboutToChange();
+    ReadingOffset = offset;
+    emit fontsChanged();
+  }
+  return base + ReadingOffset;
+}
+
+qreal HarnessAppearance::readingPoints(qreal base) const {
+  // Clamp each role independently. Reset restores the exact desktop
+  // size, which need not be a whole number of pixels.
+  if (!ReadingOffset)
+    return base;
+  return qBound(FirstPixelSize * PointsPerPixel,
+                base + ReadingOffset * PointsPerPixel,
+                LastPixelSize * PointsPerPixel);
+}
+
 qreal HarnessAppearance::conversationPoints() const {
-  return points("conversationPx", DesktopFont.pointSizeF() * 1.1);
+  return readingPoints(points("conversationPx", DesktopFont.pointSizeF()));
 }
 
 qreal HarnessAppearance::codePoints() const {
-  return points("codePx", DesktopFont.pointSizeF() * 1.1 * 0.94);
+  return readingPoints(points("codePx", defaultCodePoints()));
 }
 
 void HarnessAppearance::updateFonts() {
@@ -196,9 +228,18 @@ QString HarnessAppearance::save(const QVariantMap &values) {
       !file.commit())
     return tr("Could not save appearance settings: %1").arg(file.errorString());
   const auto previous = Language;
+  const bool readingChanged =
+      values["conversationPx"] != Preferences["conversationPx"] ||
+      values["codePx"] != Preferences["codePx"];
+  const bool fontsChanged =
+      readingChanged || values["interfacePx"] != Preferences["interfacePx"];
+  if (readingChanged) {
+    emit readingSizeAboutToChange();
+    ReadingOffset = 0;
+  }
   Preferences = object.toVariantMap();
   refresh();
-  if (previous == Language)
+  if (previous == Language && fontsChanged)
     updateFonts();
   emit preferencesChanged();
   return {};

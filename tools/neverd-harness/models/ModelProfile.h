@@ -25,12 +25,25 @@ struct ModelProfile {
   QString Model;
   QString CredentialId;
   QString AnthropicVersion = "2026-10-21";
-  QString CompletionTokenField = "max_completion_tokens";
+  QString CompletionTokenField = "auto";
   QString ReasoningEffort;
+  // Model-scoped, advisory values. The user's output allowance is preserved
+  // even when a provider advertises a smaller per-response ceiling.
+  QJsonObject Capabilities;
+  static QJsonObject capabilities(const QJsonObject &entry);
+  bool deepSeekChat() const;
+  bool officialDeepSeekChat() const;
+  QString chatTokenField() const;
+  int chatOutputLimit() const;
+  void useShortReplyEffort(bool plainChat);
   // Store the last resolved limit as well as the choice to follow the server.
-  int ContextTokens = 128000;
+  static constexpr int kDefaultContextTokens = 128000;
+  static constexpr int kDefaultOutputTokens = 8192;
+  int ContextTokens = kDefaultContextTokens;
   bool FollowModelContext = false;
-  int OutputTokens = 8192;
+  int OutputTokens = kDefaultOutputTokens;
+  // Local presets do not imply permission to refresh from the server.
+  bool UseModelDefaults = false;
   int TimeoutSeconds = 120;
   int MaxAgents = 4;
   int MaxDepth = 3;
@@ -56,6 +69,14 @@ struct ModelProfile {
 namespace model_limits {
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
+// A 256k completion can repeat hundreds of bytes of SSE metadata per token.
+// Budget up to 1 KiB per frame separately from the retained model output.
+inline constexpr qint64 kMaxChatStreamBytes = 256 * 1024 * 1024;
+// DeepSeek can send queue comments for up to ten minutes before inference.
+inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
+// Bound the entire plain reply, including preflight, backoff and continuation.
+// Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
+inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;
@@ -83,8 +104,12 @@ inline constexpr int kRunAutosaveMs = 1000;
 inline constexpr int kStreamUiUpdateMs = 40;
 inline constexpr int kOutputRateSampleMs = 500;
 // A request that got no answer is sent again this many times, after a pause
-// that doubles from the first and never exceeds the last.
+// that doubles from the first and never exceeds the last. A research step,
+// which no person waits on reply by reply, is sent again more often: its
+// pauses add up to 90 seconds of a busy or failing service, a plain chat's
+// to 6.
 inline constexpr int kTransientRetries = 2;
+inline constexpr int kResearchTransientRetries = 6;
 inline constexpr int kTransientRetryDelayMs = 2000;
 inline constexpr int kTransientRetryMaxDelayMs = 30000;
 inline constexpr int kProcessExitWaitMs = 1000;

@@ -152,7 +152,7 @@ In logical pixels, which Qt scales for the screen.
   icon shows what its commands share; a tall menu scrolls in one column
   ("Icon family", "Workbench chrome").
 - Icons: Codicons, the icons of Visual Studio Code (CC BY 4.0), on a 16-pixel
-  grid; operand formats outlined from JetBrains Mono NL; control chrome, quick
+  grid; operand formats outlined from JetBrains Mono NL; custom controls, quick
   start glyphs and the logo NeverD's. Each Codicon and outlined glyph takes
   one solid color for its group of commands from the `Icon...` roles of
   `ChromeColors.def`, set for every theme: amber for files and
@@ -338,6 +338,11 @@ judge each change in the real window.
   round docks or views. A combo box's list drops below it and reads as a menu
   (`combobox-popup: 0`, and the styled item delegate `WorkbenchStyle` gives
   every combo box so the style sheet's item rules apply).
+- Use `ToolTipBase` and `ToolTipText` for a hint, not a menu's frame or a
+  floating window's edge. Keep a small corner radius and draw a one-pixel
+  `Border` only in high contrast. In Widgets let `PE_PanelTipLabel` paint
+  the fill over transparent corners. In Quick use `ThemedToolTip`; keep the
+  caption hint inside the shadow margin, including longer translations.
 - Keep a menu icon close to its label: NeverD's 16-pixel icon column uses
   about 8 logical pixels of separation, with text aligned across icon,
   checkable and plain items. The icon identifies the command. Switching it
@@ -411,9 +416,13 @@ judge each change in the real window.
   frame, dialogs and floating title bars. Do not recolor tab close glyphs.
   In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
   cross at least 4.5:1 against either fill. In high contrast, distinguish the
-  full target and keep the cross at least 7:1. Verify pointer leave restores
-  the idle drawing at integer and fractional scales. Preserve the full
-  46 × 35 hit area. The bar dims while the window is inactive.
+  face and keep the cross at least 7:1. The 46 × 35 target stays clickable;
+  center a 24 × 24 highlight with a 5-pixel radius and the 14-pixel Close
+  Codicon inside it. Use the same inset for small icon-only tools, not for
+  split buttons, labelled commands or tab scrollers. A floating caption
+  draws its face once, without a toolbar fill under it. Check hover, press,
+  keyboard focus and leave at integer and fractional scales. The bar dims
+  while the window is inactive.
   Dialogs take a title bar of their own, with the title in the middle and only
   the buttons their window flags ask for (`WindowFrame::frameDialogs`). Draw
   the bar's glyphs and the Wayland shadow from `ChromeColors.def` roles
@@ -1849,19 +1858,20 @@ the workbench.
   Agent's button follows the workbench's size, would meet a view already
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
-- Give a floating entry point the shape people already read as one: an
-  accent button with a mark and a short label ("Ask Agent"), at the
-  workbench's bottom-right corner, as Office places its Copilot button. A
-  48-pixel gray ball with a glyph was too quiet to find. Let it dock at the
-  side as its mark alone, and offer dock, reset and hide in its context menu,
-  with a menu action and a shortcut that keep working while it is hidden.
-- Keep the window's one accent while the entry's panel is open: the entry
-  is a checkable button, checked exactly while the panel shows, drawn as a
-  pressed toggle in the button gray, and the panel's Send keeps the accent.
-  The high contrast themes fill buttons with the window, so there the
-  button gray matched the closed accent button (Dark High Contrast: both
-  black, outlined alike); there the pressed toggle takes
-  `ToolButtonChecked`, the workbench's checked tool button fill.
+- The workbench's **Ask Harness** launcher has one surface. In the
+  everyday themes use a restrained, opaque tint from the menu and link
+  roles. Do not trace a floating-window border around the button or put a
+  second blue disc behind the glyph. Use the same 16-unit Microsoft
+  `comment` as the standalone chat, 8 pixels before the label. Keep a
+  44-pixel or taller target even when the face is slimmer. The docked form
+  keeps just the glyph; a progress arc and unread dot must still fit.
+- Hover and press change the fill, not the geometry. The open button is a
+  checked toggle; let the panel keep the accent. Preserve the keyboard
+  focus ring for Tab, not automatic window activation. In high contrast
+  keep an explicit edge and the
+  `ToolButtonChecked` face. Check normal, hover, open, Tab, dock, reset,
+  hide and shortcut access. Inspect the actual mixed Chinese/Latin label
+  at desktop and Retina scale.
 - Let a floating entry button take focus by Tab only (`Qt::TabFocus`). A
   click that moved focus onto it made the panel record the button as the
   view to return to, so Escape left the keyboard on the button instead of
@@ -1974,7 +1984,99 @@ the workbench.
   workbench's own settings, and read them again when the Agent window becomes
   active, so a choice made in the workbench is the Agent's too.
 
-### The Agent's own window
+### The Harness window
+
+- Use Microsoft `chrome-close` on the caption in Widgets and Quick, not two
+  intersecting pen strokes. Keep the 16-unit source grid. In Quick size
+  all four caption glyphs, including restore, to 14 logical pixels. Center
+  them inside the original hit area on both the main and settings windows.
+  Use `close` on compact Quick tabs and chips. Leave hover rose and
+  resting ink to the caption roles. Do not color every Harness action like a
+  workbench command. Use one quiet foreground and a clear selection, with a
+  focus outline in high contrast. Name each upstream SVG in `ui/Codicons.js`
+  and ship its CC BY notice with standalone packages.
+- Center the glyph, hover, press and keyboard ring together. In Quick,
+  inset the **background**, not the target. At the default size the title
+  layout stretches a 46 × 35 caption button to 46 × 54; painting that whole
+  area flooded the corner. Share a 24 × 24 face with a 5 px radius between
+  caption controls and icon tools, including Project files (34 × 34 target).
+  Center a lone icon in its layout cell, not just vertically. Keep the
+  labelled Goal wide enough for its text. Don't shrink list rows, chips,
+  Send or Jump to latest. Verify a press in the unpainted margin, contrast
+  outlines, the settings page, a larger UI font and mirrored layout.
+- In model settings, put the API protocol beside the URL when there is
+  room. Keep the context and per-response fields aligned and labelled.
+  Selecting or typing a known ID must fill **both** from the CLI's table,
+  without a new network requirement. The model maximum is not necessarily
+  the request default. Keep server refresh separate from local defaults.
+  Show the numbers even in automatic mode; reveal presets on manual edit
+  and keep the explanatory paragraph under a disclosure. Never round
+  32,000 to 32K. Disable output presets that would leave no input space.
+  Test an ID-only list, a lower gateway cap, a late response after switching
+  models, offline reopening, restoring defaults and saved manual values.
+  Check both contrast themes as well as dark and light, RTL, long labels
+  and narrow windows. At 800 × 560, scroll under the fixed footer with
+  software rendering: a clipped label must not leave its vector glyph over
+  Test connection or Save. Use theme roles, not hard-coded fill colors.
+- Keep the exact server ID first in model lists. Add a quieter, searchable
+  family name where abbreviations hide the model. Use plain text and elide
+  the middle of long IDs so the revision stays visible. Test selecting by
+  family with Enter and confirm that the wire ID and protocol do not change.
+  Scope ambiguous aliases to the provider. Never strip a speed or version
+  suffix to guess a window, or claim a fixed budget for an automatic router.
+- A slash menu floats **above** the composer, outside its scroll clip. The
+  editor keeps focus. Show only actions that belong to that conversation and
+  reuse their existing owners. Match stable keys first and translated labels
+  too. Test arrows, completion, click, Escape, input-method composition, paths,
+  the queue and side chat. Never dispatch a local action as a model request.
+- Prompt recall searches **this chat** only. Take a snapshot on opening,
+  newest first, without duplicates, goals, inherited or pending turns.
+  Keep lookup separate from navigation between side conversations. Insert
+  plain text in one edit, without resending, replaying attachments or
+  replacing a draft. Check Escape, IME and a change of conversation.
+  Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
+  Resolve the newest matching message by ID, not a stale row number. Click
+  the arrow itself and verify that it never triggers the row's insertion.
+- Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
+  same compact action row for both speakers. Load the raw Markdown editor
+  only for the active message, separate from the composer. Check focus, IME,
+  line breaks, cancel, blank input, failed saves and the edited marker in both
+  chats at narrow widths across all four themes. Reopen and verify later turns
+  and the draft survive; saving must not send. A retained edit changes the
+  public pair on the next request, not the execution log or old checkpoints.
+- For chained reads, compare requested format, submitted answer and visible
+  message separately. A file is not a citation. Guide the model at submission
+  rather than stripping lines from a checked answer or hiding real caveats.
+- Test scroll input over the answer and wide gutters. A notched wheel can
+  carry a tiny pixel hint. Scale its angle once by desktop lines and body
+  metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
+  scrolling up owns the position until reaching the end or choosing the
+  return arrow. Test this while the next chunk arrives. Give the arrow
+  a **New reply** label only for new public reply text, not a status
+  change, an edit or an updated count. Clear it on returning to the end.
+- For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
+  while keeping the interface and saved size choices intact. Restore exact
+  fractional font sizes on reset. Check the same paragraph after reflow,
+  not the same pixel offset: the document can change before the rows
+  above it have their new heights. Test a thread longer than the row cache.
+- Keep elapsed time quiet and operable. Show token and cache details on
+  request with click or Space. Preserve the existing counts and estimate
+  markers. At 260 pixels wide, try an edited, interrupted reply with
+  hour-long timing and three actions. Give the notice and expanded details
+  their own lines; neither should compete with buttons for horizontal room.
+  Check all four themes, including the focused and expanded states.
+  Check the outer edge too: in software rendering, a cached vector glyph
+  can paint through an empty viewport clip. Isolate only the small glyph
+  and scroll it past both ends. Keep the full focus ring inside the inset.
+- Keep replies in one selectable document. Scale headings from conversation
+  type; leave code size independent. Reflow quote rules and code panels with
+  the document. Check adjacent fenced languages, partial streams, table
+  cells, original Markdown copy and per-block copy. Color recognized fences
+  and inline code using the workbench's token roles. Leave unrecognized
+  languages plain. Keep selection and copy controls alive through reflow.
+  Quick insets cell backgrounds inside padding: use header weight and column
+  alignment instead of a strip behind every heading. No network-loaded art
+  or HTML in the transcript. Exercise all four theme roles and RTL.
 
 The standalone Agent window was first shaped as the workbench is: a title
 band, panes parted by hairlines, corners of 2, 3 and 6, one text size, a
@@ -1982,10 +2084,10 @@ status bar, and an empty state set at the left edge. On 2026-11-15 the user
 found that window not good-looking and asked for the design of OpenAI's Codex
 desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
-(`tools/neverd-agent-qt/ui/Theme.qml`).
+(`tools/neverd-harness-qt/ui/Theme.qml`).
 
 - Take geometry, type and spacing from the reference and every color from a
-  role of `ChromeColors.def`. Codex's desktop stylesheet (version 26.928, the
+  role of `ChromeColors.def` or `ThemeColors.def`. Codex's desktop stylesheet (version 26.928, the
   rules for its Electron window) gave: a side list 275 wide (240 to 520), rows
   30 high with 8 of padding at the sides and corners of 10, a title strip of
   44, a reading column of 768, a composer and message bubbles with corners of
@@ -1996,15 +2098,13 @@ dense tool window; a window that holds a conversation takes these instead
 - Set those on NeverD's own grid of 4: corners of 8 for rows, buttons, fields
   and menu items, 12 for cards, menus and sheets, 20 for the composer and a
   message; rows at least 30 high, push buttons and fields 2 more; a side list
-  of 272 (232 in a window under 1100 wide); a strip of 44; a reading column
-  of 768. Codex scales its corners by 1.25 where the browser draws them as
+  of 268 (232 when narrow); a strip of at least 54; a reading column
+  of 800. Codex scales its corners by 1.25 where the browser draws them as
   superellipses; Qt draws arcs of a circle, where 8 at 30 high reads as its
   10 does.
-- Keep NeverD's order of surfaces. Codex's content is a card lighter than its
-  side list (5% of white over the window). NeverD's views (`Base`, #1E1E1E)
-  are darker than its chrome (`Window`, #252526), as an editor is beside its
-  side bar. The Agent keeps that: the side list and the right panel take
-  `Window`, the conversation `Base`. No literal or alpha mix copies the lift.
+- Keep the side list and panel a step lighter than the conversation in
+  graphite. Use `Theme.navigationSurface` and `Theme.content`, not hard-coded
+  colors from a screenshot. Keep the light and high-contrast theme roles.
 - Part surfaces by their fills, and by lines only where the fills are one.
   The hairlines between the side list, the conversation and the panel are
   gone in the dark and light themes and drawn in the high contrast ones
@@ -2018,53 +2118,77 @@ dense tool window; a window that holds a conversation takes these instead
   application reports shows as a note over the conversation for six seconds,
   or for as long as it works.
 - Give the side list rows a list's behavior: the whole row answers the pointer
-  (`Hover`), and the one that is open carries `ToolBarHover`, a quiet gray, not
+  with a quiet fill, and the open row takes `Theme.rowSelected` rather than
   the selection blue. One row carries the fill: the open project's, until one
   of its objects is chosen. A project's folder turns into the chevron that
   folds it while the pointer or keyboard is on its row, and the row's menu
   button shows then too. The same quiet fill marks a toggle that is on and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
-- Use a type scale in steps of the desktop's interface size, never fixed
-  pixels: 0.93 for notes, 1.15 for a sheet's title, and 2 for the one line of
-  a start page. One size with secondary text quieted by
-  color, the workbench's rule, left the window without a first thing to read.
-- Center what an empty window says: the mark, one line at twice the text
-  size in the regular weight, a sentence at a measure of 480, and its two
-  buttons, in the middle of the pane and a twelfth of its height above it. At
-  the left edge of an 800-wide column the same block read as stranded.
+- Compare the same words at the same device scale, including selected and
+  resting rows. Measure glyphs, weight and row pitch separately. A heavy
+  selected label can look larger even if the point size never changes.
+  Use regular text on the settings rail and mark selection with its fill;
+  retain keyboard focus and high-contrast cues. At the default reading size
+  aim for 30 logical pixels per navigation row, 1 between rows and a 32-high
+  search field. Grow with font metrics. Do not shrink toolbar hit areas.
+- Use the desktop reading size (at least 14 logical pixels by default) for
+  controls, conversation and both composers. Start code one logical pixel
+  smaller. Keep all three overrides independent and check that the settings
+  preview agrees with the rendered text. Preserve fractional desktop sizes.
+  Keep ordinary Markdown at regular weight so bold, links, code and headings
+  remain distinct. Try a short prompt near a line break in English and CJK.
+- Scale notes, sheet headings and the welcome title relative to the interface
+  (roughly 13, 16 and 22 at a 14 px base). Keep settings actions aligned with
+  the form on both wide and narrow windows, including RTL.
+- Center the welcome title, supporting sentence and actions in the pane,
+  a twelfth of its height above the middle. If the translation fits on one
+  line in that column, let it. Limit longer, wrapping copy to 480 logical
+  pixels. Check Chinese for a few characters stranded on a line by themselves.
 - Show who spoke by where a message stands. The person's words are in a
   bubble at the trailing edge, as wide as they are within four fifths of the
-  column, in `Window` without an outline; an answer is plain across the
-  column. A name is written only where it says more (a goal's round, a
+  column, in `Theme.userBubble` without an outline except in high contrast;
+  an answer is plain across the column. A name is written only where it says more (a goal's round, a
   message inherited from the main conversation). The time, Copy and Quote
   show under a message while the pointer or keyboard is on it. A header in
   every bubble (a dot, a name, a time, a button) read as a form.
-- Make the composer the window's main object: a floating surface (`Menu` fill,
-  `FloatingWindowBorder` outline, the focus color while typed in) with corners
-  of 20, growing from two lines to eight, its pickers quiet until hovered, and
-  Send a disc in the accent. A flat block in the input gray with a square
-  Send read as a form field. Inside the right panel's card, a composer is a
-  well of the conversation's `Base` in the same outline.
+- Derive neutral surfaces from the reading background and ink. Compare the
+  code panel, composer, question and navigation selection **side by side**.
+  Keep the answer the first thing to read: quiet metadata and inline code,
+  distinct syntax in fences. Don't tint every action or turn a span into a link.
+- Give the composer 20-pixel corners and room for two to eight lines. Share
+  its surface and focus outline with the side input and inline editor.
+  Scope and model pickers sit flat until hovered. Send (both panes) and
+  Save reverse ink and paper. Ordinary buttons have a fine edge; secondary
+  row actions like Cancel stay flat until hovered. Check the icon on
+  each face, not just its fill. Hover and press progress in the same
+  direction; disabled actions must not look like hovered ones. In both
+  contrast themes keep dedicated face, outline, check and focus roles.
+- Test **Ctrl/⌘F** separately from prompt recall. Find literal text in what
+  is read, not Markdown delimiters, raw events, drafts or collapsed history.
+  Try repeated hits in prose and fenced code, a tall answer, a virtualized
+  row, a streaming append and a narrow side chat. Verify wrap in both
+  directions, focus on Escape, the normal selection after a hit, and clearing
+  on session change. A search must never send or overwrite the draft.
 - Size a menu to its longest command (`ThemedMenu.fit`). At a desktop's 11
   point text a 230-pixel menu cut "Show project files in the sidebar".
 - Let a project leave the side list. **Remove project…** stands last in the
   project's menu, after a separator, and its sheet names the project in its
   title, says what the removal keeps (the folder, the conversation and the
   memory in it, and that **Open project…** brings it back), shows the folder,
-  and puts the accent on **Remove project**. Removing by itself deletes
+  and makes **Remove project** primary. Removing by itself deletes
   nothing, so the word is "remove", never "delete". The project that followed
   it opens; with none left the window shows its start page and the right
   panel closes.
 - Offer what cannot be undone as a box that is never ticked for the person:
-  the same sheet can also delete the Agent's records (`.nd-agent`). While the
+  the same sheet can also delete the Harness records (`.nd-harness`). While the
   box is ticked the sentence above it says what is deleted, what is kept and
   that it cannot be undone, and the button reads **Remove and delete**; the
   box is clear again each time the sheet opens, and is absent where there are
   no records to delete. A check box leads its label, so in a right-to-left
   layout its box stands at the right.
 - Keep a listed folder that did not open as a row, in the quiet text color
-  with a folder glyph that carries a mark; its tool tip gives the folder and
+  with a warning glyph; its tool tip gives the folder and
   the reason, a click tries it again, and its menu removes it. The window
   first answered such a folder with an error sheet at every start and no way
   to take it off the list.
@@ -2076,7 +2200,7 @@ dense tool window; a window that holds a conversation takes these instead
   left to its default lays such text out as markup when it looks like markup
   and fetches the image it names, so a name could call another machine by
   being displayed. Every `Label` and `Text` states
-  `textFormat: Text.PlainText`, which `scripts/check_agent_qml_text.py`
+  `textFormat: Text.PlainText`, which `scripts/check_harness_qml_text.py`
   checks, and the window's engine has no network (`platform/OfflineQml.h`).
   A long title wraps to a second line before it is cut.
 - Give a text input the application's own editing menu. From Qt 6.9 Qt Quick
@@ -2086,13 +2210,36 @@ dense tool window; a window that holds a conversation takes these instead
   `ContextMenu.menu`: Undo, Redo, Cut, Copy, Paste and Select all in the
   themed menu and the Agent's catalogs, with Cut and Copy off for a field
   that hides what is typed. The check for the window's text requires it.
-- Check the window with `neverd-agent-qt --capture`, which needs no display, on
+- Check the window with `neverd-harness-qt --capture`, which needs no display, on
   illustrative data in a private home: an empty workspace, a conversation, an
   empty project, a paused goal with queued inputs, each right panel and the
   settings sheet; in the four themes; in Chinese, German and Arabic; and at
   800 by 560 and just under 1100 wide. Hover, menus and sheets need the window
   on a private Xvfb. `--capture` exits with 1 and writes the reason to
-  `agent.log` when the workspace cannot start.
+  `harness.log` when the workspace cannot start.
+
+#### Streaming a Harness reply
+
+- Measure the first **visible answer** at the workspace, not the first SSE
+  packet. Record interim text changes, completion and exact output separately.
+  Model reasoning, heartbeat events and tool arguments are not answer text.
+  A plain opening can request data, but should not be offered `submit_result`
+  as a way to chat. Keep evidence, schema and goal checks on their own paths.
+- Show one quiet line for waiting, writing or tool work in both transcripts.
+  Match the run ID. Keep a fast tool's name visible between model steps,
+  count simultaneous calls by their trace rows and keep logs behind a
+  disclosure. Never fetch full records for a folded row. Use themed text
+  and a small signal, steady in both high contrast modes. Do not add empty
+  execution sections to new text-only replies.
+- Render the first chunk without a second debounce timer. Extend only
+  literal tails in place. Split a keyword across updates inside an open
+  fence and check its color, selection and current copy target. Reparse
+  structural edits and the final answer with Qt. Check CJK, RTL, theme and
+  font changes, and the transition from code to a table.
+- Follow small line wraps only at the live edge. A wheel notch, precision
+  gesture or scrollbar drag must interrupt motion immediately. Send more
+  text while paused and check that the same line stays put. Resume with
+  **Jump to latest** or a deliberate scroll to the end.
 
 ## Resizing is part of the design
 

@@ -28,7 +28,7 @@ Item {
     signal clicked()
     signal foldRequested()
     signal menuRequested(var origin)
-    implicitHeight: row.foldable ? Theme.controlHeight : Theme.rowHeight
+    implicitHeight: Theme.navigationHeight
     // The pointer on the row, or the keyboard: a click leaves the row as it
     // was, so its glyph comes back when the pointer goes.
     readonly property bool engaged: pointer.hovered || nameButton.visualFocus
@@ -40,7 +40,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Theme.toolRadius
-        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.toolHover
+        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
              : pointer.hovered ? Theme.chip : "transparent"
         Behavior on color { ColorAnimation { duration: 105 } }
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0

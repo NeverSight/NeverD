@@ -12,7 +12,9 @@
 #include "Backend.h"
 
 #include "ResourceLimits.h"
+#include "Tools.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -327,6 +329,13 @@ AttachBackend::AttachBackend(const std::filesystem::path &Credentials,
     if (Hello.value("protocol_major", Json()) != 1 ||
         text(Hello, "type") != "hello")
       throw std::runtime_error("Incompatible NeverD worker handshake");
+    if (const auto It = Hello.find("optional_reads"); It != Hello.end()) {
+      if (!It->is_array() ||
+          !std::all_of(It->begin(), It->end(),
+                       [](const Json &Name) { return Name.is_string(); }))
+        throw std::runtime_error("Invalid NeverD optional read catalog");
+      OptionalReads = *It;
+    }
   } catch (...) {
     Session->close();
     throw;
@@ -334,6 +343,18 @@ AttachBackend::AttachBackend(const std::filesystem::path &Credentials,
 }
 
 AttachBackend::~AttachBackend() { Session->close(); }
+
+bool AttachBackend::offers(const std::string &Operation) const {
+  // A workbench opens images, never a WebAssembly module's C.
+  if (Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
+      Operation == PythonCodeOperation || Operation == PythonListOperation)
+    return false;
+  // An older broker has no such field. An explicit empty array, however,
+  // means the remote worker does not offer any optional reads.
+  return OptionalReads.is_null() || !findAnalysisQuery(Operation) ||
+         std::find(OptionalReads.begin(), OptionalReads.end(), Operation) !=
+             OptionalReads.end();
+}
 
 Json AttachBackend::next() {
   std::unique_lock Guard(Session->Lock);

@@ -757,10 +757,13 @@ def check_concolic_abi(errors: list[str]) -> None:
         "unsigned": ctypes.c_uint,
         "uint32_t": ctypes.c_uint32,
         "uint64_t": ctypes.c_uint64,
+        "void *": ctypes.c_void_p,
+        "neverd_cancel_probe_fn": abi.CancelProbeCallback,
         "const neverd_lowir_concolic_register_seed_v1 *": ctypes.POINTER(
             abi.NeverDLowIRConcolicRegisterSeedV1
         ),
     }
+    # The symbolic header's other append-only options share this audit.
     struct_contracts = (
         (
             "neverd_lowir_concolic_register_seed_v1",
@@ -769,6 +772,10 @@ def check_concolic_abi(errors: list[str]) -> None:
         (
             "neverd_lowir_concolic_options_v1",
             abi.NeverDLowIRConcolicOptionsV1,
+        ),
+        (
+            "neverd_solve_constraints_options_v2",
+            abi.NeverDSolveConstraintsOptionsV2,
         ),
     )
     for typedef_name, python_struct in struct_contracts:

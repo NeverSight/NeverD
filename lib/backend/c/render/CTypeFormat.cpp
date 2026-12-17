@@ -283,6 +283,10 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
     return !hasRelocationProvenanceIn(*Img, First, Addr + Extent, Relocations);
   };
   if (!Narrow && Remain >= 2 && Base[1] == 0) {
+    // UTF-16 text: a wide literal where wchar_t is 16 bits wide (Windows),
+    // else a UTF-16 literal, whose code units are the image's bytes on every
+    // C11 compiler (a wide literal's would be 32 bits wide).
+    const char *Prefix = Img->isCOFF() ? "L\"" : "u\"";
     std::string Body;
     unsigned N = 0;
     for (size_t I = 0; I + 1 < Remain; I += 2, ++N) {
@@ -291,9 +295,10 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
         if (!HasStableBytes(I + 2))
           return std::nullopt;
         if (N == 0)
-          return AllowEmpty ? std::optional<std::string>("L\"\"")
-                            : std::nullopt;
-        return "L\"" + Body + "\"";
+          return AllowEmpty
+                     ? std::optional<std::string>(std::string(Prefix) + "\"")
+                     : std::nullopt;
+        return Prefix + Body + "\"";
       }
       if (!Escape(Unit, Body))
         return std::nullopt;

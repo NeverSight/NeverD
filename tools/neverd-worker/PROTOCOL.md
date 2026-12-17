@@ -16,8 +16,29 @@ result lists the tool definitions. `analysis_tool_call` takes `name` and
 the same binary queries, result paging and revision checks as the MCP
 adapter. The client located the input itself and its tools answer a model, so
 they name the input and the files read with it by file name. The worker's own
-`metadata` and `binary_layout` answers keep the locations. Normal worker
-framing, request IDs and cancellation apply.
+`metadata` and `binary_layout` answers keep the locations. An input the engine
+cannot load (`load_failed`) still opens as the file it is: `project_metadata`
+gives its name, `file_size`, `sha256` and the engine's reason as `load_error`,
+`read_file_bytes` reads it, the overview is that metadata, the queries that
+read no image (`solve_constraints`, `simplify_expression`, `optimize_llvm_ir`)
+answer as usual, a WebAssembly module adds `list_wasm_module` and
+`read_wasm_source` (`neverd_wasm_recover_json_v1`), and Python bytecode adds
+`list_python_code` and `read_python_code` (`neverd_python_recover_json_v1`). Only those available tools
+are listed; direct calls that require an image still answer `not_loaded` with
+the reason.
+For such files the native `analysis_tools_open` response also includes the
+metadata's `load_error`, so an already requested image tool can be declined
+with that reason without dispatching an unlisted operation, and the
+metadata's `readers`, the tools that read such a file instead, which the
+decline names.
+Normal worker framing, request IDs and cancellation apply.
+
+The optional bounded analysis tools in the session catalog follow the
+serving engine, not the client. The worker checks the linked entry points
+and, for guest tools, the compiled emulation features. A shared workbench
+reports its worker's supported reads in the broker hello's `optional_reads`
+array. An empty array offers no optional analysis tools; an absent field
+preserves legacy discovery. Direct calls keep their original diagnostics.
 
 `neverd-worker` is a local child process, owns a native C ABI Session and an
 independent optional web session, and has no Qt
@@ -503,6 +524,24 @@ block by its start address and returns its geometry for counterpart navigation.
 
 ## Operations
 
+The read-only operations `symbolic_explore`, `concolic_execute`,
+`emulate_process`, `emulate_driver_init`, `simplify_expression`,
+`solve_constraints` and `optimize_llvm_ir` accept the closed schemas in
+[`AnalysisQueries.cpp`](../common/binary/AnalysisQueries.cpp), also used by the
+[MCP tool catalog](../neverd-mcp/README.md#bounded-analysis-tools). Use a
+hexadecimal function address on the worker wire; MCP resolves names first.
+The path and emulation operations require an open session;
+`solve_constraints`, `simplify_expression` and `optimize_llvm_ir` read only
+their request and are answered before an open too. A `cancel` of a
+`solve_constraints` request stops its search. Emulation checks the original input file's
+size and timestamp and reopens it, not an analysis overlay. No file path or
+external pass is selectable. The capability denotes an exported ABI entry;
+an SDK built without the emulator returns its build-option error on use.
+Payloads preserve the SDK reports, including `ok:false` diagnostics,
+nullable fields, unknown solver results and incomplete walks. An SDK setup
+failure without a report is a worker error. The MCP adapter marks
+`ok:false` reports as tool errors without discarding their details.
+
 Manual PDB loading uses `pdb_inspect` with `{path}` first. It returns
 `{path,stamp,verified,name_count,supports_unverified_analysis}` without changing
 the project. `pdb_load` takes `{path,stamp,mode}`: `verified` requires a matching
@@ -733,7 +772,7 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 | `functions` | Standard page in address order, filtered by display name, engine name, the name demangled or hex address and optionally sorted by `{sort:field,descending}`. Items carry `{name,address,size,library,thunk,exported}` under the workbench display name (see Listing below) plus `engine_name` when that differs, and may add `display_name,linkage_name,name_origin,display_origin,linkage_origin,recognition_state,library_annotations` from the shared session identity. A function the workbench names, such as a PLT entry `__ZN10QByteArrayC1EPKcx`, shows its name demangled (`neverd_demangle`) as `display_name`. The order is cached per filter, sort and listing generation. An address-ordered page, including `from` and `seek_address` of an entry, is still returned when the catalog has more than one million functions; a filter or a sort other than address is refused with `budget_exceeded` and "The function index exceeds one million entries". Optional `from` is an exclusive address cursor for adjacent-function navigation, requires address order, and combines with `descending`; offsets and totals are relative to the portion after that cursor. The cache key includes direction. |
 | `resolve` | `{query:"0x..."}` or exact symbol name. Returns `{address,function_address:hex|null,name,comment,import}`. Optional display/linkage/evidence fields share the function-list identity. For an interior VA, containing function discovery uses engine sizes. An unmapped numeric VA remains an exact navigation address. An import's name, as its symbol or as C calls it (`c_name` from the engine), resolves to its thunk where it has one and otherwise to its slot; `import` says whether the address is an import's slot or thunk. |
 | `unwind_frame` | `{address:"0x..."}` only. Requires a loaded image and an engine exporting `neverd_unwind_frame_json`; advertised when that optional export exists. Returns the complete public C ABI frame object or `null` when no frame contains the exact requested address. It does not resolve the address to a function entry, subtract a return-address bias or change revision. AArch64 frames may add `return_address:{query_pc,dwarf_state_at_pc,compact_recipe}`. `dwarf_state_at_pc` describes the exact PC; `compact_recipe` describes the completed prologue and never establishes the state at that PC. For a Darwin FDE without an explicit signing column or a supported compact-only frame, the engine may also return `instruction_state_at_pc`. It uses bounded control-flow and stack-save analysis and leaves the DWARF result unchanged. Source `null`, all typed statuses, diagnostics and a present `signing_pc:"0x0"` are preserved. An older engine may return a legacy frame without `return_address`. All address fields use the protocol's lowercase hexadecimal spelling. The listing's function-entry `__unwind` markers remain boundary annotations, not state queries. |
-| `disasm` | `{address,limit:128}`; limit 1–512 instructions. Returns `{items,address,next_address:hex|null,complete}`. Rows `{address,size,bytes,mnemonic,operands,comment}` may include backend decode status. `next_address` is computed from the last decoded instruction's size, with overflow checks. A full page's successor is a continuation candidate; an empty following page means decoding ended. |
+| `disasm` | `{address,limit:128}`; limit 1–512 instructions. Returns `{items,address,next_address:hex|null,complete}`. Rows `{address,size,bytes,mnemonic,operands,comment}` may include backend decode status. `next_address` is computed from the last decoded instruction's size, with overflow checks. A full page's successor is a continuation candidate; an empty following page means decoding ended. A window that reaches an address whose ARM or Thumb mode the engine does not know returns the instructions before it, with `next_address` at that address, `complete:false` and `stopped:"no instruction mode at 0x..."`; a window that starts there fails with the engine's reason. |
 | `bytes` | `{address,size:256,text_encoding?}`; size 1–65536. Returns `{address,encoding:"hex",data,bytes_read,requested_size,mapping_status,next_address}`. Status is `mapped`, `partial`, or `unmapped_or_unmaterialized`; reading stops at the first unmapped byte. The legacy C ABI cannot distinguish BSS from unmapped bytes. Initial v1 carries bounded hex data in JSON, not separate binary attachments. With `text_encoding` (a `string_encodings` name) the reply adds `cells`, one per byte read, from the engine's `neverd_decode_text_json`: a character's text at its first byte, `""` at its later bytes, and `null` where no character is shown. The bytes decode from the first one, so a character cut by the range's ends shows as `null`. An unknown name is `unsupported_encoding`; an engine without the decoder returns `unsupported`. |
 | `memory_safety_scan` | Scans the open native image using the advertised SDK capability. Accepts an optional `analyzer` of `both` (default), `audit`, or `hunt`. The payload is the [version 1 memory-safety report](../../docs/memory-safety-scan.md). Canceling an active scan returns `requires_restart:false`. When the scan observes cancellation, its terminal report retains the per-analyzer states and any findings already available. |
 | `analyze` | Computes the synchronous full-image pipeline once, publishes a new revision, invalidates adapter caches, and returns metadata. The listing then reads the jump tables the pipeline recovered (`neverd_switches_json`): a table is named `jpt_<dispatch>` and, in the form the engine verified, laid out a slot per line, and a two-level table's index table four entries a line, named by their width (`byte_<address>`) and commented `indirect table for switch statement`; its load and dispatch are commented, and every target is referred to from the dispatch (`j`) and the table (`o`). No function-level incremental analysis or cooperative cancellation is claimed. |
@@ -937,6 +976,15 @@ container/compressed/decoded evidence identities and explicitly report
 boundaries. A module association is an unverified `container_assertion`,
 not runtime/producer authentication. The worker forwards the backend's profile,
 fidelity, storage and redaction fields without reinterpreting them.
+
+### Inline assembly in source rows
+
+An x86 or x64 C source row may carry an optional `x86_asm` object with
+`source`, `intel` and `att` strings. The latter two are reading alternatives
+for the exact single-line fragment `source`, not extra instructions or
+recompilable output. Apply only one unambiguous match on that row after
+decoration. The canonical `text`, source byte offsets, edits, mappings and
+addresses do not change. Absent alternatives leave the source untouched.
 
 ## Variable associations
 

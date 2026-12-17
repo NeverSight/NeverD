@@ -477,17 +477,22 @@ TEST_F(SessionFunctionDiscovery,
     SCOPED_TRACE(Async);
     // Bytes beyond the entry are invalid instruction starts. Only the
     // provisional guess must disappear; stated and user-owned entries stay
-    // available for inspection even when their bodies cannot be decoded.
+    // available for inspection even when their bodies cannot be decoded, as
+    // does a guess that debug information names, which renames it in place.
     const auto Path = write(
         "guesses.elf", makeNativeELF(false, 0x400000, std::string(64, '\x06')));
     ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
     auto &State = *static_cast<sdk::Session *>(Session);
     const va_t Entry = neverd_session_entry_addr(Session);
     const va_t Rejected = Entry + 8, Stated = Entry + 16, Renamed = Entry + 24,
-               Created = Entry + 32;
-    for (va_t Address : {Rejected, Stated, Renamed, Created}) {
+               Created = Entry + 32, DebugNamed = Entry + 40;
+    for (va_t Address : {Rejected, Stated, Renamed, Created, DebugNamed}) {
       Symbol Symbol = Symbol::makeFunc(Address);
       Symbol.IsBoundaryGuess = Address != Stated;
+      if (Address == DebugNamed) {
+        Symbol.Name = "named_by_debug_info";
+        Symbol.Origin = NameOrigin::Stated;
+      }
       State.Img.Symbols.push_back(Symbol);
     }
     State.Renames[Renamed] = "analyst_name";
@@ -510,7 +515,7 @@ TEST_F(SessionFunctionDiscovery,
       if (Rebuild)
         sdk::SessionTestAccess::resetFunctions(State);
       EXPECT_EQ(neverd_func_find_by_addr(Session, Rejected), -1);
-      for (va_t Kept : {Entry, Stated, Renamed, Created})
+      for (va_t Kept : {Entry, Stated, Renamed, Created, DebugNamed})
         EXPECT_GE(neverd_func_find_by_addr(Session, Kept), 0) << Kept;
       EXPECT_EQ(takeString(neverd_func_name(
                     Session, neverd_func_find_by_addr(Session, Renamed))),

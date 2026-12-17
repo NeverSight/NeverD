@@ -186,7 +186,8 @@ QTabBar::close-button:hover { background: ${ToolBarHover}; }
 /* The arrows that scroll a tab bar too narrow for its tabs. */
 QTabBar QToolButton { background: transparent; border: none; }
 QTabWidget::pane { border: none; }
-QToolTip { background: ${ToolTipBase}; color: ${ToolTipText}; border: 1px native; padding: 4px 6px; }
+/* WorkbenchStyle draws the rounded hint and the high-contrast outline. */
+QToolTip { background: transparent; color: ${ToolTipText}; border: 1px native; padding: 0 3px; }
 QProgressBar { background: ${Input}; border: none; border-radius: 2px; max-height: 4px; min-height: 4px; }
 QProgressBar::chunk { background: ${Accent}; border-radius: 2px; }
 /* The style draws a splitter's handle as a hairline. */

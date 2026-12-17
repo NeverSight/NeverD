@@ -10,6 +10,7 @@
 #include "ModelMetadataLookup.h"
 
 #include "ModelClient.h"
+#include "ModelDefaults.h"
 
 #include <QJsonDocument>
 #include <algorithm>
@@ -32,8 +33,10 @@ int advertisedWindow(const QJsonObject &model) {
   consider(model["top_provider"].toObject()["context_length"]);
   // When only an input window is advertised, still reserve the user's
   // output allowance within it. Never inflate a limit by adding output.
-  if (!window)
+  if (!window) {
     consider(model["max_input_tokens"]);
+    consider(model["inputTokenLimit"]);
+  }
   return window;
 }
 
@@ -45,24 +48,25 @@ QJsonArray entriesIn(const QJsonDocument &doc) {
                                 : root["models"].toArray();
 }
 
-int windowFor(const QByteArray &bytes, const QString &model, bool detail) {
+QJsonObject metadataFor(const QByteArray &bytes, const QString &model,
+                        bool detail) {
   const auto doc = QJsonDocument::fromJson(bytes);
   const auto root = doc.object();
   if (root.contains("error") && !root["error"].isNull())
-    return 0;
+    return {};
   if (detail) {
     const auto entry = root["data"].isObject() ? root["data"].toObject() : root;
     if (entry.contains("id") && entry["id"] != model)
-      return 0;
-    return advertisedWindow(entry);
+      return {};
+    return entry;
   }
   const auto entries = entriesIn(doc);
   for (const auto &candidate : entries) {
     const auto entry = candidate.toObject();
     if (entry["id"] == model)
-      return advertisedWindow(entry);
+      return entry;
   }
-  return 0;
+  return {};
 }
 } // namespace
 
@@ -106,7 +110,7 @@ void ModelMetadataLookup::cancel() {
 void ModelMetadataLookup::fail(int status) {
   cancel();
   if (Requested == Query::Context)
-    emit resolved(0);
+    emit resolved(0, Capabilities);
   else
     emit listed({}, status ? tr("Could not fetch models (HTTP %1).").arg(status)
                            : tr("Could not fetch models. Check the API URL or "
@@ -132,8 +136,14 @@ void ModelMetadataLookup::readPage(const QByteArray &bytes) {
         ModelIds.contains(id))
       continue;
     ModelIds.insert(id);
-    Models.append(
-        QJsonObject{{"id", id}, {"contextTokens", advertisedWindow(entry)}});
+    QJsonObject model{{"id", id}, {"contextTokens", advertisedWindow(entry)}};
+    const auto preset = modelDefaults(id, ModelsUrl);
+    if (!preset.DisplayName.isEmpty())
+      model["displayName"] = preset.DisplayName;
+    const auto caps = ModelProfile::capabilities(entry);
+    if (!caps.isEmpty())
+      model["capabilities"] = caps;
+    Models.append(model);
   }
   // Messages paginates by ID. Only the cursor comes from the response.
   // All pages stay on the original server and share the deadline and byte
@@ -186,14 +196,25 @@ void ModelMetadataLookup::fetch(bool detail, bool allowFallback) {
         fail(status == 200 ? 0 : status);
       return;
     }
-    const int tokens = ok ? windowFor(reply->readAll(), Model, detail) : 0;
+    const auto metadata =
+        ok ? metadataFor(reply->readAll(), Model, detail) : QJsonObject{};
+    const int tokens = advertisedWindow(metadata);
+    // One endpoint may supply the response cap and the other the window.
+    const auto caps = ModelProfile::capabilities(metadata);
+    for (auto it = caps.begin(); it != caps.end(); ++it) {
+      if (it.key() == "max_output_tokens" && Capabilities.contains(it.key()))
+        Capabilities[it.key()] =
+            std::min(Capabilities[it.key()].toInt(), it.value().toInt());
+      else
+        Capabilities[it.key()] = it.value();
+    }
     // Do not follow redirects or retry authorization and rate-limit errors.
     if (!tokens && allowFallback && (ok || status == 404 || status == 405)) {
       fetch(!detail, false);
       return;
     }
     Deadline.stop();
-    emit resolved(tokens);
+    emit resolved(tokens, Capabilities);
   });
 }
 } // namespace neverd::harness

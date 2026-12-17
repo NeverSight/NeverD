@@ -2600,6 +2600,7 @@ TEST(HighCPointerAddresses, HeaderBytesAreNoStringLiteral) {
   }
   const std::string Source = emitFunctions({Func}, Arch::X64, &Img);
   EXPECT_EQ(Source.find("L\"@\""), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("u\"@\""), std::string::npos) << Source;
   EXPECT_NE(Source.find("Format((CStringT*)(uintptr_t)0x20)"),
             std::string::npos)
       << Source;
@@ -3474,6 +3475,478 @@ void expectPosixCSyntax(const std::string &Source) {
 #else
   expectCSyntax(Source);
 #endif
+}
+
+namespace typed_conversion_test {
+/// Debug information for the functions the test lists by address.
+class FunctionsDbg : public NullDebugContext {
+public:
+  std::map<va_t, FunctionSym> Functions;
+  std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+    const auto It = Functions.find(Addr);
+    return It == Functions.end() ? std::nullopt : std::optional(It->second);
+  }
+  std::vector<FunctionSym> allFunctions() const override {
+    std::vector<FunctionSym> All;
+    for (const auto &[Addr, Function] : Functions)
+      All.push_back(Function);
+    return All;
+  }
+  bool hasInfo() const override { return true; }
+};
+
+/// A naturally laid out record named \p Name of the members \p Names of
+/// \p Types.
+TypeRef record(const char *Name, std::vector<std::string> Names,
+               std::vector<TypeRef> Types) {
+  auto Record = NdType::makeStruct(Types);
+  if (!Record)
+    return nullptr;
+  Record->SourceName = Name;
+  Record->FieldDisplayNames = std::move(Names);
+  Record->FieldDisplayOffsets = Record->FieldOffsets;
+  Record->FieldDisplayTypes = std::move(Types);
+  return Record;
+}
+
+FunctionSym function(const char *Name, va_t Addr, TypeRef ReturnType,
+                     std::vector<std::pair<std::string, TypeRef>> Params) {
+  FunctionSym FS;
+  FS.Name = Name;
+  FS.Addr = Addr;
+  FS.ReturnType = std::move(ReturnType);
+  FS.Params = std::move(Params);
+  return FS;
+}
+
+HighFunc machineFunction(const char *Name, va_t Entry, unsigned Params) {
+  HighFunc Func;
+  Func.Name = Name;
+  Func.Entry = Entry;
+  Func.ReturnType = NdType::makeInt(8);
+  for (unsigned I = 0; I < Params; ++I)
+    Func.Params.push_back(
+        {"arg" + std::to_string(I), NdType::makeInt(8, false)});
+  return Func;
+}
+
+ExprPtr word(unsigned Id) { return parameter(Id, NdType::makeInt(8, false)); }
+
+ExprPtr temp(int Id) {
+  MedVar Var;
+  Var.Kind = MedVar::Temp;
+  Var.Id = Id;
+  Var.Size = 8;
+  Var.TheArch = Arch::X64;
+  return HighExpr::makeVar(Var, NdType::makeInt(8, false));
+}
+
+/// The C of \p Functions, whose unit defines the records \p Records as
+/// \p Definitions does, as a unit's record definitions follow its includes.
+std::string emit(const std::vector<HighFunc> &Functions, FunctionsDbg &Dbg,
+                 const std::string &Definitions,
+                 const std::vector<std::string> &Records) {
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+    CRecordDefinitions Defined;
+    Defined.Text = Definitions;
+    for (const std::string &Name : Records) {
+      Defined.Records.emplace(Name, false);
+      Defined.Tags.emplace(Name, false);
+    }
+    return Defined;
+  };
+  EXPECT_TRUE(HighCEmitter().emit(Functions, OS, Options, &Dbg));
+  OS.flush();
+  return Source;
+}
+} // namespace typed_conversion_test
+
+TEST(HighCPointerAddresses,
+     AnObjectPointerOfAnotherTypeIsConvertedToItsParameter) {
+  // Go passes a file's first member, `&f.k`, by the file's own address: the
+  // pointer a member load gives, `h->f`, a file's, goes to a parameter that
+  // points to a key. C converts between object pointers implicitly only
+  // through void *, so the argument names the parameter's type.
+  using namespace typed_conversion_test;
+  const auto I64 = NdType::makeInt(8);
+  const TypeRef Key = record("key", {"a"}, {I64});
+  const TypeRef File = record("file", {"k", "n"}, {Key, I64});
+  const TypeRef Holder = record("holder", {"f"}, {NdType::makePtr(File)});
+  ASSERT_TRUE(Key && File && Holder);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("use", 0x401000, I64, {{"h", NdType::makePtr(Holder)}});
+  Dbg.Functions[0x402000] =
+      function("read_key", 0x402000, I64, {{"k", NdType::makePtr(Key)}});
+  HighFunc Use = machineFunction("use", 0x401000, 1);
+  auto Call = HighExpr::makeCall(
+      "read_key", 0x402000,
+      {HighExpr::makeLoad(word(0), NdType::makeInt(8, false))});
+  Call->Type = I64;
+  returnValue(Use, Call);
+  HighFunc Read = machineFunction("read_key", 0x402000, 1);
+  returnValue(Read, HighExpr::makeLoad(word(0), I64));
+  const std::string Source = emit({Use, Read}, Dbg, R"c(
+struct key { int64_t a; };
+struct file { struct key k; int64_t n; };
+struct holder { struct file *f; };
+)c",
+                                  {"key", "file", "holder"});
+  expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  int64_t file[2] = {41, 2};
+  void *holder[1] = {file};
+  return use((void *)holder) == 41 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AParameterOfAnotherPointerTypeIsConverted) {
+  // Go's notewakeup passes `&n.key`, a note's first member, by the note's
+  // own address, to futexwakeup's `*uint32`: the argument is the note's
+  // pointer, which C converts to the parameter's only through a cast.
+  using namespace typed_conversion_test;
+  const auto U32 = NdType::makeInt(4, false);
+  const TypeRef Note = record("note", {"key"}, {U32});
+  ASSERT_TRUE(Note);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("wake", 0x401000, U32, {{"n", NdType::makePtr(Note)}});
+  Dbg.Functions[0x402000] =
+      function("futex_wake", 0x402000, U32,
+               {{"addr", NdType::makePtr(U32)}, {"count", U32}});
+  HighFunc Wake = machineFunction("wake", 0x401000, 1);
+  Wake.ReturnType = U32;
+  auto Call = HighExpr::makeCall("futex_wake", 0x402000,
+                                 {word(0), HighExpr::makeConst(1, 4)});
+  Call->Type = U32;
+  returnValue(Wake, Call);
+  HighFunc Futex = machineFunction("futex_wake", 0x402000, 2);
+  Futex.ReturnType = U32;
+  returnValue(Futex, HighExpr::makeLoad(word(0), U32));
+  const std::string Source = emit({Wake, Futex}, Dbg, R"c(
+struct note { uint32_t key; };
+)c",
+                                  {"note"});
+  expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  uint32_t note[1] = {41};
+  return wake((void *)note) == 41 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, APointerElementAssignedToAnIntegerIsItsAddress) {
+  // `t = ((void**)v)[i]` reads a pointer element into an integer local,
+  // which C takes only through uintptr_t.
+  using namespace typed_conversion_test;
+  const auto I64 = NdType::makeInt(8);
+  const auto Untyped = NdType::makePtr(NdType::makeVoid());
+  const TypeRef Table =
+      record("table", {"slots", "count"}, {NdType::makePtr(Untyped), I64});
+  ASSERT_TRUE(Table);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function(
+      "twice_slot", 0x401000, I64, {{"t", NdType::makePtr(Table)}, {"i", I64}});
+  HighFunc Twice = machineFunction("twice_slot", 0x401000, 2);
+  const auto Word = NdType::makeInt(8, false);
+  HighStmt Slots;
+  Slots.Kind = StmtKind::Assign;
+  Slots.Dst = temp(1);
+  Slots.Val = HighExpr::makeLoad(word(0), Word);
+  Twice.Body.push_back(std::move(Slots));
+  HighStmt Read;
+  Read.Kind = StmtKind::Assign;
+  Read.Dst = temp(2);
+  Read.Val = HighExpr::makeLoad(
+      HighExpr::makeBinop(NdOp::INT_ADD, temp(1),
+                          HighExpr::makeBinop(NdOp::INT_MULT, word(1),
+                                              HighExpr::makeConst(8, 8))),
+      Word);
+  Twice.Body.push_back(std::move(Read));
+  returnValue(Twice, HighExpr::makeBinop(NdOp::INT_ADD, temp(2), temp(2)));
+  const std::string Source = emit({Twice}, Dbg, R"c(
+struct table { void **slots; int64_t count; };
+)c",
+                                  {"table"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  char bytes[64];
+  void *slots[2] = {bytes, bytes + 8};
+  struct table t = {slots, 2};
+  return twice_slot(&t, 1) == (int64_t)(2 * (uintptr_t)(bytes + 8)) ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses,
+     APointerStoredIntoAnArrayAScalarWritesIsItsAddress) {
+  // An itab's `fun` is `[1]uintptr`, which the first method's code word
+  // writes whole: a pointer member's value stored there is converted to
+  // the integer the store writes, through uintptr_t.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Untyped = NdType::makePtr(NdType::makeVoid());
+  const TypeRef Tab = record("itab", {"inter", "type", "fun"},
+                             {Untyped, Untyped, NdType::makeArray(U64, 1, 8)});
+  ASSERT_TRUE(Tab);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("first_method", 0x401000, NdType::makeVoid(),
+               {{"m", NdType::makePtr(Tab)}});
+  HighFunc First = machineFunction("first_method", 0x401000, 1);
+  First.ReturnType = NdType::makeVoid();
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr =
+      HighExpr::makeBinop(NdOp::INT_ADD, word(0), HighExpr::makeConst(16, 8));
+  Store.StoreVal = HighExpr::makeLoad(word(0), U64);
+  First.Body.push_back(std::move(Store));
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  First.Body.push_back(std::move(Return));
+  const std::string Source = emit({First}, Dbg, R"c(
+struct itab { void *inter; void *type; uint64_t fun[1]; };
+)c",
+                                  {"itab"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  int code;
+  struct itab tab = {&code, 0, {0}};
+  first_method(&tab);
+  return tab.fun[0] == (uint64_t)(uintptr_t)&code ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AVariableIndexedAsAnotherPointerIsConvertedFirst) {
+  // `v = l->array` holds the pointer a member load gives, which v's own
+  // declaration, an integer, is not: an element read through v indexes it
+  // as that pointer, `((field**)v)[i]->b`.
+  using namespace typed_conversion_test;
+  const auto I64 = NdType::makeInt(8);
+  const TypeRef Field = record("field", {"a", "b"}, {I64, I64});
+  ASSERT_TRUE(Field);
+  const TypeRef List = record("list", {"array", "len"},
+                              {NdType::makePtr(NdType::makePtr(Field)), I64});
+  ASSERT_TRUE(List);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function(
+      "element_b", 0x401000, I64, {{"l", NdType::makePtr(List)}, {"i", I64}});
+  HighFunc Element = machineFunction("element_b", 0x401000, 2);
+  const auto Word = NdType::makeInt(8, false);
+  const auto assign = [&](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    Element.Body.push_back(std::move(Assign));
+  };
+  assign(1, HighExpr::makeLoad(word(0), Word));
+  assign(2,
+         HighExpr::makeLoad(HighExpr::makeBinop(
+                                NdOp::INT_ADD, temp(1),
+                                HighExpr::makeBinop(NdOp::INT_MULT, word(1),
+                                                    HighExpr::makeConst(8, 8))),
+                            Word));
+  assign(3, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, temp(2),
+                                                   HighExpr::makeConst(8, 8)),
+                               I64));
+  returnValue(Element, temp(3));
+  const std::string Source = emit({Element}, Dbg, R"c(
+struct field { int64_t a; int64_t b; };
+struct list { struct field **array; int64_t len; };
+)c",
+                                  {"field", "list"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct field first = {1, 2}, second = {3, 42};
+  struct field *array[2] = {&first, &second};
+  struct list l = {array, 2};
+  return element_b(&l, 1) == 42 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AFloatingLocalPassesItsBitsToAPointerParameter) {
+  // A local the caller declares double, as it holds what a call returned
+  // in an integer register and a float view of it, goes to a parameter the
+  // callee declares a pointer: the register carries the local's bits.
+  using namespace typed_conversion_test;
+  const auto Double = NdType::makeFloat(8);
+  const auto I64 = NdType::makeInt(8);
+  const auto Bytes = NdType::makePtr(NdType::makeInt(1, false));
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function("relay", 0x401000, I64, {{"x", Double}});
+  Dbg.Functions[0x402000] =
+      function("first_byte", 0x402000, I64, {{"p", Bytes}});
+  HighFunc Relay = machineFunction("relay", 0x401000, 1);
+  Relay.Params[0].Type = Double;
+  auto Call =
+      HighExpr::makeCall("first_byte", 0x402000, {parameter(0, Double)});
+  Call->Type = I64;
+  returnValue(Relay, Call);
+  HighFunc First = machineFunction("first_byte", 0x402000, 1);
+  returnValue(First,
+              HighExpr::makeUnary(
+                  NdOp::INT_ZEXT,
+                  HighExpr::makeLoad(word(0), NdType::makeInt(1, false))));
+  First.Body.back().RetVal->Type = I64;
+  const std::string Source = emit({Relay, First}, Dbg, "", {});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  static uint8_t byte = 42;
+  uintptr_t address = (uintptr_t)&byte;
+  double bits;
+  __builtin_memcpy(&bits, &address, sizeof bits);
+  return relay(bits) == 42 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AMemberOfAnotherRecordReadsThroughItsPointer) {
+  // A Go interface's first word is an itab or a type, as the interface is
+  // empty or not: a local a typed call's result declares an itab pointer,
+  // also assigned a type's pointer, reads the type's member through a
+  // pointer to the type.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto U32 = NdType::makeInt(4, false);
+  const auto Untyped = NdType::makePtr(NdType::makeVoid());
+  const TypeRef Type =
+      record("abi_type", {"size", "ptrbytes", "hash"}, {U64, U64, U32});
+  ASSERT_TRUE(Type);
+  const TypeRef Tab = record("itab", {"inter", "type", "hash"},
+                             {Untyped, NdType::makePtr(Type), U32});
+  ASSERT_TRUE(Tab);
+  const TypeRef Holder = record("holder", {"type"}, {NdType::makePtr(Type)});
+  ASSERT_TRUE(Holder);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("second_word", 0x401000, U64,
+               {{"h", NdType::makePtr(Holder)}, {"x", NdType::makeInt(8)}});
+  Dbg.Functions[0x402000] =
+      function("get_tab", 0x402000, NdType::makePtr(Tab), {});
+  HighFunc Second = machineFunction("second_word", 0x401000, 2);
+  Second.ReturnType = U64;
+  auto Call = HighExpr::makeCall("get_tab", 0x402000, {});
+  Call->Type = U64;
+  const auto assign = [](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    return Assign;
+  };
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, word(1),
+                                    HighExpr::makeConst(0, 8));
+  Branch.Body = {assign(1, HighExpr::makeLoad(word(0), U64))};
+  Branch.ElseBody = {assign(1, Call)};
+  Second.Body.push_back(std::move(Branch));
+  Second.Body.push_back(assign(
+      2, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, temp(1),
+                                                HighExpr::makeConst(8, 8)),
+                            U64)));
+  returnValue(Second, temp(2));
+  const std::string Source = emit({Second}, Dbg, R"c(
+struct abi_type { uint64_t size; uint64_t ptrbytes; uint32_t hash; };
+struct itab { void *inter; struct abi_type *type; uint32_t hash; };
+struct holder { struct abi_type *type; };
+)c",
+                                  {"abi_type", "itab", "holder"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+static struct abi_type type = {1, 42, 3};
+static struct itab tab = {0, &type, 7};
+struct itab *get_tab(void) { return &tab; }
+int main(void) {
+  struct holder h = {&type};
+  return second_word(&h, 1) == 42 && second_word(&h, 0) == (uintptr_t)&type
+             ? 0
+             : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AnIndexedRecordElementNeedsItsDefinition) {
+  // A record element read by index takes its member by the record's
+  // definition, which a unit that does not hold it cannot read: the
+  // element is read by its bytes.
+  using namespace typed_conversion_test;
+  const auto U32 = NdType::makeInt(4, false);
+  const auto I64 = NdType::makeInt(8);
+  const TypeRef Entry = record("entry", {"pc", "t"}, {U32, U32});
+  ASSERT_TRUE(Entry);
+  const TypeRef Queue =
+      record("queue", {"dense", "len"}, {NdType::makePtr(Entry), I64});
+  ASSERT_TRUE(Queue);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function(
+      "pc_at", 0x401000, U32, {{"q", NdType::makePtr(Queue)}, {"i", I64}});
+  HighFunc At = machineFunction("pc_at", 0x401000, 2);
+  At.ReturnType = U32;
+  returnValue(At,
+              HighExpr::makeLoad(
+                  HighExpr::makeBinop(
+                      NdOp::INT_ADD,
+                      HighExpr::makeLoad(word(0), NdType::makeInt(8, false)),
+                      HighExpr::makeBinop(NdOp::INT_MULT, word(1),
+                                          HighExpr::makeConst(8, 8))),
+                  U32));
+  const std::string Source = emit({At}, Dbg, R"c(
+struct queue { struct entry *dense; int64_t len; };
+)c",
+                                  {"queue"});
+  expectCSyntax(Source);
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  uint32_t entries[4] = {1, 2, 42, 4};
+  struct queue q = {(struct entry *)entries, 2};
+  return pc_at(&q, 1) == 42 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AnUnknownRecordValueIsAValueOfItsRecord) {
+  // A function returns the members of a record nothing recovered, as Go's
+  // tail call of a function with several results can leave it: the unknown
+  // value is the record's, whose members C can read, and reading it fails
+  // as any unknown value does.
+  const auto Word = NdType::makeInt(8, false);
+  const TypeRef Pair = NdType::makeStruct({Word, Word});
+  ASSERT_TRUE(Pair);
+  auto Unknown = HighExpr::makeUndef(16);
+  Unknown->Type = Pair;
+  HighFunc Func;
+  Func.Name = "pair_of_unknown";
+  Func.Entry = 0x401000;
+  Func.ReturnType = Pair;
+  returnValue(Func, HighExpr::makeRecord(
+                        Pair, {HighExpr::makeRecordField(Unknown, 0, 8),
+                               HighExpr::makeRecordField(Unknown, 8, 8)}));
+  const std::string Source = emitFunctions({Func});
+  EXPECT_NE(Source.find("(__builtin_trap(), (struct nd_record_"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("(__builtin_trap(), 0 "), std::string::npos) << Source;
+  expectCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, SupervisorCallsPassTypedPointersAsRegisterBits) {
@@ -45653,10 +46126,10 @@ TEST(HighCPointerAddresses, CorpusFuncLoadX86FilterThunksPrintTheirValue) {
     // Default display recovery defers native registration closure, so its
     // unstructured annotation must retain the same value at the exact thunk.
     ReadsTheLocal |=
-        Line.ends_with("__except (stack_storage.var_m20) {") ||
-        Line.ends_with("__except ((int32_t)stack_storage.var_m20) {") ||
+        Line.ends_with("__except (stack_storage->var_m20) {") ||
+        Line.ends_with("__except ((int32_t)stack_storage->var_m20) {") ||
         (Line.contains("filter @ 0x401683, handler @ 0x401687, state=1, ") &&
-         Line.ends_with("filter_value=(int32_t)stack_storage.var_m20"));
+         Line.ends_with("filter_value=(int32_t)stack_storage->var_m20"));
     ExecutesTheHandler |=
         Line.ends_with("__except (EXCEPTION_EXECUTE_HANDLER) {") ||
         (Line.contains("filter @ 0x4029BD, handler @ 0x4029C3, state=46, ") &&

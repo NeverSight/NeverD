@@ -37,16 +37,20 @@ Json Server::handle(const Json &Request) {
     Initialized = true;
     // A client whose reader is not given the host's file system asks for
     // files by name, in the experimental capability neverd.nameFiles.
-    Files.setNaming(truthy(
+    const bool Naming = truthy(
         member(member(member(Params["capabilities"], "experimental"), "neverd"),
-               "nameFiles")));
+               "nameFiles"));
+    Files.setNaming(Naming);
     // A client of the previous revision gets it: every result is the same.
     const auto &Requested = Params["protocolVersion"];
+    Json Capabilities{{"tools", Json::object()}, {"resources", Json::object()}};
+    // Said back, so the client knows its answers name files.
+    if (Naming)
+      Capabilities["experimental"] = {{"neverd", {{"nameFiles", true}}}};
     return {{"protocolVersion", Requested == "2025-06-18"
                                     ? Requested
                                     : Json(std::string(ProtocolVersion))},
-            {"capabilities",
-             {{"tools", Json::object()}, {"resources", Json::object()}}},
+            {"capabilities", std::move(Capabilities)},
             {"serverInfo", {{"name", "neverd-mcp"}, {"version", "0.2.0"}}}};
   }
   if (Method == "ping")

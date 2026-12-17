@@ -460,24 +460,7 @@ public:
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
   ReturnStackFailure returnStackFailure() const { return FailedReturn; }
   va_t unprovedStackAt() const {
-    if (UnbalancedCallAt != InvalidVA)
-      return UnbalancedCallAt;
-    if (ConflictAt != InvalidVA)
-      return ConflictAt;
-    if (!AllowSymbolicStack || FailedReturn == ReturnStackFailure::None)
-      return InvalidVA;
-    // Pending cleanups can still depend on the return. In that case
-    // require an independent effect outside the disputed stack.
-    if (!Body->Unknowns.empty())
-      return Body->hasIndependentEffect(Values, false) ? InstructionAt
-                                                       : InvalidVA;
-    // A later arm may not have been evaluated yet. The shorter listing
-    // must prove its effects again, without quoting the return.
-    if (Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true) ||
-        (FailedReturn == ReturnStackFailure::Displaced &&
-         preparedRegister(true) != UINT32_MAX))
-      return InstructionAt;
-    return InvalidVA;
+    return UnbalancedCallAt != InvalidVA ? UnbalancedCallAt : ConflictAt;
   }
   bool hasUnbalancedCallee() const { return UnbalancedCallAt != InvalidVA; }
 
@@ -673,9 +656,8 @@ private:
   /// The function's first landing pad no path reaches, whose entry values
   /// of the exception object and selector every such pad starts with.
   uint32_t FirstLandingPad = NoBlock;
-  std::vector<uint32_t> Touched;
-  /// The cells of Touched, a bit each: the block's end reads them in order
-  /// from these rather than sorting the list.
+  /// The block's touched cells. Visit in register order on success and
+  /// discard all of them on failure, including partial writes.
   std::vector<uint64_t> TouchedBits;
   /// When a call last wrote \p Cell, in the block's count of writes and
   /// calls, or zero; and that call.
@@ -818,6 +800,7 @@ private:
   bool AllowSymbolicStack = false;
   uint32_t preparedRegister(bool IncludeSaved = false) const;
   void recordRegisterWriter();
+  bool canStopBeforeReturn() const;
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself

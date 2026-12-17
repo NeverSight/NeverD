@@ -68,6 +68,9 @@ HarnessController::HarnessController(QString directory, QObject *parent)
     : QObject(parent), DataDirectory(std::move(directory)) {
   connect(this, &HarnessController::conversationChanged, this,
           &HarnessController::messagesChanged);
+  // Also emitted when the main conversation or project changes.
+  connect(this, &HarnessController::sideChatChanged, this,
+          [this] { discardInactiveCompactions(false); });
   StreamTimer.setSingleShot(true);
   StreamTimer.setInterval(model_limits::kStreamUiUpdateMs);
   connect(&StreamTimer, &QTimer::timeout, this,
@@ -78,9 +81,11 @@ HarnessController::HarnessController(QString directory, QObject *parent)
     for (const auto &session : dirty) {
       const auto *project = findProject(session.ProjectId);
       QString error;
-      if (project &&
-          !ProjectStore::saveConversation(
-              *project, Conversations.value(session), error, session.Id)) {
+      if (project && !ProjectStore::saveConversation(
+                         *project,
+                         ResearchRuntime::autosave(Conversations.value(session),
+                                                   Runtimes.value(session)),
+                         error, session.Id)) {
         if (auto *runtime = Runtimes.value(session))
           runtime->cancel();
         emit operationError(error);
@@ -270,6 +275,9 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   QJsonObject conversation;
   if (!ProjectStore::readConversation(project, conversation, error, id))
     return false;
+  QString recoveryError;
+  if (!ResearchRuntime::recoverChat(project, id, conversation, recoveryError))
+    emit operationError(recoveryError);
   auto messages = conversation["messages"].toArray();
   bool interrupted = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -364,14 +372,18 @@ bool HarnessController::flush(QString &error) {
   if (!DraftDirty)
     return true;
   const auto *project = findProject(ActiveId);
-  if (project && !ProjectStore::saveConversation(*project, activeConversation(),
-                                                 error, activeSession().Id))
+  if (project && !ProjectStore::saveConversation(
+                     *project,
+                     ResearchRuntime::autosave(activeConversation(),
+                                               Runtimes.value(activeSession())),
+                     error, activeSession().Id))
     return false;
   DraftDirty = false;
   return true;
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  discardInactiveCompactions(true);
   cancelModelContext();
   cancelModelList();
   MemoryTimer.stop();
@@ -614,8 +626,11 @@ bool HarnessController::removeProject(const QString &directory,
       for (const auto &id : SessionIndexes.value(project.Id).Ids)
         pauseSessionGoal({project.Id, id});
       if (project.Id == ActiveId && DraftDirty &&
-          !ProjectStore::saveConversation(project, activeConversation(), error,
-                                          activeSession().Id))
+          !ProjectStore::saveConversation(
+              project,
+              ResearchRuntime::autosave(activeConversation(),
+                                        Runtimes.value(activeSession())),
+              error, activeSession().Id))
         unsaved = error;
       for (const auto &chat : projectSideChatIds(project.Id))
         if (!SideChats.value(project.Id + '/' + chat)->flush(error))
@@ -657,6 +672,59 @@ bool HarnessController::removeProject(const QString &directory,
                            "records could not be deleted: %1")
                             .arg(QDir::toNativeSeparators(state)));
   return true;
+}
+
+QString HarnessController::sessionMarkdown(const QString &projectId,
+                                           const QString &sessionId,
+                                           const QString &sideChatId) {
+  // Use the live transcript, including unflushed replies. Exporting a sidebar
+  // row must not activate that conversation or change the current draft.
+  const SessionKey session{projectId, sessionId};
+  const auto conversation = Conversations.constFind(session);
+  if (conversation == Conversations.cend() ||
+      (!sideChatId.isEmpty() &&
+       !SideChatIds.value(session).contains(sideChatId))) {
+    emit operationError(tr("This conversation is no longer available."));
+    return {};
+  }
+  const auto *side = sideChatId.isEmpty()
+                         ? nullptr
+                         : SideChats.value(projectId + '/' + sideChatId);
+  const auto entries =
+      side ? side->transcript() : conversation->value("messages").toArray();
+  if (entries.isEmpty()) {
+    emit operationError(tr("There are no messages to export."));
+    return {};
+  }
+
+  const auto title = side ? side->title() : conversationTitle(*conversation);
+  QString markdown = "# " + (title.isEmpty() ? "NeverD Harness" : title) + '\n';
+  for (const auto &entry : entries) {
+    const auto message = entry.toObject();
+    QString author = "NeverD";
+    if (message["role"] == "user")
+      author = message["goalId"].toString().isEmpty()
+                   ? QCoreApplication::translate("ChatTranscript", "You")
+                   : QCoreApplication::translate("ChatTranscript", "Goal");
+    else if (const int round = message["goalRound"].toInt(); round > 0)
+      author = QCoreApplication::translate("ChatTranscript",
+                                           "NeverD · Goal round %1")
+                   .arg(round);
+    if (message["inherited"].toBool())
+      author = QCoreApplication::translate("ChatTranscript",
+                                           "%1 · Main conversation")
+                   .arg(author);
+    if (message["edited"].toBool())
+      author += " · " + QCoreApplication::translate("ChatTranscript", "Edited");
+    markdown += "\n## " + author + " · " + message["createdAt"].toString();
+    const auto status = message["status"].toString();
+    if (status != "saved" && status != "succeeded")
+      markdown += " · " + status;
+    markdown += "\n\n";
+    markdown += message["text"].toString();
+    markdown += '\n';
+  }
+  return markdown;
 }
 
 bool HarnessController::archiveSession(const QString &projectId,
@@ -1140,11 +1208,25 @@ void HarnessController::relocateObject(const QString &projectId,
                                  "try again."));
           return;
         }
+        const auto *bound = findObject(*target, objectId);
+        if (!bound)
+          return;
+        const auto previous = bound->Path;
         QString error;
         if (!ProjectStore::relocateObject(*target, objectId, result, error)) {
           emit operationError(error);
           return;
         }
+        // The asserted function modes and the user's names live in the
+        // NeverD project beside the file, which a move may leave behind.
+        QStringList carried;
+        QString carryError;
+        if (!ProjectStore::carryNeverDProject(previous, result.Path, carried,
+                                              carryError))
+          emit operationError(
+              tr("The file was relocated, but its NeverD project files "
+                 "stayed beside the old location: %1")
+                  .arg(carryError));
         for (const auto &id : SessionIndexes.value(projectId).Ids)
           if (auto *runtime = Runtimes.value({projectId, id}))
             runtime->retireEngines();
@@ -1160,9 +1242,12 @@ void HarnessController::relocateObject(const QString &projectId,
           emit operationError(error);
         emit workspaceChanged();
         emit objectChanged();
-        emit notice(
-            tr("File relocated. The object's memory and conversations are "
-               "kept."));
+        emit notice(carried.isEmpty()
+                        ? tr("File relocated. The object's memory and "
+                             "conversations are kept.")
+                        : tr("File relocated. The object's memory, "
+                             "conversations and NeverD project files are "
+                             "kept."));
       });
   watcher->setFuture(
       QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));

@@ -18,9 +18,9 @@ constexpr unsigned x86EnterNestingLevel(uint64_t Immediate) {
   return Immediate & 31;
 }
 
-/// CS and SS carry only a selector. Slot spacing still uses the operand
-/// width for every entry of a far or interrupt return frame.
-constexpr uint16_t x86ReturnFrameLoadBytes(unsigned Index, uint16_t SlotBytes) {
+/// RETF and IRET advance by a whole frame slot, but CS and SS only read
+/// the selector. The other bytes may still hold unrelated stack data.
+constexpr uint16_t x86ReturnFieldReadSize(unsigned Index, uint16_t SlotBytes) {
   return Index == 1 || Index == 4 ? 2 : SlotBytes;
 }
 

@@ -33,3 +33,21 @@ int flags_walk(int count) {
   }
   return flags_sum(list) + flags_sum(&list[1]) + flags_mode(list[2]);
 }
+
+// A pointer stored whole into an integer member, which C converts only by a
+// cast, and a byte array moved as one 16-byte value, which C neither reads
+// nor assigns as one value.
+struct Slot {
+  unsigned long addr;
+  unsigned char tag[16];
+};
+
+__attribute__((noinline)) void slot_set(struct Slot *s, void *p) {
+  s->addr = (unsigned long)p;
+}
+
+typedef unsigned char Bytes16 __attribute__((vector_size(16)));
+
+__attribute__((noinline)) void slot_move(struct Slot *d, const struct Slot *s) {
+  *(Bytes16 *)d->tag = *(const Bytes16 *)s->tag;
+}

@@ -474,6 +474,87 @@ private slots:
     QVERIFY(!ball->isHidden() && panel->isHidden());
   }
 
+  void launcherUsesASingleSurface_data() {
+    QTest::addColumn<int>("mode");
+    QTest::newRow("dark") << int(Theme::Mode::Dark);
+    QTest::newRow("light") << int(Theme::Mode::Light);
+    QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
+    QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+  }
+  void launcherUsesASingleSurface() {
+    QFETCH(int, mode);
+    const ScopedTestSettings settings("HarnessLauncherAppearance");
+    QVERIFY(settings.isValid());
+    // Mixed CJK/Latin is the original crowded label.
+    QSettings().setValue("ui/language", "zh-CN");
+    auto &theme = Theme::instance();
+    const auto previous = theme.mode();
+    const auto restore = qScopeGuard([&] {
+      theme.setMode(previous);
+      theme.apply();
+    });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    Session session(QStringLiteral(TEST_WORKER));
+    QWidget window;
+    GuiPluginUiHost host(
+        window, session, [&] { return window.rect(); }, [](const auto &) {});
+    window.resize(800, 560);
+    window.show();
+    ActionRegistry registry;
+    AnalysisPlugins plugins(session, registry, nullptr,
+                            QStringLiteral(TEST_HARNESS_UI), &host);
+    auto *button = window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    QVERIFY(button);
+    QTRY_VERIFY(button->isVisible() && button->width() > button->height());
+    QVERIFY(button->height() >= 44);
+    QCOMPARE(button->focusPolicy(), Qt::TabFocus);
+    button->clearFocus();
+    button->setAttribute(Qt::WA_UnderMouse, false);
+    const auto capture = [&](const char *state) {
+      const auto image = button->grab().toImage();
+      const auto dir = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+      if (!dir.isEmpty()) {
+        const auto file =
+            QString("%1-%2.png").arg(QTest::currentDataTag(), state);
+        if (!QDir().mkpath(dir) || !image.save(QDir(dir).filePath(file)))
+          QTest::qFail("Could not capture launcher", __FILE__, __LINE__);
+      }
+      return image;
+    };
+    const auto idle = capture("idle");
+    const auto at = [&](int x, int y) {
+      return idle.pixelColor(qRound(x * idle.devicePixelRatio()),
+                             qRound(y * idle.devicePixelRatio()));
+    };
+    const int middle = button->height() / 2;
+    // The gap around the glyph and the trailing padding share one fill.
+    QCOMPARE(at(10, middle), at(button->width() - 10, middle));
+    bool glyph = false;
+    for (int x = 16; x < 32; ++x)
+      for (int y = middle - 8; y < middle + 8; ++y)
+        glyph |= at(x, y) != at(10, middle);
+    QVERIFY(glyph);
+    button->setAttribute(Qt::WA_UnderMouse, true);
+    QVERIFY(capture("hover") != idle);
+    button->setAttribute(Qt::WA_UnderMouse, false);
+    button->setChecked(true);
+    QVERIFY(capture("open") != idle);
+    button->setChecked(false);
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    // Automatic focus on startup must not put a ring back around the
+    // launcher. The same control reached with Tab needs that ring.
+    button->clearFocus();
+    button->setFocus(Qt::ActiveWindowFocusReason);
+    QTRY_VERIFY(button->hasFocus());
+    QCOMPARE(capture("activation"), idle);
+    button->clearFocus();
+    button->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(button->hasFocus());
+    QVERIFY(capture("focus") != idle);
+  }
+
   void launcherDragsWithoutClickingAndKeepsPanelInBounds() {
     const ScopedTestSettings settings("HarnessLauncherDrag");
     QVERIFY(settings.isValid());

@@ -342,6 +342,16 @@ private:
   /// The portable scalar spelling shared by ABI graphs and C declarations.
   /// Holds Mutex.
   const types::TypeSpeller &portablePrototypeSpeller() const;
+  /// The library of the system whose headers a unit includes, which names
+  /// some records by a typedef alone; null where none of the headers is a
+  /// system's.
+  const types::TypeLibrary *systemTypes() const;
+  /// Whether \p Declaration names by its tag a record the system's header
+  /// names by a typedef alone (`typedef struct {...} __sigset_t;`): no
+  /// header declares that tag, so beside the header `struct __sigset_t` is
+  /// another, incomplete type.  definitions() has a unit spell such a record
+  /// by the typedef (CRecordDefinitions::HeaderTypedefs).
+  bool namesTypedefOnlyTag(llvm::StringRef Declaration) const;
   /// Converts and identifies the prototype, including scalar spellings.
   /// Both ABI queries and emitted declarations use this validation. Holds
   /// Mutex.

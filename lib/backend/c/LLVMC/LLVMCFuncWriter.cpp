@@ -3257,6 +3257,16 @@ void LLVMCWriter::checkJoinCallRead(const llvm::PHINode &Phi) {
   }
 }
 
+bool LLVMCWriter::precedesInLayout(const llvm::BasicBlock *Earlier,
+                                   const llvm::BasicBlock *Later) const {
+  if (!Earlier || !Later || Earlier->getParent() != Later->getParent())
+    return false;
+  const auto A = BlockLayout.find(Earlier);
+  const auto B = BlockLayout.find(Later);
+  return A != BlockLayout.end() && B != BlockLayout.end() &&
+         A->second < B->second;
+}
+
 void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   DeferredUnknownFlags.clear();
   ObservedKnownBits.clear();
@@ -3363,6 +3373,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   SlotReadAtUses.clear();
   forgetReadCrossings();
   FrameRecord = false;
+  IndirectFrameRecord = false;
   FrameRecordName.clear();
   OverlappingFrameAccessOffsets.clear();
   FrameAccessExtents.clear();
@@ -3690,7 +3701,7 @@ void LLVMCWriter::bindDebugArguments(const llvm::Function &Fn) {
   // every argument keeps its machine name then.
   std::set<std::string> Spelled;
   for (const DebugParamBinding &Binding : ArgDebugBindings) {
-    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding));
+    ArgDebugNames.push_back(debugParamName(*DebugFn, Binding, Dbg));
     if (!ArgDebugNames.back().empty() &&
         !Spelled.insert(ArgDebugNames.back()).second) {
       ArgDebugNames.assign(ArgDebugBindings.size(), {});
@@ -3836,7 +3847,12 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
     const bool Record = Type->Pointee->Kind == NdTypeKind::Struct &&
                         !Type->Pointee->SourceName.empty() &&
                         !cNamedTypeSpelling(Type->Pointee->SourceName).empty();
-    if (ProgramMain || Record || SameWidth(Type, Arg.getType()))
+    // A pointer C cannot spell, as one to a record its debug information
+    // names by a typedef alone and describes only by its size here, keeps
+    // the machine's type, as the result does: spelling it failed the whole
+    // function.
+    if ((ProgramMain || Record || SameWidth(Type, Arg.getType())) &&
+        hasCSpelling(Type))
       Types.Parameters[Arg.getArgNo()] = Project(Type, Arg.getType());
   }
   if (!Selected)
@@ -6359,15 +6375,7 @@ LLVMCWriter::elseBodyFallsIntoNext(const llvm::BasicBlock *From,
   const auto *Br = llvm::dyn_cast<llvm::UncondBrInst>(Else->getTerminator());
   if (!Br || Br->getSuccessor(0) == Else)
     return nullptr;
-  bool SeenFrom = false;
-  bool ElseAfter = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (&BB == From)
-      SeenFrom = true;
-    else if (SeenFrom && &BB == Else)
-      ElseAfter = true;
-  }
-  if (!ElseAfter)
+  if (!precedesInLayout(From, Else))
     return nullptr;
   if (joinPrintsNext(From, Else))
     return nullptr;
@@ -6421,15 +6429,7 @@ LLVMCWriter::straightLineTrueArm(const llvm::BasicBlock *From,
              !llvm::isa<llvm::UnreachableInst>(Term)) {
     return nullptr;
   }
-  bool SeenFrom = false;
-  bool ThenAfter = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (&BB == From)
-      SeenFrom = true;
-    else if (SeenFrom && &BB == Then)
-      ThenAfter = true;
-  }
-  if (!ThenAfter)
+  if (!precedesInLayout(From, Then))
     return nullptr;
   // The block that already prints next stays in place so the false edge can
   // fall into it.
@@ -6522,21 +6522,13 @@ bool LLVMCWriter::singleEntryUncondTail(
       return false;
     }
     bool Printed = false;
-    bool After = false;
-    bool SeenFrom = false;
     for (const llvm::Instruction &Inst : *Cur) {
       if (Inst.isTerminator() || llvm::isa<llvm::AllocaInst>(Inst))
         continue;
       if (instructionIsPrinted(Inst))
         Printed = true;
     }
-    for (const llvm::BasicBlock &BB : *From->getParent()) {
-      if (&BB == From)
-        SeenFrom = true;
-      else if (SeenFrom && &BB == Cur)
-        After = true;
-    }
-    if (!Printed || !After) {
+    if (!Printed || !precedesInLayout(From, Cur)) {
       Chain.clear();
       return false;
     }
@@ -7282,16 +7274,8 @@ bool LLVMCWriter::conditionChainElse(
         }
         const auto *Out =
             llvm::dyn_cast<llvm::UncondBrInst>(ContEdge->getTerminator());
-        bool Later = false;
-        bool SeenCur = false;
-        for (const llvm::BasicBlock &BB : *Cur->getParent()) {
-          if (&BB == Cur)
-            SeenCur = true;
-          else if (SeenCur && &BB == ContEdge)
-            Later = true;
-        }
-        if (!Phi && Printed && Later && Out && Out->getSuccessor(0) &&
-            Out->getSuccessor(0) != ContEdge &&
+        if (!Phi && Printed && precedesInLayout(Cur, ContEdge) && Out &&
+            Out->getSuccessor(0) && Out->getSuccessor(0) != ContEdge &&
             !edgePrintsPhiCopy(ContEdge, Out->getSuccessor(0)))
           Body = ContEdge;
       }
@@ -7357,15 +7341,7 @@ bool LLVMCWriter::conditionChainElse(
     }
     if (Preds == 0)
       return false;
-    bool SeenFrom = false;
-    bool DefAfter = false;
-    for (const llvm::BasicBlock &BB : *From->getParent()) {
-      if (&BB == From)
-        SeenFrom = true;
-      else if (SeenFrom && &BB == Default)
-        DefAfter = true;
-    }
-    if (!DefAfter)
+    if (!precedesInLayout(From, Default))
       return false;
     Def = Default;
     return true;
@@ -7539,15 +7515,7 @@ LLVMCWriter::straightLineFalseSkip(const llvm::BasicBlock *From,
   } else if (!llvm::isa<llvm::ReturnInst>(Term)) {
     return nullptr;
   }
-  bool SeenFrom = false;
-  bool ElseAfter = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (&BB == From)
-      SeenFrom = true;
-    else if (SeenFrom && &BB == Else)
-      ElseAfter = true;
-  }
-  if (!ElseAfter)
+  if (!precedesInLayout(From, Else))
     return nullptr;
   // A nested branch whose false edge is this skip target still belongs
   // inside the inverted if. Its straight true arm is not the next block.
@@ -7608,13 +7576,8 @@ LLVMCWriter::straightLineFalseSkip(const llvm::BasicBlock *From,
       FoldedJoinArms.insert(Arm);
       const llvm::BasicBlock *Want = printBranchTarget(Then);
       bool NextIsThen = false;
-      bool SeenFrom = false;
-      for (const llvm::BasicBlock &BB : *From->getParent()) {
-        if (!SeenFrom) {
-          if (&BB == From)
-            SeenFrom = true;
-          continue;
-        }
+      for (const auto &BB : llvm::make_range(std::next(From->getIterator()),
+                                             From->getParent()->end())) {
         if (FoldedJoinArms.count(&BB) || InlinedFallthroughBlocks.count(&BB))
           continue;
         if (&BB != &From->getParent()->getEntryBlock() && llvm::pred_empty(&BB))
@@ -7812,12 +7775,6 @@ bool LLVMCWriter::exclusiveSkipElseIf(
   if (!FromBr || FromBr->getSuccessor(0) == FromBr->getSuccessor(1))
     return false;
 
-  auto After = [&](const llvm::BasicBlock *Earlier,
-                   const llvm::BasicBlock *Later) {
-    if (!Earlier || !Later || Earlier->getParent() != Later->getParent())
-      return false;
-    return BlockLayout.lookup(Earlier) < BlockLayout.lookup(Later);
-  };
   auto BadBlock = [&](const llvm::BasicBlock *BB) {
     if (!BB || BB->isLandingPad() || isCatchPadBlock(*BB) || hasCleanupPad(*BB))
       return true;
@@ -7984,7 +7941,7 @@ bool LLVMCWriter::exclusiveSkipElseIf(
             return false;
           if (InlinedFallthroughBlocks.count(Cand))
             continue;
-          if (LayoutLimit && !After(Cand, LayoutLimit))
+          if (LayoutLimit && !precedesInLayout(Cand, LayoutLimit))
             continue;
           In.insert(Cand);
           Grew = true;
@@ -8017,7 +7974,8 @@ bool LLVMCWriter::exclusiveSkipElseIf(
             Ok = false;
             break;
           }
-          if (Any && Ok && (!LayoutLimit || After(Succ, LayoutLimit)))
+          if (Any && Ok &&
+              (!LayoutLimit || precedesInLayout(Succ, LayoutLimit)))
             Extra.push_back(Succ);
         }
       }
@@ -8112,7 +8070,7 @@ bool LLVMCWriter::exclusiveSkipElseIf(
     if (LayoutLimit) {
       llvm::SmallVector<const llvm::BasicBlock *, 16> Drop;
       for (const llvm::BasicBlock *BB : In)
-        if (!After(Header, BB) || !After(BB, LayoutLimit))
+        if (!precedesInLayout(Header, BB) || !precedesInLayout(BB, LayoutLimit))
           Drop.push_back(BB);
       for (const llvm::BasicBlock *BB : Drop)
         In.erase(BB);
@@ -8178,13 +8136,13 @@ bool LLVMCWriter::exclusiveSkipElseIf(
   };
   auto LayoutOk = [&](const llvm::BasicBlock *Header, const ArmInfo &Arm,
                       const llvm::BasicBlock *Limit) {
-    if (!Limit || !After(Header, Limit))
+    if (!Limit || !precedesInLayout(Header, Limit))
       return false;
     for (const llvm::BasicBlock *BB : Arm.Hops)
-      if (!After(Header, BB) || !After(BB, Limit))
+      if (!precedesInLayout(Header, BB) || !precedesInLayout(BB, Limit))
         return false;
     for (const llvm::BasicBlock *BB : Arm.Blocks)
-      if (!After(Header, BB) || !After(BB, Limit))
+      if (!precedesInLayout(Header, BB) || !precedesInLayout(BB, Limit))
         return false;
     return true;
   };
@@ -8524,12 +8482,13 @@ bool LLVMCWriter::exclusiveSkipElseIf(
                     BadBlock(Miss)))
         break;
       const llvm::BasicBlock *Limit = Last ? Fall : Miss;
-      if (!LayoutOk(Conds.back(), Arm, Limit) || !After(Conds.front(), Limit))
+      if (!LayoutOk(Conds.back(), Arm, Limit) ||
+          !precedesInLayout(Conds.front(), Limit))
         break;
       if (Arm.Blocks.count(Miss) ||
           Arm.Blocks.count(Fall) && Fall != Miss && Arm.Blocks.count(Fall))
         break;
-      if (!Last && !After(Arm.Start, Miss))
+      if (!Last && !precedesInLayout(Arm.Start, Miss))
         break;
       if (Done.Tail && Done.Tail != Fall)
         break;
@@ -8674,13 +8633,8 @@ bool LLVMCWriter::exclusiveSkipElseIf(
       continue;
     return false;
   }
-  bool SeenFrom = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (!SeenFrom) {
-      if (&BB == From)
-        SeenFrom = true;
-      continue;
-    }
+  for (const auto &BB : llvm::make_range(std::next(From->getIterator()),
+                                         From->getParent()->end())) {
     if (OwnedSet.count(&BB) || HeaderSet.count(&BB) || ElidedSet.count(&BB) ||
         isPrintPassthrough(&BB) || InlinedFallthroughBlocks.count(&BB) ||
         FoldedJoinArms.count(&BB) || ConditionChainBodies.count(&BB) ||
@@ -8899,19 +8853,6 @@ bool LLVMCWriter::regionBeforeSkipTarget(
   if (!SkipTarget || SkipTarget == Else || SkipTarget == From ||
       edgePrintsPhiCopy(From, FromBr->getSuccessor(0)))
     return false;
-  auto Before = [](const llvm::BasicBlock *Earlier,
-                   const llvm::BasicBlock *Later) {
-    if (!Earlier || !Later || Earlier->getParent() != Later->getParent())
-      return false;
-    bool SeenEarlier = false;
-    for (const llvm::BasicBlock &BB : *Earlier->getParent()) {
-      if (&BB == Earlier)
-        SeenEarlier = true;
-      if (&BB == Later)
-        return SeenEarlier && &BB != Earlier;
-    }
-    return false;
-  };
   // A pure skip that the or-chain already inlined is not the printed body.
   // Follow it only when the header reaches the skip through a passthrough
   // and the skip itself is not the shared assign those skips jump to.
@@ -8946,7 +8887,8 @@ bool LLVMCWriter::regionBeforeSkipTarget(
   }
   if (!RegionStart || RegionStart == SkipTarget || RegionStart == From ||
       !joinPrintsNext(From, RegionStart) ||
-      edgePrintsPhiCopy(From, RegionStart) || !Before(RegionStart, SkipTarget))
+      edgePrintsPhiCopy(From, RegionStart) ||
+      !precedesInLayout(RegionStart, SkipTarget))
     return false;
   {
     // A true edge that is already a conditional region is printed by that
@@ -8984,11 +8926,11 @@ bool LLVMCWriter::regionBeforeSkipTarget(
     // This region is printed in function layout, starting at RegionStart.
     // An earlier target has already been printed or would precede the region's
     // entry. Moving it here duplicates labels and can execute the wrong block.
-    if (Cur != RegionStart && !Before(RegionStart, Cur))
+    if (Cur != RegionStart && !precedesInLayout(RegionStart, Cur))
       return false;
     // An empty hop, or a single-entry block with real instructions, may be
     // laid out after the shared exit and still fall into a block before it.
-    const bool LateFromRegion = !Before(Cur, SkipTarget) &&
+    const bool LateFromRegion = !precedesInLayout(Cur, SkipTarget) &&
                                 Cur->getSinglePredecessor() &&
                                 In.count(Cur->getSinglePredecessor());
     const bool LateFallthrough = LateFromRegion && isPrintPassthrough(Cur);
@@ -9003,7 +8945,7 @@ bool LLVMCWriter::regionBeforeSkipTarget(
         ::neverd::limits::backend::
             kLLVMCFuncWriterLLVMCWriterRegionBeforeSkipTargetInSizeLimit)
       return false;
-    if (!Before(Cur, SkipTarget) && !LateFallthrough && !LateBody &&
+    if (!precedesInLayout(Cur, SkipTarget) && !LateFallthrough && !LateBody &&
         !LateCond && !LateUnreachable)
       continue;
     if (Cur->isLandingPad() || isCatchPadBlock(*Cur) || hasCleanupPad(*Cur))
@@ -9021,7 +8963,7 @@ bool LLVMCWriter::regionBeforeSkipTarget(
       if (Succ == SkipTarget || printBranchTarget(Succ) == SkipTarget ||
           SkipChain.count(Succ))
         continue;
-      if (!Before(Succ, SkipTarget)) {
+      if (!precedesInLayout(Succ, SkipTarget)) {
         const bool HopOk =
             Cur == RegionStart && Succ->getSinglePredecessor() == Cur &&
             !edgePrintsPhiCopy(Cur, Succ) && !Succ->isLandingPad() &&
@@ -9030,9 +8972,10 @@ bool LLVMCWriter::regionBeforeSkipTarget(
             llvm::dyn_cast<llvm::UncondBrInst>(Succ->getTerminator());
         const llvm::BasicBlock *HopSucc =
             HopBr ? HopBr->getSuccessor(0) : nullptr;
-        const bool HopTargetOk =
-            HopSucc && Before(Cur, HopSucc) && Before(HopSucc, SkipTarget) &&
-            HopSucc != From && !edgePrintsPhiCopy(Succ, HopSucc);
+        const bool HopTargetOk = HopSucc && precedesInLayout(Cur, HopSucc) &&
+                                 precedesInLayout(HopSucc, SkipTarget) &&
+                                 HopSucc != From &&
+                                 !edgePrintsPhiCopy(Succ, HopSucc);
         if (HopOk && HopTargetOk &&
             ((isPrintPassthrough(Succ) && joinPrintsNext(Cur, Succ)) ||
              (!isPrintPassthrough(Succ) && joinPrintsNext(Cur, HopSucc))))
@@ -9047,9 +8990,11 @@ bool LLVMCWriter::regionBeforeSkipTarget(
             const llvm::BasicBlock *FalseT =
                 printBranchTarget(CondHop->getSuccessor(1));
             const llvm::BasicBlock *WorkEdge = nullptr;
-            if (TrueT == SkipTarget && FalseT && Before(FalseT, SkipTarget))
+            if (TrueT == SkipTarget && FalseT &&
+                precedesInLayout(FalseT, SkipTarget))
               WorkEdge = FalseT;
-            else if (FalseT == SkipTarget && TrueT && Before(TrueT, SkipTarget))
+            else if (FalseT == SkipTarget && TrueT &&
+                     precedesInLayout(TrueT, SkipTarget))
               WorkEdge = TrueT;
             const auto *WorkBr = WorkEdge ? llvm::dyn_cast<llvm::UncondBrInst>(
                                                 WorkEdge->getTerminator())
@@ -9076,7 +9021,7 @@ bool LLVMCWriter::regionBeforeSkipTarget(
                 continue;
               AnySucc = true;
               if (Next == SkipTarget || printBranchTarget(Next) == SkipTarget ||
-                  Before(Next, SkipTarget))
+                  precedesInLayout(Next, SkipTarget))
                 continue;
               const llvm::Instruction *NextTerm = Next->getTerminator();
               if (NextTerm && llvm::isa<llvm::UnreachableInst>(NextTerm))
@@ -9288,20 +9233,7 @@ bool LLVMCWriter::laterTrueArmJoinsFallthrough(
       Join->getParent() != From->getParent())
     return false;
   Arm = Body;
-  auto Before = [](const llvm::BasicBlock *Earlier,
-                   const llvm::BasicBlock *Later) {
-    if (!Earlier || !Later || Earlier->getParent() != Later->getParent())
-      return false;
-    bool SeenEarlier = false;
-    for (const llvm::BasicBlock &BB : *Earlier->getParent()) {
-      if (&BB == Earlier)
-        SeenEarlier = true;
-      if (&BB == Later)
-        return SeenEarlier && &BB != Earlier;
-    }
-    return false;
-  };
-  if (!Before(Else, Join))
+  if (!precedesInLayout(Else, Join))
     return false;
 
   llvm::SmallPtrSet<const llvm::BasicBlock *, 32> In;
@@ -9324,11 +9256,12 @@ bool LLVMCWriter::laterTrueArmJoinsFallthrough(
     for (const llvm::Instruction &Inst : *Cur)
       if (llvm::isa<llvm::PHINode>(&Inst))
         return false;
-    if (!Before(Cur, Join)) {
+    if (!precedesInLayout(Cur, Join)) {
       const llvm::BasicBlock *ArmJoin = straightAssignArmJoin(Cur);
       if (!ArmJoin || ArmJoin == Cur)
         return false;
-      if (ArmJoin != Join && !Before(ArmJoin, Join) && ArmJoin != Else)
+      if (ArmJoin != Join && !precedesInLayout(ArmJoin, Join) &&
+          ArmJoin != Else)
         return false;
       const auto *SideBr = llvm::dyn_cast<llvm::UncondBrInst>(Term);
       if (!SideBr || printBranchTarget(SideBr->getSuccessor(0)) != ArmJoin)
@@ -9403,7 +9336,7 @@ bool LLVMCWriter::laterTrueArmJoinsFallthrough(
   for (const llvm::BasicBlock *BB : In) {
     if (SideSet.count(BB))
       continue;
-    if (!Before(BB, Join))
+    if (!precedesInLayout(BB, Join))
       return false;
     for (const llvm::Instruction &Inst : *BB) {
       const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
@@ -9523,13 +9456,8 @@ bool LLVMCWriter::uncondBranchFallsIntoEHBoundary(
   if (!From || !To || !EHBoundaryBlocks.count(To) || !From->getParent() ||
       To->getParent() != From->getParent() || EHMainBlock != From)
     return false;
-  bool SeenFrom = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (!SeenFrom) {
-      if (&BB == From)
-        SeenFrom = true;
-      continue;
-    }
+  for (const auto &BB : llvm::make_range(std::next(From->getIterator()),
+                                         From->getParent()->end())) {
     if (&BB == To)
       return true;
     // Only blocks held for the later handler clause may intervene.  Any
@@ -9797,13 +9725,8 @@ bool LLVMCWriter::redundantLoopElseContinue(const llvm::BasicBlock *From,
   }
   if (!Reached)
     return false;
-  bool SeenFrom = false;
-  for (const llvm::BasicBlock &BB : *From->getParent()) {
-    if (!SeenFrom) {
-      if (&BB == From)
-        SeenFrom = true;
-      continue;
-    }
+  for (const auto &BB : llvm::make_range(std::next(From->getIterator()),
+                                         From->getParent()->end())) {
     if (IsLatch(&BB) || InlinedFallthroughBlocks.count(&BB) ||
         FoldedJoinArms.count(&BB) || DuplicatedAssignBlocks.count(&BB) ||
         ConditionChainBodies.count(&BB) || isPrintPassthrough(&BB))
@@ -10232,7 +10155,9 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
               !isThisFieldValueHome(AI)) &&
             !isJoinCallArgAlloca(AI) && !allocaHasPrintedLoad(AI))
           continue;
-        auto AllocName = getName(AI);
+        auto AllocName = IndirectFrameRecord && AI == SyntheticFrame
+                             ? FrameRecordName
+                             : getName(AI);
         // Same rule as instruction temps: an alloca declared for a load that
         // the statement walk never prints is not a live local.
         CallDeclNames.push_back(AllocName);
@@ -11585,6 +11510,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       llvm::any_of(BlockScopes->Clauses, [](const auto &Entry) {
         return Entry.second.Cleanup != nullptr;
       });
+  IndirectFrameRecord =
+      Win32HandlerCleanup && FrameRecord &&
+      SyntheticFrame->getAlign().value() == kSyntheticStackAlignment &&
+      Analysis.RawFrameAllocas.size() == 1;
   if (Win32HandlerCleanup)
     for (const auto &[BB, Chain] : BlockScopes->Protected) {
       if (Chain.empty())
@@ -12172,11 +12101,13 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   const size_t DeclInsertPos = Buffered.size();
   emitFunctionDecls(Fn);
   writeLabelTables(Fn);
-  // A Win32 exception continuation can resume with different nonvolatile
-  // registers. A leaf with no aligned frame would otherwise return the
-  // dispatcher's ESI to a caller that still holds its frame base there.
-  if (Win32HandlerCleanup && !FrameRecord && Analysis.RawFrameAllocas.empty() &&
-      Analysis.RawFrameLocations.empty())
+  // A Win32 exception continuation can resume with the dispatcher's
+  // nonvolatile registers. A realigned frame can save ESI yet still lose
+  // the caller's EDI or EBX. Keep all three across the handler.
+  if (Win32HandlerCleanup &&
+      (IndirectFrameRecord ||
+       (!FrameRecord && Analysis.RawFrameAllocas.empty() &&
+        Analysis.RawFrameLocations.empty())))
     OS << c_stub::ClangWinEH
        << "    __asm__ volatile (\"\" ::: \"esi\", \"edi\", "
           "\"ebx\");\n#endif\n";

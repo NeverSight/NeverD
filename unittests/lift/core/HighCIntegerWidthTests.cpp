@@ -1661,6 +1661,70 @@ TEST(HighCIntegerWidths, A32BitTargetSpellsA128BitIntegerAsBitInt) {
   }
 }
 
+TEST(HighCIntegerWidths, AnOrderedStoreToAnImageObjectStaysAtomic) {
+  // An AArch64 STLR to a global the image names: the release store is the
+  // memory helper's, as a load-acquire of the object is; an assignment to
+  // the object would order nothing. A plain store stays an assignment.
+  constexpr va_t Base = 0x2000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Base;
+  Data.Data.assign(4, 0);
+  Data.Size = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Image.Segments.push_back(std::move(Data));
+  Image.addSymbol("ready", Base, 4, false);
+  const TypeRef Word = NdType::makeInt(4, true);
+  MedVar Argument;
+  Argument.Kind = MedVar::Param;
+  Argument.Id = 0;
+  Argument.Size = 4;
+  Argument.TheArch = Arch::AArch64;
+  const auto Store = [&](const char *Name, NdMemoryOrdering Ordering) {
+    HighStmt Write;
+    Write.Kind = StmtKind::Store;
+    Write.StoreAddr =
+        HighExpr::makeConst(Base, 8, ConstantAddressProvenance::DataAddress);
+    Write.StoreVal = HighExpr::makeVar(Argument, Word);
+    Write.MemoryOrdering = Ordering;
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    HighFunc Func;
+    Func.Name = Name;
+    Func.ReturnType = NdType::makeVoid();
+    Func.Params = {{"arg0", Word}};
+    Func.Body = {Write, Return};
+    return Func;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  Options.Image = &Image;
+  ASSERT_TRUE(HighCEmitter().emit({Store("publish", NdMemoryOrdering::Release),
+                                   Store("assign", NdMemoryOrdering::None)},
+                                  OS, Options));
+  OS.flush();
+  const auto Body = [&](llvm::StringRef Name) {
+    return llvm::StringRef(Source)
+        .split(("void " + Name + "(").str())
+        .second.split("\n}")
+        .first;
+  };
+  EXPECT_NE(Body("publish").find("neverd_mem_store_release_i32("),
+            llvm::StringRef::npos)
+      << Source;
+  EXPECT_EQ(Body("publish").find("ready = "), llvm::StringRef::npos) << Source;
+  EXPECT_NE(Body("assign").find("ready = "), llvm::StringRef::npos) << Source;
+  const auto Errors = compileForTarget(Source, "aarch64-linux-gnu");
+  EXPECT_FALSE(Errors) << *Errors << Source;
+}
+
 TEST(HighCIntegerWidths, A32BitTargetInitializesASigned128BitObject) {
   // A signed 16-byte constant-pool entry on i386: _BitInt(128) stands in for
   // __int128, and a constant initializer converts its bits instead of

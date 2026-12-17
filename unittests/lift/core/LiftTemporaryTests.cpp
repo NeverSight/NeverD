@@ -139,6 +139,41 @@ TEST(LiftTemporary, ExhaustedByteStorageDoesNotWrap) {
   EXPECT_EQ(State.TmpId, LastSlot + 1);
 }
 
+TEST(LiftTemporary, RefusesImplicitWritesWithoutDefinedValues) {
+  // A fresh temporary has no value. An intrinsic with no results cannot
+  // define one for a later copy to an implicit output register.
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    D.setStrict(true);
+    for (const std::vector<uint8_t> &Bytes :
+         {std::vector<uint8_t>{0x0f, 0xa7, 0xc0},
+          std::vector<uint8_t>{0xf3, 0x0f, 0xa7, 0xd0}}) {
+      DecodedExecutionUnit Unit;
+      ASSERT_EQ(D.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Unit),
+                Bytes.size());
+      std::vector<LowOp> Ops;
+      for (bool Strict : {false, true}) {
+        D.setStrict(Strict);
+        EXPECT_THROW(D.liftUnitToLow(Unit, Ops), UnliftedInstruction);
+        EXPECT_TRUE(Ops.empty());
+      }
+      // Discovery can still follow the fallthrough to the next instruction.
+      EXPECT_NO_THROW(D.liftForControlFlow(Unit, Ops));
+      EXPECT_TRUE(Ops.empty());
+    }
+    // An unmodeled control transfer cannot use that fallthrough.
+    const uint8_t ResumeEncoding[] = {0x0f, 0xaa};
+    DecodedExecutionUnit Unit;
+    ASSERT_EQ(D.decodeUnitForLift(ResumeEncoding, sizeof(ResumeEncoding),
+                                  0x1000, Unit),
+              sizeof(ResumeEncoding));
+    std::vector<LowOp> Ops;
+    EXPECT_THROW(D.liftForControlFlow(Unit, Ops), UnliftedInstruction);
+    EXPECT_TRUE(Ops.empty());
+  }
+}
+
 TEST(LiftTemporary, X64MultiplyPreservesProductAndFlags) {
   const std::vector<std::vector<uint8_t>> Encodings{
       {0x48, 0x0f, 0xaf, 0xc1}, // imul rax, rcx

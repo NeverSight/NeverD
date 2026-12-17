@@ -1,0 +1,111 @@
+//===- CILTables.def - ECMA-335 metadata tables and their columns -*- C++
+//-*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The metadata tables of a CLI assembly (ECMA-335 partition II, 22), each
+/// by its number, its name and its columns, and the coded indices a column
+/// may hold (II.24.2.6), each by the bits of its tag and the tables the tag
+/// selects in order. A column is CIL_FIXED2 or CIL_FIXED4 (that many bytes),
+/// CIL_STRING, CIL_GUID or CIL_BLOB (an index into that heap), CIL_INDEX(T)
+/// (a row of table T) or CIL_CODED(C) (a coded index of kind C).
+//===----------------------------------------------------------------------===//
+
+#ifdef NEVERD_CIL_CODED_INDEX
+// NEVERD_CIL_CODED_INDEX(Name, TagBits, Tables...): a Tables entry None is a
+// tag no table takes.
+NEVERD_CIL_CODED_INDEX(TypeDefOrRef, 2, TypeDef, TypeRef, TypeSpec)
+NEVERD_CIL_CODED_INDEX(HasConstant, 2, Field, Param, Property)
+NEVERD_CIL_CODED_INDEX(HasCustomAttribute, 5, MethodDef, Field, TypeRef,
+                       TypeDef, Param, InterfaceImpl, MemberRef, Module,
+                       DeclSecurity, Property, Event, StandAloneSig, ModuleRef,
+                       TypeSpec, Assembly, AssemblyRef, File, ExportedType,
+                       ManifestResource, GenericParam, GenericParamConstraint,
+                       MethodSpec)
+NEVERD_CIL_CODED_INDEX(HasFieldMarshal, 1, Field, Param)
+NEVERD_CIL_CODED_INDEX(HasDeclSecurity, 2, TypeDef, MethodDef, Assembly)
+NEVERD_CIL_CODED_INDEX(MemberRefParent, 3, TypeDef, TypeRef, ModuleRef,
+                       MethodDef, TypeSpec)
+NEVERD_CIL_CODED_INDEX(HasSemantics, 1, Event, Property)
+NEVERD_CIL_CODED_INDEX(MethodDefOrRef, 1, MethodDef, MemberRef)
+NEVERD_CIL_CODED_INDEX(MemberForwarded, 1, Field, MethodDef)
+NEVERD_CIL_CODED_INDEX(Implementation, 2, File, AssemblyRef, ExportedType)
+NEVERD_CIL_CODED_INDEX(CustomAttributeType, 3, None, None, MethodDef, MemberRef,
+                       None)
+NEVERD_CIL_CODED_INDEX(ResolutionScope, 2, Module, ModuleRef, AssemblyRef,
+                       TypeRef)
+NEVERD_CIL_CODED_INDEX(TypeOrMethodDef, 1, TypeDef, MethodDef)
+#undef NEVERD_CIL_CODED_INDEX
+#endif
+
+#ifdef NEVERD_CIL_TABLE
+// NEVERD_CIL_TABLE(Number, Name, Columns...)
+NEVERD_CIL_TABLE(0x00, Module, CIL_FIXED2, CIL_STRING, CIL_GUID, CIL_GUID,
+                 CIL_GUID)
+NEVERD_CIL_TABLE(0x01, TypeRef, CIL_CODED(ResolutionScope), CIL_STRING,
+                 CIL_STRING)
+NEVERD_CIL_TABLE(0x02, TypeDef, CIL_FIXED4, CIL_STRING, CIL_STRING,
+                 CIL_CODED(TypeDefOrRef), CIL_INDEX(Field),
+                 CIL_INDEX(MethodDef))
+NEVERD_CIL_TABLE(0x03, FieldPtr, CIL_INDEX(Field))
+NEVERD_CIL_TABLE(0x04, Field, CIL_FIXED2, CIL_STRING, CIL_BLOB)
+NEVERD_CIL_TABLE(0x05, MethodPtr, CIL_INDEX(MethodDef))
+NEVERD_CIL_TABLE(0x06, MethodDef, CIL_FIXED4, CIL_FIXED2, CIL_FIXED2,
+                 CIL_STRING, CIL_BLOB, CIL_INDEX(Param))
+NEVERD_CIL_TABLE(0x07, ParamPtr, CIL_INDEX(Param))
+NEVERD_CIL_TABLE(0x08, Param, CIL_FIXED2, CIL_FIXED2, CIL_STRING)
+NEVERD_CIL_TABLE(0x09, InterfaceImpl, CIL_INDEX(TypeDef),
+                 CIL_CODED(TypeDefOrRef))
+NEVERD_CIL_TABLE(0x0A, MemberRef, CIL_CODED(MemberRefParent), CIL_STRING,
+                 CIL_BLOB)
+NEVERD_CIL_TABLE(0x0B, Constant, CIL_FIXED2, CIL_CODED(HasConstant), CIL_BLOB)
+NEVERD_CIL_TABLE(0x0C, CustomAttribute, CIL_CODED(HasCustomAttribute),
+                 CIL_CODED(CustomAttributeType), CIL_BLOB)
+NEVERD_CIL_TABLE(0x0D, FieldMarshal, CIL_CODED(HasFieldMarshal), CIL_BLOB)
+NEVERD_CIL_TABLE(0x0E, DeclSecurity, CIL_FIXED2, CIL_CODED(HasDeclSecurity),
+                 CIL_BLOB)
+NEVERD_CIL_TABLE(0x0F, ClassLayout, CIL_FIXED2, CIL_FIXED4, CIL_INDEX(TypeDef))
+NEVERD_CIL_TABLE(0x10, FieldLayout, CIL_FIXED4, CIL_INDEX(Field))
+NEVERD_CIL_TABLE(0x11, StandAloneSig, CIL_BLOB)
+NEVERD_CIL_TABLE(0x12, EventMap, CIL_INDEX(TypeDef), CIL_INDEX(Event))
+NEVERD_CIL_TABLE(0x13, EventPtr, CIL_INDEX(Event))
+NEVERD_CIL_TABLE(0x14, Event, CIL_FIXED2, CIL_STRING, CIL_CODED(TypeDefOrRef))
+NEVERD_CIL_TABLE(0x15, PropertyMap, CIL_INDEX(TypeDef), CIL_INDEX(Property))
+NEVERD_CIL_TABLE(0x16, PropertyPtr, CIL_INDEX(Property))
+NEVERD_CIL_TABLE(0x17, Property, CIL_FIXED2, CIL_STRING, CIL_BLOB)
+NEVERD_CIL_TABLE(0x18, MethodSemantics, CIL_FIXED2, CIL_INDEX(MethodDef),
+                 CIL_CODED(HasSemantics))
+NEVERD_CIL_TABLE(0x19, MethodImpl, CIL_INDEX(TypeDef),
+                 CIL_CODED(MethodDefOrRef), CIL_CODED(MethodDefOrRef))
+NEVERD_CIL_TABLE(0x1A, ModuleRef, CIL_STRING)
+NEVERD_CIL_TABLE(0x1B, TypeSpec, CIL_BLOB)
+NEVERD_CIL_TABLE(0x1C, ImplMap, CIL_FIXED2, CIL_CODED(MemberForwarded),
+                 CIL_STRING, CIL_INDEX(ModuleRef))
+NEVERD_CIL_TABLE(0x1D, FieldRVA, CIL_FIXED4, CIL_INDEX(Field))
+NEVERD_CIL_TABLE(0x1E, EncLog, CIL_FIXED4, CIL_FIXED4)
+NEVERD_CIL_TABLE(0x1F, EncMap, CIL_FIXED4)
+NEVERD_CIL_TABLE(0x20, Assembly, CIL_FIXED4, CIL_FIXED2, CIL_FIXED2, CIL_FIXED2,
+                 CIL_FIXED2, CIL_FIXED4, CIL_BLOB, CIL_STRING, CIL_STRING)
+NEVERD_CIL_TABLE(0x21, AssemblyProcessor, CIL_FIXED4)
+NEVERD_CIL_TABLE(0x22, AssemblyOS, CIL_FIXED4, CIL_FIXED4, CIL_FIXED4)
+NEVERD_CIL_TABLE(0x23, AssemblyRef, CIL_FIXED2, CIL_FIXED2, CIL_FIXED2,
+                 CIL_FIXED2, CIL_FIXED4, CIL_BLOB, CIL_STRING, CIL_STRING,
+                 CIL_BLOB)
+NEVERD_CIL_TABLE(0x24, AssemblyRefProcessor, CIL_FIXED4, CIL_INDEX(AssemblyRef))
+NEVERD_CIL_TABLE(0x25, AssemblyRefOS, CIL_FIXED4, CIL_FIXED4, CIL_FIXED4,
+                 CIL_INDEX(AssemblyRef))
+NEVERD_CIL_TABLE(0x26, File, CIL_FIXED4, CIL_STRING, CIL_BLOB)
+NEVERD_CIL_TABLE(0x27, ExportedType, CIL_FIXED4, CIL_FIXED4, CIL_STRING,
+                 CIL_STRING, CIL_CODED(Implementation))
+NEVERD_CIL_TABLE(0x28, ManifestResource, CIL_FIXED4, CIL_FIXED4, CIL_STRING,
+                 CIL_CODED(Implementation))
+NEVERD_CIL_TABLE(0x29, NestedClass, CIL_INDEX(TypeDef), CIL_INDEX(TypeDef))
+NEVERD_CIL_TABLE(0x2A, GenericParam, CIL_FIXED2, CIL_FIXED2,
+                 CIL_CODED(TypeOrMethodDef), CIL_STRING)
+NEVERD_CIL_TABLE(0x2B, MethodSpec, CIL_CODED(MethodDefOrRef), CIL_BLOB)
+NEVERD_CIL_TABLE(0x2C, GenericParamConstraint, CIL_INDEX(GenericParam),
+                 CIL_CODED(TypeDefOrRef))
+#undef NEVERD_CIL_TABLE
+#endif

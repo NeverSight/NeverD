@@ -258,6 +258,7 @@ public:
       connect(&Host.Jobs, &PluginJobs::contextChanged, Broker,
               &GuiSessionBroker::setSelection);
     }
+    Broker->setWorkerCapabilities(Host.Project.workerCapabilities());
     Broker->setSelection(current);
     if (!Broker->start()) {
       error = Broker->status();

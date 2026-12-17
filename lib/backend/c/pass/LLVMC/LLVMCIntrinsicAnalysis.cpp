@@ -191,7 +191,7 @@ bool isCallResultLive(const LLVMCAnalysisState &State,
         continue;
     return true;
   }
-  return false;
+  return State.ForwardedValues.contains(Call);
 }
 
 } // namespace neverd

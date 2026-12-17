@@ -287,6 +287,8 @@ extern llvm::cl::opt<std::string> PythonProfile;
 extern llvm::cl::opt<unsigned> PythonFunction, PythonComponent, PythonNative;
 int runScriptRecovery();
 extern llvm::cl::SubCommand IdentifyCmd;
+extern llvm::cl::SubCommand NECmd;
+extern llvm::cl::opt<bool> NECode;
 extern llvm::cl::SubCommand OperandsCmd;
 extern llvm::cl::SubCommand SearchCmd;
 extern llvm::cl::SubCommand SectionsCmd;
@@ -900,6 +902,7 @@ int runSigs(neverd_session_t Sess, const char *Argv0);
 int runExport(neverd_session_t Sess);
 int runDiff();
 int runIdentify();
+int runNEModule();
 
 // NeverDCmdSimplify.cpp — semantic optimisation of a written expression.
 // Takes no session: its input is text, not a binary.

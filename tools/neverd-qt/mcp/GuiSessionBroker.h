@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QPointer>
+#include <QSet>
 #include <QTemporaryDir>
 #include <memory>
 
@@ -26,6 +27,9 @@ public:
   Q_INVOKABLE bool start();
   Q_INVOKABLE void stop();
   void setSelection(const QJsonObject &selection);
+  void setWorkerCapabilities(const QSet<QString> &capabilities) {
+    workerCapabilities_ = capabilities;
+  }
   void reply(const QString &brokerRequestId, const QJsonObject &workerResponse);
 
 signals:
@@ -56,6 +60,7 @@ private:
   QHash<QLocalSocket *, Client> clients_;
   QHash<QString, Route> routes_;
   QJsonObject selection_;
+  QSet<QString> workerCapabilities_;
   std::unique_ptr<QTemporaryDir> directory_;
   QString credentialFile_;
   QString token_;

@@ -1,5 +1,7 @@
 add_neverd_component_library(NeverDPipeline
   BytecodeRecovery.cpp
+  WasmRecovery.cpp
+  CILRecovery.cpp
   BytecodeSourceEvidence.cpp
   BytecodeStateSourceContract.cpp
   StateSourceRecovery.cpp

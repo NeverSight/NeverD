@@ -59,6 +59,10 @@ bool sourceReturnReadsRegister(const MedFunc &Func, const TargetRegInfo &TRI,
 /// \p NeedsCalleeFacts, when supplied without \p CallReturns, is set if a
 /// CALL's stack position had no local range. Callee return ranges may still
 /// bound it, so a load deferred now could be proved once they are known.
+/// The work budget of these proofs over \p Func: the shared part, and a share
+/// for each operation and PHI their linear passes visit.
+size_t sourceCallReturnReadWork(const MedFunc &Func);
+
 bool validateSourceCallReturnReads(
     const MedFunc &Func, const BinaryImage &Image, std::string &Diagnostic,
     size_t WorkLimit = limits::ir::kSourceCallReturnReadWork,

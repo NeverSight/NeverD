@@ -187,6 +187,18 @@ def run(executable):
         assert client.call("functions", {"limit": 0})["error"]["code"] == "invalid_request"
         assert client.call("functions", {"limit": 513})["status"] == "budget_exceeded"
         assert client.call("metadata", revision="0")["error"]["code"] == "stale_revision"
+        # This older test engine exports no solver. Direct requests still pass
+        # through the same bounded schema as MCP, before optional ABI lookup.
+        assert "solve_constraints" not in client.hello["capabilities"]
+        missing = client.call("solve_constraints", {"expression": "x == 0"})
+        assert missing["error"]["code"] == "unsupported", missing
+        for operation, arguments in (
+            ("symbolic_explore", {"address": BASE, "max_paths": -1}),
+            ("emulate_process", {"profile": "linux-elf64-v1", "path": "other"}),
+            ("emulate_driver_init", {"scenario": {}}),
+        ):
+            refused = client.call(operation, arguments)
+            assert refused["error"]["code"] == "invalid_request", refused
         assert client.call("bytes", {"address": 123})["error"]["code"] == "invalid_request"
         assert client.call("bytes", {"address": "0xffffffffffffffff", "size": 2})["error"]["code"] == "invalid_address"
         assert client.call("bytes", {"address": BASE, "size": 4})["payload"]["data"] == "00010203"

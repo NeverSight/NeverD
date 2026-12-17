@@ -226,7 +226,6 @@ private:
   std::vector<uint8_t> FloatWant;
   std::vector<uint8_t> IntegerUse;
   std::vector<uint8_t> FloatLive;
-  std::vector<Value> FloatWork;
   std::vector<uint8_t> FloatState;
   std::vector<uint8_t> CellState;
   std::vector<std::pair<uint32_t, Value>> FloatMembers;
