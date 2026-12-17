@@ -368,6 +368,11 @@ Send and Save use the same high-emphasis face. Scope and model controls
 stay flat until hovered. High-contrast themes keep explicit button and
 keyboard focus outlines.
 
+Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
+its input. This creates a side chat only if there isn't one yet. Press it
+again to return to the same draft, not to start another thread. **Ctrl+B**
+(**⌘B**) still shows or hides the right pane.
+
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. The
 search is literal and case-insensitive. **Enter** or **Ctrl+G** (**⌘G**)
@@ -390,9 +395,13 @@ excluded.
 In the main or a side chat, hover or tab to **Edit message** under a question
 or answer. Edit the original Markdown in place. **Enter** adds a line;
 **Save** or **Ctrl+Enter** (**⌘Enter** on macOS) saves, and **Cancel** or
-**Esc** discards the edit. The composer, later messages and the original run
-record stay intact. Saving does not send a request. The conversation and its
-Markdown export mark changed messages **Edited**.
+**Esc** discards the edit. The buttons stay inside the bubble while you
+scroll through a long edit. In a narrow chat they stack when needed.
+Both actions return focus to **Edit message**.
+A failed save keeps the editor and your changes open. The composer, later
+messages and the original run record stay intact. Saving does not send a
+request. The conversation and its Markdown export mark changed messages
+**Edited**.
 
 Only edit an idle chat's own messages, not inherited snapshots, goal rounds
 or steering inputs. A retained edited turn supplies its public question and

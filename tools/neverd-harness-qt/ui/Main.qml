@@ -76,6 +76,7 @@ ApplicationWindow {
         }
         sideOpen = true
         if (kind === "files") backend.refreshFiles()
+        if (kind === "chat") details.focusChat()
     }
     function selectSide(index) {
         const view = sideViews[index]
@@ -155,6 +156,12 @@ ApplicationWindow {
         onActivated: {
             if (!details.findInFocusedChat()) mainChat.findInChat()
         }
+    }
+    Shortcut {
+        id: openSideChat
+        sequence: "Ctrl+Alt+S"
+        enabled: !settingsDialog.visible && backend.activeId.length > 0
+        onActivated: window.openSide("chat", "")
     }
     function zoomReading(step) {
         zoomNotice.pixels = appearance.adjustReadingSize(step)
@@ -367,7 +374,8 @@ ApplicationWindow {
                             glyph: "comment"
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
-                            hint: waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat")
+                            hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
+                                  + " · " + openSideChat.nativeText
                             visible: backend.activeId.length > 0
                             onClicked: window.openSide("chat", "")
                             Rectangle {

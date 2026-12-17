@@ -504,7 +504,9 @@ Dialog {
         }
     }
     footer: RowLayout {
-        spacing: 8
+        id: modelActions
+        readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
+        spacing: Theme.spaceSmall
         ActionButton {
             Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
             quiet: !backend.testingConnection
@@ -513,10 +515,25 @@ Dialog {
             onClicked: backend.testingConnection ? backend.cancelConnectionTest() : backend.testConnection(dialog.values(), secret.text, removeKey.checked)
         }
         Item { Layout.fillWidth: true }
-        ActionButton { text: qsTr("Cancel"); Layout.bottomMargin: Theme.dialogPadding - 4; onClicked: dialog.close() }
         ActionButton {
+            id: cancelButton
+            compactFace: true
+            font.pointSize: Theme.smallPointSize
+            Layout.preferredWidth: modelActions.buttonWidth
+            Layout.bottomMargin: Theme.dialogPadding - 4
+            text: qsTr("Cancel")
+            onClicked: dialog.close()
+        }
+        ActionButton {
+            id: saveButton
+            compactFace: true
+            font.pointSize: Theme.smallPointSize
             objectName: "saveModelSettings"
-            text: qsTr("Save"); primary: true; Layout.rightMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
+            Layout.preferredWidth: modelActions.buttonWidth
+            Layout.rightMargin: Theme.dialogPadding
+            Layout.bottomMargin: Theme.dialogPadding - 4
+            text: qsTr("Save")
+            primary: true
             enabled: !backend.credentialBusy && dialog.contextReady && dialog.validTokenPair
             onClicked: backend.updateModelSettings(dialog.values(), secret.text, removeKey.checked, mcp.text)
         }

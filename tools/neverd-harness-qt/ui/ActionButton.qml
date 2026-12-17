@@ -30,18 +30,21 @@ ToolButton {
     // Inset the background, not the hit target. A captioned tool such as
     // Goal can opt in without cutting into its translated label.
     property bool compactFace: glyph.length > 0 && !labelled && !primary && !round && !chip
+    // A text pair keeps the full control height for clicks, not for paint.
+    readonly property bool compactPush: compactFace && push && labelled
     leftInset: compactFace && !labelled ? Math.max(0, (width - Theme.iconFaceSize) / 2) : 0
     rightInset: leftInset
-    topInset: compactFace ? Math.max(0, (height - Math.max(Theme.iconFaceSize,
-                                                          implicitContentHeight + 2)) / 2) : 0
+    topInset: compactPush ? Theme.spaceTiny
+            : compactFace ? Math.max(0, (height - Math.max(Theme.iconFaceSize,
+                                                           implicitContentHeight + 2)) / 2) : 0
     bottomInset: topInset
     implicitHeight: push && !round ? Theme.controlHeight : Theme.rowHeight
     // A glyph alone sits in a square; a push button is never narrower than
     // a short word and its padding.
-    implicitWidth: Math.max(push && labelled ? 76 : implicitHeight,
+    implicitWidth: Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
                             contentItem.implicitWidth + leftPadding + rightPadding)
-    leftPadding: push && labelled ? 14 : labelled ? 8 : 7
-    rightPadding: push && labelled ? 14 : labelled ? 10 : 7
+    leftPadding: compactPush ? 9 : push && labelled ? 14 : labelled ? 8 : 7
+    rightPadding: push && labelled ? leftPadding : labelled ? 10 : 7
     topPadding: 4
     bottomPadding: 4
     focusPolicy: Qt.StrongFocus
@@ -97,6 +100,7 @@ ToolButton {
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder
+                    : control.compactPush && Theme.graphite ? Theme.inputLine
                     : control.push ? Theme.buttonEdge : Theme.toolHoverBorder
     }
 }

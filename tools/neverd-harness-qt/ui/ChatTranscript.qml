@@ -252,6 +252,10 @@ ListView {
         required property var entry
         required property int index
         readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
+        function finishEdit() {
+            messageList.closeEditor()
+            if (editButton.visible) editButton.forceActiveFocus()
+        }
         readonly property bool fromUser: entry.role === "user"
         // Who spoke shows by where a message stands: the person's in a
         // bubble at the trailing edge, the answer plain across the column.
@@ -292,95 +296,128 @@ ListView {
                 Layout.fillWidth: true
                 active: messageRow.editing
                 visible: active
-                sourceComponent: ColumnLayout {
+                sourceComponent: Pane {
                     id: editPanel
-                    spacing: Theme.spaceTiny
+                    objectName: "messageEditPanel"
+                    padding: Theme.spaceSmall + Theme.spaceTiny
+                    // Include the button's lower hit inset in the visible gutter.
+                    bottomPadding: padding - Theme.spaceTiny
+                    background: Rectangle {
+                        radius: Theme.largeRadius
+                        color: Theme.userBubble
+                        border.width: Theme.highContrast ? 1 : 0
+                        border.color: body.activeFocus ? Theme.focusBorder : Theme.bubbleBorder
+                    }
                     property bool failed: false
                     function save() {
                         if (!saveButton.enabled) return
                         if (messageList.backend.editMessage(messageRow.entry.id, body.text, messageList.sideContext)) {
-                            messageList.closeEditor()
+                            messageRow.finishEdit()
                             return
                         }
                         failed = true
                         body.forceActiveFocus()
                     }
-                    ScrollView {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(Math.max(84, body.contentHeight + 2 * body.padding),
-                                                         Math.max(84, messageList.height * 0.45))
-                        clip: true
-                        contentWidth: availableWidth
-                        ScrollBar.vertical: ThemedScrollBar {}
-                        TextArea {
-                            id: body
-                            objectName: "messageEditor"
-                            Accessible.name: qsTr("Edit message")
-                            hoverEnabled: true
-                            Binding {
-                                target: messageList
-                                property: "editorHovered"
-                                value: body.hovered
-                            }
-                            ContextMenu.menu: EditMenu { editor: body }
-                            textFormat: TextEdit.PlainText
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            font.pointSize: Theme.bodyPointSize
-                            color: Theme.text
-                            selectionColor: Theme.selection
-                            selectedTextColor: Theme.selectionText
-                            padding: Theme.spaceMedium
-                            background: Rectangle {
-                                radius: Theme.controlRadius
-                                color: Theme.composer
-                                border.color: body.activeFocus ? Theme.composerFocus : Theme.inputLine
-                            }
-                            Component.onCompleted: {
-                                text = messageList.editBuffer
-                                if (messageRow.fromUser) cursorPosition = length
-                                forceActiveFocus()
-                            }
-                            onTextChanged: {
-                                if (messageRow.editing) messageList.editBuffer = text
-                                editPanel.failed = false
-                            }
-                            Keys.onPressed: event => {
-                                if (inputMethodComposing) return
-                                if (event.key === Qt.Key_Escape) {
-                                    event.accepted = true
-                                    messageList.closeEditor()
-                                } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
-                                           && (event.modifiers & Qt.ControlModifier)) {
-                                    event.accepted = true
-                                    editPanel.save()
+                    contentItem: ColumnLayout {
+                        spacing: 0
+                        ScrollView {
+                            Layout.fillWidth: true
+                            // Keep the scroll bar in the gutter and the actions outside the scroll area.
+                            Layout.leftMargin: -editPanel.padding
+                            Layout.rightMargin: -editPanel.padding
+                            Layout.preferredHeight: Math.max(44, Math.min(Math.ceil(body.contentHeight),
+                                                                        Math.floor(messageList.height * 0.45)))
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical: ThemedScrollBar {}
+                            TextArea {
+                                id: body
+                                objectName: "messageEditor"
+                                Accessible.name: qsTr("Edit message")
+                                hoverEnabled: true
+                                Binding {
+                                    target: messageList
+                                    property: "editorHovered"
+                                    value: body.hovered
+                                }
+                                ContextMenu.menu: EditMenu { editor: body }
+                                textFormat: TextEdit.PlainText
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                font.pointSize: Theme.bodyPointSize
+                                color: Theme.text
+                                selectionColor: Theme.selection
+                                selectedTextColor: Theme.selectionText
+                                padding: 0
+                                leftPadding: editPanel.padding
+                                rightPadding: editPanel.padding
+                                background: null
+                                Component.onCompleted: {
+                                    text = messageList.editBuffer
+                                    if (messageRow.fromUser) cursorPosition = length
+                                    forceActiveFocus()
+                                }
+                                onTextChanged: {
+                                    if (messageRow.editing) messageList.editBuffer = text
+                                    editPanel.failed = false
+                                }
+                                Keys.onPressed: event => {
+                                    if (inputMethodComposing) return
+                                    if (event.key === Qt.Key_Escape) {
+                                        event.accepted = true
+                                        messageRow.finishEdit()
+                                    } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
+                                               && (event.modifiers & Qt.ControlModifier)) {
+                                        event.accepted = true
+                                        editPanel.save()
+                                    }
                                 }
                             }
                         }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.spaceSmall
                         Label {
                             Layout.fillWidth: true
+                            visible: editPanel.failed
                             textFormat: Text.PlainText
-                            text: editPanel.failed ? qsTr("Could not save this edit.") : ""
+                            text: qsTr("Could not save this edit.")
                             wrapMode: Text.Wrap
                             color: Theme.error
                             font.pointSize: Theme.smallPointSize
                         }
-                        ActionButton {
-                            text: qsTranslate("Main", "Cancel")
-                            quiet: true
-                            onClicked: messageList.closeEditor()
-                        }
-                        ActionButton {
-                            id: saveButton
-                            objectName: "saveMessage"
-                            text: qsTranslate("FunctionModesEditor", "Save")
-                            primary: true
-                            enabled: messageList.canEdit && body.text.trim().length > 0
-                            onClicked: editPanel.save()
+                        GridLayout {
+                            id: editActions
+                            // Equal shares of the *sum* can still clip the longer translation.
+                            readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
+                            // The loader has the column width before the pane is polished.
+                            columns: 2 * buttonWidth + columnSpacing + 2 * editPanel.padding <= messageColumn.width ? 2 : 1
+                            columnSpacing: 6
+                            rowSpacing: 0 // The two vertical insets already leave a small gap.
+                            Layout.alignment: Qt.AlignRight
+                            Layout.fillWidth: false
+                            Keys.onEscapePressed: messageRow.finishEdit()
+                            ActionButton {
+                                id: cancelButton
+                                compactFace: true
+                                font.pointSize: Theme.smallPointSize
+                                objectName: "cancelMessageEdit"
+                                Layout.preferredWidth: editActions.buttonWidth
+                                Layout.fillWidth: true
+                                text: qsTranslate("Main", "Cancel")
+                                hint: text + " · Esc"
+                                onClicked: messageRow.finishEdit()
+                            }
+                            ActionButton {
+                                id: saveButton
+                                compactFace: true
+                                font.pointSize: Theme.smallPointSize
+                                objectName: "saveMessage"
+                                Layout.preferredWidth: editActions.buttonWidth
+                                Layout.fillWidth: true
+                                text: qsTranslate("FunctionModesEditor", "Save")
+                                hint: text + " · " + (Qt.platform.os === "osx" ? "⌘↵" : "Ctrl+↵")
+                                primary: true
+                                enabled: messageList.canEdit && body.text.trim().length > 0
+                                onClicked: editPanel.save()
+                            }
                         }
                     }
                 }

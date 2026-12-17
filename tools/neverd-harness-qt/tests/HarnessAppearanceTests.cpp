@@ -825,12 +825,16 @@ ChatComposer {
     checkMainWindow(WindowCheck::Find);
   }
 
+  void shortcutOpensAndRefocusesSideChat() {
+    checkMainWindow(WindowCheck::SideChat);
+  }
+
   void readingZoomPreservesDraftAndPreferences() {
     checkMainWindow(WindowCheck::Zoom);
   }
 
 private:
-  enum class WindowCheck { Resize, Export, Find, Zoom };
+  enum class WindowCheck { Resize, Export, Find, Zoom, SideChat };
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -841,7 +845,8 @@ private:
     QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
     workspace.setDraft("Before the fork");
     QVERIFY(workspace.saveRequest(""));
-    QVERIFY(workspace.createSideChat());
+    if (check != WindowCheck::SideChat)
+      QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
 
@@ -855,7 +860,8 @@ private:
                                             {"buttonWidth", 42},
                                             {"maximized", false}});
     context->setContextProperty("startupError", QString{});
-    context->setContextProperty("initialSidePanel", "chat");
+    context->setContextProperty("initialSidePanel",
+                                check == WindowCheck::SideChat ? "" : "chat");
     QQmlComponent component(
         &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/Main.qml")));
     std::unique_ptr<QObject> root(component.create());
@@ -865,6 +871,36 @@ private:
     window->resize(1280, 760);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
+    if (check == WindowCheck::SideChat) {
+      auto *main = visibleItem(window->contentItem(), "requestComposer");
+      QVERIFY(main);
+      main->forceActiveFocus();
+      main->setProperty("text", "Main draft");
+      const auto open = [&] {
+        QTest::keyClick(window, Qt::Key_S,
+                        Qt::ControlModifier | Qt::AltModifier);
+      };
+      open();
+      QTRY_VERIFY(workspace.sideChat());
+      auto *side = visibleItem(window->contentItem(), "sideChatComposer");
+      QVERIFY(side);
+      QTRY_VERIFY(side->hasActiveFocus());
+      const auto id = workspace.sideChat()->id();
+      side->setProperty("text", "Side draft");
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(!side->isVisible());
+      window->resize(960, 720); // Reopen in a floating pane.
+      main->forceActiveFocus();
+      open();
+      QTRY_VERIFY(side->isVisible() && side->hasActiveFocus());
+      open();
+      QCOMPARE(workspace.sideChat()->id(), id);
+      QCOMPARE(workspace.sideChats().size(), 1);
+      QCOMPARE(side->property("text").toString(), "Side draft");
+      QCOMPARE(main->property("text").toString(), "Main draft");
+      QVERIFY(workspace.sideChat()->messages().isEmpty());
+      return;
+    }
     if (check == WindowCheck::Zoom) {
       auto prefs = appearance.preferences();
       prefs["conversationPx"] = 16;
@@ -1484,23 +1520,99 @@ ChatTranscript {
                                         "click"));
       QTRY_VERIFY(editor() && editor()->hasActiveFocus());
       QCOMPARE(editor()->property("text").toString(), "Question");
+      auto *cancel = visibleItem(list, "cancelMessageEdit");
+      auto *commit = visibleItem(list, "saveMessage");
+      QVERIFY(cancel && commit);
+      QTRY_COMPARE(cancel->width(), commit->width());
+      QCOMPARE(cancel->height(), commit->height());
+      QCOMPARE(cancel->y(), commit->y());
+      QVERIFY(cancel->width() >= commit->implicitWidth());
+      // The text and actions share a single bubble, including in a narrow pane.
+      auto *panel = visibleItem(list, "messageEditPanel");
+      QVERIFY(panel);
+      QTRY_COMPARE(panel->height(), 100);
+      const auto faceRect = [&](QQuickItem *button) {
+        auto *face = button->property("background").value<QQuickItem *>();
+        return face->mapRectToItem(panel, face->boundingRect());
+      };
+      cancel->setProperty("text", "取消");
+      commit->setProperty("text", "保存");
+      for (auto *button : {cancel, commit}) {
+        auto *face = button->property("background").value<QQuickItem *>();
+        QVERIFY(face);
+        QTRY_COMPARE(face->width(), 48);
+        QCOMPARE(face->height(), button->height() - 8);
+        QCOMPARE(face->property("radius").toReal(), 10);
+        QCOMPARE(face->mapToItem(button, face->boundingRect().center()),
+                 button->boundingRect().center());
+      }
+      QCOMPARE(faceRect(commit).left() - faceRect(cancel).right(), 6);
+      QCOMPARE(panel->width() - faceRect(commit).right(), 12);
+      QCOMPARE(panel->height() - faceRect(commit).bottom(), 12);
+      // Splitting the sum of two hints would elide the longer translation.
+      cancel->setProperty("text", "Cancel editing");
+      QTRY_VERIFY(cancel->implicitWidth() > commit->implicitWidth());
+      QTRY_COMPARE(cancel->width(), cancel->implicitWidth());
+      QCOMPARE(cancel->width(), commit->width());
+      QVERIFY(commit->mapToItem(list, QPointF(commit->width(), 0)).x() <=
+              list->width());
+      const auto width = list->width();
+      list->setWidth(2 * cancel->width() +
+                     20); // Room for the pair, but not the bubble padding.
+      QTRY_VERIFY(commit->y() >= cancel->y() + cancel->height());
+      QCOMPARE(cancel->size(), commit->size());
+      QCOMPARE(commit->width(), cancel->implicitWidth());
+      QVERIFY(panel->boundingRect().contains(faceRect(commit)));
+      list->setWidth(width);
+      QTRY_COMPARE(commit->y(), cancel->y());
       editor()->setProperty("text", "discard this");
+      cancel->forceActiveFocus(Qt::TabFocusReason);
       QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!editor());
+      auto *pencil = visibleItem(list, "editMessage:u");
+      QVERIFY(pencil && pencil->hasActiveFocus());
+      QTest::keyClick(&window, Qt::Key_Space);
+      QTRY_VERIFY(editor() && editor()->hasActiveFocus());
+      QCOMPARE(editor()->property("text").toString(), "Question");
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!editor());
+      // The transparent margin above the compact face is still clickable.
+      QVERIFY(QMetaObject::invokeMethod(pencil, "click"));
+      QTRY_VERIFY(editor() && editor()->hasActiveFocus());
+      cancel = visibleItem(list, "cancelMessageEdit");
+      QVERIFY(cancel);
+      QTest::mouseClick(&window, Qt::LeftButton, {},
+                        cancel->mapToScene({cancel->width() / 2, 2}).toPoint());
       QTRY_VERIFY(!editor());
       QVERIFY(root->property("saved").toString().isEmpty());
       QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:a"),
                                         "click"));
       QTRY_VERIFY(editor() && editor()->hasActiveFocus());
       QCOMPARE(editor()->property("text").toString(), "**Answer**");
+      panel = visibleItem(list, "messageEditPanel");
+      QVERIFY(panel);
+      editor()->setProperty("text", QString("Long line\n").repeated(40));
+      QTRY_VERIFY(panel->height() > 100 && panel->height() < list->height());
+      auto *footer = visibleItem(list, "saveMessage");
+      QVERIFY(footer);
+      QTRY_COMPARE(panel->height() - faceRect(footer).bottom(), 12);
       editor()->setProperty("text", "  ");
       auto *save = visibleItem(list, "saveMessage");
       QVERIFY(save && !save->isEnabled());
       editor()->setProperty("text", "reject");
       QVERIFY(QMetaObject::invokeMethod(save, "click"));
-      QVERIFY(editor());
+      QVERIFY(editor() && editor()->hasActiveFocus());
+      QCOMPARE(editor()->property("text").toString(), "reject");
+      cancel = visibleItem(list, "cancelMessageEdit");
+      QVERIFY(cancel);
+      QTRY_COMPARE(cancel->width(), save->width());
+      QCOMPARE(cancel->height(), save->height());
+      QVERIFY(cancel->mapToItem(list, QPointF()).x() >= 0);
       editor()->setProperty("text", "# New\n你好");
       QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
       QTRY_VERIFY(!editor());
+      pencil = visibleItem(list, "editMessage:a");
+      QVERIFY(pencil && pencil->hasActiveFocus());
       QCOMPARE(root->property("saved").toString(), "a:# New\n你好");
       root->setProperty("saved", "");
     }

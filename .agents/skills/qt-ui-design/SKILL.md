@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.47"
+  version: "1.50"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Preserve a reader's place through reflow, separate prompt jumps from insertion, and disclose usage without crowding reply status."
+  changelog: "Place matched actions inside the message bubble and keep them visible as long edits scroll."
 ---
 # Qt UI Design
 
@@ -27,7 +27,11 @@ For the standalone Harness, use [the conversation and composer rules](references
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
 Compare primary, secondary, hover, press, focus and disabled faces on each
-actual surface. Check that finding text and recalling a prompt remain separate.
+actual surface. Inspect the whole edit bubble, not just its buttons. Match
+the visible right and bottom gutters. Test a long translation and a draft
+that scrolls without moving Save and Cancel. Test keyboard
+focus after editing and when reopening a side draft. Keep finding text and
+recalling a prompt separate.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

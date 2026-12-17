@@ -2044,6 +2044,25 @@ the workbench.
   chats at narrow widths across all four themes. Reopen and verify later turns
   and the draft survive; saving must not send. A retained edit changes the
   public pair on the next request, not the execution log or old checkpoints.
+- Edit a message in one rounded bubble, not an outlined field with a
+  detached button row. Use the user-bubble surface for either speaker,
+  a 20 px radius and an explicit outline in high contrast. Scroll only
+  the text. Keep errors on their own wrapping line above the actions.
+  Measure **Cancel** and **Save** from the visible faces: 12 px from the
+  bottom and trailing edge, 6 px apart. Include the lower hit inset in
+  that margin. At default scale a short edit occupies 100 px of height.
+- In the editor and model settings, use the smaller interface label size
+  on matched buttons. Short faces are 48 × 28 with 10 px corners inside
+  36 px high targets. Size both to the longer translation plus padding.
+  In narrow editors, stack the pair at the trailing edge before it cuts
+  into the gutters. Test both speakers, enlarged text, disabled Save and
+  a click in the transparent margin.
+  Escape also works from the buttons. Return focus to the message's pencil
+  after cancel or success, to the editor on failure.
+- The side-chat shortcut should do what the title-bar button does: reveal
+  the chat and focus the input. Use its native shortcut label in the hint.
+  Test first open, hide, reopen over a narrower window, then repeat. Keep
+  both drafts, send nothing and reuse the current side chat.
 - For chained reads, compare requested format, submitted answer and visible
   message separately. A file is not a citation. Guide the model at submission
   rather than stripping lines from a checked answer or hiding real caveats.
@@ -2157,11 +2176,12 @@ dense tool window; a window that holds a conversation takes these instead
   Keep the answer the first thing to read: quiet metadata and inline code,
   distinct syntax in fences. Don't tint every action or turn a span into a link.
 - Give the composer 20-pixel corners and room for two to eight lines. Share
-  its surface and focus outline with the side input and inline editor.
+  its surface and focus outline with the side input. The inline editor
+  uses the message bubble instead.
   Scope and model pickers sit flat until hovered. Send (both panes) and
-  Save reverse ink and paper. Ordinary buttons have a fine edge; secondary
-  row actions like Cancel stay flat until hovered. Check the icon on
-  each face, not just its fill. Hover and press progress in the same
+  Save reverse ink and paper. Ordinary buttons, including Cancel paired
+  with Save, have a fine edge. Standalone row tools stay flat until hovered.
+  Check the icon on each face, not just its fill. Hover and press progress in the same
   direction; disabled actions must not look like hovered ones. In both
   contrast themes keep dedicated face, outline, check and focus roles.
 - Test **Ctrl/⌘F** separately from prompt recall. Find literal text in what

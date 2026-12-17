@@ -6,6 +6,7 @@ import NeverD.Harness
 ColumnLayout {
     id: view
     function findInChat() { findBar.open() }
+    function focusComposer() { composer.forceActiveFocus() }
     required property var backend
     signal contextRequested()
     signal exportRequested(string sideChatId)
