@@ -49,7 +49,7 @@
 #include "neverd/support/HostMemory.h"
 #include "neverd/support/Parallel.h"
 
-#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -1240,19 +1240,29 @@ private:
   CFGBuilder Builder;
 };
 
+bool hasRegparmPrefix(const MedFunc &F, llvm::ArrayRef<uint64_t> Order,
+                      size_t Words) {
+  if (F.SkippedSSA || F.IsVariadic || F.StackArgumentsOnly ||
+      F.SourceParametersBound || F.ExactRegisterParameters ||
+      F.Params.size() < Words || Words > Order.size() ||
+      !llvm::equal(F.IntegerArgumentRegisters, Order))
+    return false;
+  for (size_t I = 0; I < Words; ++I)
+    if (F.Params[I].RegOff != Order[I])
+      return false;
+  return true;
+}
+
 /// An omitted regparm callee may forward words it never reads locally.
 /// Its initial register prefix (possibly empty) then gives only a lower
 /// bound. Request the first consumer's body, not an extra argument: normal
 /// call recovery must still prove both register demand and reaching value.
-std::optional<va_t> regparmForwardingTarget(const MedFunc &F) {
-  const auto &Regs = F.IntegerArgumentRegisters;
-  if (F.Params.size() >= Regs.size() || F.SkippedSSA ||
-      F.SourceParametersBound || F.ExactRegisterParameters || F.IsVariadic)
+std::optional<va_t> regparmForwardingTarget(const MedFunc &F,
+                                            llvm::ArrayRef<uint64_t> Order) {
+  if (F.Params.size() >= Order.size() ||
+      !hasRegparmPrefix(F, Order, F.Params.size()))
     return std::nullopt;
-  for (size_t I = 0; I < F.Params.size(); ++I)
-    if (F.Params[I].RegOff != Regs[I])
-      return std::nullopt;
-  const uint64_t Next = Regs[F.Params.size()];
+  const uint64_t Next = Order[F.Params.size()];
   for (const MedBlock &B : F.Blocks)
     for (const MedOp &Op : B.Ops) {
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
@@ -1393,6 +1403,7 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   const size_t MaxReads =
       DirectReads + limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
   size_t DirectSignatures = 0;
+  llvm::DenseMap<va_t, size_t> RequiredPrefix;
   while (!Pending.empty()) {
     // Preserve the ordinary breadth-first selection. At its boundary keep
     // only queued dependencies of direct regparm callees (at most one per
@@ -1400,12 +1411,16 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     if (Inspected == MaxReads) {
       if (!Convention || !Convention->RegparmOnlyForInternalCalls)
         break;
-      llvm::DenseSet<va_t> ForwardingTargets;
-      for (size_t I = 0; I < DirectSignatures; ++I)
-        if (auto T = regparmForwardingTarget(*Signatures[I]))
-          ForwardingTargets.insert(*T);
+      for (size_t I = 0; I < DirectSignatures; ++I) {
+        const MedFunc &F = *Signatures[I];
+        if (auto T = regparmForwardingTarget(
+                F, Convention->AlternateRegisterOrder)) {
+          auto &Words = RequiredPrefix[*T];
+          Words = std::max(Words, F.Params.size() + 1);
+        }
+      }
       std::erase_if(Pending,
-                    [&](va_t T) { return !ForwardingTargets.contains(T); });
+                    [&](va_t T) { return !RequiredPrefix.contains(T); });
       if (Pending.empty())
         break;
     }
@@ -1446,6 +1461,17 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         else
           enqueueCallees(calleesToRead(*Conversion.Body, Img, Result));
         enqueueSourcePrefixes(Conversion);
+      } else {
+        // Additional evidence must establish the missing word locally.
+        // Another wrapper's partial (possibly empty) parameter list is
+        // not an upper bound: publishing it could shrink unrelated calls
+        // to that wrapper in the same batch.
+        const MedFunc &Body = *Conversion.Body;
+        const size_t Words = RequiredPrefix.lookup(Target);
+        const auto Order = Convention->AlternateRegisterOrder;
+        if (!hasRegparmPrefix(Body, Order, Words) ||
+            regparmForwardingTarget(Body, Order))
+          continue;
       }
       // System V's model takes every register a variadic prologue saves: as
       // an omitted callee's signature it would make its callers pass

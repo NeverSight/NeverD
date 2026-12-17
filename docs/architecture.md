@@ -18289,7 +18289,10 @@ regparm callee can be empty even when it forwards arguments. Once the
 ordinary breadth-first reads run out, keep at most one queued consumer
 per direct callee: the first non-preserving direct call before a write to
 the next register. These reads still share the descendant operation limit
-and never expand the queue. Only ABI recovery can prove that a consumer
+and never expand the queue. Only publish a body whose local register
+prefix covers the missing word and which does not itself need another
+such read. A second wrapper's empty prefix would otherwise suppress
+unrelated callers' setup. Only ABI recovery can prove that a consumer
 needs the word and the incoming value reaches it. Do not infer arguments
 from the extra read itself.
 
@@ -18299,6 +18302,8 @@ in the call block, a trailing register with no setup there needs a
 value on every path. Preserve declared inputs and actual writes. HighC
 carries the predecessor setup's SSA identity through its argument scan
 so a loop merging only clobbers cannot regrow an input rejected by MedIR.
+This scan stops at a preceding ordinary call: a predicate leaving its
+argument intact does not set it up for the callback it guards.
 
 For i386 regparm, a word pushed from a live-in register into a required
 stack slot of a fixed kernel call is not alignment padding. A variadic

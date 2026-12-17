@@ -2212,6 +2212,8 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
                                            uint64_t RegOff) {
   if (!CurMed)
     return false;
+  const auto *Convention = callArgumentConvention(
+      TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   for (int PredId : CallBlk.Preds) {
     const MedBlock *Pred = nullptr;
     for (const auto &Blk : CurMed->Blocks)
@@ -2221,11 +2223,13 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
       }
     if (!Pred)
       continue;
-    for (const auto &Phi : Pred->Phis)
-      if (Phi.Output.Id == LiveIn.Id && Phi.Output.SSAVer == LiveIn.SSAVer)
-        return Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == RegOff &&
-               Phi.Output.Size > 0;
-    for (const auto &Op : Pred->Ops) {
+    for (const auto &Op : llvm::reverse(Pred->Ops)) {
+      // The argument of a preceding predicate is not setup for the
+      // guarded callback, even if the predicate happened to preserve it.
+      if (Convention && Convention->IndirectCallsTakePrecedingSetup &&
+          !Op.PreservesCallerSaved &&
+          endsCallArgumentSetup(Op, /*RegistersOnly=*/true))
+        return false;
       if (Op.Output.Id != LiveIn.Id || Op.Output.SSAVer != LiveIn.SSAVer)
         continue;
       if (Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
@@ -2236,6 +2240,10 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
       return Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == RegOff &&
              Op.Output.Size > 0;
     }
+    for (const auto &Phi : Pred->Phis)
+      if (Phi.Output.Id == LiveIn.Id && Phi.Output.SSAVer == LiveIn.SSAVer)
+        return Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == RegOff &&
+               Phi.Output.Size > 0;
   }
   // `lea rcx` before `ja` / `test; jz` sits in a dominating ancestor, not
   // the immediate pred. Leftover r9 from an earlier Find is not a lea.

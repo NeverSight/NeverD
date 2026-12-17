@@ -4180,6 +4180,40 @@ TEST(X86LinuxKernelSource, ForwardedRegparmPairKeepsBothOriginalWords) {
   });
 }
 
+TEST(X86LinuxKernelSource, CallbackSetupStopsAtPredecessorCall) {
+  for (bool Setup : {false, true}) {
+    SCOPED_TRACE(Setup);
+    // The predicate happens to preserve RDI, but the setup for that call
+    // is not a setup for the guarded callback. A new write after it is.
+    std::vector<uint8_t> Code = {
+        0x53, 0x48, 0x89, 0xfb,     // push rbx; mov rbx,rdi
+        0x48, 0x8b, 0x3f,           // mov rdi,[rdi]
+        0xe8, 0,    0,    0,    0}; // call predicate
+    const size_t After = Code.size();
+    if (Setup)
+      Code.insert(Code.end(), {0xbf, 0x45, 0x23, 0, 0}); // mov edi,0x2345
+    Code.insert(Code.end(),
+                {0x85, 0xc0, 0x75, 6,      // test eax,eax; jne done
+                 0x48, 0x8b, 0x43, 8,      // mov rax,[rbx+8]
+                 0xff, 0xd0,               // call rax
+                 0x31, 0xc0, 0x5b, 0xc3}); // xor eax,eax; pop rbx; ret
+    const size_t End = Code.size();
+    llvm::support::endian::write32le(Code.data() + After - 4, End - After);
+    Code.insert(Code.end(), {0x8b, 0x07, 0xc3}); // mov eax,[rdi]; ret
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = End;
+    I.addSymbol("predicate", Entry + End, 3, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const auto It = llvm::find_if(
+          F.CallInfos, [](const auto &CI) { return CI.IsIndirect; });
+      ASSERT_NE(It, F.CallInfos.end()) << C.str();
+      EXPECT_EQ(It->Args.size(), Setup ? 1u : 0u) << C.str();
+      EXPECT_EQ(C.contains("0x2345") || C.contains("9029"), Setup) << C.str();
+      EXPECT_EQ(C.contains("))()"), !Setup) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, CallbackLoopDoesNotForwardCallClobbers) {
   for (bool Setup : {false, true}) {
     SCOPED_TRACE(Setup);
@@ -4219,68 +4253,86 @@ TEST(X86LinuxKernelSource, CallbackLoopDoesNotForwardCallClobbers) {
 TEST(X86LinuxKernelSource,
      I386OmittedForwarderKeepsSecondWordAfterWideSibling) {
   using limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
-  for (bool Guard : {false, true})
-    for (bool Overwrite : {false, true}) {
-      SCOPED_TRACE(Guard);
-      SCOPED_TRACE(Overwrite);
-      std::vector<uint8_t> Code;
-      auto Call = [&] {
-        Code.insert(Code.end(), {0xe8, 0, 0, 0, 0});
-        return Code.size();
-      };
-      auto Bind = [&](size_t After) {
-        llvm::support::endian::write32le(Code.data() + After - 4,
-                                         Code.size() - After);
-      };
-      const auto First = Call();
-      Code.insert(Code.end(), {0xba, 0x45, 0x23, 0, 0, // mov edx,0x2345
-                               0xb8, 7, 0, 0, 0});     // mov eax,7
-      const auto Second = Call();
-      Code.push_back(0xc3);
-      const auto Wide = Code.size();
-      Bind(First);
-      std::vector<size_t> Calls;
-      for (size_t K = 0; K < kPipelineCallAbiMaxTransitiveCalleeReads; ++K)
-        Calls.push_back(Call());
-      Code.push_back(0xc3);
-      const auto Leaves = Code.size();
-      for (size_t After : Calls) {
-        Bind(After);
-        Code.insert(Code.end(), {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
-      }
-      const auto Relay = Code.size();
-      Bind(Second);
-      // The initial local prefix is either empty or just EAX.
-      if (Guard)
-        Code.insert(Code.end(), {0x85, 0xc0, 0x74, 0}); // test eax,eax; je ret
-      const auto Branch = Code.size();
-      if (Overwrite)
-        Code.insert(Code.end(), {0xba, 9, 0, 0, 0});
-      const auto Last = Call();
-      if (Guard)
-        Code[Branch - 1] = Code.size() - Branch;
-      Code.push_back(0xc3);
-      const auto Inner = Code.size();
-      Bind(Last);
-      Code.insert(Code.end(), {0x01, 0xd0, 0xc3}); // add eax,edx; ret
-      auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
-      I.Symbols.front().Size = Wide;
-      I.addSymbol("wide", Entry + Wide, Leaves - Wide, true);
-      for (size_t K = 0; K < Calls.size(); ++K)
-        I.addSymbol("leaf_" + std::to_string(K), Entry + Leaves + 3 * K, 3,
-                    true);
-      I.addSymbol("relay", Entry + Relay, Inner - Relay, true);
-      I.addSymbol("inner", Entry + Inner, 3, true);
-      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-        const auto It = llvm::find_if(F.CallInfos, [&](const auto &CI) {
-          return CI.TargetAddr == Entry + Relay;
-        });
-        ASSERT_NE(It, F.CallInfos.end()) << C.str();
-        EXPECT_EQ(It->Args.size(), Overwrite ? 1u : 2u) << C.str();
-        EXPECT_EQ(C.contains("0x2345") || C.contains("9029"), !Overwrite)
-            << C.str();
-      });
+  struct Case {
+    bool Guard, Overwrite, Wrapper;
+  };
+  for (auto [Guard, Overwrite, Wrapper] :
+       {Case{false, false, false}, Case{true, false, false},
+        Case{false, true, false}, Case{true, true, false},
+        Case{true, false, true}}) {
+    SCOPED_TRACE(Wrapper);
+    SCOPED_TRACE(Guard);
+    SCOPED_TRACE(Overwrite);
+    std::vector<uint8_t> Code;
+    auto Call = [&] {
+      Code.insert(Code.end(), {0xe8, 0, 0, 0, 0});
+      return Code.size();
+    };
+    auto Bind = [&](size_t After) {
+      llvm::support::endian::write32le(Code.data() + After - 4,
+                                       Code.size() - After);
+    };
+    const auto First = Call();
+    Code.insert(Code.end(), {0xba, 0x45, 0x23, 0, 0, // mov edx,0x2345
+                             0xb8, 7, 0, 0, 0});     // mov eax,7
+    const auto Second = Call();
+    Code.push_back(0xc3);
+    const auto Wide = Code.size();
+    Bind(First);
+    std::vector<size_t> Calls;
+    for (size_t K = 0; K < kPipelineCallAbiMaxTransitiveCalleeReads; ++K)
+      Calls.push_back(Call());
+    Code.push_back(0xc3);
+    const auto Leaves = Code.size();
+    for (size_t After : Calls) {
+      Bind(After);
+      Code.insert(Code.end(), {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
     }
+    const auto Relay = Code.size();
+    Bind(Second);
+    // The initial local prefix is either empty or just EAX.
+    if (Guard)
+      Code.insert(Code.end(), {0x85, 0xc0, 0x74, 0}); // test eax,eax; je ret
+    const auto Branch = Code.size();
+    if (Overwrite)
+      Code.insert(Code.end(), {0xba, 9, 0, 0, 0});
+    if (Wrapper)
+      Code.insert(Code.end(), {0x89, 0xd0}); // mov eax,edx
+    const auto Last = Call();
+    if (Guard)
+      Code[Branch - 1] = Code.size() - Branch;
+    Code.push_back(0xc3);
+    const auto Inner = Code.size();
+    Bind(Last);
+    if (Wrapper) {
+      // This extra body forwards EAX but never reads it locally. Treating
+      // its empty prefix as an arity of zero loses the caller's EDX.
+      Code.insert(Code.end(), {0x31, 0xd2}); // xor edx,edx
+      const auto Next = Call();
+      Code.push_back(0xc3);
+      Bind(Next);
+    }
+    const auto Consumer = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0xc3}); // add eax,edx; ret
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Wide;
+    I.addSymbol("wide", Entry + Wide, Leaves - Wide, true);
+    for (size_t K = 0; K < Calls.size(); ++K)
+      I.addSymbol("leaf_" + std::to_string(K), Entry + Leaves + 3 * K, 3, true);
+    I.addSymbol("relay", Entry + Relay, Inner - Relay, true);
+    if (Wrapper)
+      I.addSymbol("wrapper", Entry + Inner, Consumer - Inner, true);
+    I.addSymbol("inner", Entry + Consumer, 3, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const auto It = llvm::find_if(F.CallInfos, [&](const auto &CI) {
+        return CI.TargetAddr == Entry + Relay;
+      });
+      ASSERT_NE(It, F.CallInfos.end()) << C.str();
+      EXPECT_EQ(It->Args.size(), Overwrite ? 1u : 2u) << C.str();
+      EXPECT_EQ(C.contains("0x2345") || C.contains("9029"), !Overwrite)
+          << C.str();
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, TimeResultKeepsI386HighWord) {
