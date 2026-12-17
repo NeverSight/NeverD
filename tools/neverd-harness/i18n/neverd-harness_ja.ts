@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>最新のメッセージに移動</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>このメッセージから分岐</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>前回の圧縮前から分岐</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>原文: %1 件 · 要約: %2 件 · 除外: %3 件（以降の %4 件を含む）</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>このメッセージまでの表示テキストのみをコピーします。モデルへのリクエストや操作の取り消しは行いません。</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>分岐を作成</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>キャッシュヒット / ミス：%1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>バックグラウンドの使用量を取得できません</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>この会話の要約 · 使用済み %1 · 未使用 %2 · キャンセル %3 · 失敗 %4 · 保留中: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>報告済み: 入力 %1 / 出力 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>使用量不明: %1 件</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>メイン会話から新しいサイドチャットを作成</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>メイン会話から引き継ぎ · メッセージ：%1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>メイン会話の履歴なし · ここから独立して開始</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>%1 に引き継ぎました。以降は 2 つの会話が別々に進み、サイドの回答はメイン会話に引用できます。</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>メイン会話のコンテキストを引き継いで、ここで別の疑問を掘り下げられます。</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>次のラウンドに回す</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>引き継いだメッセージ: %1 件</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>引き継いだコンテキストを使ってここで質問できます。</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>ファイルの場所を再指定しました。解析対象の記憶、会話、NeverD プロジェクトファイルは保持されています。</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>会話が変更されました。分岐を再確認してください。</translation>
     </message>
 </context>
 <context>

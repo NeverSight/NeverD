@@ -56,7 +56,7 @@ ColumnLayout {
         Layout.fillWidth: true
         glyph: view.showInherited ? "chevron_down" : "chevron_right"
         text: view.chat && view.chat.inheritedMessages.length > 0
-              ? qsTr("Inherited from the main conversation · Messages: %1").arg(view.chat.inheritedMessages.length)
+              ? qsTr("Inherited messages: %1").arg(view.chat.inheritedMessages.length)
               : qsTr("No main conversation history · Starts independently here")
         enabled: view.chat && view.chat.inheritedMessages.length > 0
         font.pointSize: Theme.smallPointSize
@@ -91,7 +91,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             anchors.centerIn: parent; width: parent.width - 24
             visible: (!view.chat || view.chat.messages.length === 0) && !view.showInherited
-            text: qsTr("Explore a side question here, with the main conversation's context.")
+            text: qsTr("Ask a question here using the inherited context.")
             horizontalAlignment: Text.AlignHCenter
             color: Theme.secondary; wrapMode: Text.Wrap
         }
@@ -162,6 +162,7 @@ ColumnLayout {
                     contextUsage: view.chat ? view.chat.contextUsage : ({})
                     chatRunning: !!view.chat && view.chat.running
                     onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
+                    onBranchBeforeRequested: messageList.previewBranch("")
                     onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: view.backend.sendSideRequest()
                 }

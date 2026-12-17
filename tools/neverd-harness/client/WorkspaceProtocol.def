@@ -202,6 +202,11 @@ HARNESS_ACTION(void, removeContext, (int index, bool side), (index, side))
 HARNESS_ACTION(void, createSideChatFromSelection, (const QString &text), (text))
 HARNESS_ACTION(void, cancelRun, (), ())
 HARNESS_ACTION(bool, createSideChat, (), ())
+HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
+               (id, side))
+HARNESS_ACTION(bool, branchFromMessage,
+               (const QString &id, bool side, const QString &revision),
+               (id, side, revision))
 HARNESS_ACTION(bool, selectSideChat, (const QString &id), (id))
 HARNESS_ACTION(bool, sendSideRequest, (), ())
 HARNESS_ACTION(bool, submitSideRequest, (const QString &mode), (mode))

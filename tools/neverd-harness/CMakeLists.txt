@@ -111,7 +111,14 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
             "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatReplay PROPERTIES
-    LABELS "NeverDHarness" TIMEOUT 300)
+    LABELS "NeverDHarness" TIMEOUT 360)
+  add_test(NAME NeverDHarness.ChatScore
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScore.py"
+            --replay "$<TARGET_FILE:neverd-harness>")
+  add_test(NAME NeverDHarness.ChatScoreAccounting
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScoreTests.py")
+  set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting
+    PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES
     LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")

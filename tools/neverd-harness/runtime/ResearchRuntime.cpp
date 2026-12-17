@@ -30,6 +30,7 @@
 #include <QStringDecoder>
 #include <QUuid>
 #include <algorithm>
+#include <limits>
 
 namespace neverd::harness {
 namespace {
@@ -257,9 +258,133 @@ bool ResearchRuntime::deferCompaction() {
   return true;
 }
 
+namespace {
+// The optional summary belongs to the conversation that requested it.
+// Record one receipt per attempt, not another copy of the generated text.
+QString previewFile(const QString &directory) {
+  return QDir(directory).filePath("router/preview-usage.json");
+}
+bool readPreviews(const QString &directory, QJsonObject &entries,
+                  QString &error) {
+  QJsonObject doc;
+  const auto path = previewFile(directory);
+  if (!QFileInfo::exists(path))
+    return true;
+  if (!ProjectStore::readJson(path, doc, error))
+    return false;
+  if (doc["version"] != 1 || !doc["entries"].isObject()) {
+    error = "Invalid summary usage: " + path;
+    return false;
+  }
+  entries = doc["entries"].toObject();
+  for (const auto &value : entries) {
+    const auto r = value.toObject();
+    const auto state = r["state"].toString();
+    if ((state != "pending" && state != "unused" && state != "used" &&
+         state != "failed" && state != "cancelled") ||
+        !r["unknown"].isBool() || r["model"].toString().isEmpty() ||
+        r.contains("input") != r.contains("output") ||
+        (!r.contains("input") &&
+         (!r["unknown"].toBool() || r.contains("cached"))) ||
+        (r.contains("input") &&
+         (r["input"].toInteger(-1) < 0 || r["output"].toInteger(-1) < 0)) ||
+        (r.contains("cached") &&
+         (r["cached"].toInteger(-1) < 0 ||
+          r["cached"].toInteger() > r["input"].toInteger()))) {
+      error = "Invalid summary usage: " + path;
+      return false;
+    }
+  }
+  return true;
+}
+
+QVariantMap previewTotals(const QJsonObject &entries) {
+  if (entries.isEmpty())
+    return {};
+  QVariantMap totals{
+      {"count", entries.size()}, {"unused", 0},  {"used", 0},   {"failed", 0},
+      {"cancelled", 0},          {"pending", 0}, {"unknown", 0}};
+  bool cacheComplete = true;
+  for (const auto &value : entries) {
+    const auto r = value.toObject();
+    const auto state = r["state"].toString();
+    totals[state] = totals.value(state).toInt() + 1;
+    if (r["unknown"].toBool())
+      totals["unknown"] = totals.value("unknown").toInt() + 1;
+    cacheComplete &= r.contains("cached");
+    for (auto key : {"input", "output", "cached"}) {
+      if (!r.contains(key))
+        continue;
+      const auto before = totals.value(key).toLongLong();
+      const auto count = r[key].toInteger();
+      if (count > std::numeric_limits<qint64>::max() - before)
+        return {{"unavailable", true}};
+      totals[key] = before + count;
+    }
+  }
+  if (!cacheComplete)
+    totals.remove("cached");
+  return totals;
+}
+} // namespace
+
+QVariantMap ResearchRuntime::savedPreviewTotals(const QString &directory) {
+  QJsonObject entries;
+  QString error;
+  if (!readPreviews(directory, entries, error))
+    return {{"unavailable", true}};
+  return previewTotals(entries);
+}
+
+bool ResearchRuntime::recordPreview(const QString &id, const QString &state,
+                                    const QJsonObject &phases) {
+  QJsonObject entries;
+  QString error;
+  if (readPreviews(ContextDirectory, entries, error)) {
+    if (state == "used") {
+      auto receipt = entries.value(id).toObject();
+      if (receipt["state"] != "unused") {
+        PreviewTotals = {{"unavailable", true}};
+        emit previewStorageError("Missing summary usage: " +
+                                 previewFile(ContextDirectory));
+        return false;
+      }
+      receipt["state"] = state;
+      entries[id] = receipt;
+    } else if (state.isEmpty()) {
+      entries.remove(id); // No POST was made.
+    } else {
+      const auto usage = phases["summary"].toObject();
+      const bool measured =
+          usage.contains("input") && !usage["estimated"].toBool();
+      const auto model =
+          entries.value(id).toObject()["model"].toString(Profile.Model);
+      QJsonObject row{{"state", state},
+                      {"model", model},
+                      {"unknown", !measured || usage["incomplete"].toBool()}};
+      if (measured) {
+        row["input"] = usage["input"];
+        row["output"] = usage["output"];
+        if (usage.contains("cached"))
+          row["cached"] = usage["cached"];
+      }
+      entries[id] = row;
+    }
+    if (ProjectStore::writeJson(previewFile(ContextDirectory),
+                                {{"version", 1}, {"entries", entries}},
+                                error)) {
+      PreviewTotals = previewTotals(entries);
+      return true;
+    }
+  }
+  PreviewTotals = {{"unavailable", true}};
+  emit previewStorageError(error);
+  return false;
+}
+
 bool ResearchRuntime::canPrepare() const {
   return PlainTurn && !Running && !PendingReviews && !CompactIntent &&
-         !compactOnly() && Profile.deepSeekChat() &&
+         !compactOnly() && Profile.deepSeekQueue() &&
          resultStatus() == "succeeded";
 }
 
@@ -270,23 +395,35 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   if (!canPrepare() || chat.toJson() != Profile.toJson() || Preview ||
       !Prepared.Summary.isEmpty() || chatCooldownMs(chat) > 0)
     return false;
-  // One explicitly requested, tool-free preview. It must neither acquire
-  // the foreground run slot nor append a message or modify the session.
+  // The receipt is independent of the optional, in-memory candidate.
+  const auto id = uid();
+  if (!recordPreview(id, "pending"))
+    return false;
   BackgroundUsage = {};
   auto budget = std::make_shared<RunBudget>();
-  auto *loop = new HarnessLoop(ProjectValue.Id, uid(), chat, key, budget, this);
+  auto *loop = new HarnessLoop(ProjectValue.Id, id, chat, key, budget, this);
   Preview = loop;
   loop->CompactOnly = loop->PrepareOnly = true;
   connect(loop, &HarnessLoop::finished, this,
           [this, loop, budget](const QString &, const QString &error,
                                bool cancelled) {
             loop->deleteLater();
-            if (Preview != loop)
+            const auto phases = budget->Turn.Phases.toJson();
+            const bool ready = !cancelled && error.isEmpty() &&
+                               !loop->Prepared.Summary.isEmpty();
+            const auto state = !phases.contains("summary") ? ""
+                               : cancelled                 ? "cancelled"
+                               : ready                     ? "unused"
+                                                           : "failed";
+            const bool saved = recordPreview(loop->id(), state, phases);
+            if (Preview != loop) {
+              emit changed();
               return;
+            }
             Preview.clear();
-            BackgroundUsage = budget->Turn.Phases.toJson();
-            if (!cancelled && error.isEmpty() &&
-                !loop->Prepared.Summary.isEmpty())
+            BackgroundUsage = phases;
+            BackgroundUsage["id"] = loop->id();
+            if (ready && saved)
               Prepared = std::move(loop->Prepared);
             else
               BackgroundUsage["failed"] = true;
@@ -310,8 +447,12 @@ bool ResearchRuntime::discardCompaction() {
   BackgroundUsage = {};
   if (auto *worker = Preview.data()) {
     Preview.clear(); // cancel() may synchronously deliver a network result
-    worker->cancel();
-    worker->deleteLater();
+    if (!worker->running()) {
+      recordPreview(worker->id(), {});
+      worker->deleteLater();
+    } else {
+      worker->cancel();
+    }
   }
   emit changed();
   return true;
@@ -363,7 +504,14 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   }
   discardCompaction();
   PlainTurn = plainChat;
-  ContextDirectory = ProjectStore::sessionDirectory(project, options.SessionId);
+  const auto sessionDirectory =
+      ProjectStore::sessionDirectory(project, options.SessionId);
+  if (sessionDirectory != ContextDirectory) {
+    ContextDirectory = sessionDirectory;
+    PreviewTotals = ContextDirectory.isEmpty()
+                        ? QVariantMap{}
+                        : savedPreviewTotals(ContextDirectory);
+  }
   if (ContextDirectory.isEmpty()) {
     error = "Invalid analysis conversation identity.";
     return false;
@@ -437,6 +585,12 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
   Root->Prepared = std::move(ready);
+  if (!Root->Prepared.Summary.isEmpty()) {
+    connect(Root, &HarnessLoop::preparedUsed, this,
+            [this, id = background["id"].toString()] {
+              recordPreview(id, "used");
+            });
+  }
   Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
   // are ARM and which Thumb, and one that assumed modes decoded with its own
@@ -1357,6 +1511,8 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};
   auto usage = Root->contextUsage();
+  if (!PreviewTotals.isEmpty())
+    usage["previewTotals"] = PreviewTotals;
   if (CompactIntent)
     usage["compactionIntent"] = Running ? "waiting" : "confirm";
   if (canPrepare())

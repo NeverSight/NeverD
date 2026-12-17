@@ -194,6 +194,8 @@ public:
   void createSideChatFromSelection(const QString &text);
   void cancelRun();
   bool createSideChat();
+  QVariantMap previewBranch(const QString &id, bool side);
+  bool branchFromMessage(const QString &id, bool side, const QString &revision);
   bool selectSideChat(const QString &id);
   bool sendSideRequest();
   bool submitSideRequest(const QString &mode);
@@ -326,6 +328,10 @@ private:
                      QString &error);
   bool saveSideIndex(const Project &project, QString &error);
   void connectSideChat(SideChat *chat, const SessionKey &session);
+  QVariantMap branchHistory(const QString &id, bool side,
+                            QJsonArray &kept) const;
+  bool createBranch(const Project &project, const QJsonObject &conversation,
+                    const QJsonObject &context);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});

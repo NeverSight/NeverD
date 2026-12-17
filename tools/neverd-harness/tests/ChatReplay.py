@@ -246,6 +246,7 @@ class Workspace:
 
     def open(self):
         self.state, self.rows, self.notices, self.i = {}, [], [], 0
+        self.side_opened = 0
         self.side, self.side_rows, self.side_id = {}, [], ""
         self.proc = subprocess.Popen(
             [
@@ -272,10 +273,9 @@ class Workspace:
             protocol="chat-completions",
             model="deepseek-flash",
             url=f"http://127.0.0.1:{self.server.server_port}/chat/completions",
-            timeoutSeconds=10,
-            contextTokens=64000,
-            outputTokens=4096,
         )
+        if not settings.pop("useModelDefaults", False):
+            options.update(timeoutSeconds=10, contextTokens=64000, outputTokens=4096)
         options.update(settings)
         assert self.invoke("updateModelSettings", options, "", False, "")
 
@@ -311,6 +311,8 @@ class Workspace:
             self.state.update(msg["values"])
         elif kind == "workspace_messages":
             self.rows[msg["from"] :] = msg["entries"]
+        elif kind == "side_chat_opened":
+            self.side_opened += 1
         elif kind == "side_chat":
             self.side_id = msg["id"]
             self.side.update(msg["values"])
@@ -1497,15 +1499,26 @@ def preflight_budget():
                     assert c.invoke("createSideChat")
                 for note in NOTES:
                     c.ask(note, side)
+                submitted = time.monotonic()
                 row = c.ask(QUESTION, side)
                 assert row["text"] == TAIL and c.context(side)["compactions"] == 0
                 assert sum(r["messages"][-1]["content"] == QUESTION for r in c.requests) == 1
                 assert NOTES[0].rstrip() in str(c.last) and "working" not in str(c.last)
-                assert any(e.get("reason") == "preflight_deadline" for e in c.events())
+                # The preflight clock starts before the first POST. Time spent
+                # preparing it or waiting for the fixture to read it is still
+                # charged. Use the run's own clock, and bound user-visible wait
+                # separately from submission to receipt of the answer request.
+                events = c.events()
+                (start,) = [e for e in events if e["kind"] == "context_compaction_started"]
+                (end,) = [e for e in events if e["kind"] == "context_compaction_skipped"]
+                assert start["runId"] == end["runId"] == row["runId"]
+                assert end["reason"] == "preflight_deadline"
+                elapsed = end["elapsedMs"] - start["elapsedMs"]
+                assert 850 <= elapsed < 3000, elapsed
+                assert server.times[-1] - submitted < 3
                 assert row["turnUsage"]["phases"]["summary"]["requests"] == 1
                 if name == "backoff":
                     assert c.journal("ended")["outcome"] == "expired"
-                assert 0.85 <= server.times[-1] - server.times[3] < 3
         for status in (429, 503):
             with case(
                 f"deadline_cooldown_{status}_{side}",
@@ -1629,6 +1642,270 @@ def prefix_experiment():
                 assert c.usage["compactions"] == (status == "retry")
 
 
+def history_branches():
+    for source in (False, True):
+        for cut in (0, 1, 2, 3):
+            with case(
+                f"branch_{source}_{cut}",
+                [
+                    chat("ALPHA-ANSWER", native=True),
+                    chat("BETA-ANSWER"),
+                    chat("GAMMA-ANSWER"),
+                    chat("NEW"),
+                ],
+            ) as c:
+                if source:
+                    assert c.invoke("createSideChat")
+                for q in ("ALPHA-QUESTION", "BETA-QUESTION", "GAMMA-QUESTION"):
+                    c.ask(q, source)
+                rows = list(c.side_rows if source else c.rows)
+                entry = rows[cut]["id"]
+                original = c.side_id
+                c.invoke("side.setDraft" if source else "setDraft", "UNSENT")
+                snapshot = {p: p.read_bytes() for p in c.book.rglob("context.json")}
+                view = c.invoke("previewBranch", entry, source)
+                assert (
+                    view["kept"] == cut + 1
+                    and view["omitted"] == 5 - cut
+                    and view["summarized"] == 0
+                )
+                assert view["through"] == entry and view["revision"]
+                assert not c.side_opened
+                assert c.invoke("branchFromMessage", entry, source, view["revision"])
+                c.export(True)
+                assert c.side_opened == 1
+                assert all(p.read_bytes() == v for p, v in snapshot.items())
+                assert len(c.requests) == 3 and c.side_id != original and not c.side["draft"]
+                c.reopen()
+                inherited = c.side["inheritedMessages"]
+                assert [m["text"] for m in inherited] == [m["text"] for m in rows[: cut + 1]]
+                assert all("runId" not in m and "turnUsage" not in m for m in inherited)
+                c.ask("New direction", True)
+                wire = str(c.requests[-1])
+                assert "fixture-private" not in wire and "UNSENT" not in wire
+                for i, m in enumerate(rows):
+                    assert (m["text"] in wire) == (i <= cut)
+                if source:
+                    assert c.invoke("selectSideChat", original)
+                assert (c.side if source else c.state)["draft"] == "UNSENT"
+        for kind in ("stale", "unknown", "precompact", "after"):
+            manual = kind in ("precompact", "after")
+            plan = [chat("First answer. " * 720, native=True)]
+            if manual:
+                plan.extend([chat(SUMMARY), chat("After"), chat("NEW")])
+            with case(f"branch_{kind}_{source}", plan) as c:
+                if source:
+                    assert c.invoke("createSideChat")
+                row = c.ask("Original", source)
+                entry = row["id"]
+                if not manual:
+                    assert not c.invoke("previewBranch", "", source)
+                    view = c.invoke("previewBranch", entry, source)
+                    if kind == "stale":
+                        assert c.invoke("editMessage", entry, "Edited", source)
+                    else:
+                        entry = "missing"
+                    assert not c.invoke("branchFromMessage", entry, source, view["revision"])
+                    continue
+                assert c.invoke("compactSession", source)
+                c.idle(source)
+                assert c.context(source)["beforeTurnId"] == row["runId"]
+                c.ask("After question", source)
+                c.reopen()
+                marker = "" if kind == "precompact" else entry
+                view = c.invoke("previewBranch", marker, source)
+                assert view["through"] == entry and view["kept"] == 2 and view["omitted"] == 2
+                assert c.invoke("branchFromMessage", marker, source, view["revision"])
+                c.ask("New direction", True)
+                wire = str(c.requests[-1])
+                assert "First answer." in wire and "After question" not in wire
+                assert "Keep BLUE-KITE" not in wire and "fixture-private" not in wire
+    for protocol in ("responses", "messages"):
+        with case(
+            f"branch_wire_{protocol}",
+            [protocol_reply(protocol, "Past"), protocol_reply(protocol, "NEW")],
+            protocol=protocol,
+        ) as c:
+            mid = c.ask("Origin")["id"]
+            rev = c.invoke("previewBranch", mid, False)["revision"]
+            assert c.invoke("branchFromMessage", mid, False, rev)
+            c.ask("Continue", True)
+            assert "Origin" in str(c.requests[-1]) and "Past" in str(c.requests[-1])
+    with case("branch_automatic", capacity() + [chat(SUMMARY), chat("Later")]) as c:
+        pressure(c)
+        prior = c.rows[-1]["id"]
+        c.ask("Newer")
+        view = c.invoke("previewBranch", "", False)
+        assert view["through"] == prior and view["kept"] == 6
+        assert c.invoke("branchFromMessage", "", False, view["revision"])
+        assert len(c.side["inheritedMessages"]) == 6
+    with case("branch_failed", [(401, "unauthorized"), chat("Later"), chat("NEW")]) as c:
+        failed = c.ask("Old", status="failed")
+        assert not c.invoke("previewBranch", failed["id"], False)
+        mid = c.ask("Next")["id"]
+        view = c.invoke("previewBranch", mid, False)
+        assert view["omitted"] == 1 and view["kept"] == 3
+        assert c.invoke("branchFromMessage", mid, False, view["revision"])
+        c.ask("Continue", True)
+        assert "unauthorized" not in str(c.requests[-1])
+    for cut in (1, 2):
+        with case(
+            f"branch_inherited_{cut}",
+            [chat("Early. " * 1400), chat("Not inherited"), chat(SUMMARY)],
+        ) as c:
+            c.ask("First")
+            c.ask("Second")
+            mid = c.rows[cut]["id"]
+            view = c.invoke("previewBranch", mid, False)
+            assert c.invoke("branchFromMessage", mid, False, view["revision"])
+            assert c.invoke("compactSession", True)
+            c.idle(True)
+            c.reopen()
+            view = c.invoke("previewBranch", "", True)
+            assert view["through"] == mid and view["kept"] == cut + 1
+            assert c.invoke("branchFromMessage", "", True, view["revision"])
+            assert len(c.side["inheritedMessages"]) == cut + 1
+            assert "Not inherited" not in str(c.side["inheritedMessages"])
+
+
+def preview_charges():
+    long_reply = chat("Spring. " * 1000, native=True)
+    for side in (False, True):
+        for kind in (
+            "discard",
+            "used",
+            "unused",
+            "failure",
+            "missing",
+            "cancel",
+            "again",
+            "switch",
+            "crash",
+            "changed",
+        ):
+            summary = chat("not a summary" if kind == "failure" else SUMMARY)
+            if kind == "missing":
+                del summary["usage"]
+            plan = [long_reply, "slow_summary" if kind == "cancel" else summary]
+            if kind == "again":
+                plan.append(chat(SUMMARY))
+            if kind == "unused":
+                plan.append(chat("Next"))
+            with case(f"charge_{side}_{kind}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side)
+                assert c.manage("prepare", side)
+                if kind == "cancel":
+                    deadline = time.monotonic() + 3
+                    while len(c.requests) < 2:
+                        assert time.monotonic() < deadline
+                        time.sleep(0.01)
+                    assert c.manage("cancel", side)
+                    while not c.context(side).get("previewTotals", {}).get("cancelled"):
+                        c.read()
+                else:
+                    c.wait_summary("failed" if kind == "failure" else "ready", side)
+                if kind in ("discard", "again", "missing"):
+                    assert c.manage("cancel", side)
+                if kind == "again":
+                    assert c.manage("prepare", side)
+                    c.wait_summary("ready", side)
+                if kind in ("used", "again"):
+                    assert c.invoke("compactSession", side)
+                    c.idle(side)
+                    assert c.context(side)["manualUsage"]["prepared"]
+                if kind == "unused":
+                    row = c.ask("Next", side)
+                    assert row["turnUsage"]["output"] == 30
+                if kind == "switch":
+                    original = c.state["activeProject"]["sessionId"]
+                    project = c.state["activeId"]
+                    assert c.invoke("createSession", project)
+                    assert not c.context().get("previewTotals")
+                    assert c.invoke("selectSession", project, original)
+                if kind == "changed":
+                    saved = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                    assert c.invoke("updateModelSettings", saved, "", False, "")
+                c.reopen(crash=kind == "crash")
+                totals = c.context(side)["previewTotals"]
+                assert totals["count"] == (2 if kind == "again" else 1)
+                assert totals["used"] == int(kind in ("used", "again"))
+                assert totals["failed"] == int(kind == "failure")
+                assert totals["cancelled"] == int(kind == "cancel")
+                assert totals["unused"] == int(kind not in ("cancel", "failure", "used"))
+                assert totals["unknown"] == int(kind in ("cancel", "missing"))
+                if totals["unknown"]:
+                    assert "input" not in totals and "output" not in totals
+                else:
+                    n = totals["count"]
+                    assert (totals["input"], totals["output"], totals["cached"]) == (
+                        112 * n,
+                        30 * n,
+                        90 * n,
+                    )
+                assert (
+                    not (c.state if side else c.side).get("contextUsage", {}).get("previewTotals")
+                )
+                c.reopen()
+                assert totals == c.context(side)["previewTotals"]
+
+
+def preview_routes():
+    for protocol in PROTOCOLS:
+        for model in ("morph-dsv41flash-1214", "catalog-alias"):
+            capabilities = {"owned_by": "DeepSeek"} if model == "catalog-alias" else {}
+            with case(
+                f"preview_{protocol}_{model}",
+                [protocol_reply(protocol, text) for text in ("Spring. " * 1000, SUMMARY)],
+                protocol=protocol,
+                model=model,
+                capabilities=capabilities,
+            ) as c:
+                c.ask()
+                assert c.manage("prepare")
+                c.wait_summary("ready")
+                assert "tools" not in c.requests[-1]
+                assert "thinking" not in c.requests[-1]
+                assert c.manage("cancel")
+                c.reopen()
+                totals = c.usage["previewTotals"]
+                assert totals["unused"] == 1 and totals["unknown"] == 0
+                assert (totals["input"], totals["output"], totals["cached"]) == (112, 30, 90)
+    long_reply = chat("Spring. " * 1000)
+    for defect in ("json", "pair", "cache"):
+        with case("preview_corrupt_" + defect, [long_reply, chat(SUMMARY), chat("Next")]) as c:
+            c.ask()
+            assert c.manage("prepare")
+            c.wait_summary("ready")
+            path = next(c.book.rglob("preview-usage.json"))
+            saved = json.loads(path.read_bytes())
+            receipt = next(iter(saved["entries"].values()))
+            if defect == "pair":
+                del receipt["input"]
+            if defect == "cache":
+                receipt["cached"] = receipt["input"] + 1
+            broken = b"{" if defect == "json" else json.dumps(saved).encode()
+            path.write_bytes(broken)
+            c.reopen()
+            assert c.usage["previewTotals"] == {"unavailable": True}
+            assert c.ask("Another")["text"] == "Next"
+            assert not c.manage("prepare") and path.read_bytes() == broken
+    with case("preview_crash_pending", [long_reply, "hold_text", chat("Next")]) as c:
+        c.ask()
+        assert c.manage("prepare")
+        deadline = time.monotonic() + 5
+        while len(c.requests) < 2:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        c.reopen(crash=True)
+        totals = c.usage["previewTotals"]
+        assert totals["count"] == totals["pending"] == totals["unknown"] == 1
+        assert "output" not in totals and "backgroundSummary" not in c.usage
+        assert c.ask("Another")["text"] == "Next"
+        assert c.usage["previewTotals"] == totals
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -1652,6 +1929,9 @@ if __name__ == "__main__":
         queue_protocols: 21,
         empty_replies: 33,
         preflight_budget: 20,
+        history_branches: 22,
+        preview_charges: 20,
+        preview_routes: 10,
     }
     parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
     args = parser.parse_args()

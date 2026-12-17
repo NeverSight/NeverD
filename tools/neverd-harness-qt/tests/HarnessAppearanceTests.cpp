@@ -815,6 +815,18 @@ ChatComposer {
     QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
     QTRY_COMPARE(actions.size(), 2);
     QCOMPARE(actions.last(), QVariantList({"second", "confirm"}));
+    QSignalSpy branches(editor, SIGNAL(branchBeforeRequested()));
+    context.remove("compactionIntent");
+    context["beforeTurnId"] = "previous";
+    editor->setProperty("contextUsage", context);
+    QQmlExpression(qmlContext(editor), editor, "compactCommand.run()")
+        .evaluate();
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    auto *before = visibleItem(window.contentItem(), "branchBeforeCompaction");
+    QVERIFY(before);
+    QVERIFY(QMetaObject::invokeMethod(before, "click"));
+    QTRY_COMPARE(branches.size(), 1);
+    QCOMPARE(actions.size(), 2);
     QCOMPARE(sends.count(), 4);
   }
 
@@ -1643,6 +1655,77 @@ ChatTranscript {
     QVERIFY(QMetaObject::invokeMethod(find("removeReference:1"), "click"));
     QCOMPARE(removed.size(), 1);
     QCOMPARE(removed[0][0].toInt(), 1);
+  }
+
+  void branchOnlyAfterPreview() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 358; height: 470
+    property string selected: ""
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        property var progress: []
+        property var contextUsage: ({})
+        property var sideChat: ({running:false, progress:[], contextUsage:{}})
+        function previewBranch(id, side) {
+            return {revision:"stamp", kept:2, omitted:1, summarized:0, excerpt:"Hello 你好"}
+        }
+        function branchFromMessage(id, side, revision) {
+            list.selected = id + ":" + side + ":" + revision
+        }
+    }
+    messages: [
+        {id:"q",role:"user",text:"Question",status:"saved"},
+        {id:"a",role:"assistant",text:"Hello 你好",status:"succeeded"},
+        {id:"r",role:"assistant",text:"Working",status:"running"}
+    ]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("BranchTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(358, 470);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto confirm = [&] {
+      return visibleItem(window.contentItem(), "confirmBranch");
+    };
+    QTRY_VERIFY(visibleItem(list, "branchMessage:q"));
+    QVERIFY(!visibleItem(list, "branchMessage:r"));
+    QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "branchMessage:q"),
+                                      "click"));
+    QTRY_VERIFY(confirm());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!confirm());
+    QVERIFY(root->property("selected").toString().isEmpty());
+    for (bool side : {false, true}) {
+      root->setProperty("sideContext", side);
+      QTRY_VERIFY(visibleItem(list, "branchMessage:a"));
+      QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "branchMessage:a"),
+                                        "click"));
+      QTRY_VERIFY(confirm());
+      QVERIFY(confirm()->mapToScene({0, 0}).x() + confirm()->width() <=
+              window.width());
+      QVERIFY(QMetaObject::invokeMethod(confirm(), "click"));
+      QTRY_COMPARE(root->property("selected").toString(),
+                   side ? "a:true:stamp" : "a:false:stamp");
+    }
   }
 
   void editMessagesInline() {

@@ -62,6 +62,7 @@ public:
   bool awaitingConfirmation() const { return CompactIntent && !Running; }
   bool prepareSummary(const ModelProfile &profile, const QString &key);
   bool discardCompaction();
+  static QVariantMap savedPreviewTotals(const QString &directory);
   QString rejectedPrompt() const {
     return Root ? Root->RejectedPrompt : QString{};
   }
@@ -91,6 +92,7 @@ public:
   }
 signals:
   void changed();
+  void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
   void textDelta(const QString &text);
@@ -190,6 +192,9 @@ private:
   QPointer<HarnessLoop> Preview;
   PreparedChat Prepared;
   QJsonObject BackgroundUsage;
+  QVariantMap PreviewTotals;
+  bool recordPreview(const QString &id, const QString &state,
+                     const QJsonObject &phases = {});
   bool canPrepare() const;
   QFile AuditFile;
   ExecutionTrace Trace;

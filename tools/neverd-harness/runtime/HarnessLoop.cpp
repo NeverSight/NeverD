@@ -326,6 +326,39 @@ QString bindResultField(plugin::Json &value, const plugin::Json *declaredValue,
   }
 }
 } // namespace
+QJsonObject HarnessLoop::publicHistory(const ModelProfile &profile,
+                                       const QJsonArray &messages) {
+  // A later checkpoint can mention events after the cut. Reconstruct from
+  // public text only, never from the current router snapshot or run logs.
+  QJsonArray groups, history;
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    const auto question = messages[i].toObject()["text"].toString();
+    const bool paired = i + 1 < messages.size() &&
+                        messages[i + 1].toObject()["role"] == "assistant";
+    const auto answer =
+        paired ? messages[++i].toObject()["text"].toString() : QString{};
+    QJsonArray items{ProviderCodec::message(
+        "user", paired ? question : historicalRequest(question))};
+    if (paired)
+      items.append(ProviderCodec::message("assistant", answer));
+    groups.append(QJsonObject{{"prompt", question},
+                              {"answer", answer},
+                              {"messageId", messages[i].toObject()["id"]},
+                              {"plainChat", true},
+                              {"requestOnly", !paired},
+                              {"items", items}});
+    for (const auto &item : items)
+      history.append(item);
+  }
+  ContextUsage usage;
+  usage.reset(ProviderCodec::request(profile, {}, history, {}));
+  return {{"version", 2},
+          {"profile", profile.identity()},
+          {"checkpoint", ""},
+          {"usage", usage.toJson(profile)},
+          {"groups", groups}};
+}
+
 HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                          QString key, std::shared_ptr<RunBudget> budget,
                          QObject *parent)
@@ -2543,6 +2576,13 @@ void HarnessLoop::compactNext() {
     Usage.Compacting = false;
     DeferredForRepair = false;
     ++Usage.Compactions;
+    // Imported public text has a message identity but no link to a run.
+    if (PlainChat && !oldGroups.isEmpty()) {
+      const auto last = oldGroups.last().toObject();
+      Usage.BeforeTurnId = last["runId"].toString(last["messageId"].toString());
+    } else {
+      Usage.BeforeTurnId.clear();
+    }
     if (PlainChat)
       Usage.beginCacheComparison();
     Usage.reset(request);
@@ -2567,8 +2607,10 @@ void HarnessLoop::compactNext() {
       return;
     }
     PendingToolSave = ToolSave::None;
-    if (reused)
+    if (reused) {
       Budget->Turn.Phases.Prepared = true;
+      emit preparedUsed();
+    }
     ModelCheckpoint = modelSummary;
     ExchangeStarts = RetainedExchangeStarts;
     FirstInput = -1;

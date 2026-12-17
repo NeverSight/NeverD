@@ -33,6 +33,8 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
     }
   });
   connect(&Runtime, &ResearchRuntime::changed, this, &SideChat::runChanged);
+  connect(&Runtime, &ResearchRuntime::previewStorageError, this,
+          &SideChat::operationError);
   connect(&Runtime, &ResearchRuntime::memorySource, this,
           &SideChat::memorySource);
   connect(&Runtime, &ResearchRuntime::artifactsChanged, this,
@@ -203,12 +205,15 @@ QVariantMap SideChat::contextUsage() const {
     return Runtime.contextUsage();
   QJsonObject saved;
   QString error;
-  if (ProjectStore::readJson(
-          QDir(ProjectStore::sessionDirectory(ProjectValue, Id))
-              .filePath("router/context.json"),
-          saved, error, true))
-    return saved["usage"].toObject().toVariantMap();
-  return {};
+  const auto directory = ProjectStore::sessionDirectory(ProjectValue, Id);
+  QVariantMap result;
+  if (ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
+                             saved, error, true))
+    result = saved["usage"].toObject().toVariantMap();
+  const auto totals = ResearchRuntime::savedPreviewTotals(directory);
+  if (!totals.isEmpty())
+    result["previewTotals"] = totals;
+  return result;
 }
 QString SideChat::answer(const QString &messageId) const {
   for (const auto &entry : Conversation["messages"].toArray()) {

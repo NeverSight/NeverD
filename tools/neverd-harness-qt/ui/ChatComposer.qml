@@ -68,6 +68,7 @@ TextArea {
     signal submitRequested()
     signal exportRequested(string fileName)
     signal compactRequested()
+    signal branchBeforeRequested()
     signal compactionAction(string run, string action)
     onConversationKeyChanged: { history.close(); compactDialog.close() }
     onVisibleChanged: {
@@ -116,6 +117,16 @@ TextArea {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
                 color: Theme.secondary
+            }
+            ActionButton {
+                objectName: "branchBeforeCompaction"
+                visible: !!composer.contextUsage.beforeTurnId && !composer.intent
+                text: qsTranslate("ChatTranscript", "Branch before last compaction")
+                glyph: "graph"
+                onClicked: {
+                    compactDialog.close()
+                    composer.branchBeforeRequested()
+                }
             }
             ActionButton {
                 visible: !!composer.contextUsage.canPrepare && !composer.intent

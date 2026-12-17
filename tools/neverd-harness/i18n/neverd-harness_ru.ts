@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>К последнему сообщению</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>Создать ветку с этого сообщения</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>Создать ветку до последнего сжатия</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>В исходном виде: %1 · Сжато: %2 · Пропущено: %3 (из них %4 позже)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>Копируется только видимый текст до этого сообщения включительно. Запрос к модели не отправляется, действия не отменяются.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>Создать ветку</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>Кэш, попадания / промахи: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>Данные о фоновом расходе недоступны</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>Сводки сеанса · Использовано: %1 · Не использовано: %2 · Отменено: %3 · Ошибки: %4 · В ожидании: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>По отчёту: %1 на входе / %2 на выходе</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Расход неизвестен: %1</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Новый побочный чат из основной беседы</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>Унаследовано из основной беседы · Сообщений: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>В основной беседе нет истории · Чат начинается здесь независимо</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>Унаследовано %1. Обе беседы продолжаются раздельно, а ответы из побочного чата можно цитировать в основной беседе.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>Обсудите здесь побочный вопрос с учётом контекста основной беседы.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>В очередь на следующий раунд</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>Унаследовано сообщений: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>Задайте вопрос с учётом унаследованного контекста.</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>Расположение файла обновлено. Память, беседы и файлы проекта NeverD объекта сохранены.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>Разговор изменился. Проверьте ветку ещё раз.</translation>
     </message>
 </context>
 <context>

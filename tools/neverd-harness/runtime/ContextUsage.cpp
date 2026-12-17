@@ -209,6 +209,8 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
        std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
   if (TextOnlyHistory)
     result["textOnlyHistory"] = true;
+  if (!BeforeTurnId.isEmpty())
+    result["beforeTurnId"] = BeforeTurnId;
   if (Measured && CacheReported)
     result["cacheReported"] = true;
   if (Measured && EstimatedInput)
@@ -243,6 +245,7 @@ bool ContextUsage::restore(const QJsonObject &value) {
   candidate.Measured = value["measured"].toBool();
   candidate.Estimated = value["estimated"].toBool();
   candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
+  candidate.BeforeTurnId = value["beforeTurnId"].toString();
   candidate.CacheReported = value["cacheReported"].toBool() &&
                             candidate.Measured &&
                             candidate.Cached <= candidate.Input;

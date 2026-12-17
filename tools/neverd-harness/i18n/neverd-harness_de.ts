@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>Zur neuesten Nachricht</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>Ab dieser Nachricht verzweigen</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>Vor der letzten Komprimierung verzweigen</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>Originale: %1 · Zusammengefasst: %2 · Ausgelassen: %3 (davon %4 spätere)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>Nur der sichtbare Text bis zu dieser Nachricht wird kopiert. Das Modell wird nicht aufgerufen und keine Aktionen werden rückgängig gemacht.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>Zweig erstellen</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>Cache-Treffer / Fehltreffer: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>Hintergrundverbrauch nicht verfügbar</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>Sitzungsübersichten · Verwendet: %1 · Unbenutzt: %2 · Abgebrochen: %3 · Fehlgeschlagen: %4 · Ausstehend: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>Gemeldet: %1 Eingabe / %2 Ausgabe</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Verbrauch unbekannt: %1</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
         <translation>Neuer Nebenchat aus der Hauptunterhaltung</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>Aus der Hauptunterhaltung übernommen · Nachrichten: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>Kein Verlauf in der Hauptunterhaltung · Beginnt hier eigenständig</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>Übernommen am %1. Beide Unterhaltungen laufen getrennt weiter, und Antworten aus dem Nebenchat können in der Hauptunterhaltung zitiert werden.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>Verfolgen Sie hier eine Nebenfrage mit dem Kontext der Hauptunterhaltung.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
     <message>
         <source>Queue for the next round</source>
         <translation>Für die nächste Runde einreihen</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>Übernommene Nachrichten: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>Stellen Sie hier eine Frage zum übernommenen Kontext.</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>Datei neu zugeordnet. Gedächtnis, Unterhaltungen und NeverD-Projektdateien des Objekts bleiben erhalten.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>Die Unterhaltung wurde geändert. Bitte prüfen Sie die Vorschau erneut.</translation>
     </message>
 </context>
 <context>

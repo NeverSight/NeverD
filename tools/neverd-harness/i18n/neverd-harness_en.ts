@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>Jump to latest</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>Branch from this message</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>Branch before last compaction</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>Only public text through this message is copied. No model request is sent and no actions are undone.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>Create branch</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>Cache hit / miss: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>Background usage unavailable</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>Reported: %1 in / %2 out</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Unknown usage: %1</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <translation>New side chat from the main conversation</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>Inherited from the main conversation · Messages: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>No main conversation history · Starts independently here</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>Explore a side question here, with the main conversation&apos;s context.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</translatio
     <message>
         <source>Queue for the next round</source>
         <translation>Queue for the next round</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>Inherited messages: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>Ask a question here using the inherited context.</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>The conversation changed. Preview the branch again.</translation>
     </message>
 </context>
 <context>

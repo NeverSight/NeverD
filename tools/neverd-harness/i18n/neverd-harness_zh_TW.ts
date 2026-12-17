@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>跳至最新訊息</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>從這則訊息建立分支</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>從上次壓縮前建立分支</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>保留原文 %1 則 · 轉為摘要 %2 則 · 未帶入 %3 則（含之後的 %4 則）</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>只複製截至這則訊息的可見文字。不會請求模型，也不會復原已執行的操作。</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>建立分支</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>快取命中 / 未命中：%1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>無法讀取背景摘要用量</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>本次對話背景摘要 · 已用 %1 · 未用 %2 · 已取消 %3 · 失敗 %4 · 待確認 %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>已回報：輸入 %1 / 輸出 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>用量未知：%1 次</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>從主對話新增側邊聊天</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>已繼承主對話 · 訊息：%1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>主對話尚無記錄 · 從這裡獨立開始</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>於 %1 繼承。之後兩邊的對話會各自進行，側邊的回答可以引用回主對話。</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>帶著主對話的上下文，在這裡探討旁支問題。</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>排入下一輪</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>已繼承 %1 則訊息</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>在這裡依據繼承的上下文提問。</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>已重新定位檔案。此物件的記憶、對話與 NeverD 專案檔案均已保留。</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>對話已變更，請重新預覽分支。</translation>
     </message>
 </context>
 <context>

@@ -70,6 +70,8 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  static QJsonObject publicHistory(const ModelProfile &profile,
+                                   const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
   QVariantMap contextUsage() const;
   // The project root is supplied by the runtime, never by saved history.
@@ -127,6 +129,7 @@ public:
   // Records read in this task as label and evidence ID, the latest first.
   QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
+  void preparedUsed();
   void changed();
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);

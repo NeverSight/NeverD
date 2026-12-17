@@ -10,8 +10,10 @@
 //===----------------------------------------------------------------------===//
 #include "HarnessController.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QUuid>
 
 namespace neverd::harness {
@@ -151,17 +153,102 @@ bool HarnessController::saveSideIndex(const Project &project, QString &error) {
        {"active", ActiveSideIds.value(activeSession())}},
       error);
 }
+QVariantMap HarnessController::branchHistory(const QString &id, bool side,
+                                             QJsonArray &kept) const {
+  const auto *chat = side ? sideChat() : nullptr;
+  if (!findProject(ActiveId) || (side && !chat))
+    return {};
+  const auto source =
+      chat ? chat->transcript() : activeConversation()["messages"].toArray();
+  // An empty selector means the last committed pre-compaction boundary.
+  // Older sessions without that marker still support explicit message IDs.
+  QString before;
+  if (id.isEmpty()) {
+    before = (chat ? chat->contextUsage() : contextUsage())
+                 .value("beforeTurnId")
+                 .toString();
+    if (before.isEmpty())
+      return {};
+  }
+  QString through;
+  qsizetype end = 0;
+  for (const auto &entry : source) {
+    const auto m = entry.toObject();
+    const bool selected =
+        id.isEmpty() ? m["id"] == before ||
+                           (m["role"] == "assistant" && m["runId"] == before)
+                     : m["id"] == id;
+    if (!through.isEmpty()) {
+      if (selected)
+        return {}; // Ambiguous saved identity.
+      continue;
+    }
+    ++end;
+    const bool user = m["role"] == "user";
+    const bool publicText =
+        user ? m["status"] == "saved"
+             : m["role"] == "assistant" &&
+                   (m["status"] == "succeeded" || m["status"] == "partial") &&
+                   !kept.isEmpty() && kept.last().toObject()["role"] == "user";
+    if (!publicText || m["text"].toString().trimmed().isEmpty()) {
+      if (selected)
+        return {};
+      continue;
+    }
+    // Do not inherit attachments, evidence links as capabilities, charges,
+    // pending inputs, tool items or a handle to the original run.
+    kept.append(QJsonObject{{"id", m["id"]},
+                            {"role", m["role"]},
+                            {"text", m["text"]},
+                            {"status", m["status"]},
+                            {"createdAt", m["createdAt"]},
+                            {"objectId", ""}});
+    if (selected)
+      through = m["id"].toString();
+  }
+  if (through.isEmpty())
+    return {};
+  const auto stamp =
+      QJsonDocument(QJsonArray{ActiveId, chat ? chat->id() : activeSession().Id,
+                               source.size(), kept})
+          .toJson(QJsonDocument::Compact);
+  return {{"revision",
+           QString::fromLatin1(
+               QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
+                   .toHex())},
+          {"through", through},
+          {"kept", kept.size()},
+          {"summarized", 0},
+          {"omitted", source.size() - kept.size()},
+          {"later", source.size() - end},
+          {"excerpt", kept.last().toObject()["text"].toString().left(160)}};
+}
+
+QVariantMap HarnessController::previewBranch(const QString &id, bool side) {
+  QJsonArray kept;
+  return branchHistory(id, side, kept);
+}
+bool HarnessController::branchFromMessage(const QString &id, bool side,
+                                          const QString &revision) {
+  QJsonArray kept;
+  const auto preview = branchHistory(id, side, kept);
+  if (revision.isEmpty() || preview.value("revision").toString() != revision) {
+    emit operationError(
+        tr("The conversation changed. Preview the branch again."));
+    return false;
+  }
+  if (!createBranch(*findProject(ActiveId), {{"messages", kept}},
+                    HarnessLoop::publicHistory(Profile, kept)))
+    return false;
+  emit sideChatOpened();
+  return true;
+}
+
 bool HarnessController::createSideChat() {
   const auto *project = findProject(ActiveId);
   if (!project)
     return false;
-  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  auto chat = std::make_unique<SideChat>(*project, id);
   QString error;
-  if (!chat->load(error)) {
-    emit operationError(error);
-    return false;
-  }
   const auto sourceMessages = activeConversation()["messages"].toArray();
   const auto *runtime = Runtimes.value(activeSession());
   const bool inFlight = runtime && runtime->running();
@@ -230,14 +317,22 @@ bool HarnessController::createSideChat() {
     groups[i] = group;
     context["groups"] = groups;
   }
-  if (!chat->inherit(activeConversation(), context, error)) {
+  return createBranch(*project, activeConversation(), context);
+}
+bool HarnessController::createBranch(const Project &project,
+                                     const QJsonObject &conversation,
+                                     const QJsonObject &context) {
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  auto chat = std::make_unique<SideChat>(project, id);
+  QString error;
+  if (!chat->load(error) || !chat->inherit(conversation, context, error)) {
     emit operationError(error);
     return false;
   }
   const auto previous = ActiveSideIds.value(activeSession());
   SideChatIds[activeSession()].append(id);
   ActiveSideIds[activeSession()] = id;
-  if (!saveSideIndex(*project, error)) {
+  if (!saveSideIndex(project, error)) {
     SideChatIds[activeSession()].removeLast();
     ActiveSideIds[activeSession()] = previous;
     emit operationError(error);

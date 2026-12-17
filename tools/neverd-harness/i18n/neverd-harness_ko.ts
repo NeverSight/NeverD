@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>최신 메시지로 이동</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>이 메시지에서 분기</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>마지막 압축 전에서 분기</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>원문 %1개 · 요약 %2개 · 제외 %3개 (이후 %4개 포함)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>이 메시지까지 표시된 본문만 복사합니다. 모델에 요청을 보내거나 실행한 작업을 되돌리지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>분기 만들기</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>캐시 적중 / 미스: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>백그라운드 사용량을 볼 수 없음</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>세션 요약 · 사용 %1 · 미사용 %2 · 취소 %3 · 실패 %4 · 대기 중: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>보고됨: 입력 %1 / 출력 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>사용량 미확인: %1개</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>메인 대화에서 새 사이드 채팅</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>메인 대화에서 이어받음 · 메시지: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>메인 대화 기록 없음 · 여기서 독립적으로 시작</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>%1에 이어받았습니다. 두 대화는 따로 계속되며, 사이드 채팅의 답변은 메인 대화에 인용할 수 있습니다.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>메인 대화의 컨텍스트를 바탕으로 여기에서 곁가지 질문을 살펴보세요.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>다음 라운드 대기열에 추가</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>이어받은 메시지: %1개</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>이어받은 문맥을 바탕으로 질문하세요.</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>파일 위치를 다시 지정했습니다. 대상의 메모리, 대화, NeverD 프로젝트 파일은 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>대화가 변경되었습니다. 분기를 다시 확인하세요.</translation>
     </message>
 </context>
 <context>

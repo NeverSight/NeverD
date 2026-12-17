@@ -23,6 +23,8 @@ struct ContextUsage {
   qint64 RetainedTurns = 0, RetainedExchanges = 0, PreservedRequests = 0,
          SummaryRequests = 0;
   int Compactions = 0;
+  // Last completed chat turn before the most recent committed checkpoint.
+  QString BeforeTurnId;
   bool Measured = false, Estimated = true, Compacting = false;
   // A provider can report a real zero or omit cache accounting entirely.
   bool CacheReported = false;

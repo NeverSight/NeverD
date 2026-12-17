@@ -1086,6 +1086,7 @@ sharing: anything already written in a message stays in the export.
   sessions.json               # conversation IDs, archives and active selection
   router/conversation.json    # first conversation, status and draft
   router/context.json         # first conversation's model history
+  router/preview-usage.json   # optional summary receipts, separate from history
   router/memory.json          # shared project decisions/preferences/procedures
   router/goal.json            # first conversation's current objective
   goals/<goal-id>.json        # previous goals archived when replaced
@@ -1093,6 +1094,7 @@ sharing: anything already written in a message stays in the export.
   sessions/<session-id>/      # additional main conversations and side chats
     router/conversation.json  # messages, draft and queue
     router/context.json       # independent model history
+    router/preview-usage.json # this conversation's receipts only
     router/goal.json          # optional goal for a main conversation
     side-chats.json           # branches of this main conversation
   objects/<object-id>/
@@ -1677,7 +1679,11 @@ chat history is eligible. No tools, automatic retries or multi-request
 summaries run in this experiment. A failed or cancelled preview leaves the
 original history intact. The chat remains available for typing and sending.
 
-The preview lives only in memory. Check the context ring for status and
+This includes DeepSeek family and catalog aliases (including Morph) over
+Chat Completions, Responses and Messages. Eligibility does not override a
+gateway's wire format, token field or reasoning settings.
+
+The candidate summary lives only in memory. Check the context ring for status and
 usage. Open **/compact** again to cancel it or confirm compaction. The next
 ordinary reply can also reuse it **if compaction is already due**. Reuse
 requires an identical saved context, model settings and retained messages.
@@ -1685,6 +1691,23 @@ The new question still has to fit. Otherwise normal compaction rules apply.
 Foreground work never waits for an unfinished preview. Starting a new turn
 consumes or discards the preview; edits, model changes, switching chats and
 closing the app invalidate it. A discarded request may still be billable.
+
+The context ring also reports **session** totals. Each attempt gets one
+local receipt before work starts. A successful generation starts as unused;
+only a committed checkpoint changes it to used. Discarding the candidate
+does not erase its tokens. Cancelled and failed requests have their own
+counts. An interrupted request can stay pending after restart: it is not
+retried. Unknown or incomplete usage is flagged, not priced as zero.
+The receipt contains an ID, model, state and counters, not the prompt,
+response or key. A damaged ledger disables recording and new previews, not
+ordinary chat. Old sessions start collecting receipts from the next preview.
+
+In the workspace protocol, `contextUsage.previewTotals` has `count`, `used`,
+`unused`, `cancelled`, `failed`, `pending`, and an overlapping `unknown` count.
+`input` and `output` sum reported counters only. `cached` is available only if
+all receipts report it. `unavailable: true` indicates a storage problem.
+The per-turn background detail references the same receipt by ID; never add
+that detail to the session counters a second time. No currency is inferred.
 
 Keep the option experimental until matched provider runs show lower P95
 waiting time, intact user constraints and no increase in cost per successful
@@ -1985,8 +2008,28 @@ It inherits the existing checkpoint, completed model/tool exchanges and visible
 history. A main turn still in progress is captured as public evidence: completed
 tool results remain available, pending calls are labelled pending, and unmatched
 native calls are not replayed. Creating a side conversation sends no model request.
-Inherited messages are initially collapsed under **Inherited from the main conversation** and can be
-expanded for inspection.
+Expand **Inherited messages** to inspect what was copied.
+
+For an earlier cut, hover or focus a saved question or a completed or partial
+answer in either chat and choose **Branch from this message**. Alternatively
+choose **/compact → Branch before last compaction** at the last committed text
+checkpoint. This shortcut needs a recorded turn boundary; older sessions can
+still branch from individual messages. Review the excerpt and counts before
+confirming. A changed selection needs a new preview.
+
+This historical branch copies only public message text through the selection.
+It excludes later turns, failed or pending replies, drafts, attachments,
+execution data and usage. An unanswered question is history, not a new
+request. The summary count is zero by design: a newer summary may contain
+later answers. No model call or external rollback occurs. The side panel
+opens on the new branch; its next request follows normal context limits and
+compaction rules. The original conversation stays in place.
+
+Workspace clients call `previewBranch(messageId, side)` and then
+`branchFromMessage(messageId, side, revision)` with the returned revision.
+An empty message ID selects the pre-compaction boundary. The preview also
+returns `through`, `kept`, `summarized`, `omitted`, `later` and `excerpt`;
+`later` is part of `omitted`, not an extra count.
 
 After that fork, each side conversation has its own draft, transcript, context,
 compaction and runtime. Later main messages do not silently update an existing
@@ -2171,9 +2214,8 @@ refused and must be registered explicitly as another object/version.
 ## Verification
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers 177 prior fault and control
-scenarios plus 21 protocol queue and usage cases, 33 empty-reply cases,
-20 preflight budget cases and 14 cross-turn prefix comparisons and controls.
+Python 3.10+ (standard library only). It covers 265 prior fault and control
+scenarios, 22 historical forks and 30 background usage and routing cases.
 It checks request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
@@ -2182,7 +2224,55 @@ ctest --test-dir build-harness -C Release -R '^NeverDHarness\.ChatReplay$' --out
 # Focus on one group, for example:
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group prefix_experiment
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group history_branches
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group preview_charges
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group preview_routes
 ```
+
+### Reproducible chat comparisons
+
+`NeverDHarness.ChatScore` adds 32 loopback trials over two settings tracks,
+Flash/Pro, simulated cold/warm cache, English/mixed Chinese and English, and
+short/long conversations. Each includes a correction and a cut-off answer;
+long trials also discard a prepared summary. `NeverDHarness.ChatScoreAccounting`
+checks the scorer independently. To retain the samples and check reproducibility,
+use fresh output paths:
+
+```sh
+score=tools/neverd-harness/tests/ChatScore.py
+python3 -I -B "$score" --replay build-harness/bin/neverd-harness --samples samples.jsonl --report scores.json
+python3 -I -B "$score" --input samples.jsonl --report recomputed.json
+cmp scores.json recomputed.json
+```
+
+Use `--input a.jsonl b.jsonl` for independent runs of the same suite. Each
+JSON line identifies one distinct `case` (include the repetition ID),
+`source` (`mock` or `live`), `suite`, `track`, `model`, `currency`, `cache`,
+`language`, `length`, `product`, `version` and `route`. Record unavailable
+combinations with `unsupported: true` rather than substituting a model.
+For supported trials include:
+
+- Effective `context`, `output`, `timeoutSeconds` and `effort`. The `matched`
+  track requires identical budgets and route. The `defaults` track reports
+  each product's settings separately. Models, suites, currencies and real
+  versus simulated runs never share a board.
+- Booleans `passed` (meets the suite's acceptance criteria) and `manual`
+  (needed a user follow-up), plus `correctionKept` and `draftConsistent`
+  (boolean or null when inapplicable), `firstTextMs` (nullable) and `elapsedMs`.
+- `posts` with a content `fingerprint` and `cost` per request, including setup,
+  failures, retries and unused summaries. Use null for unknown prices; use an
+  empty list only for a failure before any POST. A repeated fingerprint in a
+  trial counts as a duplicate. Keep private content out of these files.
+
+The report gives per-stratum boards and per-model rollups. Only equal case
+sets across multiple configurations are ranked by unassisted acceptance.
+Rates include sample sizes and Wilson 95% intervals; timings use nearest-rank
+P95. Cost per qualified answer divides all costs by unassisted successes and
+is null if costs are missing or none qualify. The fixture uses **test units**
+(1 cached input, 10 uncached input, 20 output per million tokens); its scripted
+answers, timings and prices are not evidence of live quality, cost or rank.
+
+### Other checks
 
 `deepSeekCompressionMeasurements` in the model tests compares four fixed
 text samples against counts from the [V4.1 Flash tokenizer](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/tokenizer.json).

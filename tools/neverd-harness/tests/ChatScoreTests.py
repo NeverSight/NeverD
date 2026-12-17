@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Accounting and comparability are tested separately from the loopback CLI."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatScore as score  # noqa: E402
+
+
+def trial(**options):
+    info = dict(
+        source="mock",
+        suite="fixture",
+        track="matched",
+        model="deepseek-flash",
+        currency="test-unit",
+        cache="warm",
+        language="mixed",
+        length="long",
+        product="one",
+        version="1",
+        route="chat",
+        context=64000,
+        output=4096,
+        timeoutSeconds=10,
+        effort="server-default",
+        case="a",
+        passed=True,
+        manual=False,
+        correctionKept=True,
+        draftConsistent=True,
+        firstTextMs=40,
+        elapsedMs=80,
+        posts=[dict(fingerprint="p", cost=0.1)],
+    )
+    return dict(info, **options)
+
+
+def cell(*samples):
+    return score.scoreboard(samples)["overall"][0]["rows"][0]
+
+
+class Scores(unittest.TestCase):
+    def test_cost_includes_failed_manual_unused_and_retries(self):
+        got = cell(
+            trial(),
+            trial(case="b", manual=True),
+            trial(
+                case="c",
+                passed=False,
+                posts=[
+                    dict(kind="answer", fingerprint="a", cost=0.2),
+                    dict(kind="retry", fingerprint="a", cost=0.2),
+                    dict(kind="unused-summary", fingerprint="s", cost=0.05),
+                ],
+            ),
+        )
+        self.assertEqual((got["qualified"]["passed"], got["qualified"]["n"]), (1, 3))
+        self.assertEqual(got["duplicatePosts"], 1)
+        self.assertEqual(got["costPerQualified"], "0.65")
+
+    def test_no_success_and_unknown_price_are_not_free(self):
+        self.assertIsNone(cell(trial(passed=False))["costPerQualified"])
+        got = cell(trial(posts=[dict(fingerprint="p", cost=None)]))
+        self.assertEqual(got["missingCosts"], 1)
+        self.assertIsNone(got["totalCost"])
+        self.assertIsNone(got["costPerQualified"])
+
+    def test_local_failure_stays_in_denominator(self):
+        got = cell(trial(), trial(case="failed", passed=False, firstTextMs=None, posts=[]))
+        self.assertEqual(got["qualified"]["rate"], 0.5)
+        self.assertEqual(got["firstTextP95"]["n"], 1)
+        self.assertEqual(got["costPerQualified"], "0.1")
+
+    def test_matched_effort_timeout_and_prices_stay_separate(self):
+        got = score.scoreboard(
+            [
+                trial(),
+                trial(product="two", effort="high"),
+                trial(product="three", timeoutSeconds=120),
+                trial(product="four", currency="USD"),
+            ]
+        )
+        self.assertEqual(len(got["overall"]), 4)
+        self.assertFalse(any(x["comparable"] for x in got["overall"]))
+
+    def test_percentile_and_ci(self):
+        got = cell(
+            *(
+                trial(
+                    case=str(n),
+                    firstTextMs=n if n != 20 else None,
+                    elapsedMs=n + 40,
+                    correctionKept=n == 1,
+                    draftConsistent=None,
+                )
+                for n in range(1, 21)
+            )
+        )
+        self.assertEqual(got["firstTextP95"], {"n": 19, "ms": 19})
+        self.assertEqual(got["elapsedP95"], {"n": 20, "ms": 59})
+        self.assertAlmostEqual(got["qualified"]["ci95"][0], 0.838875, places=5)
+        self.assertEqual(got["correction"]["rate"], 0.05)
+        self.assertIsNone(got["consistency"]["ci95"])
+
+    def test_equal_panels_rank_by_unassisted_acceptance(self):
+        b = score.scoreboard([trial(manual=True), trial(product="two", elapsedMs=900)])["boards"][0]
+        self.assertTrue(b["comparable"])
+        self.assertEqual(b["rows"][0]["product"], "two")
+
+    def test_missing_case_is_not_a_win(self):
+        b = score.scoreboard([trial(), trial(product="two", case="other")])
+        self.assertFalse(b["boards"][0]["comparable"])
+
+    def test_matched_and_default_are_separate(self):
+        rows = [
+            trial(),
+            trial(product="two", output=8000),
+            trial(product="three", route="other"),
+            trial(track="defaults"),
+            trial(track="defaults", product="other", output=9000),
+        ]
+        b = score.scoreboard(rows)["boards"]
+        self.assertEqual(len(b), 4)
+        self.assertEqual([x["track"] for x in b if x["comparable"]], ["defaults"])
+
+    def test_different_models_and_evidence_never_compete(self):
+        rows = [
+            trial(),
+            trial(product="two", model="other"),
+            trial(source="live"),
+            trial(product="none", unsupported=True),
+        ]
+        b = score.scoreboard(rows)
+        self.assertEqual(len(b["unsupported"]), 1)
+        self.assertEqual(len(b["overall"]), 3)
+        self.assertFalse(any(x["comparable"] for x in b["boards"]))
+
+    def test_separate_strata_and_aggregate(self):
+        b = score.scoreboard(
+            [trial(), trial(language="en"), trial(cache="cold"), trial(length="short")]
+        )
+        self.assertEqual(len(b["boards"]), 4)
+        self.assertEqual(b["overall"][0]["rows"][0]["qualified"]["n"], 4)
+
+    def test_bad_input(self):
+        for rows in (
+            [trial(), trial()],
+            [trial(passed="no")],
+            [trial(unsupported="no")],
+            [trial(elapsedMs=-1)],
+            [trial(posts=[])],
+            [trial(posts=[dict(fingerprint="a", cost=float("nan"))])],
+        ):
+            with self.assertRaises(ValueError):
+                score.scoreboard(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

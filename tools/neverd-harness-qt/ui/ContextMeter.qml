@@ -111,6 +111,22 @@ ToolButton {
                 phases: meter.usage.manualUsage || (meter.usage.backgroundUsage ? {background: meter.usage.backgroundUsage} : null)
             }
             Detail {
+                objectName: "sessionPreviewTotals"
+                readonly property var totals: meter.usage.previewTotals
+                visible: !!totals
+                text: {
+                    if (!totals) return ""
+                    if (totals.unavailable) return qsTr("Background usage unavailable")
+                    let lines = [qsTr("Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5")
+                        .arg(totals.used).arg(totals.unused).arg(totals.cancelled).arg(totals.failed).arg(totals.pending)]
+                    if (totals.input !== undefined)
+                        lines.push(qsTr("Reported: %1 in / %2 out").arg(meter.number(totals.input)).arg(meter.number(totals.output)))
+                    if (totals.unknown)
+                        lines.push(qsTr("Unknown usage: %1").arg(totals.unknown))
+                    return lines.join("\n")
+                }
+            }
+            Detail {
                 visible: !!meter.usage.textOnlyHistory
                 text: qsTr("Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.")
             }

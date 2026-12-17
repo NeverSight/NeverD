@@ -49,17 +49,21 @@ QVariantMap HarnessController::contextUsage() const {
   QJsonObject saved;
   QString error;
   ContextUsage usage;
-  if (!ProjectStore::readJson(
-          QDir(ProjectStore::sessionDirectory(*project, activeSession().Id))
-              .filePath("router/context.json"),
-          saved, error, true) ||
+  const auto directory =
+      ProjectStore::sessionDirectory(*project, activeSession().Id);
+  const auto totals = ResearchRuntime::savedPreviewTotals(directory);
+  QVariantMap result;
+  if (!totals.isEmpty())
+    result["previewTotals"] = totals;
+  if (!ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
+                              saved, error, true) ||
       saved["profile"] != Profile.identity() ||
       !usage.restore(saved["usage"].toObject()))
-    return {};
+    return result;
   auto active = Profile;
   if (project->Objects.isEmpty() && WorkbenchAttachment.isEmpty())
     active.OutputTokens = Profile.chatOutputLimit();
-  auto result = usage.toJson(active).toVariantMap();
+  result.insert(usage.toJson(active).toVariantMap());
   if (saved["plainCheckpoint"].toBool())
     result["checkpointPreview"] =
         saved["usage"].toObject()["checkpointPreview"].toString();
@@ -559,6 +563,8 @@ bool HarnessController::compactSession(bool side) {
       Runtimes.insert(session, runtime);
     }
     runtime->disconnect(this);
+    connect(runtime, &ResearchRuntime::previewStorageError, this,
+            &HarnessController::operationError);
     connect(runtime, &ResearchRuntime::changed, this, [this, session] {
       if (session == activeSession())
         emit runChanged();
@@ -650,6 +656,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
     Runtimes.insert(session, runtime);
   }
   runtime->disconnect(this);
+  connect(runtime, &ResearchRuntime::previewStorageError, this,
+          &HarnessController::operationError);
   connect(runtime, &ResearchRuntime::memorySource, this,
           [this, session](const QJsonObject &source) {
             queueMemory(session.ProjectId, source);

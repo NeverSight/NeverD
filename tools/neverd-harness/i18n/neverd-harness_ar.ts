@@ -309,6 +309,26 @@
         <source>Jump to latest</source>
         <translation>الانتقال إلى أحدث رسالة</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>إنشاء فرع من هذه الرسالة</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>إنشاء فرع من قبل آخر ضغط</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>أصلية: %1 · ملخّصة: %2 · مستبعدة: %3 (منها %4 لاحقة)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>يُنسخ النص الظاهر فقط حتى هذه الرسالة. لن يُرسل طلب إلى النموذج ولن يتم التراجع عن أي إجراء.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>إنشاء فرع</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -394,6 +414,22 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>إصابات ذاكرة التخزين المؤقت / إخفاقاتها: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>استهلاك الخلفية غير متاح</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>ملخصات الجلسة · مستخدمة: %1 · غير مستخدمة: %2 · ملغاة: %3 · فاشلة: %4 · قيد الانتظار: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>المبلّغ عنه: %1 إدخال / %2 إخراج</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>استهلاك غير معروف: %1</translation>
     </message>
 </context>
 <context>
@@ -1815,20 +1851,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>دردشة جانبية جديدة من المحادثة الرئيسية</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>موروثة من المحادثة الرئيسية · الرسائل: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>لا يوجد سجل للمحادثة الرئيسية · تبدأ هنا بشكل مستقل</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>وُرثت في %1. تستمر المحادثتان بشكل منفصل، ويمكن اقتباس الإجابات الجانبية في المحادثة الرئيسية.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>استكشف سؤالًا جانبيًا هنا، مع سياق المحادثة الرئيسية.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1873,6 +1901,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>إدراج في قائمة الانتظار للجولة التالية</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>الرسائل الموروثة: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>اطرح سؤالك هنا باستخدام السياق الموروث.</translation>
     </message>
 </context>
 <context>
@@ -2404,6 +2440,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>أُعيد تحديد موقع الملف. يُحتفَظ بذاكرة الكائن ومحادثاته وملفات مشروع NeverD الخاصة به.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>تغيّرت المحادثة. عاين الفرع مجددًا.</translation>
     </message>
 </context>
 <context>

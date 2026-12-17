@@ -28,6 +28,76 @@ ListView {
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
+    function previewBranch(id) {
+        const preview = backend.previewBranch(id, sideContext)
+        if (!preview?.revision) return
+        branch.selector = id
+        branch.preview = preview
+        branch.open()
+    }
+    Dialog {
+        id: branch
+        objectName: "branchPreview"
+        property string selector: ""
+        property var preview: ({})
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent ? parent.width - 48 : 460)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onAccepted: messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.text; wrapMode: Text.Wrap
+                text: branch.selector ? qsTr("Branch from this message")
+                                      : qsTr("Branch before last compaction")
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.secondary; wrapMode: Text.Wrap
+                maximumLineCount: 3; elide: Text.ElideRight
+                text: branch.preview.excerpt || ""
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.text; wrapMode: Text.Wrap
+                text: qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
+                    .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
+                    .arg(branch.preview.later || 0)
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.secondary; wrapMode: Text.Wrap
+                text: qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
+            }
+            GridLayout {
+                Layout.alignment: Qt.AlignRight
+                columns: rejectButton.implicitWidth + acceptButton.implicitWidth + columnSpacing <= branch.availableWidth ? 2 : 1
+                ActionButton {
+                    id: rejectButton
+                    Layout.alignment: Qt.AlignRight
+                    text: qsTranslate("Main", "Cancel")
+                    onClicked: branch.reject()
+                }
+                ActionButton {
+                    id: acceptButton
+                    objectName: "confirmBranch"
+                    text: qsTr("Create branch")
+                    primary: true
+                    onClicked: branch.accept()
+                }
+            }
+        }
+    }
     function isPrompt(entry) {
         return entry.role === "user" && !entry.inherited && !entry.goalId
                && entry.status !== "pending" && entry.text.trim().length > 0
@@ -543,6 +613,7 @@ ListView {
                 readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
                                               || editButton.hovered || editButton.activeFocus
+                                              || branchButton.hovered || branchButton.activeFocus
                                               || reuseButton.hovered || reuseButton.activeFocus
                 // Keep timing visible, and the full accounting one click
                 // away. Reserve the whole column for it, even in side chat.
@@ -582,6 +653,21 @@ ListView {
                     implicitHeight: 28
                     onClicked: { messageText.copyMessage(); copyTimer.restart() }
                     Timer { id: copyTimer; interval: 1500 }
+                }
+                ActionButton {
+                    id: branchButton
+                    clipGlyph: true
+                    objectName: "branchMessage:" + messageRow.entry.id
+                    glyph: "graph"
+                    hint: qsTr("Branch from this message")
+                    visible: !!messageList.backend && !!messageRow.entry.id && !messageList.editingId
+                             && messageRow.entry.text.trim().length > 0
+                             && (messageRow.fromUser ? messageRow.entry.status === "saved"
+                                : messageRow.entry.role === "assistant" &&
+                                  (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
+                    opacity: parent.shown ? 1 : 0
+                    implicitHeight: 28
+                    onClicked: messageList.previewBranch(messageRow.entry.id)
                 }
                 ActionButton {
                     id: editButton
