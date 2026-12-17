@@ -1007,7 +1007,7 @@ namespace med_calling_conv_detail {
 void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                        int64_t MaxStackOff, const BinaryImage *Image,
                        const SourceFunctionTypeHint *RecordABI,
-                       bool InterruptFrame) {
+                       bool InterruptFrame, const X86LinuxCalls *LinuxCalls) {
   // Stack parameters that follow the used registers (i386) are recovered by
   // detectCdeclStackParams instead.
   const CallArgumentConvention *Convention =
@@ -1231,7 +1231,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                      [&](const MedBlock &Block) {
                        return llvm::any_of(Block.Ops, FirstWordRead);
                      }) &&
-        x86LinuxColdFrame(*Image, Func).value_or(0) >= Slot)
+        x86LinuxColdFrame(*Image, Func, LinuxCalls).value_or(0) >= Slot)
       Base = 0;
   }
 
@@ -2303,7 +2303,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                   GoRegisterArgumentsOnly
                       ? goStackArgumentLayout(TargetArch).EntryStackBase
                       : 0),
-        Image, RecordABI, InterruptFrame);
+        Image, RecordABI, InterruptFrame, LinuxCalls.get());
   } else if (Convention && Convention->VariadicArgumentsOnStack &&
              Func.VariadicOverflowBase > 0) {
     // A variadic function (Darwin AArch64) with more than the register count

@@ -18284,6 +18284,30 @@ does not itself read result bits, but still evaluates observable operands.
 A null check on an indirect target does not identify the first argument
 of the call.
 
+In a restricted run, the initial register prefix of an omitted i386
+regparm callee can be empty even when it forwards arguments. Once the
+ordinary breadth-first reads run out, keep at most one queued consumer
+per direct callee: the first non-preserving direct call before a write to
+the next register. These reads still share the descendant operation limit
+and never expand the queue. Only publish a body whose local register
+prefix covers the missing word and any higher argument register written
+before that call, without requiring another such read. A reshuffle such
+as moving the second word to the third register is not evidence that
+two registers suffice. A partial prefix would otherwise suppress
+unrelated callers' setup. Only ABI recovery can prove that a consumer
+needs the word and the incoming value reaches it. Do not infer arguments
+from the extra read itself.
+
+An untyped amd64 ELF callback cannot acquire an argument from a merge
+of call clobbers and unbound entry scratch. When the target is loaded
+in the call block, each register in the trailing run with no setup there
+needs a value on every path. Preserve declared inputs, actual writes
+and the positions of gaps before later established arguments. HighC
+carries the predecessor setup's SSA identity through its argument scan
+so a loop merging only clobbers cannot regrow an input rejected by MedIR.
+This scan stops at a preceding ordinary call: a predicate leaving its
+argument intact does not set it up for the callback it guards.
+
 For i386 regparm, a word pushed from a live-in register into a required
 stack slot of a fixed kernel call is not alignment padding. A variadic
 logger also consumes incoming words when its format proves the word
@@ -18470,7 +18494,10 @@ distinguished from a pushed argument only with a proved frame distance.
 An independently selected amd64 cold partition can read a byte or word
 at the parent's stack pointer. Require a direct branch with a consistent
 allocated frame before exposing this first word as a continuation input.
-A call pushes its own return address and is not such a branch.
+A call pushes its own return address and is not such a branch. Check
+both states of every reached jump label in the depth proof. An indirect
+call on the way to the branch must match a verified paravirt site; it
+can preserve the stack depth without fixing the mutable call target.
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
 every unnamed register, the GP offset and both pointers must agree before

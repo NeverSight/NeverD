@@ -23,6 +23,7 @@
 namespace neverd {
 struct BinaryImage;
 struct LowFunc;
+struct X86LinuxCalls;
 } // namespace neverd
 
 namespace neverd::med_calling_conv_detail {
@@ -82,7 +83,8 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
                        int64_t MaxStackOff = 0,
                        const BinaryImage *Image = nullptr,
                        const SourceFunctionTypeHint *RecordABI = nullptr,
-                       bool InterruptFrame = false);
+                       bool InterruptFrame = false,
+                       const X86LinuxCalls *LinuxCalls = nullptr);
 void detectCdeclStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
                             const BinaryImage *Image = nullptr);
 bool containsValue(const ValueSet &Values, const MedVar &V);
