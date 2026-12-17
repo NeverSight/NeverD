@@ -679,7 +679,7 @@ are retained beside the fixtures. They are test inputs, not a runtime dependency
 ## CLIProxyAPI model limits
 
 The offline Harness defaults in `tools/neverd-harness/models/models.json`
-include model identifiers and numeric limits adapted from
+use model identifiers and numeric limits from
 [CLIProxyAPI's bundled model registry](https://github.com/router-for-me/CLIProxyAPI/blob/88bc4f757c09e2604cd84a1215f2c0dc0d5ff461/internal/registry/models/models.json).
 NeverD combines routes conservatively and maintains DeepSeek aliases separately.
 
