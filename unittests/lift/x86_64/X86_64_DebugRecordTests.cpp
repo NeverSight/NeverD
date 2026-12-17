@@ -121,6 +121,13 @@ int main(int c, char **v) {
     const std::string Source((std::istreambuf_iterator<char>(Ifs)),
                              std::istreambuf_iterator<char>());
     EXPECT_EQ(Source.find("struct __sigset_t *)"), std::string::npos) << Source;
+    // Both writers write wait_for and main: LLVM C could not spell the
+    // pointer to glibc's anonymous record, and left both out.
+    EXPECT_EQ(Source.find("not-decompiled: wait_for "), std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("not-decompiled: main "), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("sigemptyset("), std::string::npos) << Source;
     const auto Checked =
         exec(NEVERD_TEST_CLANG,
              {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",

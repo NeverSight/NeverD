@@ -3847,7 +3847,12 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
     const bool Record = Type->Pointee->Kind == NdTypeKind::Struct &&
                         !Type->Pointee->SourceName.empty() &&
                         !cNamedTypeSpelling(Type->Pointee->SourceName).empty();
-    if (ProgramMain || Record || SameWidth(Type, Arg.getType()))
+    // A pointer C cannot spell, as one to a record its debug information
+    // names by a typedef alone and describes only by its size here, keeps
+    // the machine's type, as the result does: spelling it failed the whole
+    // function.
+    if ((ProgramMain || Record || SameWidth(Type, Arg.getType())) &&
+        hasCSpelling(Type))
       Types.Parameters[Arg.getArgNo()] = Project(Type, Arg.getType());
   }
   if (!Selected)
