@@ -1756,9 +1756,12 @@ private slots:
     Workbench bench;
     LoadDialogAcceptor loads;
     bench.window->openFile(writeFixture(directory, "focus-toolbar.bin"));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.loaded() && bench.session.indexReady(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
     assembly->navigate(Base + 0x140);
+    QTRY_COMPARE(assembly->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
     QTRY_VERIFY(ListingViewTestAccess::settled(*assembly->listing()));
     auto *mode = bench.action(ActionId::ViewFocusMode);
     mode->trigger();
@@ -1793,8 +1796,10 @@ private slots:
     };
     QTRY_COMPARE(code->text()->function(),
                  std::optional<Address>(Base + 0x140));
-    QTRY_VERIFY(!code->text()->loading());
+    QTRY_VERIFY(settled(code->text()));
     assembly->navigate(Base + 0x1e0);
+    QTRY_COMPARE(assembly->currentFunction(),
+                 std::optional<Address>(Base + 0x1e0));
     QTRY_VERIFY(ListingViewTestAccess::settled(*assembly->listing()));
     code->text()->setFocus();
     QTRY_VERIFY2(code->text()->hasFocus(), qPrintable(focusState()));
@@ -1815,7 +1820,7 @@ private slots:
     QTRY_COMPARE(assembly->currentFunction(),
                  std::optional<Address>(Base + 0x1e0));
     QTRY_COMPARE(code->text()->function(), assembly->currentFunction());
-    QTRY_VERIFY(!code->text()->loading());
+    QTRY_VERIFY(settled(code->text()));
     const QString captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
     if (!captures.isEmpty()) {
       QDir().mkpath(captures);
