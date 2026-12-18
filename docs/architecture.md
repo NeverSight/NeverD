@@ -18325,7 +18325,27 @@ transfer is a tail jump. Explicit prototypes retain priority.
 A void exit does not observe a dead EAX merge. Calls that feed the merge
 still execute.
 
+On i386, a byte write can preserve bits that a later word shift and OR
+carry only as scratch. Check byte demand before counting regparm inputs,
+both in selected bodies and in signature-only callee conversions. A wide
+store or a live flag computation still observes the incoming bits.
+
 For amd64, a typed BTF member can be a callback taking no arguments.
+One machine displacement can cross embedded structures. Each pointer
+indirection still requires its own load. The containing field must be
+unique, and the argument registers through the starting pointer must
+be known. An aggregate later in the parameter list cannot move it.
+
+An adjacent spill and reload of the same receiver around a unary
+register-only observer can preserve a path through a join. For a caller
+absent from BTF, a unique typed peer must receive the same incoming
+pointer as the callback, whose first parameter must match that type.
+A guarded dispatch from a local requires more than a comparison with a
+known function: trace its member and the forwarded receiver to the same
+unmodified slot, and check the complete member prototype against the
+compared definition. The call remains indirect. Neither proof changes
+which branch runs or which function pointer the program loads.
+
 A resumed WARN or a locked bit or logic update preserves the register
 holding the table pointer, not the contents of the table. A conflicting
 register write on either incoming edge invalidates the proof. String

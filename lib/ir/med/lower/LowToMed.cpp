@@ -129,6 +129,28 @@
 
 namespace neverd {
 
+// SETcc on i386 is a masked full-register merge. It can be followed
+// by a wide shift even though only the new low byte is consumed.
+static bool preservedUpperWord(const MedOp &Op) {
+  return Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+         Op.Output.Kind == MedVar::Temp && Op.Output.Size == 4 &&
+         Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].Size == 4 &&
+         Op.Inputs[1].Size == 4 &&
+         return_contract::isScalarLiteral(Op.Inputs[1]) &&
+         (Op.Inputs[1].ConstVal == UINT32_C(0xffffff00) ||
+          Op.Inputs[1].ConstVal == UINT32_C(0xffff0000)) &&
+         !medReadsInputsWhole(Op);
+}
+
+static bool hasShiftedPartialWrite(const MedFunc &Func) {
+  return llvm::any_of(Func.Blocks, [](const MedBlock &B) {
+    return llvm::any_of(B.Ops, preservedUpperWord) &&
+           llvm::any_of(B.Ops, [](const MedOp &Op) {
+             return Op.Opcode == NdOp::INT_LEFT;
+           });
+  });
+}
+
 // A partial register write merges the new low bytes with the old high
 // bytes. If the latter reach no observer, the synthetic slice is not an
 // entry-register use. Establish this before calling-convention discovery.
@@ -142,6 +164,11 @@ static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
       return false;
     Count += Block.Ops.size() + Block.Phis.size();
     for (auto &Op : Block.Ops) {
+      if (TRI.TheArch == Arch::X86) {
+        if (preservedUpperWord(Op))
+          Slices.push_back(&Op);
+        continue;
+      }
       if (Op.Opcode != NdOp::SUBBYTES || Op.OriginSeq >= 0 ||
           Op.NumInputs != 2 || Op.Output.Kind != MedVar::Temp ||
           Op.Inputs[0].Kind != MedVar::Reg || !Op.Inputs[1].isConst() ||
@@ -184,7 +211,10 @@ static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
   Demand.settle();
   bool Changed = false;
   for (MedOp *Slice : Slices) {
-    if (Demand.reads(Slice->Output))
+    const auto Zero = Slice->Opcode == NdOp::INT_AND
+                          ? Demand.zeroBytes(Slice->Inputs[1])
+                          : MedByteMask(0);
+    if (Demand.bytesRead(Slice->Output) & ~Zero)
       continue;
     Slice->Opcode = NdOp::COPY;
     Slice->NumInputs = 1;
@@ -3651,10 +3681,21 @@ MedFunc LowToMedConverter::convertFunction(
               Bound != CallEntryIntegerArguments->end())
             GoFixedArguments = Bound->second;
     }
-    if (SourceReturnProjectionEnabled && TheArch == Arch::X64 && !BoundEntry &&
-        discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
-      runDce(Func);
-      debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
+    if (!BoundEntry) {
+      // Omitted i386 callees use the same byte proof as selected bodies.
+      // Their signature-only conversion does not enable source returns.
+      const bool Shifted =
+          TheArch == Arch::X86 && LinuxCalls && hasShiftedPartialWrite(Func);
+      // The flag expressions for a shift can read the high lanes.
+      // Only drop them if DCE has proved that no flag consumer remains.
+      if (Shifted)
+        runDce(Func);
+      if (((SourceReturnProjectionEnabled && TheArch == Arch::X64) ||
+           Shifted) &&
+          discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
+      }
     }
     if (SourceReturnProjectionEnabled &&
         return_contract::foldUnusedShiftCarriers(

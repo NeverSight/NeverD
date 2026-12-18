@@ -200,6 +200,55 @@ TEST(BTFTypeImport, CallbackRequiresTheWholeTypedPointerPath) {
     }
 }
 
+TEST(BTFTypeImport, InlineRecordDoesNotRequireAnotherPointerLoad) {
+  // The first parameter is in the first register regardless of a later
+  // by-value aggregate. The aggregate itself cannot serve as a pointer.
+  for (uint32_t Info : {0x04000001u, 0x05000001u, 0x84000001u}) {
+    const auto Data = section({
+        1,          0x01000000, 4,
+        0x01000020, // 1 int
+        0,          0x0d000001, 1,
+        0,          1,             // 2 int(int)
+        0,          0x02000000, 2, // 3 callback pointer
+        0,          0x04000001, 16,
+        0,          3,          64, // 4 embedded ops
+        0,          0x0a000000, 4,  // 5 const ops
+        5,          Info,       24,
+        10,         5,          Info >> 31 ? 0x01000040u : 64u, // 6 node
+        0,          0x02000000, 6,                              // 7 node *
+        0,          0x0d000002, 1,
+        0,          7,          0,
+        4,                         // 8 int(node *, ops)
+        27,         0x0c000001, 8, // 9 code
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    const auto Callback = btfIntegerCallback(**Index, "code", 0, {16}, 6);
+    ASSERT_EQ(bool(Callback), Info == 0x04000001u);
+    EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {8, 8}, 6));
+    EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {15}, 6));
+    EXPECT_FALSE(btfIntegerCallback(**Index, "code", 1, {8}, 6));
+  }
+}
+
+TEST(BTFTypeImport, EmbeddedCallbackRequiresAnUnambiguousExtent) {
+  for (uint32_t Offset : {0u, 32u, 64u, 96u, 128u}) {
+    const auto Data = section({
+        0,  0x0d000000, 0,                          // 1 void(void)
+        0,  0x02000000, 1,                          // 2 callback pointer
+        0,  0x04000001, 8,  0, 2, 0,                // 3 embedded ops
+        5,  0x04000002, 24, 0, 3, 64, 0, 2, Offset, // 4 node
+        0,  0x02000000, 4,                          // 5 node *
+        0,  0x0d000001, 0,  0, 5,                   // 6 void(node *)
+        27, 0x0c000001, 6,
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    EXPECT_EQ(bool(btfIntegerCallback(**Index, "code", 0, {8}, 6)),
+              Offset == 0 || Offset == 128);
+  }
+}
+
 TEST(BTFTypeImport, OnlyUniqueScalarDefinitionsBindOperands) {
   auto Data = section({
       1,  0x01000000, 4, 0x01000020,          // 1 int
