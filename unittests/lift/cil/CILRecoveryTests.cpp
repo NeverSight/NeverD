@@ -108,7 +108,12 @@ public:
     auto Printed = llvm::MemoryBuffer::getFile(Output);
     if (!Printed)
       return std::nullopt;
-    return (*Printed)->getBuffer().str();
+    // The Windows CRT writes CRLF for each newline in this text stream.
+    // Keep the final newline, empty lines and every other byte significant.
+    std::string Text = (*Printed)->getBuffer().str();
+    for (size_t I = 0; (I = Text.find("\r\n", I)) != std::string::npos; ++I)
+      Text.erase(I, 1);
+    return Text;
   }
 
   std::string Error;
