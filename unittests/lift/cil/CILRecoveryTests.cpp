@@ -108,7 +108,13 @@ public:
     auto Printed = llvm::MemoryBuffer::getFile(Output);
     if (!Printed)
       return std::nullopt;
-    return (*Printed)->getBuffer().str();
+    // The Windows CRT writes redirected stdout with CRLF line endings.
+    // Preserve standalone carriage returns and the final newline check.
+    std::string Text = (*Printed)->getBuffer().str();
+    for (auto At = Text.find("\r\n"); At != std::string::npos;
+         At = Text.find("\r\n", At + 1))
+      Text.erase(At, 1);
+    return Text;
   }
 
   std::string Error;
