@@ -18582,6 +18582,12 @@ alternatives. Arithmetic still requires a single known value.
 LLVMC can spell a linked string on the incoming edge of a full-width
 merge used only as a verified format. A PHI's own backedge does not
 observe the address; a second consumer does.
+At a direct or indirect ellipsis, a small integer literal gets no
+conversion from a named parameter. LLVMC preserves the i64 operand
+width even for zero and negative values that fit in an int, so i386
+does not lose the upper stack word and amd64 retains the high bits.
+Explicit scalar argument types and library forwarding contracts take
+precedence over this signless carrier.
 For an LLVM register slot initialized with unknown entry state, a full
 integer write can also define a narrower read at the same address. It
 must dominate every read; a partial write, escaping slot, volatile access
@@ -18633,13 +18639,31 @@ and resume return a 32-bit status. An empty BTF record alone is not such
 a contract for an assembly routine.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
-An independently selected amd64 cold partition can read a byte or word
-at the parent's stack pointer. Require a direct branch with a consistent
-allocated frame before exposing this first word as a continuation input.
-A call pushes its own return address and is not such a branch. Check
-both states of every reached jump label in the depth proof. An indirect
-call on the way to the branch must match a verified paravirt site; it
-can preserve the stack depth without fixing the mutable call target.
+An independently selected amd64 cold partition can read part or all
+of the first word at the parent's stack pointer. Require a direct branch
+with a consistent allocated frame before exposing this continuation
+input. A seeded home there cannot also denote a CALL return address.
+Check interior hot and cold edges on both x86 ABIs, including both
+states of reached jump labels. On amd64 follow both exits of a verified
+`.altinstr_aux` feature test and require a restored stack for a sibling
+jump. A verified fatal BUG can end a path, but a WARN cannot. A verified
+paravirt site or a typed, RIP-relative BTF callback slot can preserve
+stack depth without fixing the mutable call target.
+
+When tracing a callback through a join, track each register separately
+at a predecessor exit. Different copies must still lead to the same
+entry register and sequence of field offsets. In a private i386 entry,
+merge proved forwarded regparm inputs before the nonstandard register
+suffix even when EBP is not an input. Never insert an unused register
+to close a gap in that sparse layout.
+
+Whether a linked kernel callee is selected or not, a libc name obtained
+by stripping underscores cannot override its recovered arity. For
+example, `__sched_setaffinity` takes two pointers, while
+`__sched_setscheduler` needs four arguments, not the three of the
+user-space wrapper. On i386, preserve the verified stack tail after
+the regparm prefix even when only the call-info record carries it.
+
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
 every unnamed register, the GP offset and both pointers must agree before
@@ -18665,6 +18689,11 @@ When emitting a recovered logger alongside its caller, keep the format
 parameter pointer-typed even if the wrapper merely forwards it. Otherwise
 optimizing the call can turn a relocatable string into an integer literal
 from the original image.
+For an exact call with a single constant format, numeric conversions
+also constrain the opposite direction: an untyped word passed for
+`%lx` must not become a new string literal just because its value
+points at printable data. An intersected pointer mask alone cannot
+prove that at a join of formats.
 An independent cleanup call may follow a guarded consumer. Keep it
 after `va_end`, and reject a second use of the list address, including
 a low-word view. Check all incoming definitions of a guarded address or
@@ -18748,7 +18777,9 @@ is selected alone or with the checked and inner `nocheck` entries. This
 models the call boundary; it does not emulate a faulting memory access.
 
 On i386 a user load can produce EDX:EAX. A register pair is not two
-independent C calls. `__sock_gen_cookie` returns a 64-bit value;
+independent C calls. Block throttling forwards the 64-bit rate from
+`tg_bps_limit` in EDX:EAX and passes elapsed jiffies in ECX to
+`calculate_bytes_allowed`. `__sock_gen_cookie` returns a 64-bit value;
 `sock_diag_save_cookie` stores the two words and returns nothing.
 `resource_alignment` returns `resource_size_t`: require evidence that
 `phys_addr_t` is eight bytes before assigning a register pair. For an

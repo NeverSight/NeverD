@@ -1220,7 +1220,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   };
 
   // A direct hot-to-cold transfer does not push a new return PC. Only
-  // consult the owner when a narrow read actually needs that first word.
+  // consult the owner when a read actually needs that first word.
   // Keep physical offsets (including escaped homes) unchanged: the slot
   // extraction below handles byte lanes and wider continuation inputs.
   if (TargetArch == Arch::X64 && Fmt == BinaryFormat::ELF && Image &&
@@ -1230,7 +1230,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       !Func.StackArgumentsOnly && !GoRegisters && Base == Slot) {
     auto FirstWordRead = [&](const MedOp &Op) {
       const auto Read = med_calling_conv_detail::stackMemoryRead(Op);
-      if (!Read || !Read->Bytes || Read->Bytes >= unsigned(Slot))
+      if (!Read || !Read->Bytes || Read->Bytes > unsigned(Slot))
         return false;
       auto Off = traceOff(Op.Inputs[Read->AddressInput], 0);
       return Off && *Off >= 0 && *Off <= Slot - int64_t(Read->Bytes);
@@ -1908,9 +1908,26 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.IntegerArgumentRegisters.clear();
     IntegerRegs = {};
   }
+  // Only a declaration selected for this definition can replace the
+  // platform register order. In particular a store through CX takes
+  // AX and CX, not the first four SysV parameters up to CX.
+  bool BoundLinuxEntry = false;
+  if (BoundEntry && LinuxCalls) {
+    const auto It = LinuxCalls->Direct.find(Func.Entry);
+    BoundLinuxEntry =
+        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
+      Func.IntegerArgumentRegisters.clear();
+      for (const auto &P : BoundEntry->Parameters)
+        Func.IntegerArgumentRegisters.push_back(P.Register);
+      IntegerRegs = Func.IntegerArgumentRegisters;
+    }
+  }
   const auto Frame =
       KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
-  if (TheArch == Arch::X86) {
+  // The selected Linux definition already fixes the register order.
+  // Scratch high bytes left after SETcc cannot make it a private ABI.
+  if (TheArch == Arch::X86 && !BoundLinuxEntry) {
     auto Additional = med_calling_conv_detail::additionalI386ParameterRegisters(
         Func, Frame == FrameUse::Data);
     if (Frame == FrameUse::Data)
@@ -1926,21 +1943,6 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           Registers.push_back(Register);
       Registers.insert(Registers.end(), Additional.begin(), Additional.end());
       Func.IntegerArgumentRegisters = std::move(Registers);
-      IntegerRegs = Func.IntegerArgumentRegisters;
-    }
-  }
-  // Only a declaration selected for this definition can replace the
-  // platform register order. In particular a store through CX takes
-  // AX and CX, not the first four SysV parameters up to CX.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
-    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
-      Func.IntegerArgumentRegisters.clear();
-      for (const auto &P : BoundEntry->Parameters)
-        Func.IntegerArgumentRegisters.push_back(P.Register);
       IntegerRegs = Func.IntegerArgumentRegisters;
     }
   }

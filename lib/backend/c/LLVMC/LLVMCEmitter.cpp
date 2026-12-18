@@ -500,7 +500,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     FunctionSymbolNames.emplace(&Fn, CName.str());
     FunctionSources.emplace(&Fn, DebugName.empty() ? Name.str() : DebugName);
     if (Fn.isDeclaration() && !ImageCalleeAddress && Img &&
-        copiesHeaderRoutine(CName, Opts.Format)) {
+        copiesHeaderRoutine(CName, Opts.Format, Img)) {
       auto VA = rewrite_source::getOriginalVA(Fn);
       if (!VA)
         llvm::consumeError(VA.takeError());
@@ -527,8 +527,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       const std::string Spelled =
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
-          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format) ||
+          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
+      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
                         SpelledCopy ||
                         (libc::libcPrototype(CName, Opts.Format) &&
                          ImportCNames.count(CName.str()));
@@ -543,7 +543,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
-    } else if (ImageCalleeAddress && copiesHeaderRoutine(CName, Opts.Format)) {
+    } else if (ImageCalleeAddress &&
+               copiesHeaderRoutine(CName, Opts.Format, Img)) {
       // A selected caller may omit this image-defined callee's body. Its
       // machine signature still belongs to that image, even when a host
       // header declares a library function under the same ordinary name.

@@ -7804,6 +7804,14 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                      !Call.getFunctionType()->isVarArg()))
         throw std::runtime_error("invalid source scalar argument");
       Argument = "(" + Spelling.str() + ")(" + Argument + ")";
+    } else if (Operand->getType()->isIntegerTy(64) &&
+               llvm::isa<llvm::ConstantInt>(Operand) &&
+               Source >= Call.getFunctionType()->getNumParams() &&
+               Call.getFunctionType()->isVarArg() && !BoundedVarargs &&
+               !PointerSpelling) {
+      // No parameter converts a literal at an ellipsis. A small or negative
+      // i64 otherwise becomes an int, losing the high word or a stack slot.
+      Argument = "(uint64_t)(" + Argument + ")";
     }
     const bool Integer = Operand->getType()->isIntegerTy();
     if (VaListParameter && ArgIdx == *VaListParameter &&

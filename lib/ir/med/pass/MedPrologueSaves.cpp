@@ -1222,10 +1222,15 @@ void markCalleeSavePrologueSaves(
                    AlignedStores, Reads, BodyReads, Image, &*Root);
 }
 
-bool hasStackReturnAddress(Arch Architecture, StackEntryKind Entry) {
+bool hasStackReturnAddress(const MedFunc &Func, Arch Architecture,
+                           StackEntryKind Entry) {
   const auto &TRI = getTargetRegInfo(Architecture);
+  // A continuation reached by JMP may have an incoming parameter home
+  // where a CALL would have pushed its return PC.
   return TRI.CallPushesReturnAddress && Entry == StackEntryKind::Call &&
-         TRI.PointerSize;
+         TRI.PointerSize &&
+         llvm::none_of(Func.MutableStackParamHomes,
+                       [](const auto &Home) { return Home.second == 0; });
 }
 
 void markReturnAddressReads(unsigned PointerSize,
@@ -2590,7 +2595,7 @@ void markCalleeSavePrologueSaves(MedFunc &Func, Arch Architecture,
 
 void markReturnAddressReads(MedFunc &Func, Arch Architecture,
                             BinaryFormat Format, StackEntryKind Entry) {
-  if (!hasStackReturnAddress(Architecture, Entry))
+  if (!hasStackReturnAddress(Func, Architecture, Entry))
     return;
   std::vector<FrameAccess> Loads, Stores;
   frameAccessesOf(Func, Architecture, Format, Entry, Loads, Stores);
@@ -2619,7 +2624,7 @@ void markSourceStackAccesses(MedFunc &Func, Arch Architecture,
                               Reads, BodyReads, &NeutralAtomics, Image);
   // Annotate before source-only replacement. No access proof survives the
   // replacements at the end of this preparation.
-  if (hasStackReturnAddress(Architecture, Entry))
+  if (hasStackReturnAddress(Func, Architecture, Entry))
     markReturnAddressReads(getTargetRegInfo(Architecture).PointerSize, Loads,
                            Stores);
   markNeutralReturnSlotTransactions(Func, Architecture, Entry, NeutralAtomics,
