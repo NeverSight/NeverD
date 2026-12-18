@@ -97,6 +97,7 @@ add_neverd_unittest(NeverDAArch64MemoryTests
 
 add_neverd_unittest(NeverDX64FPTests
   x86_64/X64FPStateTests.cpp
+  x86_64/X64UserStateTests.cpp
   x86_64/X64XsaveTests.cpp
   x86_64/X64MachineProbeTests.cpp
   x86_64/X64ProbeExecutionTests.cpp

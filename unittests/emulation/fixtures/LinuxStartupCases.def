@@ -16,7 +16,8 @@ NEVERD_STARTUP_VALUE(PipeInode, 41)
 #endif
 #ifdef NEVERD_STARTUP_TEXT
 NEVERD_STARTUP_TEXT(Input, "abcdefgh")
-NEVERD_STARTUP_TEXT(Vendor, "NeverD Guest")
+NEVERD_STARTUP_TEXT(IntelVendor, "GenuineIntel")
+NEVERD_STARTUP_TEXT(AMDVendor, "AuthenticAMD")
 NEVERD_STARTUP_TEXT(Name, "startup")
 #endif
 // Modes that stop: undeclared input, an undeclared stream status, a limit

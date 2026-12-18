@@ -15,6 +15,7 @@
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxFiles.h"
 
+#include "neverd/emulation/CPU.h"
 #include "neverd/emulation/ExecutionConfiguration.h"
 #include "neverd/emulation/ProcessReport.h"
 #include "neverd/emulation/ProcessSession.h"
@@ -143,8 +144,15 @@ TEST_P(LinuxStartup, LibraryStartupCallsInputAndProcessorAgree) {
     ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
     EXPECT_EQ(R.ExitStatus, 0u);
     std::string Expected = randomStream(Path, RandomBytes) + Input;
-    if (GetParam().ISA == GuestArchitecture::X64)
-      Expected += Vendor;
+    if (GetParam().ISA == GuestArchitecture::X64) {
+      // CPUID names the vendor whose branch decoding this backend measured.
+      auto Probe = createExecutionBackend(
+          GetParam().Backend, ExecutionContract::CheckedUserX64, StackBytes);
+      ASSERT_TRUE(bool(Probe)) << llvm::toString(Probe.takeError());
+      Expected += Probe->CPU->x64BranchModel() == X64BranchModel::AMD
+                      ? AMDVendor
+                      : IntelVendor;
+    }
     EXPECT_EQ(R.StandardOutput, Expected);
   }
 }

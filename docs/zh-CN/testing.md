@@ -1265,7 +1265,9 @@ KVM 验收要求真实的不主动退出 vCPU 取消，以及 `KvmStateTransferC
 
 `X64StatusFlagsTests.cpp` 检查 `CLC/STC/CMC`、`LAHF/SAHF`、全部 256 个 AH 输入及已接纳的标志组合、所有 REX 前缀、完整 CPU 状态、内存不变性、观察器停止或错误、保存上下文和原生 ADC/存储续行。无效 LOCK 编码无副作用拒绝。独立主机指令判据在验证 CPUID 支持后检查 24 组前缀。原有 WDK 资源驱动覆盖全部五条指令，新增 22 项原生必测结果；不可用的主机或 ISA 组合明确跳过。 可移植 Unicorn 配置运行相同的七项用例；依赖的直接测试覆盖 16/32/64 位 AH 与 LOCK 行为、显式 REX 寄存器，以及长模式缺少特性时的拒绝。
 
-`X64UserProcessorTests.cpp` 依据对 `X64UserProcessor.def` 的独立解读，检查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上呈现的处理器：带预置 EAX 高位和 ECX 的十个 CPUID 叶、无内存访问时的完整寄存器状态、带 REX 前缀的 CPUID、在已知退休步数（含 REP 元素和已接管的服务指令）之后的 RDTSC，以及作为 NOP 的 RDSSPD/RDSSPQ。CPUID 上的 REP、操作数大小和段前缀会在产生效果前被拒绝，监管态配置和原生 `driver-strict` 仍然拒绝 CPUID。x86-64 基线之外报告的每个特性所指的指令都必须在已发布的 `checked-user-x64-v1` 指令清单中被接纳，而基线中的 x87、MMX 和 FXSAVE 指令仍必须停止。不可用的原生传输会明确跳过。
+`X64UserProcessorTests.cpp` 依据对 `X64UserProcessor.def` 的独立解读，检查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上呈现的处理器：带预置 EAX 高位和 ECX 的十个 CPUID 叶、无内存访问时的完整寄存器状态、带 REX 前缀的 CPUID、在已知退休步数（含 REP 元素和已接管的服务指令）之后的 RDTSC，以及作为 NOP 的 RDSSPD/RDSSPQ。CPUID 上的 REP、操作数大小和段前缀会在产生效果前被拒绝，监管态配置和原生 `driver-strict` 仍然拒绝 CPUID。x86-64 基线之外报告的每个特性所指的指令都必须在已发布的 `checked-user-x64-v1` 指令清单中被接纳，而基线中的 x87 和 MMX 指令仍必须停止。不可用的原生传输会明确跳过。
+
+`X64UserStateTests.cpp` 检查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上的 FXSAVE 与 FXRSTOR：保存写出未执行过 x87 指令的状态的 32 位指针布局，操作码和各指针为零，字节 416–511 保持原样；恢复载入的映像能被随后的保存原样再现。未对齐的区域引发 #GP，跨入未映射页的区域引发页错误，二者都发生在任何效果之前。恢复会拒绝非零的操作码、指令指针或数据选择子，以及传输层无法精确投递的未屏蔽 SIMD 异常；MXCSR 保留位引发 #GP。REP 与操作数大小前缀、FXSAVE64 和监管态契约仍被拒绝。
 
 `X64DoubleShiftTests.cpp` 覆盖全部已接纳的 imm8/CL 计数、重叠与扩展寄存器、已定义标志、准确的跨页 RAM 观察、取消、权限/未映射/设备故障、LOCK 与未定义计数拒绝、上下文及原生 ADC 续行。独立主机判据检查 5,184 次原始执行，12 个原有 WDK 驱动探针覆盖寄存器与 RAM 形式。原生门禁新增 145 项必测结果。
 

@@ -12,13 +12,18 @@
 //===----------------------------------------------------------------------===//
 
 #include "CheckedX64Backend.h"
+#include "X64Exception.h"
+#include "X64FPState.h"
 #include "X64UserProcessor.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <array>
 #include <cstring>
 
 namespace neverd::emulation {
-X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf) {
+X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf, X64BranchModel Model) {
   X64CPUIDLeaf R;
   bool Known = false;
 #define NEVERD_X64_USER_LEAF(Number, Value)                                    \
@@ -31,12 +36,12 @@ X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf) {
   if (!Known)
     return {};
   if (Leaf == 0) {
-#define NEVERD_X64_USER_VENDOR(Text)                                           \
-  {                                                                            \
+#define NEVERD_X64_USER_VENDOR(Name, Text)                                     \
+  if (Model == X64BranchModel::Name) {                                         \
     static_assert(sizeof(Text) == 13, "a vendor has twelve bytes");            \
-    std::memcpy(&R.EBX, Text, 4);                                              \
-    std::memcpy(&R.EDX, Text + 4, 4);                                          \
-    std::memcpy(&R.ECX, Text + 8, 4);                                          \
+    std::memcpy(&R.EBX, &Text[0], 4);                                          \
+    std::memcpy(&R.EDX, &Text[4], 4);                                          \
+    std::memcpy(&R.ECX, &Text[8], 4);                                          \
   }
 #include "X64UserProcessor.def"
 #undef NEVERD_X64_USER_VENDOR
@@ -99,7 +104,8 @@ CheckedX64Backend::executeUserProcessor(const cs_insn &I) {
   if (I.id == X86_INS_CPUID) {
     // The leaf is EAX's low 32 bits; no leaf reads a subleaf from ECX.
     const auto R =
-        x64UserProcessorLeaf(static_cast<uint32_t>(CPU.reg(X64Register::AX)));
+        x64UserProcessorLeaf(static_cast<uint32_t>(CPU.reg(X64Register::AX)),
+                             Machine->branchModel());
     Next.reg(X64Register::AX) = R.EAX;
     Next.reg(X64Register::BX) = R.EBX;
     Next.reg(X64Register::CX) = R.ECX;
@@ -112,6 +118,37 @@ CheckedX64Backend::executeUserProcessor(const cs_insn &I) {
   Next.reg(X64Register::PC) += I.size;
   if (!StopRequested && !FirstFault)
     CPU = Next;
+  return llvm::Error::success();
+}
+
+llvm::Error CheckedX64Backend::admitRestoredState(const cs_insn &I,
+                                                  uint64_t Address) {
+  using namespace x64::fp;
+  std::array<uint8_t, LegacyBytes> Image;
+  if (auto E = read(Address, Image))
+    return E;
+  // FXRSTOR raises #GP for reserved MXCSR bits before loading anything.
+  const uint32_t MXCSR = llvm::support::endian::read32le(&Image[MXCSROffset]);
+  if (MXCSR & ~Machine->mxcsrMask()) {
+    BackendFault Fault{BackendFaultKind::Interrupt, I.address};
+    Fault.Interrupt = unsigned(x64::ExceptionVector::GeneralProtection);
+    Fault.ErrorCode = x64::NoSelectorErrorCode;
+    return raiseFault(Fault, true);
+  }
+  // Unmasked SIMD exceptions need precise delivery, as for LDMXCSR. Hosts
+  // save the x87 opcode and pointers by different rules, so only zero ones,
+  // which every transport saves alike, enter the CPU.
+  const uint16_t Control =
+      llvm::support::endian::read16le(&Image[ControlOffset]);
+  if (auto E = validateX64FPRegister(CPURegister::X64FPCW, {Control, 0})) {
+    llvm::consumeError(std::move(E));
+    return llvm::make_error<UnsupportedExecutionError>();
+  }
+  if (!permitsMXCSR(MXCSR) ||
+      llvm::any_of(
+          llvm::ArrayRef(Image).slice(OpcodeOffset, MXCSROffset - OpcodeOffset),
+          [](uint8_t Byte) { return Byte != 0; }))
+    return llvm::make_error<UnsupportedExecutionError>();
   return llvm::Error::success();
 }
 } // namespace neverd::emulation

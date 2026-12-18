@@ -5,8 +5,9 @@
 //===----------------------------------------------------------------------===//
 //
 // The processor checked-user-x64-v1 presents to its guest, identical on every
-// backend. CPUID reports a vendor-neutral identity: a vendor string that
-// names no manufacturer, no family or model, the highest basic leaf 1 and the
+// backend of one branch model. CPUID names the vendor whose branch decoding
+// the instance measured, since a C library reads the feature leaf only of a
+// vendor it knows, with no family or model, the highest basic leaf 1 and the
 // highest extended leaf 0x80000001. The x86-64 baseline is reported whole, as
 // every AMD64 processor reports it and a C library checks it before it runs;
 // beyond it, a feature is reported only when the checked inventory admits the
@@ -15,9 +16,11 @@
 //
 //===----------------------------------------------------------------------===//
 
-/// The twelve vendor bytes leaf 0 returns in EBX, EDX and ECX.
+/// The twelve vendor bytes leaf 0 returns in EBX, EDX and ECX for each
+/// X64BranchModel.
 #ifdef NEVERD_X64_USER_VENDOR
-NEVERD_X64_USER_VENDOR("NeverD Guest")
+NEVERD_X64_USER_VENDOR(Intel, "GenuineIntel")
+NEVERD_X64_USER_VENDOR(AMD, "AuthenticAMD")
 #endif
 
 /// A leaf the processor answers and its fixed EAX.
@@ -28,12 +31,11 @@ NEVERD_X64_USER_LEAF(0x80000000, 0x80000001) // highest extended leaf
 NEVERD_X64_USER_LEAF(0x80000001, 0x00000000)
 #endif
 
-/// A baseline feature whose instructions remain outside the inventory: x87,
-/// MMX and FXSAVE/FXRSTOR stop as unsupported when a guest executes them.
+/// A baseline feature whose instructions remain outside the inventory: x87
+/// and MMX stop as unsupported when a guest executes them.
 #ifdef NEVERD_X64_USER_BASELINE_FEATURE
 NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 0, FPU)
 NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 23, MMX)
-NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 24, FXSR)
 #endif
 
 /// A feature bit: its leaf, register and bit, then the instructions whose
@@ -44,6 +46,7 @@ NEVERD_X64_USER_FEATURE(0x00000001, EDX, 4, TSC, RDTSC)
 NEVERD_X64_USER_FEATURE(0x00000001, EDX, 8, CX8, CMPXCHG8B)
 NEVERD_X64_USER_FEATURE(0x00000001, EDX, 15, CMOV, CMOVE, CMOVNE, CMOVA,
                         CMOVB)
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 24, FXSR, FXSAVE, FXRSTOR)
 NEVERD_X64_USER_FEATURE(0x00000001, EDX, 25, SSE, MOVAPS, MOVUPS, ADDPS,
                         MULPS, XORPS, CMPPS, CVTSI2SS, COMISS, SHUFPS,
                         LDMXCSR, STMXCSR)
@@ -65,4 +68,16 @@ NEVERD_X64_USER_PROCESSOR_INSTRUCTION(CPUID, 2, false)
 NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDTSC, 2, false)
 NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDSSPD, 3, true)
 NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDSSPQ, 3, true)
+#endif
+
+/// The 512-byte legacy FP and SSE state transfers a checked user guest runs
+/// on its own transport, with the access each makes: FXSAVE and FXRSTOR
+/// without REX.W, the 32-bit pointer layout a dynamic linker's lazy resolver
+/// uses when XSAVE is absent. The area is 16-byte aligned and wholly
+/// accessible. FXRSTOR accepts only zero x87 opcode, instruction and data
+/// pointers, which hosts save differently, an MXCSR the contract admits and
+/// a control word the state model represents.
+#ifdef NEVERD_X64_USER_STATE_INSTRUCTION
+NEVERD_X64_USER_STATE_INSTRUCTION(FXSAVE, Write)
+NEVERD_X64_USER_STATE_INSTRUCTION(FXRSTOR, Read)
 #endif

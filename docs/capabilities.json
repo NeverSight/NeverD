@@ -6687,7 +6687,8 @@
         "Native x64 KVM/WHP initialization executes `X64MachineProbe.def` in private supervisor pages. One deadline covers NOP, rounded FP32 addition, two-lane SIMD addition, FS/GS loads and CS/SS/CR8 reads; every step compares the complete scalar, XMM, physical x87 and control state. x64 and ARM64 probes require the exclusive physical-memory execution lease. `MemoryProjection` owns cache identity (ISA, address space, mapping generation, privilege and monitor variant) and committed root history per ISA. Builders invalidate before rewriting private bytes; failed replacement cannot reuse partially written tables, and callers cannot supply stale roots. These probes certify bounded initialization only; independent native ARM64 workload validation remains outstanding.",
         "The shared `encodeX64XsaveState` / `decodeX64XsaveState` codec owns standard/compacted FP/SSE packets, physical TOP rotation, absent-component init state and atomic validation. WHP uses complete XSAVE APIs, preferring `WHvGetVirtualProcessorState` / `WHvSetVirtualProcessorState` with the older XSAVE APIs as a compatibility path. Legacy individual x87 registers cannot replace complete packets. Non-initial extended components, malformed headers, invalid controls and truncated captures fail explicitly. WHP mapping failures retain HRESULT, GPA and size for diagnosis.",
         "Native-only builds retain independent physical-memory and shared-CPU lifecycle tests in NeverDMemoryLifecycleTests. The opt-in Windows native_cpu_only CI mode requires every declared native WHP memory registration case to be discovered and executed, and preserves inventory/JUnit/log evidence using the shared CI parsers. This memory-API evidence does not certify instruction execution or ARM64 workloads; separate native CPU tests verify WHP execution and XSAVE transfers.",
-        "`WhpResourceCache.h` separates logical CPU state from WHP partitions. The runtime keeps one active native partition: consecutive steps on the same CPU reuse it; switching CPU retires the old partition before rebuilding mappings, a virtual processor and full state. Logical CPUs retain independent `MemoryProjection` views and authoritative RAM. Lease acquisition observes cancellation and the current deadline; retiring an inactive CPU cannot destroy another CPU's partition. x64 preserves the host's default XSAVE feature set and validates the effective partition via `WHvGetPartitionProperty`; it does not clear dependent features to force a reduced mask. Cooperative CPU switching does not provide parallel hardware SMP."
+        "`WhpResourceCache.h` separates logical CPU state from WHP partitions. The runtime keeps one active native partition: consecutive steps on the same CPU reuse it; switching CPU retires the old partition before rebuilding mappings, a virtual processor and full state. Logical CPUs retain independent `MemoryProjection` views and authoritative RAM. Lease acquisition observes cancellation and the current deadline; retiring an inactive CPU cannot destroy another CPU's partition. x64 preserves the host's default XSAVE feature set and validates the effective partition via `WHvGetPartitionProperty`; it does not clear dependent features to force a reduced mask. Cooperative CPU switching does not provide parallel hardware SMP.",
+        "checked-user-x64-v1 presents one user processor on KVM, WHP and checked Unicorn: CPUID leaves from X64UserProcessor.def name the vendor whose branch model the instance measured and report only features whose instructions the contract admits, RDTSC counts retired instructions, and FXSAVE/FXRSTOR carry the 32-bit legacy layout of a state no x87 instruction has touched, refusing restored state the contract cannot carry. x87 and MMX instructions still stop."
       ],
       "tests": [
         {
@@ -8241,6 +8242,72 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.CPUIDReportsTheCheckedUserProcessor/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.RDTSCReadsTheInstructionsTheGuestRetired/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.BaselineInstructionsOutsideTheInventoryStop/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.SaveStoresTheLegacyAreaAndKeepsItsTail/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.RestoreLoadsTheAreaThatSaveReproduces/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.RestoreRefusesStateTheContractCannotCarry/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
@@ -8276,7 +8343,7 @@
       ],
       "limitations": [
         "Explicit linux-elf64-v1 executes freestanding little-endian x64/AArch64 ET_EXEC and self-relocating static ET_DYN images at CPL3/EL0 with real segment mapping, argc/argv/envp/auxv startup and bounded system-call continuations. PT_INTERP, external dynamic dependencies, page-overlapping loads and unsupported CPU instructions fail clearly. Static PIE uses one aligned deterministic load bias and original file bytes; guest startup owns relocation and initialization.",
-        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. Guest CPUID reads the vendor-neutral checked user processor, which x64 AT_HWCAP matches.",
+        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. Guest CPUID reads the checked user processor, named for the vendor whose branch model the instance measured; x64 AT_HWCAP matches its leaf 1.",
         "Sessions own CPU hooks and exactly-once service/fault consumption; cooperative instruction quanta share an absolute deadline and instruction/event budget without resetting credit. This does not implement parallel SMP or a hard native cancellation bound.",
         "For matching native-capable contracts, auto prefers KVM on Linux, WHP on Windows and HVF on macOS with the native host ISA. Cross-ISA execution uses Unicorn, and so does a host that cannot provide its hypervisor, with the reason in backend_selection_reason; an explicitly named backend never falls back. Runtime capability and availability remain distinct from workload compatibility. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
         "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. Linux dynamic linking/TLS, signals, threads and file systems remain implementation work. Windows uses the separate windows-pe64-v1 profile.",

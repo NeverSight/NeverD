@@ -45,7 +45,9 @@ const char *const X64UserInstructions[] = {
 #include "../arch/x86_64/X64ServiceInstructions.def"
 #undef NEVERD_X64_SERVICE
 #define NEVERD_X64_USER_PROCESSOR_INSTRUCTION(Name, ...) #Name,
+#define NEVERD_X64_USER_STATE_INSTRUCTION(Name, Access) #Name,
 #include "../arch/x86_64/X64UserProcessor.def"
+#undef NEVERD_X64_USER_STATE_INSTRUCTION
 #undef NEVERD_X64_USER_PROCESSOR_INSTRUCTION
 };
 const char *const ARMUserInstructions[] = {

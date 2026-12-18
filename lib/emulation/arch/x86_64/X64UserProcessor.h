@@ -13,6 +13,8 @@
 #ifndef NEVERD_EMULATION_ARCH_X86_64_X64USERPROCESSOR_H
 #define NEVERD_EMULATION_ARCH_X86_64_X64USERPROCESSOR_H
 
+#include "neverd/emulation/arch/x86_64/X64BranchModel.h"
+
 #include <cstdint>
 
 namespace neverd::emulation {
@@ -20,7 +22,13 @@ struct X64CPUIDLeaf {
   uint32_t EAX = 0, EBX = 0, ECX = 0, EDX = 0;
 };
 /// The leaf X64UserProcessor.def describes; zero for one it does not answer.
-X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf);
+/// Leaf 0 names the vendor of the instance's branch model.
+X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf, X64BranchModel Model);
+/// A leaf other than 0, which no branch model changes.
+inline X64CPUIDLeaf x64UserProcessorLeaf(uint32_t Leaf) {
+  return Leaf ? x64UserProcessorLeaf(Leaf, X64BranchModel::Intel)
+              : X64CPUIDLeaf{};
+}
 
 /// The display family, model and stepping of a leaf 1 EAX signature: the
 /// extended family adds to family 15, and the extended model extends families

@@ -5,9 +5,10 @@
 //===----------------------------------------------------------------------===//
 //
 // CPUID, RDTSC and RDSSP as checked-user-x64-v1 completes them in the shared
-// ISA layer: one vendor-neutral processor on every backend, whose reported
-// features the checked inventory admits, a time stamp counter of retired
-// instructions, and shadow-stack reads that are NOPs without CET.
+// ISA layer: one processor on every backend, named for the vendor whose
+// branch decoding the instance measured, whose reported features the checked
+// inventory admits, a time stamp counter of retired instructions, and
+// shadow-stack reads that are NOPs without CET.
 //
 //===----------------------------------------------------------------------===//
 
@@ -45,9 +46,9 @@ struct Answer {
   uint32_t EAX = 0, EBX = 0, ECX = 0, EDX = 0;
 };
 
-// The processor X64UserProcessor.def describes, read independently of the
-// backend's implementation.
-Answer expected(uint32_t Leaf) {
+// The processor X64UserProcessor.def describes for a branch model, read
+// independently of the backend's implementation.
+Answer expected(uint32_t Leaf, X64BranchModel Model) {
   Answer A;
   bool Known = false;
 #define NEVERD_X64_USER_LEAF(Number, Value)                                    \
@@ -60,10 +61,12 @@ Answer expected(uint32_t Leaf) {
   if (!Known)
     return {};
   if (Leaf == 0) {
-#define NEVERD_X64_USER_VENDOR(Text)                                           \
-  std::memcpy(&A.EBX, Text, 4);                                                \
-  std::memcpy(&A.EDX, Text + 4, 4);                                            \
-  std::memcpy(&A.ECX, Text + 8, 4);
+#define NEVERD_X64_USER_VENDOR(Name, Text)                                     \
+  if (Model == X64BranchModel::Name) {                                         \
+    std::memcpy(&A.EBX, &Text[0], 4);                                          \
+    std::memcpy(&A.EDX, &Text[4], 4);                                          \
+    std::memcpy(&A.ECX, &Text[8], 4);                                          \
+  }
 #include "arch/x86_64/X64UserProcessor.def"
 #undef NEVERD_X64_USER_VENDOR
     return A;
@@ -164,9 +167,12 @@ protected:
     return run(Stop);
   }
   uint64_t reg(X64Register R) { return llvm::cantFail(CPU->reg(R)); }
+  X64BranchModel model() const {
+    return CPU->x64BranchModel().value_or(X64BranchModel::Intel);
+  }
 };
 
-TEST_P(X64UserProcessor, CPUIDReportsTheVendorNeutralProcessor) {
+TEST_P(X64UserProcessor, CPUIDReportsTheCheckedUserProcessor) {
   for (const uint32_t Leaf : Leaves) {
     SCOPED_TRACE(Leaf);
     // Only EAX's low half selects the leaf; ECX selects no subleaf.
@@ -176,7 +182,7 @@ TEST_P(X64UserProcessor, CPUIDReportsTheVendorNeutralProcessor) {
     auto State = snapshot();
     const auto Exit = run(2);
     ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
-    const auto A = expected(Leaf);
+    const auto A = expected(Leaf, model());
     State[CPURegister::X64AX][0] = A.EAX;
     State[CPURegister::X64BX][0] = A.EBX;
     State[CPURegister::X64CX][0] = A.ECX;
@@ -186,7 +192,7 @@ TEST_P(X64UserProcessor, CPUIDReportsTheVendorNeutralProcessor) {
   }
   EXPECT_EQ(Reads, 0u);
   EXPECT_EQ(Writes, 0u);
-  // The vendor names no manufacturer, and nothing beyond SSE2 is reported.
+  // The vendor is the branch model's, and nothing beyond SSE2 is reported.
   llvm::cantFail(CPU->setReg(X64Register::AX, 0));
   ASSERT_EQ(run(CPUID, 2).Kind, ExecutionExitKind::Stopped);
   char Vendor[13] = {};
@@ -194,7 +200,8 @@ TEST_P(X64UserProcessor, CPUIDReportsTheVendorNeutralProcessor) {
                             uint32_t(reg(X64Register::DX)),
                             uint32_t(reg(X64Register::CX))};
   std::memcpy(Vendor, Parts, 12);
-  EXPECT_STREQ(Vendor, "NeverD Guest");
+  EXPECT_STREQ(Vendor, model() == X64BranchModel::AMD ? "AuthenticAMD"
+                                                      : "GenuineIntel");
   llvm::cantFail(CPU->setReg(X64Register::AX, 1));
   ASSERT_EQ(run(CPUID, 2).Kind, ExecutionExitKind::Stopped);
   EXPECT_EQ(reg(X64Register::CX) & ~(uint64_t(1) << 13), 0u);
@@ -205,7 +212,7 @@ TEST_P(X64UserProcessor, CPUIDReportsTheVendorNeutralProcessor) {
   llvm::cantFail(CPU->setReg(X64Register::AX, 0));
   ASSERT_EQ(run(RexCPUID, sizeof(RexCPUID) - 1).Kind,
             ExecutionExitKind::Stopped);
-  EXPECT_EQ(uint32_t(reg(X64Register::BX)), expected(0).EBX);
+  EXPECT_EQ(uint32_t(reg(X64Register::BX)), expected(0, model()).EBX);
 }
 
 TEST_P(X64UserProcessor, RDTSCReadsTheInstructionsTheGuestRetired) {
@@ -271,12 +278,12 @@ TEST_P(X64UserProcessor, PrefixedProcessorInstructionsAreRefused) {
   }
 }
 
-// The baseline reports x87, MMX and FXSR without admitting their
-// instructions: each still stops before effects.
+// The baseline reports x87 and MMX without admitting their instructions:
+// each still stops before effects.
 TEST_P(X64UserProcessor, BaselineInstructionsOutsideTheInventoryStop) {
   for (const auto Bytes :
        {llvm::ArrayRef<uint8_t>(LoadOne), llvm::ArrayRef<uint8_t>(EmptyMMX),
-        llvm::ArrayRef<uint8_t>(SaveFPState)}) {
+        llvm::ArrayRef<uint8_t>(StoreControl)}) {
     SCOPED_TRACE(unsigned(Bytes[1]));
     create(ExecutionContract::CheckedUserX64);
     if (HasFatalFailure() || IsSkipped())
@@ -338,8 +345,8 @@ TEST(X64UserProcessorFeatures, EveryReportedFeatureIsAdmitted) {
     EXPECT_TRUE(Has(Instruction)) << #Name << " states " << Instruction.str();
 #include "arch/x86_64/X64UserProcessor.def"
 #undef NEVERD_X64_USER_FEATURE
-  // The baseline reports x87, MMX and FXSR without admitting them.
-  for (const char *Unadmitted : {"FLD1", "EMMS", "FXSAVE", "FXRSTOR"})
+  // The baseline reports x87 and MMX without admitting them.
+  for (const char *Unadmitted : {"FLD1", "EMMS", "FNSTCW"})
     EXPECT_FALSE(Has(Unadmitted)) << Unadmitted;
 #define NEVERD_X64_USER_PROCESSOR_INSTRUCTION(Name, ...)                       \
   EXPECT_TRUE(Has(#Name));
