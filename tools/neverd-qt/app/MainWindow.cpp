@@ -4179,16 +4179,16 @@ void MainWindow::comment() {
     return;
   const quint64 epoch = session_.epoch();
   const QPointer<QWidget> owner = commandWindow();
-  session_.read(QStringLiteral("resolve"), {{"query", hexAddress(*address)}},
-                this,
-                [this, address, epoch, owner](const QJsonObject &payload) {
-                  if (!owner || session_.epoch() != epoch)
-                    return;
-                  const auto text = editComment(
-                      owner, payload.value("comment").toString(), address, 0);
-                  if (text)
-                    session_.setComment(*address, *text, epoch);
-                });
+  session_.read(
+      QStringLiteral("resolve"), {{"query", hexAddress(*address)}}, this,
+      [this, address, epoch, owner](const QJsonObject &payload) {
+        if (!owner || session_.epoch() != epoch)
+          return;
+        const auto text =
+            editComment(owner, payload.value("comment").toString(), address, 0);
+        if (text)
+          session_.setComment(*address, *text, epoch);
+      });
 }
 
 void MainWindow::jumpAnywhere() {
