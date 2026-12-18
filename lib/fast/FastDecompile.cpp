@@ -493,9 +493,13 @@ public:
     Body.Operands.clear();
     Body.Operands.swap(SpareWalkBuffers.Operands);
   }
-  /// Flow and the printer read the evaluated body and instruction starts.
-  /// Release the much larger operation buffers before building the text.
-  void finishWalk() { Function.Ops.clear(); }
+  /// Flow and the printer read values by number. Release the operations
+  /// and any large walk's lookup table before building the text.
+  void finishWalk() {
+    Function.Ops.clear();
+    if (Function.Instructions.size() >= fast::limits::kLargeListingInstructions)
+      Values.releaseValueIndex();
+  }
   bool needsPartialListingNote() const {
     return Body.UnverifiedReturn || Body.ConditionalStack ||
            !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||

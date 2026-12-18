@@ -85,6 +85,10 @@ public:
   /// the index starts large enough for them.
   void clear(size_t Expected = 0);
 
+  /// Readers need only the nodes. The next insertion or lookup by content
+  /// rebuilds the table without changing any value numbers.
+  void releaseValueIndex() { std::vector<Value>().swap(Index); }
+
   /// What a constant is to the image: a number, an address, or an address
   /// negated, which a sum with an address turns back into a number.
   enum : uint8_t { NotAddress = 0, IsAddress = 1, NegatedAddress = 2 };

@@ -3284,6 +3284,28 @@ TEST(FastDecompile, FindsIncomingCellsBeforeAndAfterIndexGrowth) {
   EXPECT_NE(Values.entry(4, 8, 8), Saved);
 }
 
+TEST(FastDecompile, KeepsValueNumbersAfterReleasingTheLookupTable) {
+  fast::ValueGraph Values;
+  const auto First = Values.entryOnFirstCellRead(3, 8, 8);
+  const auto Word = Values.constant(42, 8);
+  for (size_t I = 0; I < fast::limits::kInitialValueIndexSlots; ++I)
+    Values.constant(I, 8);
+  const size_t Count = Values.size();
+
+  Values.releaseValueIndex();
+  Values.releaseValueIndex();
+  EXPECT_EQ(Values.constantBits(Word), 42u);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
+  EXPECT_EQ(Values.constant(42, 8), Word);
+  EXPECT_EQ(Values.size(), Count);
+  EXPECT_NE(Values.entry(3, 9, 8), First);
+
+  Values.releaseValueIndex();
+  Values.clear();
+  EXPECT_EQ(Values.entryOnFirstCellRead(3, 8, 8), First);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
+}
+
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
   fast::ValueGraph Values;
   constexpr uint64_t Base = 0x18000000;
