@@ -696,6 +696,76 @@ TEST(CImageObjects, MachOTextDataIsTheDataOfItsSection) {
   EXPECT_NE(Source.find("[6]"), NotFound) << Source;
 }
 
+TEST(CImageObjects, AReadOnlyWordABackingHoldsReadsAsItsValue) {
+  // keeps passes on an address into __TEXT's __rodata, so the unit holds the
+  // section's bytes in a backing.  reads loads a word of the same section
+  // at a constant address: its value, as where no backing holds the bytes,
+  // whatever another function does with the section's addresses.
+  constexpr va_t Text = 0x100000000, Constants = 0x100001000;
+  constexpr unsigned Bytes = 48;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::MachO;
+  std::vector<uint8_t> Data(0x2000, 0);
+  for (unsigned I = 0; I < Bytes; ++I)
+    Data[Constants - Text + I] = static_cast<uint8_t>(0x80 + I);
+  Img.Segments = {segment("__TEXT", Text, std::move(Data),
+                          SegmentFlags::Readable | SegmentFlags::Executable)};
+  Section Code;
+  Code.Name = "__text";
+  Code.SegmentName = "__TEXT";
+  Code.VA = Text;
+  Code.Size = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Type = llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+              llvm::MachO::S_ATTR_SOME_INSTRUCTIONS;
+  Section Constant;
+  Constant.Name = "__rodata";
+  Constant.SegmentName = "__TEXT";
+  Constant.VA = Constants;
+  Constant.Size = Bytes;
+  Constant.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Constant.Type = llvm::MachO::S_REGULAR;
+  Img.Sections = {Code, Constant};
+  HighFunc Keeps = function("keeps", NdType::makeInt(8, false), Text + 0x100);
+  Keeps.Body = {returnStatement(HighExpr::makeConst(
+      Constants + 6, 8, ConstantAddressProvenance::DataAddress))};
+  HighFunc Reads = function("reads", NdType::makeInt(4, false), Text + 0x200);
+  Reads.Body = {
+      returnStatement(load(Constants + 8, NdType::makeInt(4, false)))};
+  // A word the loader relocates holds the address it places, not the number
+  // the file holds: relocated reads its backing's word.
+  Img.DataPtrRelocSlots.insert(Constants + 16);
+  HighFunc Relocated =
+      function("relocated", NdType::makeInt(8, false), Text + 0x300);
+  Relocated.Body = {
+      returnStatement(load(Constants + 16, NdType::makeInt(8, false)))};
+  DataAccessWidths Widths;
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  Options.AccessWidths = &Widths;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Keeps, Reads, Relocated}, OS, Options));
+  OS.flush();
+  // The backing holds the section's bytes, as words where one relocates.
+  EXPECT_NE(Source.find("[" + std::to_string(Bytes) + "]"), NotFound) << Source;
+  const size_t At = Source.find("reads(void) {");
+  ASSERT_NE(At, NotFound) << Source;
+  const std::string Body = Source.substr(At, Source.find('}', At) - At);
+  EXPECT_NE(Body.find("0x8B8A8988"), NotFound) << Source;
+  EXPECT_EQ(Body.find("[8]"), NotFound) << Source;
+  const size_t RelocatedAt = Source.find("relocated(void) {");
+  ASSERT_NE(RelocatedAt, NotFound) << Source;
+  const std::string RelocatedBody =
+      Source.substr(RelocatedAt, Source.find('}', RelocatedAt) - RelocatedAt);
+  EXPECT_NE(RelocatedBody.find("[16]"), NotFound) << Source;
+  EXPECT_EQ(RelocatedBody.find("0x9796959493929190"), NotFound) << Source;
+}
+
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
   for (BinaryFormat Format :
        {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {

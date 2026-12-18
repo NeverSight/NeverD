@@ -90,6 +90,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
@@ -9810,11 +9811,31 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       return "(" + typeToC(E.Type) + ")" + *Address;
     if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*E.Operands[0])) {
-        if (imageBackingAddress(*VA))
+        if (imageBackingAddress(*VA)) {
+          // A plain read of the image's read-only data is its value whether
+          // a backing holds the bytes or none does, as a read no backing
+          // covers folds below.  Instruction bytes are no image data, so a
+          // read of code a program may rewrite keeps the backing's, and so
+          // does a word the loader relocates (a MinGW `.refptr` slot), whose
+          // value is the address the backing's initializer spells, not the
+          // number the file holds.
+          const uint16_t Size = E.Type ? E.Type->Size : 0;
+          const uint32_t PointerBytes = Opts.Image->getPointerSize();
+          const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
+          if (E.MemoryOrdering == NdMemoryOrdering::None &&
+              !hasRelocationProvenanceIn(*Opts.Image,
+                                         *VA >= Reach ? *VA - Reach : 0,
+                                         *VA + Size, SharedRelocations))
+            if (const auto Imm = foldReadonlyScalar(*VA, Size)) {
+              if (const auto Float = floatConstantText(*Imm, E.Type))
+                return *Float;
+              return constStr(*Imm);
+            }
           return Access(bareLoad(
               memoryLoadExpr(E.Type, addrStr(*E.Operands[0]), E.MemoryOrdering,
                              E.MemoryAddressSpace, true, Destination),
               ParentPrec));
+        }
       }
     }
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
