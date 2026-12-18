@@ -166,10 +166,17 @@ inline constexpr unsigned kMaxAssumptionDepth = 8;
 /// Times a function is evaluated again with more assumed for its computed
 /// jumps.
 inline constexpr unsigned kMaxAssumptionRounds = 8;
+/// Loop starts one evaluation may give up a cell a computed jump asked for
+/// at, while still assuming it where other loops start. A loop that calls
+/// a routine in its body loses a volatile register the jump's table base
+/// is kept in, which the code after it sets again. Past this many, the
+/// cell is given up everywhere.
+inline constexpr unsigned kMaxGivenLoopRefusals = 16;
 /// Times one evaluation starts over because something it assumed about a
-/// loop did not hold. Each time gives up a kind of assumption or a
-/// register cell for good, so this is past what can happen.
-inline constexpr unsigned kMaxEvaluationRestarts = 80;
+/// loop did not hold. Each time gives up a kind of assumption, a register
+/// cell for good, or a cell at one of at most kMaxGivenLoopRefusals loop
+/// starts, so this is past what can happen.
+inline constexpr unsigned kMaxEvaluationRestarts = 80 + kMaxGivenLoopRefusals;
 /// Times one evaluation starts over with more found of what calls of
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.

@@ -884,6 +884,14 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
           Again = true;
           break;
         }
+        // A loop the jump is read in gave up what it asked for, and nothing
+        // more is there to ask for: as where nothing it asked for is left,
+        // the function is read as it was before the jump asked.
+        if (Jump.Unmatched && (Evaluator.refusedGivenCells() & Given.Cells)) {
+          NotHeld.Cells |= Evaluator.refusedGivenCells() & Given.Cells;
+          Function.Refusal = Unassumed;
+          break;
+        }
         if (Use == Purpose::Listing && Jump.OpenTarget) {
           // Keep the destination, with no guessed cases or call contract.
           // Only the final round contributes diagnostics to the listing.

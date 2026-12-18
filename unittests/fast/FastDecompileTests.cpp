@@ -6115,6 +6115,103 @@ TEST(FastDecompile, BoundsAnIndexWidenedWithItsSignOnlyBelowTheSign) {
     EXPECT_NE(Words.find(Cases), std::string::npos) << Cases << "\n" << Words;
 }
 
+// The first visit to a dispatch takes a constant index, and the loop that
+// reads later values reaches it as the branch `ja next` falls through, which
+// bounds the index on that edge. The cases go back to the loop, so the edge
+// closes it once their code is read: the guard still bounds the index there,
+// and the table stays the same from one reading to the next.
+//   xor r9d, r9d; mov eax, 1; mov ecx, eax; cmp eax, 3; jbe dispatch;
+//   jmp next
+//   next:     mov eax, [r8 + 4]; add r8, 4; mov ecx, eax; cmp eax, 3;
+//             ja next
+//   dispatch: lea rax, [table]; mov rdx, rax; movsxd rax, [rax + rcx*4];
+//             add rax, rdx; jmp rax
+//   cases 0 to 2: add r9d, 1 / 2 / 4; jmp next     case 3: mov eax, r9d; ret
+TEST(FastDecompile, AGuardOnTheEdgeThatClosesALoopBoundsItsIndex) {
+  constexpr uint8_t Body[] = {
+      0x45, 0x31, 0xc9, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x89, 0xc1, 0x83,
+      0xf8, 0x03, 0x76, 0x11, 0xeb, 0x00, 0x41, 0x8b, 0x40, 0x04, 0x49,
+      0x83, 0xc0, 0x04, 0x89, 0xc1, 0x83, 0xf8, 0x03, 0x77, 0xf1, 0x48,
+      0x8d, 0x05, 0xd9, 0x0f, 0x00, 0x00, 0x48, 0x89, 0xc2, 0x48, 0x63,
+      0x04, 0x88, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0x41, 0x83, 0xc1, 0x01,
+      0xeb, 0xd8, 0x41, 0x83, 0xc1, 0x02, 0xeb, 0xd2, 0x41, 0x83, 0xc1,
+      0x04, 0x90, 0xeb, 0xcb, 0x44, 0x89, 0xc8, 0xc3};
+  // Each case as its offset from the table.
+  constexpr uint8_t Table[] = {0x33, 0xf0, 0xff, 0xff, 0x39, 0xf0, 0xff, 0xff,
+                               0x3f, 0xf0, 0xff, 0xff, 0x46, 0xf0, 0xff, 0xff};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Table),
+                     std::end(Table));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "counts"}});
+  EXPECT_EQ(Text.find("is left out"), std::string::npos) << Text;
+  const std::string Counts = functionText(Text, "counts");
+  ASSERT_FALSE(Counts.empty()) << Text;
+  for (const char *Case : {"case 0:", "case 1:", "case 2:", "case 3:"})
+    EXPECT_NE(Counts.find(Case), std::string::npos) << Case << "\n" << Counts;
+}
+
+// A dispatch keeps its table's address in a volatile register across the
+// loop that reads it. One case keeps a copy in another register and runs a
+// loop of two entries whose call loses the first; it puts the address back
+// from the copy. Another case loads the address again. The first register is
+// given up only where the inner loop starts, and the copy keeps the address
+// through that loop, so the dispatch reads its table on every pass.
+//   push rbx; lea r8, [table]
+//   head:  cmp rcx, rdx; jae done; movzx eax, byte [rcx]; inc rcx;
+//          cmp eax, 1; ja head; movsxd rax, [r8 + rax*4]; add rax, r8;
+//          jmp rax
+//   case 0: mov r14, r8; test r9d, r9d; jnz again
+//   call:   call helper
+//   again:  dec r9d; jnz call; mov r8, r14; jmp head
+//   case 1: xor r8d, r8d; call helper; lea r10, [table]; mov r8, r10;
+//           jmp head
+//   done:   mov eax, r9d; pop rbx; ret
+//   helper: xor r8d, r8d; ret
+TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
+  std::vector<uint8_t> Body = {
+      0x53, 0x4c, 0x8d, 0x05, 0xf8, 0x0f, 0x00, 0x00, 0x48, 0x39, 0xd1, 0x73,
+      0x3f, 0x0f, 0xb6, 0x01, 0x48, 0xff, 0xc1, 0x83, 0xf8, 0x01, 0x77, 0xf0,
+      0x49, 0x63, 0x04, 0x80, 0x4c, 0x01, 0xc0, 0xff, 0xe0, 0x4d, 0x89, 0xc6,
+      0x45, 0x85, 0xc9, 0x75, 0x05, 0xe8, 0x32, 0x00, 0x00, 0x00, 0x41, 0xff,
+      0xc9, 0x75, 0xf6, 0x4d, 0x89, 0xf0, 0xeb, 0xd0, 0x45, 0x31, 0xc0, 0xe8,
+      0x20, 0x00, 0x00, 0x00, 0x4c, 0x8d, 0x15, 0xb9, 0x0f, 0x00, 0x00, 0x4d,
+      0x89, 0xd0, 0xeb, 0xbc, 0x44, 0x89, 0xc8, 0x5b, 0xc3};
+  Body.resize(0x60, 0xcc);
+  Body.insert(Body.end(), {0x45, 0x31, 0xc0, 0xc3});
+  // Each case as its offset from the table.
+  constexpr uint8_t Table[] = {0x21, 0xf0, 0xff, 0xff, 0x38, 0xf0, 0xff, 0xff};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Body.data(), Body.data() + Body.size());
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Table),
+                     std::end(Table));
+  const std::string Text = fasttest::decompile(
+      Image, {{Image.Base + 0x1000, "reads"}, {Image.Base + 0x1060, "helper"}});
+  EXPECT_EQ(Text.find("is left out"), std::string::npos) << Text;
+  const std::string Reads = functionText(Text, "reads");
+  ASSERT_FALSE(Reads.empty()) << Text;
+  EXPECT_EQ(Reads.find("runtime target"), std::string::npos) << Reads;
+  for (const char *Case : {"case 0:", "case 1:"})
+    EXPECT_NE(Reads.find(Case), std::string::npos) << Case << "\n" << Reads;
+}
+
 // Win64 gives each of the first four argument positions one register, an
 // integer one or a floating one. int_double(int, double) reads RCX and
 // XMM1 and takes no XMM0; double_int(double, int) reads XMM0 and RDX and

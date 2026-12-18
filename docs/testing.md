@@ -16608,7 +16608,9 @@ the index alone, a test of the value before the shift that makes the index,
 a test of a copy of the index made two blocks back, a guard tighter than the
 mask of the index and a guard of the low byte of a count of bits, a table
 whose address a register keeps around a loop after another loop counts in
-that register, a jump and a read through a slot bound to a function of the
+that register, a table whose base a loop of two entries loses to a call
+while a copy keeps it, one a guard bounds on the edge that closes the loop its
+cases go back to, a jump and a read through a slot bound to a function of the
 image by its name, a jump to a callback kept across a loop, arithmetic on
 the address of a frame slot, a choice whose way taken or way run into only
 passes a block that writes nothing, written with no empty arm and no block

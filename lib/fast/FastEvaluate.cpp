@@ -2399,12 +2399,17 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
         // An address of the image in a cell that a computed jump is read
         // by: what writes the cell in the loop may write the same again.
         // Only an address is taken so, as only one is asked for: a count
-        // the cell holds in another loop changes there, which would give
-        // the cell up for the jump too.
+        // the cell holds in another loop changes there, which gives the
+        // cell up at that loop. Another cell holding an address so taken
+        // keeps it the same way: code saves the jump's base in a register
+        // where the loop needs the one it is read from, and puts it back.
         const bool AssumeGivenCell =
-            Fact.Cell < 64 && ((GivenCells >> Fact.Cell) & 1) &&
-            Values.isConstant(Fact.V) &&
-            Values.node(Fact.V).Aux == ValueGraph::IsAddress;
+            Fact.Cell < 64 && Values.isConstant(Fact.V) &&
+            Values.node(Fact.V).Aux == ValueGraph::IsAddress &&
+            !givenRefusedAt(Id, Fact.Cell) &&
+            (((GivenCells >> Fact.Cell) & 1) ||
+             (!((RefusedCopies >> Fact.Cell) & 1) &&
+              llvm::is_contained(GivenConstants, Values.constantBits(Fact.V))));
         // What a pad not evaluated yet leads here with: the one exception
         // object and selector every pad starts with, and the one value of
         // each register the unwinder puts back.
@@ -2421,7 +2426,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
                                                     : AssumedBy::FramePointer;
         } else if (AssumeGivenCell) {
           Why = AssumedBy::Given;
-          GivenConstants.push_back(Values.constantBits(Fact.V));
+          if (!llvm::is_contained(GivenConstants, Values.constantBits(Fact.V)))
+            GivenConstants.push_back(Values.constantBits(Fact.V));
         } else {
           // An address of the image that is not taken past here: what a
           // computed jump may ask to have assumed.
@@ -2752,7 +2758,7 @@ bool BlockEvaluator::evaluateOnce() {
         AssumeModule = false;
         return false;
       case AssumedBy::Given:
-        dropGiven(K);
+        dropGiven(Id, K);
         return false;
       case AssumedBy::Exception:
         if (!llvm::is_contained(ExceptionGivenUp, Assumed.Cell))
@@ -2777,6 +2783,9 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   ExceptionGivenUp.clear();
   GivenCells = Given ? Given->Cells : 0;
   DroppedCells = 0;
+  RefusedCopies = 0;
+  RefusedGivenCells = 0;
+  GivenRefusals.clear();
   NothingLeft = false;
   FailedReturn = ReturnStackFailure::None;
   UnbalancedCallAt = ConflictAt = InvalidVA;
@@ -3105,11 +3114,24 @@ bool BlockEvaluator::solveCoupledEffects(bool &Found) {
   return true;
 }
 
-void BlockEvaluator::dropGiven(uint32_t Index) {
-  const uint64_t Bit = uint64_t(1) << Body->Assumed[Index].Cell;
+void BlockEvaluator::dropGiven(uint32_t Head, uint32_t Index) {
+  // A loop may lose the cell to a call in its body while the code after it
+  // sets the cell again: another loop can still keep it.
+  const uint32_t Cell = Body->Assumed[Index].Cell;
+  if (GivenRefusals.size() < fast::limits::kMaxGivenLoopRefusals) {
+    GivenRefusals.emplace_back(Head, Cell);
+    RefusedGivenCells |= uint64_t(1) << Cell;
+    return;
+  }
+  const uint64_t Bit = uint64_t(1) << Cell;
+  RefusedCopies |= Bit;
   GivenCells &= ~Bit;
   DroppedCells |= Bit;
   NothingLeft = GivenCells == 0 && Given->Slots.empty();
+}
+
+bool BlockEvaluator::givenRefusedAt(uint32_t Head, uint32_t Cell) const {
+  return llvm::is_contained(GivenRefusals, std::make_pair(Head, Cell));
 }
 
 bool BlockEvaluator::bearsOutGiven(uint32_t Pred) {
@@ -3127,7 +3149,7 @@ bool BlockEvaluator::bearsOutGiven(uint32_t Pred) {
                           return Known.Cell == Body->Assumed[K].Cell &&
                                  Known.V == Body->Assumed[K].V;
                         })) {
-        dropGiven(K);
+        dropGiven(Head, K);
         Holds = false;
         return;
       }
