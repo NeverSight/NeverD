@@ -6287,6 +6287,41 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
 }
 
+TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
+  // The first jump supplies RCX + 1. The next function already reads
+  // RCX, but learns of XMM1 only through two more jumps.
+  // Repeat with a named stub that must follow the same definition.
+  constexpr uint8_t Code[] = {0x48, 0x8d, 0x49, 1,    0xeb, 2,    0xcc, 0xcc,
+                              0x48, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3, 0xcc,
+                              0xff, 0x25, 0xda, 0x1f, 0,    0};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_352");
+  std::vector<std::pair<va_t, std::string>> Functions = {
+      {0x401000, "nd_fixture_351"},
+      {0x401008, "nd_fixture_352"},
+      {0x401010, "nd_fixture_353"},
+      {0x401018, "nd_fixture_354"}};
+  for (bool Stub : {false, true}) {
+    if (Stub)
+      Functions.emplace_back(0x401020, "nd_fixture_355");
+    const std::string Text = fasttest::decompile(Image, Functions);
+    EXPECT_NE(Text.find("nd_fixture_351(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_352(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_353(rcx, xmm1_0)"), std::string::npos)
+        << Text;
+    if (Stub)
+      EXPECT_NE(Text.find("nd_fixture_355(uint64_t rcx, uint64_t xmm1_0)\n"),
+                std::string::npos)
+          << Text;
+  }
+}
+
 // What the Windows headers declare a routine takes outranks what its body
 // reads. RtlCaptureContext stores every register to save it, none of them
 // as an argument: it takes the address of the record. A caller that leaves

@@ -3973,6 +3973,12 @@ llvm::Error run(const BinaryImage &Image,
   buildFastIndexes(
       Facts.Dependencies ? 0 : Count,
       {ResolveForwards, ResolveWrites, ResolveLater, Bounds, ResolveTails});
+  // At shared register positions a real integer read permanently wins
+  // over a float. A float wins over an implied integer until such a read.
+  // Either way, applying the same evidence again cannot change the caller.
+  // Named stubs can replace both skip masks, so keep replaying their edges.
+  const bool RetireApplied =
+      Registers.SharesArgumentPositions && NamedAliases.empty();
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -4017,25 +4023,28 @@ llvm::Error run(const BinaryImage &Image,
         Changed = true;
       }
     }
-    for (const ResolvedForward &F : Forwards) {
+    for (ResolvedForward &F : Forwards) {
       const size_t I = F.Function;
       const ArgumentShape &Callee = *F.Callee;
       // A self-edge must see the positions from before any updates.
-      const unsigned Floats =
-          Positions(Callee.Floats, floatingSkips(Registers, Callee));
+      const unsigned Taken =
+          Positions(Callee.Integers, Callee.Skipped) |
+          (Positions(Callee.Floats, floatingSkips(Registers, Callee)) << 8);
+      const unsigned Ready = F.Positions & Taken;
       if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
         Shape[I].ResultAddress = true;
         Changed = true;
       }
       // The cells past the named ones are the variable arguments.
-      if (SavesAll[I])
+      if (!Ready || SavesAll[I])
         continue;
+      // The callee may take more positions in a later round.
+      if (RetireApplied)
+        F.Positions &= ~Ready;
       // A cell the callee reads and the function passes on as it was
       // passed is one the function takes, also where its own reads
       // left it out as padding.
-      for (unsigned Left =
-               F.Positions & Positions(Callee.Integers, Callee.Skipped);
-           Left; Left &= Left - 1) {
+      for (unsigned Left = Ready & UINT8_MAX; Left; Left &= Left - 1) {
         const unsigned P = llvm::countr_zero(Left);
         if (Shape[I].Integers < P + 1) {
           RaiseIntegers(I, P + 1);
@@ -4047,7 +4056,7 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
       }
-      for (unsigned Left = (F.Positions >> 8) & Floats; Left; Left &= Left - 1)
+      for (unsigned Left = Ready >> 8; Left; Left &= Left - 1)
         Changed |= TakeFloat(I, llvm::countr_zero(Left));
     }
     // What it passes a function whose facts came later, made from what it
@@ -4056,10 +4065,14 @@ llvm::Error run(const BinaryImage &Image,
     // definition as that, one of an import as the import. One left out, a
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
+    size_t UnresolvedPassCount = 0;
     for (const ResolvedLater &L : Laters) {
       const size_t I = L.Function;
-      if (L.Callee && !Takes(*L.Callee, L.Position))
+      if (L.Callee && !Takes(*L.Callee, L.Position)) {
+        if (RetireApplied)
+          Laters[UnresolvedPassCount++] = L;
         continue;
+      }
       ArgumentShape &Own = Shape[I];
       for (unsigned Left = L.From & UINT8_MAX; Left; Left &= Left - 1) {
         const unsigned P = llvm::countr_zero(Left);
@@ -4086,6 +4099,8 @@ llvm::Error run(const BinaryImage &Image,
         Changed = true;
       }
     }
+    if (RetireApplied)
+      Laters.resize(UnresolvedPassCount);
     // The positions the integer arguments now take have no floating one.
     if (!Registers.SharesArgumentPositions)
       continue;
