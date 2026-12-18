@@ -1444,7 +1444,9 @@ def check_legacy_bug(neverd, folder):
     path.write_bytes(data)
     cmd = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
            f"--load-base={base:#x}", f"--func={base + entry:#x}", "-o", str(output)]
-    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
+    views = ([], ["--llvm", "--llvm-opt=O0"])
+    direct = (["--llvm"], ["--llvm", "--no-opt"])
+    for route in (*views, *direct):
         subprocess.run([*cmd, *route], check=True)
         source = output.read_text()
         assert '__asm__ volatile(".inst 0xE7F001F2"' in source, source
@@ -1453,8 +1455,22 @@ def check_legacy_bug(neverd, folder):
         bad = bytearray(data)
         bad[at] ^= 1
         path.write_bytes(bad)
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        assert result.returncode and "decode failure" in result.stderr, result
+        failure = f"decode failure at {base + entry + 4:#x}"
+        # Inspection views may show independent instructions up to the gap.
+        # A damaged instruction or table must never authorize a BUG trap.
+        for route in views:
+            output.unlink(missing_ok=True)
+            subprocess.run([*cmd, *route], check=True)
+            source = output.read_text()
+            assert "Partial pseudocode" in source and "not for recompilation" in source, source
+            assert failure in source and "effects unknown" in source, source
+            assert ".inst" not in source and "__builtin_" not in source, source
+        # Direct LLVM emission requires a complete function.
+        for route in direct:
+            output.unlink(missing_ok=True)
+            result = subprocess.run([*cmd, *route], capture_output=True, text=True)
+            assert result.returncode and failure in result.stderr, result
+            assert not output.exists(), output
 
 
 def check_text_only_contracts(neverd, folder):
