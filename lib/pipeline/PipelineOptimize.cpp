@@ -513,18 +513,21 @@ sourceOptimizationOptions(LLVMSourceMap *Sources,
   return Options;
 }
 
-bool tryOptimizeOwnedSourceModule(llvm::Module &Mod, LLVMSourceMap *Sources,
-                                  const SourceViewOptions &View) {
+OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
+                                               LLVMSourceMap *Sources,
+                                               const SourceViewOptions &View) {
   auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
   if (!Input) {
     llvm::consumeError(Input.takeError());
-    return false;
+    return OwnedSourceResult::Unchanged;
   }
   // No IR handles have escaped from this emission, so promotion and later
   // passes can update the source map's tracking handles in place.
   auto Result =
       runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
-  return Result.Stop != OptimizationStopReason::VerificationFailed;
+  return Result.Stop == OptimizationStopReason::VerificationFailed
+             ? OwnedSourceResult::Rebuild
+             : OwnedSourceResult::Optimized;
 }
 
 /// Promotes the scaffolding allocas of \p Function alone, as

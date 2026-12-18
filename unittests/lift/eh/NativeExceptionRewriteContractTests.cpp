@@ -30,6 +30,7 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -780,7 +781,8 @@ TEST(ExceptionRewriteContract, OwnedSourceOptimizationKeepsTheFunctionMap) {
   auto Reference = makeVoidModule(Context);
   LLVMSourceMap Sources;
   Sources.Functions[kFunctionVA] = F;
-  ASSERT_TRUE(tryOptimizeOwnedSourceModule(*Module, &Sources, {}));
+  ASSERT_EQ(tryOptimizeOwnedSourceModule(*Module, &Sources, {}),
+            OwnedSourceResult::Optimized);
   EXPECT_EQ(Sources.Functions.at(kFunctionVA), F);
   EXPECT_EQ(Module->getFunction("f"), F);
   ASSERT_FALSE(llvm::verifyModule(*Module));
@@ -805,7 +807,8 @@ TEST(ExceptionRewriteContract,
     ASSERT_NE(Module, nullptr);
     ASSERT_FALSE(llvm::verifyModule(*Module));
 
-    EXPECT_FALSE(tryOptimizeOwnedSourceModule(*Module, nullptr, {}));
+    EXPECT_EQ(tryOptimizeOwnedSourceModule(*Module, nullptr, {}),
+              OwnedSourceResult::Unchanged);
 
     const OptimizationResult Result =
         Pipeline::optimizeOrPromoteModule(*Module);
@@ -856,8 +859,16 @@ TEST(ExceptionRewriteContract,
       /*SkippedLandingPads=*/0);
   ASSERT_FALSE(llvm::verifyModule(*Blocked));
   const std::string BlockedBefore = moduleIR(*Blocked);
+  LLVMSourceMap Sources;
+  Sources.Functions[kFunctionVA] = Function;
+  ASSERT_EQ(tryOptimizeOwnedSourceModule(*Blocked, &Sources, {}),
+            OwnedSourceResult::Unchanged);
+  EXPECT_EQ(moduleIR(*Blocked), BlockedBefore);
+  EXPECT_EQ(Sources.Functions.at(kFunctionVA), Function);
+  EXPECT_EQ(Blocked->getFunction("f"), Function);
   const OptimizationResult Promoted =
-      Pipeline::optimizeOrPromoteModule(*Blocked);
+      Pipeline::optimizeOrPromoteModule(*Blocked, &Sources);
+  EXPECT_EQ(Sources.Functions.at(kFunctionVA), Blocked->getFunction("f"));
   EXPECT_EQ(Promoted.Stop, OptimizationStopReason::InputInvalid);
   EXPECT_TRUE(Promoted.Changed);
   EXPECT_NE(moduleIR(*Blocked), BlockedBefore);
@@ -904,6 +915,12 @@ TEST(ExceptionRewriteContract,
       exception_rewrite::LoweringState::Complete, 2, 2);
   ASSERT_FALSE(llvm::verifyModule(*Module));
   const std::string Before = moduleIR(*Module);
+
+  // A failed post-transform check cannot reuse the module or its handles.
+  auto Owned = llvm::CloneModule(*Module);
+  EXPECT_EQ(tryOptimizeOwnedSourceModule(*Owned, nullptr, {}),
+            OwnedSourceResult::Rebuild);
+  EXPECT_NE(moduleIR(*Owned), Before);
 
   // Eliminating the constant-dead invoke changes the strict native counter.
   // The failed optimizer transaction must leave its input intact.
