@@ -1966,6 +1966,39 @@ private slots:
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
   }
+  void processEmulationNeedsNoDiscovery() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Research", error);
+    QVERIFY2(project, qPrintable(error));
+    QFile sample(directory.filePath("sample.bin"));
+    QVERIFY(sample.open(QIODevice::WriteOnly));
+    QCOMPARE(sample.write("fixture"), 7);
+    sample.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(sample.fileName()), error));
+    auto fixture = QDir(QCoreApplication::applicationDirPath())
+                       .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    fixture += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    // A task that names no analysis still sees that the program can be run,
+    // while the other deferred analyses wait for discovery.
+    QVERIFY2(runtime.start(*project, profile, {}, fixture,
+                           QStringLiteral("Find the accepted input"),
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests[0], "emulate_process"));
+    QVERIFY(!advertises(server.Requests[0], "symbolic_explore"));
+    QVERIFY(!advertises(server.Requests[0], "emulate_driver_init"));
+  }
   void modelToolsFollowTheObjectCatalog() {
     Server server;
     QTemporaryDir directory;
