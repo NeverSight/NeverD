@@ -3435,6 +3435,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Probando conexión…</translation>
     </message>
     <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>El módulo MCP del cliente confirmó estas herramientas en un perfil aislado.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>Solo se muestran las herramientas de la pasarela. OMP requiere Bun y el paquete @oh-my-pi/pi-coding-agent.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI se conectó. Los nombres proceden de la pasarela. Para obtener la lista del cliente, instale @google/gemini-cli-core junto a Gemini CLI.</translation>
+    </message>
+    <message>
         <source>The client confirmed these tools in an isolated profile.</source>
         <translation>El cliente confirmó estas herramientas en un perfil aislado.</translation>
     </message>

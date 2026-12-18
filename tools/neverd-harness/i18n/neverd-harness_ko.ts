@@ -3435,6 +3435,18 @@ Notes, scripts and reports appear here.</source>
         <translation>연결 테스트 중…</translation>
     </message>
     <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>클라이언트의 MCP 모듈이 격리된 설정에서 다음 도구를 확인했습니다.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>게이트웨이 도구만 표시합니다. OMP에는 Bun과 @oh-my-pi/pi-coding-agent 패키지가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI에 연결했습니다. 도구 이름은 게이트웨이에서 가져왔습니다. 클라이언트에서 목록을 확인하려면 Gemini CLI와 같은 위치에 @google/gemini-cli-core를 설치하세요.</translation>
+    </message>
+    <message>
         <source>The client confirmed these tools in an isolated profile.</source>
         <translation>클라이언트가 격리된 프로필에서 다음 도구를 확인했습니다.</translation>
     </message>

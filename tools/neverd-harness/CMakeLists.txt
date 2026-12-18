@@ -86,6 +86,8 @@ endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
+qt_add_resources(neverd-harness harness_client_probes
+  PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs)
 include(runtime/Monty.cmake)
 set_target_properties(neverd-harness PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

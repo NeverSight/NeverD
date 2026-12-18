@@ -3435,6 +3435,18 @@ Notes, scripts and reports appear here.</source>
         <translation>جارٍ اختبار الاتصال…</translation>
     </message>
     <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>أكّدت وحدة MCP للعميل هذه الأدوات في ملف إعدادات معزول.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>تظهر أدوات البوابة فقط. يتطلب OMP وجود Bun وحزمة ‎@oh-my-pi/pi-coding-agent.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>تم توصيل Gemini CLI. مصدر الأسماء هو البوابة. لعرض قائمة العميل، ثبّت ‎@google/gemini-cli-core بجانب Gemini CLI.</translation>
+    </message>
+    <message>
         <source>The client confirmed these tools in an isolated profile.</source>
         <translation>أكّد العميل توفر هذه الأدوات في ملف تعريف معزول.</translation>
     </message>

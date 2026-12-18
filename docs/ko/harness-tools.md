@@ -60,9 +60,15 @@ Qt와 클라이언트에서 같은 환경 변수를 사용하세요. 재등록�
 
 현재 게이트웨이와 일치하는 행에서 **연결 테스트**를 클릭하세요. Harness는 새 게이트웨이를 시작하고 MCP 핸드셰이크 후 `tools/list`를 읽어 공개 이름과 유형(MCP 서버 또는 프로세스 플러그인)을 표시합니다. 외부 액세스가 허용된 활성 소스만 사용하며 모델 프롬프트나 `tools/call`을 보내지 않습니다.
 
-`PATH`에서 Codex CLI, Claude Code, Grok Build 또는 Cursor를 찾으면 이 게이트웨이만 등록된 격리 프로필에서도 목록을 가져옵니다. 해당 클라이언트가 확인한 이름만 표시됩니다. OpenCode는 연결을 확인하고 목록은 게이트웨이에서 가져옵니다.
+도구 이름을 확인한 주체가 클라이언트인지, 클라이언트의 MCP 모듈인지, 게이트웨이뿐인지 구분해 표시합니다. Harness는 `PATH`에서 클라이언트를 찾아 이 게이트웨이만 포함한 임시 설정으로 테스트합니다. 패키지를 설치하거나 인증 정보를 복사하지 않습니다.
 
-OMP(Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf 및 Claude Desktop은 게이트웨이만 확인합니다. CLI가 없거나 확인에 실패한 경우에도 게이트웨이 결과임을 표시합니다. 연결됐지만 목록이 비어 있으면 외부 액세스를 확인하고 다시 테스트하세요. 실제 세션에서는 프로젝트 정책과 클라이언트 승인 규칙이 적용됩니다.
+- **Codex CLI, Claude Code, Grok Build, Cursor, GitHub Copilot CLI, Qwen Code**는 도구 이름을 직접 반환합니다. Copilot은 오프라인 세션을 사용하며 Qwen은 로컬 `/about` 명령의 초기화 이벤트를 읽습니다.
+- **OpenCode**는 준비된 도구 정의를 이름만 반환하는 임시 로컬 공급자에게 전달합니다. 이름을 가져오지 못하면 `mcp list`로 연결을 확인합니다.
+- **OMP(Oh My Pi)**는 공식 MCP 모듈을 사용합니다. `PATH`에 `bun`과 `omp`가 있어야 하며, `omp`는 설치된 `@oh-my-pi/pi-coding-agent` 패키지를 가리켜야 합니다. 모듈이 없는 독립 실행 파일만 있으면 게이트웨이 결과만 표시합니다.
+- **Gemini CLI**는 Node.js와 CLI 옆에 설치된 `@google/gemini-cli-core`를 사용합니다. 모듈이 없으면 `mcp list`로 연결만 확인합니다.
+- **Kiro, VS Code, Windsurf, Claude Desktop**은 게이트웨이만 확인합니다.
+
+클라이언트 확인이 불가능하거나 실패하면 게이트웨이 결과임을 표시합니다. 연결에 성공했지만 목록이 비어 있다면 외부 액세스 권한을 확인하고 다시 테스트하세요. 실제 세션에는 프로젝트 정책 및 승인 절차가 계속 적용됩니다.
 
 ### 수동 설정
 

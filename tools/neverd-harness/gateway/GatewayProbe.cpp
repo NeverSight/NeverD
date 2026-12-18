@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// A live tools/list supplies the catalog and provider kinds. Where the
-/// installed client can enumerate tools without a prompt, intersect with
+/// installed client can enumerate tools without a model, intersect with
 /// what that client actually reports. No client diagnostic crosses the wire.
 //===----------------------------------------------------------------------===//
 
@@ -21,15 +21,59 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QUrl>
 #include <utility>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
 
 namespace neverd::harness {
+namespace {
+// Follow the selected executable into its own npm installation. Never search
+// the open project, ask a package runner to download code, or require a global
+// module search path. npm also uses sibling node_modules for Windows shims.
+QString packageRoot(const QString &exe, const QString &name) {
+  const auto root = QDir::cleanPath(QFileInfo(exe).canonicalPath() + "/..");
+  if (root.endsWith("/" + name))
+    return root;
+  return QFileInfo(exe).absolutePath() + "/node_modules/" + name;
+}
+
+QString geminiCore(const QString &exe) {
+  const auto root = packageRoot(exe, "@google/gemini-cli");
+  for (const auto &dir : {root + "/node_modules/@google", root + "/.."}) {
+    const QFileInfo module(dir + "/gemini-cli-core/dist/index.js");
+    if (module.isFile())
+      return module.canonicalFilePath();
+  }
+  return {};
+}
+
+// The OpenCode tool endpoint only lists built-ins. This file provider is
+// the sole enabled model (including title generation). It echoes just the
+// MCP names OpenCode supplies to it, with no HTTP listener or inference.
+QString openCodeConfig(const QString &path) {
+  const QJsonObject provider{
+      {"name", "Tool Center"},
+      {"npm", QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)},
+      {"options", QJsonObject{{"apiKey", "local-only"}}},
+      {"models", QJsonObject{{"probe", QJsonObject{{"name", "probe"}}}}}};
+  const QJsonObject config{{"enabled_providers", QJsonArray{"toolcenter"}},
+                           {"provider", QJsonObject{{"toolcenter", provider}}},
+                           {"model", "toolcenter/probe"},
+                           {"small_model", "toolcenter/probe"},
+                           {"snapshot", false},
+                           {"share", "disabled"},
+                           {"autoupdate", false}};
+  return QString::fromUtf8(
+      QJsonDocument(config).toJson(QJsonDocument::Compact));
+}
+} // namespace
+
 GatewayProbe::GatewayProbe(QObject *parent) : QObject(parent) {
   Deadline.setSingleShot(true);
   connect(&Deadline, &QTimer::timeout, this, [this] { finish("timeout"); });
@@ -104,11 +148,29 @@ void GatewayProbe::checkClient() {
   } else if (Client == "opencode") {
     program = "opencode";
     relative = ".config/opencode/opencode.json";
-    args = {"--pure", "mcp", "list"};
+    args = {"--pure",   "run",  "--model", "toolcenter/probe",
+            "--format", "json", "--",      "tool discovery"};
+  } else if (Client == "omp") {
+    program = "omp";
+    relative = ".omp/agent/mcp.json";
+  } else if (Client == "gemini") {
+    program = "gemini";
+    relative = ".gemini/settings.json";
+  } else if (Client == "qwen") {
+    program = "qwen";
+    relative = ".qwen/settings.json";
+    // /about is local. Its system/init event carries the resolved inventory.
+    args = {"--auth-type",     "openai",      "--model", "local",
+            "--output-format", "stream-json", "-p",      "/about"};
+  } else if (Client == "copilot") {
+    program = "copilot";
+    relative = ".copilot/mcp-config.json";
+    args = {"--headless", "--stdio", "--no-auto-update", "--no-auto-login",
+            "--disable-builtin-mcps"};
   } else {
     return finish("gateway");
   }
-  const auto exe = QStandardPaths::findExecutable(program);
+  auto exe = QStandardPaths::findExecutable(program);
   if (exe.isEmpty())
     return finish("not-installed");
 
@@ -128,8 +190,7 @@ void GatewayProbe::checkClient() {
   file.close();
   const auto inherited = QProcessEnvironment::systemEnvironment();
   QProcessEnvironment env;
-  for (const auto *key :
-       {"PATH", "LANG", "SystemRoot", "TEMP", "TMP", "TMPDIR"})
+  for (const auto *key : {"PATH", "LANG", "SystemRoot"})
     if (inherited.contains(key))
       env.insert(key, inherited.value(key));
   env.insert("HOME", profile.path());
@@ -139,12 +200,60 @@ void GatewayProbe::checkClient() {
   env.insert("XDG_CONFIG_HOME", profile.filePath(".config"));
   env.insert("CODEX_HOME", profile.filePath(".codex"));
   env.insert("CLAUDE_CONFIG_DIR", profile.filePath(".claude"));
-  env.insert("OPENCODE_DISABLE_AUTOUPDATE", "1");
-  env.insert("OPENCODE_DISABLE_MODELS_FETCH", "1");
   env.insert("NO_COLOR", "1");
+  // Isolate CLI caches, diagnostics and locks as well as their configuration.
+  for (const auto *key : {"TMPDIR", "TEMP", "TMP"})
+    env.insert(key, Home->path());
+  const auto script = Home->filePath(Client + ".mjs");
+  if (Client == "opencode") {
+    env.insert("OPENCODE_DISABLE_AUTOUPDATE", "1");
+    env.insert("OPENCODE_DISABLE_MODELS_FETCH", "1");
+    env.insert("OPENCODE_CONFIG_CONTENT", openCodeConfig(script));
+    env.insert("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
+  } else if (Client == "omp") {
+    const auto dir = packageRoot(exe, "@oh-my-pi/pi-coding-agent") + "/src/mcp";
+    exe = QStandardPaths::findExecutable("bun");
+    if (exe.isEmpty() || !QFileInfo(dir + "/config.ts").isFile() ||
+        !QFileInfo(dir + "/client.ts").isFile())
+      return finish("omp-missing");
+    env.insert("PI_CODING_AGENT_DIR", QFileInfo(file).absolutePath());
+    Check = Mode::Module;
+    args = {"--no-install", script, dir, file.fileName()};
+  } else if (Client == "gemini") {
+    const auto module = geminiCore(exe);
+    const auto node = QStandardPaths::findExecutable("node");
+    if (!module.isEmpty() && !node.isEmpty()) {
+      Check = Mode::Module;
+      exe = node;
+      args = {script, module, file.fileName()};
+    } else {
+      // The bundled CLI prints connection status to stderr, not tool names.
+      Check = Mode::Health;
+      env.insert("GEMINI_CLI_TRUST_WORKSPACE", "true");
+      Process.setProcessChannelMode(QProcess::MergedChannels);
+      args = {"mcp", "list"};
+    }
+  } else if (Client == "copilot" || Client == "qwen") {
+    // These CLIs require a provider even for local commands. Never inherit
+    // credentials or target a real endpoint. There is no session.send.
+    const auto offline = "http://127.0.0.1:0/v1";
+    if (Client == "copilot") {
+      env.insert("COPILOT_HOME", QFileInfo(file).absolutePath());
+      env.insert("COPILOT_OFFLINE", "true");
+      env.insert("COPILOT_MODEL", "local");
+      env.insert("COPILOT_PROVIDER_BASE_URL", offline);
+    } else {
+      env.insert("OPENAI_API_KEY", "local-only");
+      args << "--openai-base-url" << offline;
+    }
+  }
+  if ((Check == Mode::Module || Client == "opencode") &&
+      !QFile::copy(":/harness/gateway/" + Client + ".mjs", script))
+    return finish("client-failed");
   Process.setProcessEnvironment(env);
   Process.setWorkingDirectory(Home->path());
-  Process.setStandardErrorFile(QProcess::nullDevice());
+  if (Process.processChannelMode() != QProcess::MergedChannels)
+    Process.setStandardErrorFile(QProcess::nullDevice());
 #ifdef Q_OS_WIN
   Process.setCreateProcessArgumentsModifier(
       [](QProcess::CreateProcessArguments *a) {
@@ -166,36 +275,123 @@ void GatewayProbe::checkClient() {
       send({{"type", "control_request"},
             {"request_id", "1"},
             {"request", QJsonObject{{"subtype", "initialize"}}}});
+    else if (Client == "copilot")
+      send({{"id", 1},
+            {"method", "session.create"},
+            {"params", QJsonObject{{"workingDirectory", Home->path()},
+                                   {"requestPermission", true},
+                                   {"enableConfigDiscovery", false},
+                                   {"enableFileHooks", false}}}});
     else
       Process.closeWriteChannel();
   });
   connect(&Process, &QProcess::finished, this, [this](int code, auto status) {
-    if (code || status != QProcess::NormalExit || Client == "codex" ||
-        Client == "claude-code")
-      return finish("client-failed");
-    auto text = QString::fromUtf8(Output);
-    text.remove(QRegularExpression("\\x1b\\[[0-9;]*m"));
-    if (Client == "opencode") {
-      // OpenCode reports health here, not an agent-side tools array.
-      const QRegularExpression connected("\\bneverd\\s+connected\\b");
-      return finish(text.contains(connected) ? "health" : "client-failed");
-    }
-    const auto lines = text.trimmed().split('\n');
-    const auto heading = QRegularExpression("^Tools for neverd \\((\\d+)\\):$")
-                             .match(lines.first().trimmed());
-    QSet<QString> names;
-    for (const auto &line : lines)
-      if (line.startsWith("- "))
-        names.insert(line.mid(2).section(' ', 0, 0).trimmed());
-    if (!heading.hasMatch() || names.size() != heading.captured(1).toInt())
-      return finish("client-failed");
-    listed(names);
+    completed(code == 0 && status == QProcess::NormalExit);
   });
   Process.start(exe, args);
 }
 
+void GatewayProbe::completed(bool success) {
+  if (Check == Mode::Module) {
+    // Libraries may log progress first. Only the adapter's final JSON
+    // record, after a successful disconnect, is evidence.
+    if (!success)
+      return finish("client-failed");
+    const auto output = Output.trimmed();
+    const auto record =
+        QJsonDocument::fromJson(output.mid(output.lastIndexOf('\n') + 1));
+    return parseNames(record.object().value(kGatewayServerName));
+  }
+  if (Client == "opencode" && Check != Mode::Health) {
+    if (success) {
+      for (const auto &line : Output.split('\n')) {
+        const auto event = QJsonDocument::fromJson(line).object();
+        if (event.value("type") != "text")
+          continue;
+        const auto text =
+            event.value("part").toObject().value("text").toString();
+        const auto names = QJsonDocument::fromJson(text.toUtf8());
+        if (names.isArray() && !names.array().isEmpty())
+          return parseNames(names.array(), "neverd_");
+      }
+    }
+    // Older versions and sessions still starting MCP may provide no
+    // declarations. Keep the existing health check, never invent names.
+    Check = Mode::Health;
+    Output.clear();
+    Process.start(Process.program(), {"--pure", "mcp", "list"});
+    return;
+  }
+  if (!success || Client == "codex" || Client == "claude-code" ||
+      Client == "copilot")
+    return finish("client-failed");
+  if (Client == "qwen") {
+    for (const auto &line : Output.split('\n')) {
+      const auto event = QJsonDocument::fromJson(line).object();
+      if (event.value("type") != "system" || event.value("subtype") != "init")
+        continue;
+      const auto servers = event.value("mcp_servers").toArray();
+      for (const auto &entry : servers) {
+        const auto server = entry.toObject();
+        if (server.value("name") == kGatewayServerName &&
+            server.value("status") == "connected")
+          return parseNames(event.value("tools"), "mcp__neverd__");
+      }
+    }
+    return finish("client-failed");
+  }
+
+  auto text = QString::fromUtf8(Output);
+  text.remove(QRegularExpression("\\x1b\\[[0-9;]*m"));
+  if (Check == Mode::Health) {
+    const QRegularExpression connected(
+        Client == "opencode"
+            ? "\\bneverd\\s+connected\\b"
+            : "\\bneverd: [^\\r\\n]*\\(stdio\\) - Connected\\b");
+    return finish(text.contains(connected) ? "health" : "client-failed");
+  }
+  const auto lines = text.trimmed().split('\n');
+  const auto heading = QRegularExpression("^Tools for neverd \\((\\d+)\\):$")
+                           .match(lines.first().trimmed());
+  QSet<QString> names;
+  for (const auto &line : lines)
+    if (line.startsWith("- "))
+      names.insert(line.mid(2).section(' ', 0, 0).trimmed());
+  if (!heading.hasMatch() || names.size() != heading.captured(1).toInt())
+    return finish("client-failed");
+  listed(names);
+}
+
+void GatewayProbe::parseNames(const QJsonValue &tools, const QString &prefix) {
+  if (!tools.isArray())
+    return finish("client-failed");
+  QSet<QString> names;
+  for (const auto &tool : tools.toArray()) {
+    auto name = tool.toString();
+    if (name.isEmpty())
+      return finish("client-failed");
+    if (!name.startsWith(prefix))
+      continue;
+    name.remove(0, prefix.size());
+    if (name.isEmpty() || names.contains(name))
+      return finish("client-failed");
+    names.insert(name);
+  }
+  listed(names);
+}
+
 void GatewayProbe::send(const QJsonObject &frame) {
-  if (Process.write(wire::encode(frame)) < 0)
+  QByteArray message;
+  if (Client == "copilot") {
+    auto rpc = frame;
+    rpc.insert("jsonrpc", "2.0");
+    const auto data = QJsonDocument(rpc).toJson(QJsonDocument::Compact);
+    message = "Content-Length: " + QByteArray::number(data.size()) +
+              "\r\n\r\n" + data;
+  } else {
+    message = wire::encode(frame);
+  }
+  if (message.isEmpty() || Process.write(message) < 0)
     finish("client-failed");
 }
 
@@ -203,27 +399,79 @@ void GatewayProbe::readOutput() {
   Output += Process.readAllStandardOutput();
   if (Output.size() > wire::kMaxFrameBytes)
     return finish("client-failed");
-  if (Client != "codex" && Client != "claude-code")
+  if (Client != "codex" && Client != "claude-code" && Client != "copilot")
     return;
   while (Done) {
-    const auto newline = Output.indexOf('\n');
-    if (newline < 0)
-      return;
-    const auto frame = wire::decode(Output.left(newline + 1));
-    Output.remove(0, newline + 1);
+    QJsonDocument frame;
+    if (Client == "copilot") {
+      // Copilot's SDK uses VS Code JSON-RPC framing rather than JSONL.
+      const auto end = Output.indexOf("\r\n\r\n");
+      if (end < 0)
+        return;
+      const auto header = Output.first(end).split('\n').first();
+      const QByteArray prefix = "Content-Length:";
+      bool ok = false;
+      const auto size = header.mid(prefix.size()).trimmed().toInt(&ok);
+      if (!header.startsWith(prefix) || !ok || size <= 0 ||
+          size > wire::kMaxFrameBytes)
+        return finish("client-failed");
+      if (Output.size() - end - 4 < size)
+        return;
+      frame = QJsonDocument::fromJson(Output.mid(end + 4, size));
+      Output.remove(0, end + 4 + size);
+    } else {
+      const auto newline = Output.indexOf('\n');
+      if (newline < 0)
+        return;
+      frame = wire::decode(Output.left(newline + 1));
+      Output.remove(0, newline + 1);
+    }
     if (!frame.isObject())
       return finish("client-failed");
     receive(frame.object());
   }
 }
 
-void GatewayProbe::claudeStatus() {
+void GatewayProbe::requestStatus() {
+  if (Client == "copilot")
+    return send({{"id", 2},
+                 {"method", "session.mcp.list"},
+                 {"params", QJsonObject{{"sessionId", Session}}}});
   send({{"type", "control_request"},
         {"request_id", QString::number(++Request)},
         {"request", QJsonObject{{"subtype", "mcp_status"}}}});
 }
 
+void GatewayProbe::receiveCopilot(const QJsonObject &frame) {
+  if (!frame.contains("id"))
+    return;
+  if (frame.value("jsonrpc") != "2.0" || !frame.value("result").isObject())
+    return finish("client-failed");
+  const auto result = frame.value("result").toObject();
+  const auto id = frame.value("id").toInt();
+  if (id == 1) {
+    Session = result.value("sessionId").toString();
+    if (Session.isEmpty())
+      return finish("client-failed");
+    return requestStatus();
+  }
+  if (id == 2 && !Session.isEmpty())
+    return statusReceived(result.value("servers").toArray());
+  if (id == 3 && !Session.isEmpty() && result.value("tools").isArray()) {
+    // Let the CLI release the server before dropping its temporary profile.
+    PendingTools = result.value("tools");
+    return send({{"id", 4},
+                 {"method", "session.destroy"},
+                 {"params", QJsonObject{{"sessionId", Session}}}});
+  }
+  if (id == 4 && result.value("success").toBool())
+    return parseToolObjects(PendingTools);
+  finish("client-failed");
+}
+
 void GatewayProbe::receive(const QJsonObject &frame) {
+  if (Client == "copilot")
+    return receiveCopilot(frame);
   if (Client == "codex") {
     if (!frame.contains("id"))
       return;
@@ -258,28 +506,40 @@ void GatewayProbe::receive(const QJsonObject &frame) {
     return finish("client-failed");
   if (response.value("request_id") == "1") {
     Request = 1;
-    return claudeStatus();
+    return requestStatus();
   }
-  const auto servers =
-      response.value("response").toObject().value("mcpServers").toArray();
+  statusReceived(
+      response.value("response").toObject().value("mcpServers").toArray());
+}
+
+void GatewayProbe::statusReceived(const QJsonArray &servers) {
   for (const auto &value : servers) {
     const auto server = value.toObject();
     if (server.value("name") != kGatewayServerName)
       continue;
-    if (server.value("status") == "pending") {
-      QTimer::singleShot(kClaudeStatusPollMs, this,
-                         &GatewayProbe::claudeStatus);
-      return;
-    }
-    if (server.value("status") != "connected" ||
-        !server.value("tools").isArray())
-      return finish("client-failed");
-    QSet<QString> names;
-    for (const auto &tool : server.value("tools").toArray())
-      names.insert(tool.toObject().value("name").toString());
-    return listed(names);
+    if (server.value("status") == "pending")
+      return QTimer::singleShot(kClientStatusPollMs, this,
+                                &GatewayProbe::requestStatus);
+    if (server.value("status") != "connected")
+      break;
+    if (Client == "copilot")
+      return send(
+          {{"id", 3},
+           {"method", "session.mcp.listTools"},
+           {"params", QJsonObject{{"sessionId", Session},
+                                  {"serverName", kGatewayServerName}}}});
+    return parseToolObjects(server.value("tools"));
   }
   finish("client-failed");
+}
+
+void GatewayProbe::parseToolObjects(const QJsonValue &tools) {
+  if (!tools.isArray())
+    return finish("client-failed");
+  QJsonArray names;
+  for (const auto &tool : tools.toArray())
+    names.append(tool.toObject().value("name"));
+  parseNames(names);
 }
 
 void GatewayProbe::listed(const QSet<QString> &names) {
@@ -290,7 +550,7 @@ void GatewayProbe::listed(const QSet<QString> &names) {
   if (visible.size() != names.size())
     return finish("changed");
   Tools = visible;
-  finish("client");
+  finish(Check == Mode::Module ? "module" : "client");
 }
 
 void GatewayProbe::finish(const QString &scope) {

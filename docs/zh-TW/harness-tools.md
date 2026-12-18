@@ -60,9 +60,15 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 
 在與目前閘道相符的用戶端旁點選**測試連線**。Harness 會啟動新的閘道，完成 MCP 交握並讀取 `tools/list`，顯示每個公開工具名稱與來源類型（MCP 伺服器或程序外掛程式）。只載入已啟用且允許外部存取的來源，不傳送模型提示詞或 `tools/call`。
 
-若能從 `PATH` 找到相應指令，Codex CLI、Claude Code、Grok Build 與 Cursor 也會在只含此閘道的隔離設定中列出工具。畫面只顯示用戶端確認的工具名稱。OpenCode 會驗證連線，工具清單來自閘道。
+結果會標示工具名稱是由用戶端、用戶端的 MCP 模組還是僅由閘道確認。Harness 會從 `PATH` 尋找用戶端，使用只包含這個閘道的暫時設定進行測試，不會安裝套件或複製您的認證資料。
 
-OMP（Oh My Pi）、Gemini CLI、GitHub Copilot CLI、Qwen Code、Kiro、VS Code、Windsurf 與 Claude Desktop 僅驗證閘道。找不到 CLI 或驗證失敗時，畫面會標明僅顯示閘道結果。若連線成功但清單為空，請檢查外部存取權限後再測試。實際工作階段仍受專案原則與用戶端核准限制。
+- **Codex CLI、Claude Code、Grok Build、Cursor、GitHub Copilot CLI 和 Qwen Code** 直接回報工具名稱。Copilot 使用離線工作階段，Qwen 讀取本機 `/about` 指令的初始化事件。
+- **OpenCode** 將備妥的工具清單交給暫時的本機介面，只回傳工具名稱。若未取得名稱，改用 `mcp list` 確認連線。
+- **OMP（Oh My Pi）** 使用官方 MCP 模組。請確認 `PATH` 中有 `bun` 和 `omp`，且 `omp` 指向已安裝的 `@oh-my-pi/pi-coding-agent` 套件。只有獨立執行檔而沒有模組時，僅顯示閘道結果。
+- **Gemini CLI** 使用 Node.js 及與 CLI 安裝在一起的 `@google/gemini-cli-core`。缺少模組時，`mcp list` 只驗證連線，不確認工具名稱。
+- **Kiro、VS Code、Windsurf 和 Claude Desktop** 僅驗證閘道。
+
+無法驗證用戶端或驗證失敗時，介面會標示工具名稱來自閘道。若連線成功但清單為空，請檢查外部存取權後重新測試。實際工作階段仍受專案原則和用戶端核准設定限制。
 
 ### 手動設定
 

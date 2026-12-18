@@ -60,9 +60,15 @@ Las entradas manuales o antiguas sin marca no se gestionan, aunque coincidan. Ta
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.
 
-Si el ejecutable está en `PATH`, Codex CLI, Claude Code, Grok Build y Cursor también enumeran herramientas en un perfil aislado que solo contiene esta pasarela. Se muestran los nombres confirmados por el cliente. OpenCode comprueba la conexión; la lista procede de la pasarela.
+El resultado indica si los nombres los confirmó el cliente, su módulo MCP o solo la pasarela. Harness busca el cliente en `PATH` y utiliza un perfil temporal que solo contiene esta pasarela. No instala paquetes ni copia tus credenciales.
 
-Con OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf y Claude Desktop solo se consulta la pasarela. La ventana también lo indica cuando falta la CLI o falla la verificación del cliente. Si hay conexión pero la lista está vacía, revisa el acceso externo y vuelve a probar. Las políticas del proyecto y las aprobaciones del cliente siguen vigentes.
+- **Codex CLI, Claude Code, Grok Build, Cursor, GitHub Copilot CLI y Qwen Code** proporcionan los nombres directamente. Copilot usa una sesión sin conexión y Qwen lee el evento de inicialización del comando local `/about`.
+- **OpenCode** envía las definiciones de herramientas a un proveedor local temporal que solo devuelve los nombres. Si no hay nombres disponibles, Harness comprueba la conexión con `mcp list`.
+- **OMP (Oh My Pi)** utiliza el módulo MCP oficial. Tanto `bun` como `omp` deben estar en `PATH`, y `omp` debe apuntar al paquete instalado `@oh-my-pi/pi-coding-agent`. Con un ejecutable independiente sin el módulo, solo se muestran resultados de la pasarela.
+- **Gemini CLI** usa Node.js y `@google/gemini-cli-core` instalado junto a la CLI. Sin este módulo, `mcp list` solo comprueba la conexión.
+- **Kiro, VS Code, Windsurf y Claude Desktop** solo permiten comprobar la pasarela.
+
+Si no se puede consultar el cliente o la prueba falla, la ventana indica que los resultados proceden de la pasarela. Si la conexión funciona pero la lista está vacía, revisa el acceso externo y repite la prueba. Las políticas del proyecto y las aprobaciones siguen vigentes en las sesiones reales.
 
 ### Configuración manual
 
