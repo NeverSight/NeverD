@@ -971,7 +971,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Image.Format != BinaryFormat::COFF || !Instructions.empty() ||
             !DI.Raw || DI.Raw->illegal || !*DI.Raw->mnemonic ||
             DI.Raw->size != DI.Size || DI.Size != Size ||
-            !Relocations.Addresses.empty() || !Relocations.Scalars.empty() ||
+            !Relocations.Scalars.empty() ||
+            !x86FileAddressMatches(DI, Relocations.Addresses) ||
             !isFileBackedCodeImageRange(Image, Cur, DI.Size))
           return false;
         ExploredInstruction Stop;

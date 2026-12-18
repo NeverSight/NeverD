@@ -1121,6 +1121,26 @@ TEST(FastX86Windows, DescribesAnEntryThatSharesItsFirstInstruction) {
   ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
   EXPECT_NE(Walk.find("X 401000"), std::string::npos) << Walk;
 
+  // An applied absolute address may be quoted only when the complete
+  // operand agrees with the bytes. The shared entry still owns its path.
+  constexpr va_t Target = 0x90c3c031;
+  const uint8_t Data[] = {0};
+  fasttest::mapBytes(Image, ".data", Target, SegmentFlags::Readable, Data,
+                     Data + 1);
+  Image.DataAddressRelocOperands[Text + 1] = {Target, Target, 4, Target};
+  const auto Applied = fasttest::decompile(Image, Entries);
+  EXPECT_FALSE(leftOut(Applied, "nd_fixture_340")) << Applied;
+  const auto First = functionText(Applied, "nd_fixture_340");
+  EXPECT_NE(First.find("File decodes as mov eax,"), std::string::npos);
+  EXPECT_EQ(First.find("__asm__"), std::string::npos);
+  EXPECT_EQ(First.find("return "), std::string::npos);
+  Image.DataAddressRelocOperands[Text + 1].EncodedValue ^= 1;
+  EXPECT_TRUE(leftOut(fasttest::decompile(Image, Entries), "nd_fixture_340"));
+  Image.DataAddressRelocOperands.clear();
+  Image.DataAddressRelocOperands[Text + 2] = {Target, Target, 4, Target};
+  EXPECT_TRUE(leftOut(fasttest::decompile(Image, Entries), "nd_fixture_340"));
+  Image.DataAddressRelocOperands.clear();
+
   Image.UnappliedCodeRelocations.emplace(Text + 1, 4);
   const auto Unresolved = fasttest::decompile(Image, Entries);
   EXPECT_TRUE(leftOut(Unresolved, "nd_fixture_340")) << Unresolved;

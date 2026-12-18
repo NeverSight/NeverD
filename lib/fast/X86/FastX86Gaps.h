@@ -18,12 +18,38 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
 namespace neverd::fast {
+
+/// A file-only description may quote an applied PE32 address when it
+/// occupies exactly one complete immediate or displacement. It confers
+/// no ownership of the shared bytes or knowledge of the successor.
+inline bool
+x86FileAddressMatches(const DecodedInsn &DI,
+                      llvm::ArrayRef<RelocatedAddressOperand> Fields) {
+  if (Fields.empty())
+    return true;
+  if (Fields.size() != 1 || !DI.Raw || !DI.Raw->detail)
+    return false;
+  const auto &Field = Fields.front();
+  if (Field.Width != 4 || Field.PCRelativeFromInstructionEnd ||
+      Field.TargetVA != Field.EncodedValue || Field.FieldVA <= DI.Addr)
+    return false;
+  const auto Offset = Field.FieldVA - DI.Addr;
+  if (Offset >= DI.Size || DI.Size - Offset < Field.Width)
+    return false;
+  const auto &Encoding = DI.Raw->detail->x86.encoding;
+  if ((Offset != Encoding.imm_offset || Encoding.imm_size != Field.Width) &&
+      (Offset != Encoding.disp_offset || Encoding.disp_size != Field.Width))
+    return false;
+  return llvm::support::endian::read32le(DI.Raw->bytes + Offset) ==
+         Field.EncodedValue;
+}
 
 /// An opaque instruction keeps the exact encoding, including prefixes.
 inline std::string x86AssemblyBytes(llvm::ArrayRef<uint8_t> Bytes) {
