@@ -432,6 +432,14 @@
         <translation>キャッシュヒット / ミス：%1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>セッションの使用量を取得できません</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>セッションのリクエスト数：%1 · うちタイトル用：%2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>バックグラウンドの使用量を取得できません</translation>
     </message>

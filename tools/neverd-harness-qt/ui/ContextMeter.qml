@@ -13,6 +13,14 @@ ToolButton {
     readonly property real fraction: known && usage.trigger > 0 ? usage.tokens / usage.trigger : 0
     readonly property real remaining: Math.max(0, (usage.trigger || 0) - (usage.tokens || 0))
     function number(value) { return Number(value || 0).toLocaleString(Qt.locale(), 'f', 0) }
+    function reported(heading, totals) {
+        const lines = [heading]
+        if (totals.input !== undefined)
+            lines.push(qsTr("Reported: %1 in / %2 out").arg(number(totals.input)).arg(number(totals.output)))
+        if (totals.unknown)
+            lines.push(qsTr("Unknown usage: %1").arg(number(totals.unknown)))
+        return lines.join("\n")
+    }
     function compactNumber(value) {
         const v = Number(value || 0)
         // Thousands and millions of tokens, with the language's own marks.
@@ -96,6 +104,14 @@ ToolButton {
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }
             Detail {
+                objectName: "sessionTotals"
+                readonly property var totals: meter.usage.sessionTotals
+                visible: !!totals
+                text: !totals ? "" : totals.unavailable ? qsTr("Session usage unavailable")
+                    : meter.reported(qsTr("Session requests: %1 · For titles: %2")
+                        .arg(meter.number(totals.requests)).arg(meter.number(totals.titles)), totals)
+            }
+            Detail {
                 visible: !!meter.usage.awaitingOutput
                 text: qsTranslate("ExecutionView", "Waiting for the model…")
             }
@@ -117,13 +133,8 @@ ToolButton {
                 text: {
                     if (!totals) return ""
                     if (totals.unavailable) return qsTr("Background usage unavailable")
-                    let lines = [qsTr("Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5")
-                        .arg(totals.used).arg(totals.unused).arg(totals.cancelled).arg(totals.failed).arg(totals.pending)]
-                    if (totals.input !== undefined)
-                        lines.push(qsTr("Reported: %1 in / %2 out").arg(meter.number(totals.input)).arg(meter.number(totals.output)))
-                    if (totals.unknown)
-                        lines.push(qsTr("Unknown usage: %1").arg(totals.unknown))
-                    return lines.join("\n")
+                    return meter.reported(qsTr("Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5")
+                        .arg(totals.used).arg(totals.unused).arg(totals.cancelled).arg(totals.failed).arg(totals.pending), totals)
                 }
             }
             Detail {

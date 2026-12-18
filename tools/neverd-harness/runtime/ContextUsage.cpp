@@ -102,10 +102,12 @@ qint64 ContextUsage::estimate(const QJsonObject &request) {
              model_limits::kEstimatedBytesPerToken +
          model_limits::kContextEnvelopeTokens;
 }
-void ContextUsage::prepare(const QJsonObject &request) {
+void ContextUsage::prepare(const QJsonObject &request,
+                           bool respectLocalEstimate) {
   const auto local = estimate(request);
-  Tokens =
-      Measured ? std::max<qint64>(0, Input + Output + local - Baseline) : local;
+  Tokens = Measured ? std::max<qint64>(respectLocalEstimate ? local : 0,
+                                       Input + Output + local - Baseline)
+                    : local;
   Estimated = !Measured || local != Baseline;
 }
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,

@@ -31,9 +31,9 @@ struct ModelProfile {
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
   static QJsonObject capabilities(const QJsonObject &entry);
-  // A model ID is enough to recognize a queue heartbeat, not to opt a
-  // compatible gateway into DeepSeek-specific request fields.
-  bool deepSeekQueue() const;
+  // Local history and queue policies include gateway aliases. Only
+  // deepSeekChat() selects DeepSeek-specific Chat request fields.
+  bool deepSeekFamily() const;
   bool officialDeepSeek() const;
   bool deepSeekChat() const;
   QString chatTokenField() const;
@@ -86,6 +86,8 @@ inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
 // A plain reply may span four output windows. Shortening a reasoning-only
 // first response uses one follow-up too; further requests require new text.
 inline constexpr int kMaxTextFollowups = 3;
+// Ask for a small exact overlap on a word boundary, not a full replay.
+inline constexpr int kContinuationTailCharacters = 24;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;

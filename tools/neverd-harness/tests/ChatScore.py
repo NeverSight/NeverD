@@ -99,6 +99,7 @@ def measure(rows):
         duplicatePosts=duplicates,
         firstTextP95=p95([r["firstTextMs"] for r in rows]),
         elapsedP95=p95([r["elapsedMs"] for r in rows]),
+        qualifiedElapsedP95=p95([r["elapsedMs"] for r in rows if r["passed"] and not r["manual"]]),
         missingCosts=costs.count(None),
         totalCost=str(total) if total is not None else None,
         costPerQualified=str(total / accepted["passed"])

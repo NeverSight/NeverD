@@ -432,6 +432,14 @@
         <translation>Aciertos / fallos de caché: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>Uso de la sesión no disponible</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Solicitudes de la sesión: %1 · Para títulos: %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>Uso en segundo plano no disponible</translation>
     </message>

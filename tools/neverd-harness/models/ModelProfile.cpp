@@ -111,7 +111,7 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
 bool ModelProfile::officialDeepSeek() const {
   return isDeepSeekServer(endpoint());
 }
-bool ModelProfile::deepSeekQueue() const {
+bool ModelProfile::deepSeekFamily() const {
   return officialDeepSeek() || deepSeekId(Model) ||
          Capabilities["owned_by"] == "deepseek" ||
          modelDefaults(Model, QUrl(BaseUrl)).DeepSeekFamily;

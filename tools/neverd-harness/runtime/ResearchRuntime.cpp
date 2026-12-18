@@ -16,6 +16,7 @@
 #include "common/binary/ARMModes.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
+#include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "project/MemoryStore.h"
 #include "project/ProjectStore.h"
@@ -68,7 +69,12 @@ QString argument(const QObject *,
       call->request().Parameters.value(key, std::string{}));
 }
 } // namespace
-ResearchRuntime::ResearchRuntime(QObject *parent) : QObject(parent) {}
+ResearchRuntime::ResearchRuntime(QObject *parent) : QObject(parent) {
+  connect(&SessionTotals, &SessionUsage::changed, this,
+          &ResearchRuntime::changed);
+  connect(&SessionTotals, &SessionUsage::storageError, this,
+          &ResearchRuntime::previewStorageError);
+}
 QJsonObject ResearchRuntime::autosave(QJsonObject conversation,
                                       const ResearchRuntime *runtime) {
   if (!runtime || !runtime->Running || !runtime->PlainTurn || !runtime->Root)
@@ -384,7 +390,7 @@ bool ResearchRuntime::recordPreview(const QString &id, const QString &state,
 
 bool ResearchRuntime::canPrepare() const {
   return PlainTurn && !Running && !PendingReviews && !CompactIntent &&
-         !compactOnly() && Profile.deepSeekQueue() &&
+         !compactOnly() && Profile.deepSeekFamily() &&
          resultStatus() == "succeeded";
 }
 
@@ -402,6 +408,7 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   BackgroundUsage = {};
   auto budget = std::make_shared<RunBudget>();
   auto *loop = new HarnessLoop(ProjectValue.Id, id, chat, key, budget, this);
+  SessionTotals.track(loop->modelClient());
   Preview = loop;
   loop->CompactOnly = loop->PrepareOnly = true;
   connect(loop, &HarnessLoop::finished, this,
@@ -508,6 +515,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
       ProjectStore::sessionDirectory(project, options.SessionId);
   if (sessionDirectory != ContextDirectory) {
     ContextDirectory = sessionDirectory;
+    SessionTotals.open(ContextDirectory);
     PreviewTotals = ContextDirectory.isEmpty()
                         ? QVariantMap{}
                         : savedPreviewTotals(ContextDirectory);
@@ -666,6 +674,7 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
+  SessionTotals.track(loop->modelClient());
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;
   Nodes.append(loop);
@@ -1501,10 +1510,29 @@ bool ResearchRuntime::steer(const QString &inputId, const QString &text,
         "The current task has already finished; queue a new request instead.";
   return accepted;
 }
+void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
+  if (!Root || Root->RejectedPrompt.isEmpty())
+    return;
+  auto pending = conversation["pendingInputs"].toArray();
+  if (pending.isEmpty() && conversation["draft"].toString().isEmpty() &&
+      conversation["context"].toArray().isEmpty()) {
+    conversation["draft"] = Root->RejectedPrompt;
+  } else if (Root->HandoffBlocked) {
+    // The original input ID already belongs to its transcript entry. Leave
+    // a fresh, paused copy ahead of later work without replacing the draft.
+    pending.prepend(
+        ConversationInput::capture(Root->RejectedPrompt, {}, {}, true)
+            .toJson());
+    conversation["pendingInputs"] = pending;
+    conversation["queuePaused"] = true;
+  }
+}
 QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};
   auto usage = Root->contextUsage();
+  if (!SessionTotals.totals().isEmpty())
+    usage["sessionTotals"] = SessionTotals.totals().toVariantMap();
   if (!PreviewTotals.isEmpty())
     usage["previewTotals"] = PreviewTotals;
   if (CompactIntent)

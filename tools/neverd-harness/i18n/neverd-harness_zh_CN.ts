@@ -432,6 +432,14 @@
         <translation>缓存命中 / 未命中：%1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>无法读取会话用量</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>本会话共 %1 次请求 · 其中标题 %2 次</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>无法读取后台摘要用量</translation>
     </message>

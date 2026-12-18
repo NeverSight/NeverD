@@ -432,6 +432,14 @@
         <translation>Cache-Treffer / Fehltreffer: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>Sitzungsverbrauch nicht verfügbar</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Anfragen der Sitzung: %1 · Davon für Titel: %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>Hintergrundverbrauch nicht verfügbar</translation>
     </message>

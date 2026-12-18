@@ -8891,7 +8891,7 @@ private slots:
     QString error;
     const auto saved = ModelProfile::fromJson(p.toJson(), error);
     QVERIFY2(saved, qPrintable(error));
-    QVERIFY(saved->deepSeekQueue() && !saved->deepSeekChat());
+    QVERIFY(saved->deepSeekFamily() && !saved->deepSeekChat());
     for (bool retry : {false, true}) {
       auto profile = *saved;
       if (retry)
@@ -8914,10 +8914,10 @@ private slots:
                p.OutputTokens);
     }
     p.BaseUrl = "https://api.deepseek.com.example.org/v1";
-    QVERIFY(!p.deepSeekQueue());
+    QVERIFY(!p.deepSeekFamily());
     QCOMPARE(p.validate(error), effort != "off");
     p.Model = "deepseek-flash";
-    QVERIFY(p.deepSeekQueue() && !p.officialDeepSeek());
+    QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek());
     QCOMPARE(p.validate(error), effort != "off");
   }
   void gatewayQueueAliasDoesNotChangeWireDefaults() {
@@ -8925,12 +8925,12 @@ private slots:
     p.Protocol = ModelProtocol::ChatCompletions;
     p.BaseUrl = "https://api.morphllm.com/v1";
     p.Model = "morph-dsv41flash-1214-fast";
-    QVERIFY(p.deepSeekQueue() && !p.officialDeepSeek() && !p.deepSeekChat());
+    QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek() && !p.deepSeekChat());
     QCOMPARE(p.chatTokenField(), "max_completion_tokens");
     p.Model += "-other";
-    QVERIFY(!p.deepSeekQueue());
+    QVERIFY(!p.deepSeekFamily());
     p.Model = "morph-kimik31";
-    QVERIFY(!p.deepSeekQueue());
+    QVERIFY(!p.deepSeekFamily());
   }
   void preflightRetryAfterScope() {
     ModelProfile a;

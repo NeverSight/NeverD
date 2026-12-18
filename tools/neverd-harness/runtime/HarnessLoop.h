@@ -63,6 +63,7 @@ public:
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
+  ModelClient &modelClient() { return Client; }
   QString id() const { return Id; }
   QString requestText() const { return Prompt; }
   QString status() const { return Status; }
@@ -94,6 +95,7 @@ public:
   bool PrepareOnly = false;
   PreparedChat Prepared;
   QString RejectedPrompt;
+  bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
   bool ReviewAllGaps = false;
@@ -144,7 +146,7 @@ private:
   void expirePreflight();
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
-  QJsonArray continuationInput(const QString &instructions) const;
+  QJsonArray continuationInput(const QString &instructions);
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
@@ -199,8 +201,9 @@ private:
   QString PrefixArm, PreviousChatInput, ChatInput;
   QString ContinuationPrefix;
   int TextFollowups = 0;
-  qsizetype MatchingLength = 0;
+  qsizetype MatchingLength = 0, RequestedOverlap = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
@@ -217,6 +220,9 @@ private:
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;
+  // A smaller destination must accept the question before it can replace
+  // the source history. Until then the original is still on disk.
+  std::optional<ContextUsage> BeforeHandoff;
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   // The active task can carry small exact observations independently of
   // the model's prose. Never ask the next summarizer to transcribe them.

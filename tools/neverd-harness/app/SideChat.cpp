@@ -78,9 +78,7 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
               }
             }
             Conversation["messages"] = messages;
-            if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
-                draftContext().isEmpty() && pendingInputs().isEmpty())
-              Conversation["draft"] = Runtime.rejectedPrompt();
+            Runtime.restoreRejectedInput(Conversation);
             if ((cancelled || !error.isEmpty() ||
                  !Runtime.reviewError().isEmpty()) &&
                 (Runtime.resultStatus() != "interrupted" ||
@@ -211,6 +209,9 @@ QVariantMap SideChat::contextUsage() const {
                              saved, error, true))
     result = saved["usage"].toObject().toVariantMap();
   const auto totals = ResearchRuntime::savedPreviewTotals(directory);
+  const auto session = SessionUsage::saved(directory);
+  if (!session.isEmpty())
+    result["sessionTotals"] = session.toVariantMap();
   if (!totals.isEmpty())
     result["previewTotals"] = totals;
   return result;
@@ -330,7 +331,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   }
   if (AutomaticTitles && firstQuestion) {
     requestConversationTitle(
-        *this, profile, key, input->Text, [this](const QString &title) {
+        Runtime, profile, key, input->Text, [this](const QString &title) {
           auto updated = Conversation;
           updated["generatedTitle"] = title;
           QString error;

@@ -211,9 +211,10 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   RequestClock.start();
   Reply = Network.post(*request,
                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+  const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
-  connect(Reply, &QNetworkReply::finished, this, [this, profile] {
+  connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
     Timer.stop();
     QueueDeadline.stop();
     read();
@@ -304,11 +305,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     Key.clear();
     Reply->deleteLater();
     Reply.clear();
+    emit settled(id, profile.Protocol, turn);
     emit finished(turn);
   });
   Timer.start(profile.TimeoutSeconds * 1000);
-  if (profile.deepSeekQueue())
+  if (profile.deepSeekFamily())
     QueueDeadline.start(model_limits::kDeepSeekQueueMs);
+  emit posted(id);
 }
 void ModelClient::read() {
   if (!Reply || Cancelled || !Failure.isEmpty() || Codec->completed() ||

@@ -432,6 +432,14 @@
         <translation>Cache hit / miss: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>Session usage unavailable</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Session requests: %1 · For titles: %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>Background usage unavailable</translation>
     </message>
