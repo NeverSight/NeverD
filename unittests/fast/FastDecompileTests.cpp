@@ -6322,6 +6322,28 @@ TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
   }
 }
 
+TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
+  // The store through R9 counts four positions. It does not read RDX.
+  // When the final conversion reveals XMM1, both earlier jumps must
+  // pass it in position 1, including the jump that supplies RCX from R8.
+  constexpr uint8_t Code[] = {0x4c, 0x89, 0xc1, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0x41, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_356");
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "nd_fixture_357"},
+                                  {0x401008, "nd_fixture_358"},
+                                  {0x401010, "nd_fixture_359"},
+                                  {0x401018, "nd_fixture_360"}});
+  for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n",
+                              "nd_fixture_358(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
+}
+
 // What the Windows headers declare a routine takes outranks what its body
 // reads. RtlCaptureContext stores every register to save it, none of them
 // as an argument: it takes the address of the record. A caller that leaves

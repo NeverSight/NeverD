@@ -3785,10 +3785,12 @@ llvm::Error run(const BinaryImage &Image,
   // positions below it too: where the function takes the floating cell of
   // such a position the integer cell there is not passed, and otherwise it
   // is counted only.
-  const auto RaiseIntegers = [&](size_t I, unsigned To) {
+  const auto RaiseIntegers = [&](size_t I, unsigned To,
+                                 bool LastImplied = false) {
     ArgumentShape &Of = Shape[I];
+    const unsigned Counted = LastImplied ? To : To - 1;
     if (Registers.SharesArgumentPositions)
-      for (unsigned K = Of.Integers; K + 1 < To && K < 8; ++K) {
+      for (unsigned K = Of.Integers; K < Counted && K < 8; ++K) {
         if (K < Of.Floats && !((Of.FloatSkipped >> K) & 1))
           Of.Skipped |= static_cast<uint8_t>(1u << K);
         else
@@ -3832,6 +3834,8 @@ llvm::Error run(const BinaryImage &Image,
     const ArgumentShape *Callee;
     uint16_t Positions;
     bool ResultAddress;
+    // Only a callee in Shape can have provisional integer positions.
+    bool TracksImplied;
   };
   std::vector<ResolvedForward> Forwards;
   const auto ResolveForwards = [&] {
@@ -3839,15 +3843,19 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       for (const Summary::Forward &F : Summaries[I].Forwards) {
         const ArgumentShape *Callee = nullptr;
+        bool TracksImplied = false;
         if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
           Callee = &Known->Arguments;
         } else if (!F.ThroughSlot) {
           const size_t Index = Defined(F.Target);
-          if (Index != NoFunction && HasArguments(Index))
+          if (Index != NoFunction && HasArguments(Index)) {
             Callee = &Shape[Index];
+            TracksImplied = Registers.SharesArgumentPositions;
+          }
         }
         if (Callee && !Declared[I])
-          Forwards.push_back({I, Callee, F.Positions, F.ResultAddress});
+          Forwards.push_back(
+              {I, Callee, F.Positions, F.ResultAddress, TracksImplied});
       }
   };
   const unsigned Integers = Registers.IntegerArguments.size();
@@ -4038,18 +4046,28 @@ llvm::Error run(const BinaryImage &Image,
       // The cells past the named ones are the variable arguments.
       if (!Ready || SavesAll[I])
         continue;
-      // The callee may take more positions in a later round.
+      // A position counted only to reach a later argument remains
+      // provisional in the caller. Keep the edge until the callee actually
+      // reads the integer cell or takes its floating counterpart.
+      const unsigned CountedOnly =
+          F.TracksImplied ? Implied[F.Callee - Shape.data()] : 0;
       if (RetireApplied)
-        F.Positions &= ~Ready;
+        F.Positions &= ~(Ready & ~CountedOnly);
       // A cell the callee reads and the function passes on as it was
       // passed is one the function takes, also where its own reads
       // left it out as padding.
       for (unsigned Left = Ready & UINT8_MAX; Left; Left &= Left - 1) {
         const unsigned P = llvm::countr_zero(Left);
+        const bool LastImplied = (CountedOnly >> P) & 1;
         if (Shape[I].Integers < P + 1) {
-          RaiseIntegers(I, P + 1);
+          RaiseIntegers(I, P + 1, LastImplied);
           Changed = true;
         }
+        if (LastImplied)
+          continue;
+        // Confirming a position can affect an earlier caller even when
+        // neither the argument count nor the skip mask changes.
+        Changed |= ((Implied[I] >> P) & 1) != 0;
         Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Shape[I].Skipped >> P) & 1) {
           Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
@@ -4086,6 +4104,7 @@ llvm::Error run(const BinaryImage &Image,
           RaiseIntegers(I, P + 1);
           Changed = true;
         }
+        Changed |= ((Implied[I] >> P) & 1) != 0;
         Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Own.Skipped >> P) & 1) {
           Own.Skipped &= static_cast<uint8_t>(~(1u << P));
