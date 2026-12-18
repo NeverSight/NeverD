@@ -1059,6 +1059,33 @@ TEST(HeaderLibrary, EmptyLibrariesKeepMissingNamesAndOrdinaryIdentifiers) {
   }
 }
 
+TEST(HeaderLibrary, KeepsProviderOrderAcrossInterleavedOverrides) {
+  TypeLibrary Headers;
+  ASSERT_TRUE(parseCTypes("typedef int First, Second, Third, Fourth;"
+                          "void Use(Second X, Fourth Y);",
+                          Headers)
+                  .ok());
+  const auto Original = Headers.types();
+  TypeLibrary Program;
+  ASSERT_TRUE(parseCTypes("typedef char First, Third;", Program).ok());
+  const auto Merge = mergeHeaderTypes(Program, Headers);
+  EXPECT_TRUE(Merge.Conflicts.empty());
+  EXPECT_EQ(Merge.Types, 2u);
+  EXPECT_EQ(Merge.Prototypes, 1u);
+  ASSERT_NE(Program.find("Second"), nullptr);
+  ASSERT_NE(Program.find("Fourth"), nullptr);
+  EXPECT_LT(Program.find("Second")->Ordinal, Program.find("Fourth")->Ordinal);
+  EXPECT_EQ(sizeOf(Program, "First"), 1u);
+  EXPECT_EQ(sizeOf(Program, "Third"), 1u);
+  EXPECT_EQ(Headers.types(), Original);
+
+  const auto Same = mergeHeaderTypes(Headers, Headers);
+  EXPECT_TRUE(Same.Conflicts.empty());
+  EXPECT_EQ(Same.Types, 0u);
+  EXPECT_EQ(Same.Prototypes, 0u);
+  EXPECT_EQ(Headers.types(), Original);
+}
+
 TEST(HeaderLibrary, EmptyLibrariesStillCheckDifferentLayoutRules) {
   TypeLibrary LongHeaders(DataModel::LP64);
   LongHeaders.setRecordABI(RecordABI::Microsoft);

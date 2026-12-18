@@ -267,13 +267,17 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
                                   Library.dataModel() == Headers.dataModel() &&
                                   Library.recordABI() == Headers.recordABI();
   HeaderMerge Merge;
-  std::vector<std::string> Added;
+  // Reuse the provider's ordinal list for the dependency pass. Its types
+  // own the names throughout the merge, including when a definition in
+  // the destination is replaced by a forward declaration.
+  auto Added = Headers.types();
   llvm::StringSet<> Gone;
-  for (const LocalType *Type : Headers.types()) {
-    if (Library.find(Type->Name))
+  for (const LocalType *Type : Added) {
+    if (!CopiesHeaderLayout && Library.find(Type->Name))
       continue;
     LocalType Copy = *Type;
-    if (Library.findPrototype(Type->Name) && hasOrdinaryTypeName(*Type)) {
+    if (!CopiesHeaderLayout && Library.findPrototype(Type->Name) &&
+        hasOrdinaryTypeName(*Type)) {
       if (Type->Kind == TypeKind::Typedef || Type->Kind == TypeKind::Function) {
         Gone.insert(Type->Name);
         Merge.Conflicts.push_back(Type->Name);
@@ -324,15 +328,18 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
       }
     }
     Library.define(std::move(Copy));
-    Added.push_back(Type->Name);
+    // The write index never runs ahead of the current source type.
+    Added[Merge.Types++] = Type;
   }
+  Added.resize(Merge.Types);
   // A header record was laid out with the headers' types it holds by value;
   // one that holds a type the program sizes or aligns otherwise goes, as does
   // any type that names one gone.  A typedef has no layout of its own: it names
   // the program's type, as C binds it.
   for (bool Changed = !CopiesHeaderLayout; Changed;) {
     Changed = false;
-    for (const std::string &Name : Added) {
+    for (const LocalType *Source : Added) {
+      const std::string &Name = Source->Name;
       if (Gone.contains(Name))
         continue;
       const LocalType *Type = Library.find(Name);
@@ -363,7 +370,6 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
   }
   // A record that goes stays declared: the types that point to it, which
   // need no layout of it, still name it.
-  Merge.Types = Added.size();
   for (const std::string &Name : Merge.Conflicts) {
     const LocalType *Type = Library.find(Name);
     if (!Type)
