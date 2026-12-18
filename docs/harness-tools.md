@@ -56,11 +56,13 @@ Manual and older entries without a marker remain unmanaged, even if they match. 
 
 ### Backup history and restore preview
 
-Before **Connect**, **Disconnect** or **Restore** changes a file, Harness saves the entire file or records that it was absent. It keeps the latest 10 versions per registration in `client-backups` under the Harness data directory, including any previous single backup. Backup failure stops the edit. Refresh, previews, tests and no-ops do not create versions.
+Before **Connect**, **Disconnect** or **Restore** changes a file, Harness saves the entire file or records that it was absent. By default it keeps the latest 10 versions per registration in `client-backups` under the Harness data directory, including any previous single backup. Backup failure stops the edit. Refresh, previews, tests and no-ops do not create versions.
 
 Open **Backup history** beside the client. Choose a time and action, newest first. Each version shows the state **before** that action. Review the proposed addition (`+`) or removal (`-`) of `neverd`, then click **Restore** and restart the client. The preview omits unrelated settings and environment variables. Other servers and later edits stay in place. To undo a restore, choose **Before restore**.
 
 If the file changes after preview, refresh and review it again. No write is offered for a match, a protected gateway, a manually deleted file or an invalid backup. Only undoing the latest change to an otherwise unchanged file can restore the exact original bytes or remove the file Tool Center created.
+
+In **Backup history**, set **Backups to keep** to 1–50 and click **Save**. If fewer versions will fit, review the number to be deleted before confirming. **Delete version…** removes just the selected backup, even the last one. **Clear old backups…** keeps only the newest without changing the limit. Deletion is permanent. These actions affect only this registration’s backups, not current client settings or other clients. If the list changes, review it again.
 
 **Keep backups private.** The file may contain credentials. Base64 is not encryption. Do not upload the backup or copy it over your current settings.
 

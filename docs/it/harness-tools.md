@@ -58,11 +58,13 @@ Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se co
 
 ### Cronologia backup e anteprima
 
-Prima di modificare il file con **Collega**, **Disconnetti** o **Ripristina**, Harness salva l’intero file o annota che non esisteva. Conserva le ultime 10 versioni per registrazione in `client-backups` nella directory dei dati di Harness. Riconosce anche il vecchio backup singolo. Se il backup non riesce, il file resta invariato. Aggiornamento, anteprima, test e azioni senza modifiche non creano versioni.
+Prima di modificare il file con **Collega**, **Disconnetti** o **Ripristina**, Harness salva l’intero file o annota che non esisteva. Per impostazione predefinita conserva le ultime 10 versioni per registrazione in `client-backups` nella directory dei dati di Harness. Riconosce anche il vecchio backup singolo. Se il backup non riesce, il file resta invariato. Aggiornamento, anteprima, test e azioni senza modifiche non creano versioni.
 
 Apri **Cronologia backup** accanto al client e scegli per data e azione, dalla più recente. Ogni versione mostra lo stato **prima** dell’azione. Controlla l’aggiunta (`+`) o la rimozione (`-`) di `neverd`, premi **Ripristina** e riavvia il client. L’anteprima esclude le altre impostazioni e le variabili di ambiente. I server aggiunti e le modifiche successive restano intatti. Per annullare un ripristino, scegli «Prima del ripristino».
 
 Se il file cambia dopo l’anteprima, aggiorna e verifica di nuovo. Nessuna scrittura se lo stato coincide, la voce è protetta, il file è stato eliminato manualmente o il backup non è valido. Solo annullando l’ultima modifica senza altri interventi sul file si ripristinano i byte originali o si elimina il file creato dal Centro strumenti.
+
+In **Cronologia backup**, imposta **Backup da conservare** su un valore da 1 a 50 e premi **Salva**. Se riducendo il limite si eliminano versioni precedenti, controlla il numero prima di confermare. **Elimina versione…** rimuove solo il backup scelto, anche se è l’ultimo. **Rimuovi vecchi backup…** conserva solo il più recente senza cambiare il limite. L’eliminazione è definitiva. Queste operazioni riguardano solo i backup della registrazione, non le impostazioni del client o gli altri client. Se l’elenco cambia, ricontrollalo.
 
 **Mantieni privato il backup.** Il file può contenere credenziali. Base64 non è una forma di crittografia. Non caricare il backup online e non usarlo per sovrascrivere le impostazioni correnti.
 

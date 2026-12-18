@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>History updated, but some backup files could not be deleted.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Could not update backup history. Review the refreshed list and check the backup files.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Backups to keep (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Delete version…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Clear old backups…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Permanently delete the selected backup?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Keep only the newest backup? Backups to delete: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Set the limit to %1? Older backups to delete: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>This cannot be undone. Client settings will not change.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>No backups yet.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>Backup history</translation>
     </message>

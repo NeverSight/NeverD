@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>기록은 업데이트했지만 일부 백업 파일을 삭제하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>백업 기록을 업데이트할 수 없습니다. 새로 고친 목록과 백업 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>보관할 백업 수(1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>이 버전 삭제…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>이전 백업 정리…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>선택한 백업을 영구적으로 삭제할까요?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>최신 백업만 보관할까요? 이전 백업 %1개를 삭제합니다.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>보관 한도를 %1개로 설정할까요? 이전 백업 %2개를 삭제합니다.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>삭제한 후에는 되돌릴 수 없습니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>아직 백업이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>백업 기록</translation>
     </message>

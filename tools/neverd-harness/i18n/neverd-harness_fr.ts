@@ -3227,6 +3227,54 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>L’historique a été mis à jour, mais certains fichiers de sauvegarde n’ont pas pu être supprimés.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Impossible de mettre à jour l’historique. Vérifiez la liste actualisée et les fichiers de sauvegarde.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Sauvegardes à garder (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Supprimer la version…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Effacer les anciennes sauvegardes…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Supprimer définitivement la sauvegarde sélectionnée ?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Garder uniquement la sauvegarde la plus récente ? Sauvegardes à supprimer : %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Fixer la limite à %1 ? Anciennes sauvegardes à supprimer : %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Cette action est irréversible. Les paramètres du client ne changeront pas.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Aucune sauvegarde pour le moment.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>Historique des sauvegardes</translation>
     </message>

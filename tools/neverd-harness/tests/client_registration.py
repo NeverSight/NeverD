@@ -714,6 +714,132 @@ def check_history(cli, root):
         assert manage("preview", *args, oldest["id"])["registration"] == "restore-blocked"
 
 
+def check_retention(cli, root):
+    root.mkdir()
+    home = root / "Harness"
+    name = "claude-code"
+    path = root / ".claude.json"
+    args = (name, path.as_posix())
+    path.write_bytes(b'{"prefs":"private-setting","n":1.100}\r\n')
+    with workspace(cli, home, client_env(root)) as manage:
+        assert manage("connect", *args)["registration"] == "added"
+        head, = (home / "client-backups").glob("*.json")
+        directory = Path(str(head) + ".history")
+        initial = manage("history", *args)
+        assert initial["retention"] == 10 and initial["maxRetention"] > 10
+        for value in ("0", "-1", "2.5", "bad", str(initial["maxRetention"] + 1)):
+            assert manage("set-retention", *args, value, initial["revision"])["registration"] == "history-blocked"
+        assert manage("history", *args) == initial
+        assert manage("set-retention", *args, "12", initial["revision"])["registration"] == "history-updated"
+        for _ in range(6):
+            assert manage("disconnect", *args)["registration"] == "removed"
+            assert manage("connect", *args)["registration"] == "added"
+        assert manage("connect", "cursor")["registration"] == "added"
+        other = manage("status", "cursor")["path"]
+        other_history = manage("history", "cursor", other)
+        assert other_history["retention"] == 10
+        other_bytes = Path(other).read_bytes()
+
+    with workspace(cli, home, client_env(root)) as manage:
+        def history():
+            return manage("history", *args)
+
+        def edit(action, value, listing):
+            return manage(action, *args, value, listing["revision"])["registration"]
+
+        full = history()
+        assert full["retention"] == len(full["versions"]) == 12
+        assert len(list(directory.glob("*.json"))) == 11
+        assert "private-setting" not in json.dumps(full)
+        # History management is independent of the current client settings.
+        saved = path.read_bytes().replace(b'private-setting', b'latest-choice')
+        path.write_bytes(saved)
+        stale_restore = undo(manage, name)
+        versions = full["versions"]
+        assert edit("delete-backup", "../outside", full) == "history-blocked"
+        assert edit("delete-backup", other_history["versions"][0]["id"], full) == "history-blocked"
+        assert edit("clear-old", versions[1]["id"], full) == "history-blocked"
+        assert history() == full
+        removed = versions[3]["id"]
+        assert edit("delete-backup", removed, full) == "history-updated"
+        assert not (directory / (removed + ".json")).exists()
+        assert history()["versions"] == versions[:3] + versions[4:]
+        assert manage(*stale_restore)["registration"] == "restore-blocked"
+        assert edit("clear-old", versions[0]["id"], full) == "history-blocked"
+        assert edit("set-retention", "1", full) == "history-blocked"
+        assert manage("preview", *args, removed)["registration"] == "restore-blocked"
+        assert path.read_bytes() == saved
+
+        # An unrecognized sibling is never part of cleanup. A damaged or
+        # linked indexed archive must block removal, not be followed.
+        unrelated = directory / "untouched.json"
+        unrelated.write_bytes(b"keep")
+        victim = directory / (versions[-1]["id"] + ".json")
+        archived = victim.read_bytes()
+        current = history()
+        victim.write_bytes(b"{}")
+        assert edit("set-retention", "2", current) == "history-blocked"
+        assert edit("clear-old", versions[0]["id"], current) == "history-blocked"
+        assert history() == current and victim.read_bytes() == b"{}"
+        if os.name != "nt":
+            victim.unlink()
+            victim.symlink_to(path)
+            assert edit("delete-backup", versions[-1]["id"], current) == "history-blocked"
+            assert victim.is_symlink() and path.read_bytes() == saved
+            victim.unlink()
+        victim.write_bytes(archived)
+        if os.name != "nt" and os.geteuid() != 0:
+            directory.chmod(0o500)
+            try:
+                assert edit("clear-old", versions[0]["id"], current) == "history-blocked"
+                assert history() == current and victim.read_bytes() == archived
+            finally:
+                directory.chmod(0o700)
+        assert edit("set-retention", "4", current) == "history-updated"
+        assert history()["versions"] == versions[:3] + versions[4:5]
+        assert len(list(directory.glob("*.json"))) == 4
+        # Deleting the current head must not bring back entries that were
+        # present in older indexes, or give them exact-file restore rights.
+        assert edit("delete-backup", versions[0]["id"], history()) == "history-updated"
+        assert history()["versions"] == versions[1:3] + versions[4:5]
+        assert "content" not in json.loads(head.read_bytes())
+        assert path.read_bytes() == saved
+        assert undo(manage, name, 1)
+        assert edit("clear-old", versions[1]["id"], history()) == "history-updated"
+        assert history()["versions"] == versions[1:2] and history()["retention"] == 4
+        assert edit("delete-backup", versions[1]["id"], history()) == "history-updated"
+        assert history()["versions"] == [] and history()["retention"] == 4
+        assert list(directory.iterdir()) == [unrelated] and unrelated.read_bytes() == b"keep"
+        assert path.read_bytes() == saved
+        assert manage("history", "cursor", other) == other_history and Path(other).read_bytes() == other_bytes
+
+    with workspace(cli, home, client_env(root)) as manage:
+        empty = manage("history", *args)
+        assert empty["retention"] == 4 and not empty["versions"]
+        assert manage("set-retention", *args, "1", empty["revision"])["registration"] == "history-updated"
+        assert manage("disconnect", *args)["registration"] == "removed"
+        assert manage(*undo(manage, name))["registration"] == "restored"
+        assert path.read_bytes() == saved
+        assert len(manage("history", *args)["versions"]) == 1
+        assert list(directory.iterdir()) == [unrelated]
+
+        # Once the latest edit is deleted, the newest *remaining* version
+        # must not remove a file created since that earlier edit.
+        cursor = ("cursor", other)
+        assert manage("disconnect", *cursor)["registration"] == "removed"
+        assert manage("connect", *cursor)["registration"] == "added"
+        listing = manage("history", *cursor)
+        for _ in range(2):
+            assert manage("delete-backup", *cursor, listing["versions"][0]["id"],
+                          listing["revision"])["registration"] == "history-updated"
+            listing = manage("history", *cursor)
+        assert listing["versions"] == other_history["versions"]
+        assert Path(other).read_bytes() == other_bytes
+        assert manage("preview", *cursor, listing["versions"][0]["id"])["operation"] == "remove"
+        assert manage(*undo(manage, "cursor"))["registration"] == "restored"
+        assert json.loads(Path(other).read_bytes()) == {}
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -927,6 +1053,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="harness-clients-") as directory:
         check_backups(sys.argv[1], Path(directory).resolve() / "backups")
         check_history(sys.argv[1], Path(directory).resolve() / "history")
+        check_retention(sys.argv[1], Path(directory).resolve() / "retention")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

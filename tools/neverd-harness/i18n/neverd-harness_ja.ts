@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>履歴を更新しましたが、一部のバックアップファイルを削除できませんでした。</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>バックアップ履歴を更新できません。更新後の一覧とバックアップファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>保持する件数（1–%1）</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>この版を削除…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>古いバックアップを整理…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>選択したバックアップを完全に削除しますか？</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>最新のバックアップだけを残しますか？ 古いバックアップを %1 件削除します。</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>上限を %1 件に設定しますか？ 古いバックアップを %2 件削除します。</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>削除は取り消せません。クライアント設定は変更されません。</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>バックアップはまだありません。</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>バックアップ履歴</translation>
     </message>

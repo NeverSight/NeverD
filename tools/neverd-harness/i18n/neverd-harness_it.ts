@@ -3227,6 +3227,54 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>Cronologia aggiornata, ma non è stato possibile eliminare alcuni file di backup.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Impossibile aggiornare la cronologia. Controlla l’elenco aggiornato e i file di backup.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Backup da conservare (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Salva</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Elimina versione…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Rimuovi vecchi backup…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Eliminare definitivamente il backup selezionato?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Conservare solo il backup più recente? Backup da eliminare: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Impostare il limite a %1? Vecchi backup da eliminare: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>L’operazione non è reversibile. Le impostazioni del client non cambieranno.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Non ci sono ancora backup.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Elimina</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>Cronologia backup</translation>
     </message>

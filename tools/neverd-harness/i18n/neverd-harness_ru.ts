@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>История обновлена, но не все файлы резервных копий удалось удалить.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Не удалось обновить историю копий. Проверьте обновлённый список и файлы копий.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Сколько копий хранить (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Удалить версию…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Удалить старые копии…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Навсегда удалить выбранную копию?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Оставить только последнюю копию? Будет удалено копий: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Установить лимит %1? Будет удалено старых копий: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Это действие нельзя отменить. Настройки клиента не изменятся.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Резервных копий пока нет.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>История копий</translation>
     </message>

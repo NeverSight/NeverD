@@ -17,7 +17,9 @@ Dialog {
     property var probe: ({})
     property var testing: ({})
     property var historyClient: ({})
-    property var versions: []
+    property var historyData: ({})
+    readonly property var versions: historyData.versions || []
+    property string historyAction: ""
     property var preview: ({})
     readonly property bool canRestore: preview.registration === "preview" && !!preview.revision
     property int probeId: 0
@@ -90,8 +92,8 @@ Dialog {
         const selected = versions[versionPicker.currentIndex]?.id
         changePage("history")
         historyClient = info
-        const reply = backend.manageTools(["history", info.id, info.path])
-        versions = reply.versions || []
+        historyData = backend.manageTools(["history", info.id, info.path])
+        backupLimit.text = historyData.retention ? String(historyData.retention) : ""
         if (versions.length) {
             versionPicker.currentIndex = Math.max(0, versions.findIndex(v => v.id === selected))
             previewVersion(versionPicker.currentIndex)
@@ -102,6 +104,17 @@ Dialog {
         const info = historyClient
         preview = backend.manageTools(["preview", info.id, info.path, versions[index].id])
         diffScroll.ScrollBar.vertical.position = 0
+    }
+    function editHistory(action) {
+        const info = historyClient
+        const value = action === "set-retention" ? String(Number(backupLimit.text))
+            : versions[action === "clear-old" ? 0 : versionPicker.currentIndex].id
+        const reply = backend.manageTools([action, info.id, info.path, value, historyData.revision])
+        showHistory(info)
+        if (reply.registration === "cleanup-incomplete")
+            problem = qsTr("History updated, but some backup files could not be deleted.")
+        else if (reply.registration !== "history-updated")
+            problem = qsTr("Could not update backup history. Review the refreshed list and check the backup files.")
     }
     function changeClient(info, action) {
         const title = info.title
@@ -154,7 +167,8 @@ Dialog {
         probe = ({})
         testing = ({})
         historyClient = ({})
-        versions = []
+        historyData = ({})
+        historyAction = ""
         preview = ({})
         registration = ""
         page = next
@@ -548,32 +562,103 @@ Dialog {
         ColumnLayout {
             visible: dialog.page === "history"
             Layout.fillWidth: true; Layout.fillHeight: true
-            spacing: Theme.spaceMedium
+            spacing: Theme.spaceSmall
             Label {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: dialog.historyClient.path || ""
                 color: Theme.secondary
                 wrapMode: Text.WrapAnywhere
+                maximumLineCount: 2; elide: Text.ElideMiddle
+            }
+            RowLayout {
+                visible: !!dialog.historyData.revision
+                enabled: !dialog.historyAction
+                Layout.fillWidth: true
+                Label {
+                    id: retentionLabel
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: qsTr("Backups to keep (1–%1)").arg(dialog.historyData.maxRetention || "")
+                    wrapMode: Text.Wrap
+                    color: Theme.text
+                }
+                Field {
+                    id: backupLimit
+                    objectName: "backupRetention"
+                    Accessible.name: retentionLabel.text
+                    Layout.preferredWidth: 64
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 1; top: dialog.historyData.maxRetention || 1 }
+                }
+                ActionButton {
+                    objectName: "saveRetention"
+                    text: qsTr("Save")
+                    enabled: backupLimit.acceptableInput && Number(backupLimit.text) !== dialog.historyData.retention
+                    onClicked: {
+                        if (Number(backupLimit.text) < dialog.versions.length)
+                            dialog.historyAction = "set-retention"
+                        else
+                            dialog.editHistory("set-retention")
+                    }
+                }
             }
             ChoiceField {
                 id: versionPicker
                 objectName: "backupVersion"
                 Layout.fillWidth: true
                 Accessible.name: qsTr("Backup history")
-                enabled: count > 0
-                model: dialog.versions.map(v => Qt.formatDateTime(new Date(v.created), "yyyy-MM-dd hh:mm:ss.zzz")
+                visible: count > 0
+                enabled: !dialog.historyAction
+                model: dialog.versions.map((v, i) => (i + 1) + "/" + dialog.versions.length + " · "
+                    + Qt.formatDateTime(new Date(v.created), "yyyy-MM-dd hh:mm:ss.zzz")
                     + " · " + (v.restore ? qsTr("Before restore")
                         : v.action === "connect" ? qsTr("Before connecting") : qsTr("Before disconnecting")))
                 onActivated: index => dialog.previewVersion(index)
             }
+            GridLayout {
+                visible: dialog.versions.length > 0 && !dialog.historyAction
+                Layout.fillWidth: true
+                columns: width >= deleteBackup.implicitWidth + clearOld.implicitWidth + columnSpacing ? 2 : 1
+                columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
+                ActionButton {
+                    id: deleteBackup
+                    objectName: "deleteBackup"
+                    text: qsTr("Delete version…")
+                    onClicked: dialog.historyAction = "delete-backup"
+                }
+                ActionButton {
+                    id: clearOld
+                    objectName: "clearOldBackups"
+                    text: qsTr("Clear old backups…")
+                    enabled: dialog.versions.length > 1
+                    onClicked: dialog.historyAction = "clear-old"
+                }
+            }
+            Label {
+                objectName: "historyConfirmation"
+                visible: !!dialog.historyAction
+                Layout.fillWidth: true; Layout.fillHeight: true
+                textFormat: Text.PlainText
+                color: Theme.text
+                wrapMode: Text.Wrap
+                text: (dialog.historyAction === "delete-backup" ? qsTr("Permanently delete the selected backup?")
+                    : dialog.historyAction === "clear-old" ? qsTr("Keep only the newest backup? Backups to delete: %1.").arg(dialog.versions.length - 1)
+                    : qsTr("Set the limit to %1? Older backups to delete: %2.").arg(backupLimit.text).arg(dialog.versions.length - Number(backupLimit.text)))
+                    + "\n" + qsTr("This cannot be undone. Client settings will not change.")
+            }
             Label {
                 objectName: "restoreSummary"
+                visible: !dialog.historyAction
                 Layout.fillWidth: true
+                Layout.fillHeight: !dialog.canRestore
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: dialog.canRestore || dialog.preview.registration === "unchanged" ? Theme.text : Theme.error
+                color: dialog.canRestore || dialog.preview.registration === "unchanged"
+                    || (!!dialog.historyData.revision && !dialog.versions.length) ? Theme.text : Theme.error
                 text: {
+                    if (dialog.historyData.revision && !dialog.versions.length)
+                        return qsTr("No backups yet.")
                     if (dialog.preview.registration === "unchanged")
                         return qsTr("The gateway already matches this version. Nothing to restore.")
                     if (!dialog.canRestore)
@@ -588,6 +673,7 @@ Dialog {
             }
             ScrollView {
                 id: diffScroll
+                visible: !dialog.historyAction && dialog.canRestore
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 ScrollBar.vertical: ThemedScrollBar {}
@@ -697,20 +783,29 @@ Dialog {
             }
             ActionButton {
                 objectName: "refreshPreview"
-                visible: dialog.page === "history"
+                visible: dialog.page === "history" && !dialog.historyAction
                 text: qsTr("Refresh"); glyph: "refresh"
                 onClicked: dialog.showHistory(dialog.historyClient)
             }
             Item { Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
-                text: dialog.adding || dialog.probeId ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
-                onClicked: dialog.page === "list" ? dialog.close()
-                    : dialog.changePage(["probe", "history"].includes(dialog.page) ? "gateway" : "list")
+                text: dialog.adding || dialog.probeId || dialog.historyAction ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
+                onClicked: {
+                    if (dialog.historyAction) dialog.historyAction = ""
+                    else if (dialog.page === "list") dialog.close()
+                    else dialog.changePage(["probe", "history"].includes(dialog.page) ? "gateway" : "list")
+                }
+            }
+            ActionButton {
+                objectName: "confirmHistoryDelete"
+                visible: !!dialog.historyAction
+                text: qsTr("Delete")
+                onClicked: dialog.editHistory(dialog.historyAction)
             }
             ActionButton {
                 objectName: "confirmRestore"
-                visible: dialog.page === "history"
+                visible: dialog.page === "history" && !dialog.historyAction
                 text: qsTr("Restore"); primary: true
                 enabled: dialog.canRestore
                 onClicked: dialog.changeClient(dialog.historyClient, "restore")

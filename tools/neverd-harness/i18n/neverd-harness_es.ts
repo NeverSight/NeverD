@@ -3227,6 +3227,54 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>Se ha actualizado el historial, pero no se han podido borrar algunos archivos de copia.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>No se pudo actualizar el historial. Revisa la lista actualizada y los archivos de copia.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Copias que conservar (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Eliminar versión…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Borrar copias antiguas…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>¿Eliminar para siempre la copia seleccionada?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>¿Conservar solo la copia más reciente? Copias que se eliminarán: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>¿Fijar el límite en %1? Copias antiguas que se eliminarán: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Esta acción no se puede deshacer. No cambiará la configuración del cliente.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Aún no hay copias.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Eliminar</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>Historial de copias</translation>
     </message>

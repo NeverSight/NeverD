@@ -1084,9 +1084,9 @@ alone. To remove a manual entry, verify its command and data directory first;
 only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
 **Backup history and restore preview.** Before connecting, disconnecting
-or restoring, Harness records the current file bytes or its absence. The
-latest 10 versions per registration live under `client-backups` in the
-Harness data directory. A failed backup stops the change; status, tests,
+or restoring, Harness records the current file bytes or its absence. By
+default the latest 10 versions per registration live under `client-backups`
+in the Harness data directory. A failed backup stops the change; status, tests,
 previews and no-ops do not rotate history. The original v1 snapshot remains
 readable. Its replacement contains a checksummed index of the earlier
 snapshots in the adjacent `.history` directory, newest first. An expired
@@ -1101,8 +1101,9 @@ any file creation or deletion, then choose **Restore** and restart the
 client. To undo that restore, select **Before restore**. The window uses
 the existing workspace `manageTools` messages:
 
-- `["history", id, path]` returns opaque version IDs, dates and actions
-  for the displayed registration. Old single backups use the file date.
+- `["history", id, path]` returns opaque version IDs, dates, actions,
+  retention, maximum retention and a history revision for that registration.
+  Old single backups use the file date.
 - `["preview", id, path, versionId]` returns a gateway-only diff and
   revision for a valid change. No other settings, environment variables or
   backup paths are sent. Neither read starts a client or writes its file.
@@ -1116,6 +1117,25 @@ registration editor applies just the selected `neverd` state to the current
 file, retaining later settings and servers. Protected entries, conflicts,
 invalid backups and manually deleted files block recovery. Only a file
 removed by Tool Center itself can be recreated by restoring a version.
+
+**Manage backups.** Set **Backups to keep** to 1–50 and choose **Save**.
+Lowering it below the current count requires confirmation before trimming
+the oldest versions immediately. **Delete version…** removes one selected
+snapshot, even the newest or last one. **Clear old backups…** keeps the
+newest snapshot without changing the limit. Both ask for confirmation.
+Deletions are permanent. These workspace actions take the revision returned
+by `history`, not the restore preview:
+
+- `["set-retention", id, path, count, revision]` saves the decimal count.
+- `["delete-backup", id, path, versionId, revision]` removes that version.
+- `["clear-old", id, path, newestId, revision]` removes all older versions.
+
+These operations reuse the workspace lock, not the client file lock. They check
+the displayed path, revision and indexed snapshots before deleting. A
+stale request, linked archive or failed checksum stops the operation.
+Unindexed files and other registrations are not swept. Deleting the latest
+snapshot leaves only the index and policy in its place. Earlier versions
+remain gateway-only restores, and deleting all versions keeps the limit.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends

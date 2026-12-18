@@ -3227,6 +3227,54 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>Der Verlauf wurde aktualisiert, aber einige Sicherungsdateien konnten nicht gelöscht werden.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Der Sicherungsverlauf konnte nicht aktualisiert werden. Prüfen Sie die aktualisierte Liste und die Sicherungsdateien.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Sicherungen behalten (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Speichern</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Version löschen…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Alte Sicherungen löschen…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Die ausgewählte Sicherung endgültig löschen?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Nur die neueste Sicherung behalten? Zu löschende Sicherungen: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Obergrenze auf %1 setzen? Zu löschende ältere Sicherungen: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Das Löschen kann nicht rückgängig gemacht werden. Die Client-Einstellungen bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Noch keine Sicherungen.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Löschen</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>Sicherungsverlauf</translation>
     </message>

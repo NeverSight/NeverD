@@ -58,11 +58,13 @@ Las entradas manuales o antiguas sin marca no se gestionan, aunque coincidan. Ta
 
 ### Historial de copias y vista previa
 
-Antes de modificar el archivo al **Conectar**, **Desconectar** o **Restaurar**, Harness guarda una copia completa o anota que no existía. Conserva las 10 versiones más recientes de cada registro en `client-backups`, en el directorio de datos de Harness. También reconoce la copia única anterior. Si falla la copia, no escribe. Actualizar, previsualizar, probar la conexión o repetir una acción sin cambios no crea versiones.
+Antes de modificar el archivo al **Conectar**, **Desconectar** o **Restaurar**, Harness guarda una copia completa o anota que no existía. Por defecto conserva las 10 versiones más recientes de cada registro en `client-backups`, en el directorio de datos de Harness. También reconoce la copia única anterior. Si falla la copia, no escribe. Actualizar, previsualizar, probar la conexión o repetir una acción sin cambios no crea versiones.
 
 Abre **Historial de copias** junto al cliente. Elige por fecha y acción, de la más reciente a la más antigua. Cada versión refleja el estado **anterior** a esa acción. Revisa la entrada `neverd` que se añadirá (`+`) o eliminará (`-`), pulsa **Restaurar** y reinicia el cliente. La vista previa omite los demás ajustes y las variables de entorno. Los servidores añadidos y los cambios posteriores se conservan. Para deshacer una restauración, elige «Antes de restaurar».
 
 Si el archivo cambia tras la vista previa, actualiza y vuelve a comprobarlo. No se escribe si el estado coincide, la entrada está protegida, el archivo se borró a mano o la copia no es válida. Solo al deshacer el último cambio sin otras modificaciones se recuperan los bytes originales o se elimina el archivo creado por el Centro de herramientas.
+
+En **Historial de copias**, elige entre 1 y 50 en **Copias que conservar** y pulsa **Guardar**. Si al bajar el límite se eliminarán versiones antiguas, revisa cuántas antes de confirmar. **Eliminar versión…** borra solo la copia elegida, incluso si es la última. **Borrar copias antiguas…** conserva solo la más reciente sin cambiar el límite. La eliminación es irreversible. Solo afecta a las copias de este registro, no a los ajustes del cliente ni a otros clientes. Si cambia la lista, revísala de nuevo.
 
 **Mantén la copia en privado.** Puede contener credenciales. Base64 no es cifrado. No subas la copia ni la uses para sobrescribir toda la configuración actual.
 

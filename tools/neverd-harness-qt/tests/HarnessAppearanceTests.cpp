@@ -3385,6 +3385,48 @@ ApplicationWindow {
     click("confirmRestore");
     QCOMPARE(status("claude-code"), "connected");
 
+    // History actions have their own confirmation. They never write the
+    // client file or implicitly restore the selected snapshot.
+    QFile claude(directory.filePath("claude/.claude.json"));
+    QVERIFY(claude.open(QIODevice::ReadOnly));
+    const auto live = claude.readAll();
+    claude.close();
+    click("restoreClaude");
+    QCOMPARE(picker->property("count").toInt(), 5);
+    auto *limit = visibleItem(window->contentItem(), "backupRetention");
+    QVERIFY(limit);
+    QCOMPARE(limit->property("text").toString(), "10");
+    limit->setProperty("text", "4");
+    click("saveRetention");
+    QVERIFY(!confirm->isVisible());
+    QVERIFY(visibleItem(window->contentItem(), "historyConfirmation"));
+    click("toolCenterBack");
+    QCOMPARE(picker->property("count").toInt(), 5);
+    click("saveRetention");
+    click("confirmHistoryDelete");
+    QCOMPARE(picker->property("count").toInt(), 4);
+    QCOMPARE(limit->property("text").toString(), "4");
+    picker->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(picker->property("currentIndex").toInt(), 1);
+    click("deleteBackup");
+    click("confirmHistoryDelete");
+    QCOMPARE(picker->property("count").toInt(), 3);
+    click("clearOldBackups");
+    click("confirmHistoryDelete");
+    QCOMPARE(picker->property("count").toInt(), 1);
+    QCOMPARE(limit->property("text").toString(), "4");
+    auto *cleanup = visibleItem(window->contentItem(), "clearOldBackups");
+    QVERIFY(cleanup && !cleanup->isEnabled());
+    click("deleteBackup");
+    click("confirmHistoryDelete");
+    QCOMPARE(picker->property("count").toInt(), 0);
+    QVERIFY(!confirm->isEnabled());
+    click("toolCenterBack");
+    QVERIFY(claude.open(QIODevice::ReadOnly));
+    QCOMPARE(claude.readAll(), live);
+    claude.close();
+
     // Changing settings after the row was drawn must not allow stale removal.
     click("connectCodex");
     QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectCodex"));

@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>تم تحديث السجل، لكن تعذّر حذف بعض ملفات النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>تعذّر تحديث سجل النسخ الاحتياطية. راجع القائمة المحدّثة وتحقّق من ملفات النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>عدد النسخ للاحتفاظ بها (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>حذف الإصدار…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>مسح النسخ القديمة…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>هل تريد حذف النسخة الاحتياطية المحددة نهائيًا؟</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>هل تريد الاحتفاظ بأحدث نسخة فقط؟ عدد النسخ التي ستُحذف: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>هل تريد ضبط الحد على %1؟ عدد النسخ القديمة التي ستُحذف: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>لا يمكن التراجع عن هذا الإجراء. لن تتغير إعدادات العميل.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>لا توجد نسخ احتياطية بعد.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>حذف</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>سجل النسخ الاحتياطية</translation>
     </message>

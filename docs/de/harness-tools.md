@@ -58,11 +58,13 @@ Manuelle und ältere Einträge ohne Markierung werden auch bei gleichem Ziel nic
 
 ### Sicherungsverlauf und Vorschau
 
-Vor jeder Änderung durch **Verbinden**, **Trennen** oder **Wiederherstellen** sichert Harness die gesamte Datei oder vermerkt, dass sie fehlte. Unter `client-backups` im Harness-Datenverzeichnis bleiben die letzten 10 Versionen pro Registrierung erhalten. Die bisherige Einzelsicherung ist weiterhin lesbar. Schlägt die Sicherung fehl, unterbleibt die Änderung. Aktualisieren, Vorschau, Tests und Aktionen ohne Änderung erzeugen keine Version.
+Vor jeder Änderung durch **Verbinden**, **Trennen** oder **Wiederherstellen** sichert Harness die gesamte Datei oder vermerkt, dass sie fehlte. Unter `client-backups` im Harness-Datenverzeichnis bleiben standardmäßig die letzten 10 Versionen pro Registrierung erhalten. Die bisherige Einzelsicherung ist weiterhin lesbar. Schlägt die Sicherung fehl, unterbleibt die Änderung. Aktualisieren, Vorschau, Tests und Aktionen ohne Änderung erzeugen keine Version.
 
 Öffnen Sie beim Client den **Sicherungsverlauf**. Wählen Sie anhand von Datum und Aktion den Zustand **vor** der Aktion aus. Die neueste Version steht oben. Prüfen Sie, ob `neverd` hinzugefügt (`+`) oder entfernt (`-`) wird, klicken Sie auf **Wiederherstellen** und starten Sie den Client neu. Die Vorschau zeigt weder andere Einstellungen noch Umgebungsvariablen. Später hinzugefügte Server und Änderungen bleiben erhalten. Mit „Vor Wiederherstellung“ nehmen Sie eine Wiederherstellung zurück.
 
 Hat sich die Datei seit der Vorschau geändert, aktualisieren und prüfen Sie sie erneut. Bei gleichem Zustand, geschütztem Eintrag, manuell gelöschter Datei oder ungültiger Sicherung wird nichts geschrieben. Nur beim Zurücknehmen der letzten Änderung an einer sonst unveränderten Datei werden die ursprünglichen Bytes wiederhergestellt oder die vom Tool-Center erstellte Datei gelöscht.
+
+Wählen Sie im **Sicherungsverlauf** unter **Sicherungen behalten** einen Wert von 1–50 und klicken Sie auf **Speichern**. Müssen beim Senken der Grenze ältere Versionen entfallen, prüfen Sie vor der Bestätigung die Anzahl. **Version löschen…** entfernt nur die gewählte Sicherung, auch die letzte. **Alte Sicherungen löschen…** behält nur die neueste, ohne die Grenze zu ändern. Das Löschen ist endgültig. Betroffen sind nur die Sicherungen dieser Registrierung, nicht die Client-Einstellungen oder andere Clients. Prüfen Sie eine geänderte Liste erneut.
 
 **Halten Sie Sicherungen privat.** Die Datei kann Zugangsdaten enthalten. Base64 ist keine Verschlüsselung. Laden Sie die Sicherung nicht hoch und überschreiben Sie damit nicht Ihre aktuellen Einstellungen.
 

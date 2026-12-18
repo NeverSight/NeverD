@@ -32,7 +32,7 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QStringList &arguments,
                                 QByteArray *probe = nullptr,
                                 const QString &expectedPath = {},
-                                const QString &restoreId = {},
+                                const QString &selection = {},
                                 const QString &revision = {});
 int runToolCommand(const QString &home, const QStringList &arguments);
 } // namespace neverd::harness

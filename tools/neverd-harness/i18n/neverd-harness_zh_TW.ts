@@ -3227,6 +3227,54 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>歷程已更新，但部分備份檔案無法刪除。</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>無法更新備份歷程。請核對重新整理後的清單並檢查備份檔案。</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>保留份數（1–%1）</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>刪除此版本…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>清理舊備份…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>永久刪除選取的備份？</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>只保留最新一份備份？將刪除 %1 份舊備份。</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>將保留上限設為 %1 份？將刪除 %2 份舊備份。</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>刪除後無法復原。不會變更用戶端設定。</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>目前沒有備份。</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>刪除</translation>
+    </message>
+    <message>
         <source>Backup history</source>
         <translation>備份歷程</translation>
     </message>

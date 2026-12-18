@@ -58,11 +58,13 @@ Les entrées manuelles ou anciennes sans marqueur ne sont pas gérées, même si
 
 ### Historique des sauvegardes et aperçu
 
-Avant toute modification par **Connecter**, **Déconnecter** ou **Restaurer**, Harness sauvegarde le fichier entier ou note son absence. Il conserve les 10 dernières versions par enregistrement dans `client-backups`, sous le répertoire de données de Harness. L’ancienne sauvegarde unique reste lisible. En cas d’échec, le fichier reste intact. L’actualisation, l’aperçu, les tests et les actions sans effet ne créent pas de version.
+Avant toute modification par **Connecter**, **Déconnecter** ou **Restaurer**, Harness sauvegarde le fichier entier ou note son absence. Par défaut, il conserve les 10 dernières versions par enregistrement dans `client-backups`, sous le répertoire de données de Harness. L’ancienne sauvegarde unique reste lisible. En cas d’échec, le fichier reste intact. L’actualisation, l’aperçu, les tests et les actions sans effet ne créent pas de version.
 
 Ouvrez **Historique des sauvegardes** à côté du client. Choisissez la date et l’action, de la plus récente à la plus ancienne. Chaque version correspond à l’état **avant** l’action. Vérifiez l’ajout (`+`) ou la suppression (`-`) de `neverd`, cliquez sur **Restaurer**, puis redémarrez le client. L’aperçu exclut les autres paramètres et les variables d’environnement. Les serveurs ajoutés et les modifications ultérieures sont conservés. Pour annuler une restauration, choisissez « Avant restauration ».
 
 Si le fichier change après l’aperçu, actualisez et vérifiez à nouveau. Rien n’est écrit si l’état correspond déjà, si l’entrée est protégée, si le fichier a été supprimé manuellement ou si la sauvegarde est invalide. Seule l’annulation de la dernière opération sur un fichier resté intact peut rétablir les octets d’origine ou supprimer le fichier créé par le Centre d’outils.
+
+Dans **Historique des sauvegardes**, indiquez un nombre de 1 à 50 dans **Sauvegardes à garder**, puis cliquez sur **Enregistrer**. Si la baisse de la limite entraîne des suppressions, vérifiez leur nombre avant de confirmer. **Supprimer la version…** efface seulement la sauvegarde choisie, même la dernière. **Effacer les anciennes sauvegardes…** conserve uniquement la plus récente sans changer la limite. La suppression est définitive. Seules les sauvegardes de cet enregistrement sont concernées, pas les paramètres du client ni les autres clients. Si la liste change, vérifiez-la à nouveau.
 
 **Gardez la sauvegarde privée.** Le fichier peut contenir des identifiants. Base64 n’est pas un chiffrement. Ne publiez pas la sauvegarde et ne l’utilisez pas pour écraser les paramètres actuels.
 
