@@ -456,11 +456,15 @@ request. The conversation and its Markdown export mark changed messages
 Only edit an idle chat's own messages, not inherited snapshots, goal rounds
 or steering inputs. A retained edited turn supplies its public question and
 answer to future requests instead of replaying the original tool exchange.
-After compaction, editing a preserved request changes only that request; it
-does not reintroduce the omitted answer. If the original turn was removed
-entirely, or a preserved request predates stable turn IDs, the change is
-transcript-only. Edits do not rewrite existing summaries, side-chat snapshots
-or run history.
+After compaction, editing a preserved request marks the new text as replacing
+the original. A plain-chat summary covering it is retired: generated claims
+cannot reliably be assigned to individual turns. **Next message context** shows the
+active edit and no summary. Other preserved requests and recent turns stay;
+details found only in the old summary no longer accompany the next request.
+Editing a recent turn outside the summary leaves it in place. Neither action
+restores omitted answers or rewrites run history or existing side-chat
+snapshots. If the original turn was removed entirely, or a preserved request
+predates stable turn IDs, the change is transcript-only.
 
 In a project's empty composer, type **/** to see local commands. Filter by
 command name or translated label. Use **↑/↓** to wrap through the list,
@@ -1558,17 +1562,21 @@ compression, backoff and continuation. It does not govern tool execution.
 You can stop while waiting; stopping never schedules a retry.
 
 JSON bodies are limited to 16 MiB. SSE lines and individual events are
-limited to 8 MiB each. Chat Completions streams have a separate 256 MiB
-wire budget for repeated frame metadata and a 16 MiB decoded budget for
-UTF-8 text, reasoning and call records. Other stream protocols keep the
-16 MiB wire limit. A byte-limit error names the limit in bytes and does
-not trigger an output-token continuation.
+limited to 8 MiB each. Chat Completions and Responses streams have a
+separate 256 MiB wire budget for repeated frame metadata and a 16 MiB
+decoded budget. Responses counts UTF-8 deltas, including reasoning and
+arguments, and new public text in snapshots, not repeated copies. It also
+limits idle framing to 16 MiB; empty events do not extend the generation
+timer. Messages keeps the 16 MiB wire limit. A byte-limit error names the
+limit in bytes and does not trigger an output-token continuation.
 
 For numbered Responses streams (including
 [DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)),
 Harness checks consecutive integer sequence numbers within each HTTP response.
-It checks the terminal status and visible text against the deltas already
-shown. A terminal snapshot may add a suffix. Duplicate, skipped, reversed or
+With or without numbering, Harness checks the status, assistant role,
+supplied item and part identities, and the text in deltas, completion events
+and terminal messages. A terminal snapshot may add a suffix to an unsealed
+part, not change a finished one. Duplicate, skipped, reversed or
 missing numbers, conflicting final text and contradictory terminal events in
 one read cannot turn an unfinished reply into a success or an automatic
 continuation. The visible draft remains available. These checks do not guess
@@ -1813,6 +1821,17 @@ that question. If there is not enough room or the provider then rejects the
 input, the normal draft recovery rules apply. Explicit overflow recovery and
 manual compression never use this fallback. Cancelling, a refused credential,
 an explicit content rejection or a storage failure never starts another answer.
+
+After an unsuccessful optional preflight and a successful answer, Harness
+can skip the next two optional summaries for format, budget or insufficient
+savings, or one for a temporary service failure. The pause survives reopening
+only for the same profile, token settings and saved history. Cumulative growth
+from the failed attempt must fit within 256 locally estimated tokens. Each
+request must still pass both headroom checks above. The run records
+`checkpoint_backoff`, its cause and remaining turns. Edits, a new route, a
+larger change or insufficient space invalidate the pause. Manual compaction
+and recovery from an actual input overflow take precedence.
+
 A hard provider failure such as HTTP 401 or 402 during automatic preflight
 pauses the queue. The unanswered question goes back to the composer for
 manual retry unless a newer draft, attachment or queued input takes priority.
@@ -2158,8 +2177,10 @@ disabled for drafts containing code fences. Ordinary repeated lines and
 partial matches are not trimmed. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
 Harness can ask the model to repeat a short tail of the current line so the
-join is internal to the reply. Only that exact requested prefix is removed;
-Harness does not synthesize whitespace. Fenced code is excluded.
+join is internal to the reply. This also works when reasoning leaves only
+a few characters: a single line of up to 24 characters can serve as its own
+anchor. Only the exact prefix is removed; Harness does not synthesize
+whitespace. Fenced code is excluded.
 All requests count toward usage. Stop
 cancels the continuation.
 
@@ -2552,11 +2573,13 @@ They cover 413 prior fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.
-`NeverDHarness.ChatReliability` adds 142 checks: 40 numbered/unnumbered
+`NeverDHarness.ChatReliability` includes 142 checks: 40 numbered/unnumbered
 streams, 24 context previews, 30 prepared-summary lifetime and tail cases,
-and 48 route-policy comparisons. They check request contents and counts,
-visible status, drafts, exports and subsequent turns. No provider account or
-live endpoint is needed.
+and 48 route-policy comparisons. Another 195 cover 66 Responses consistency
+cases, 3 long-stream frame widths, 24 edits around the summary boundary,
+72 cross-turn backoff cases and 30 short draft joins. They check request
+contents and counts, visible status, drafts, exports and subsequent turns.
+No provider account or live endpoint is needed.
 
 The `route_policy` group varies one setting at a time on loopback:
 70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier

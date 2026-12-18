@@ -41,7 +41,8 @@ struct ContextUsage {
   qint64 PrefixInput = 0;
 
   static qint64 estimate(const QJsonObject &request);
-  void prepare(const QJsonObject &request, bool respectLocalEstimate = false);
+  // Return the local estimate as well as updating the calibrated Tokens.
+  qint64 prepare(const QJsonObject &request, bool respectLocalEstimate = false);
   void observe(ModelProtocol protocol, const QJsonObject &usage,
                const QJsonObject &continuation, qint64 estimateInput = 0);
   void beginCacheComparison();

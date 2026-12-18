@@ -74,11 +74,12 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
-  static QString historicalRequest(const QString &prompt);
+  static QString historicalRequest(const QString &prompt, bool edited = false);
   static QJsonObject publicHistory(const ModelProfile &profile,
                                    const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
   QVariantMap contextUsage() const;
+  void refreshEditedUsage(const QJsonObject &saved);
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
@@ -168,6 +169,7 @@ private:
   void beginCompaction(bool forReplay);
   QString checkpointHint() const;
   void keepHistory(const QString &reason);
+  void deferCheckpoint(const QString &cause);
   void compactNext();
   bool tryChatPrefix(const QJsonArray &older);
   void sendCheckpoint(ModelProfile profile, const QString &system,
@@ -244,6 +246,7 @@ private:
   bool CompactRetryAfterLimit = false;
   bool CompactOutputLimited = false;
   qint64 CompactBeforeEstimate = 0;
+  QJsonObject CheckpointBackoff;
   qint64 RequestReservation = 0, RequestEstimate = 0;
   int Steps = 0, CompactRequests = 0, SummaryRetries = 0;
   // Requests sent again in a row because the last one got no answer.

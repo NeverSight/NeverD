@@ -64,6 +64,7 @@ public:
   bool awaitingConfirmation() const { return CompactIntent && !Running; }
   bool prepareSummary(const ModelProfile &profile, const QString &key);
   bool discardCompaction();
+  void messageEdited(const QJsonObject &usage);
   static QVariantMap savedPreviewTotals(const QString &directory);
   SessionUsage &sessionUsage() { return SessionTotals; }
   void restoreRejectedInput(QJsonObject &conversation) const;

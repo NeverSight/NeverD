@@ -78,7 +78,8 @@ namespace model_limits {
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 // A 256k completion can repeat hundreds of bytes of SSE metadata per token.
-// Budget up to 1 KiB per frame separately from the retained model output.
+// Chat Completions and Responses budget up to 1 KiB per frame separately
+// from decoded output. Idle Responses framing still has the body limit.
 inline constexpr qint64 kMaxChatStreamBytes = 256 * 1024 * 1024;
 // DeepSeek can send queue comments for up to ten minutes before inference.
 inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
@@ -98,6 +99,9 @@ inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;
 inline constexpr int kStartupContextReuseMs = 15000;
 inline constexpr int kContextEnvelopeTokens = 256;
+// After exhausting checkpoint correction, defer up to two small follow-ups
+// on the same history. Retry a temporary service failure one turn sooner.
+inline constexpr int kCheckpointBackoffTurns = 2;
 // Compact before the input allowance fills, leaving room for the summary
 // request itself. Keep recent complete exchanges only within the target.
 inline constexpr int kAutoCompactPercent = 80;

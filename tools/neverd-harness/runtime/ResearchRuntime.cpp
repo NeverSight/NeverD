@@ -488,6 +488,14 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   return true;
 }
 
+void ResearchRuntime::messageEdited(const QJsonObject &usage) {
+  // Publish only after the transcript and its context have both committed.
+  if (Root && !usage.isEmpty())
+    Root->refreshEditedUsage(usage);
+  if (!discardCompaction() && !usage.isEmpty())
+    emit changed();
+}
+
 bool ResearchRuntime::discardCompaction() {
   if (!CompactIntent && !Preview && Prepared.Summary.isEmpty() &&
       BackgroundUsage.isEmpty())

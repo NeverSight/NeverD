@@ -89,7 +89,9 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
         user ? reply["text"].toString() : change["text"].toString();
     group["prompt"] = prompt;
     group["runId"] = run;
-    if (!requestOnly)
+    if (requestOnly)
+      group["edited"] = true;
+    else
       group["answer"] = answer;
     // The old tool calls and provider reasoning belong to the original
     // exchange. Replay only the edited, public pair, as on a model switch.
@@ -101,7 +103,8 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       context.remove("investigationNotes");
     }
     QJsonArray items{ProviderCodec::message(
-        "user", requestOnly ? HarnessLoop::historicalRequest(prompt) : prompt)};
+        "user",
+        requestOnly ? HarnessLoop::historicalRequest(prompt, true) : prompt)};
     if (!requestOnly)
       items.append(ProviderCodec::message("assistant", answer));
     group["items"] = items;
@@ -112,8 +115,21 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     if (context.contains("usage")) {
       auto usage = context["usage"].toObject();
       usage["measured"] = false;
+      usage["estimated"] = true;
       usage.remove("prefixInput");
       usage.remove("prefixDigest");
+      usage.remove("checkpointBackoff");
+      // A request-only group retains the run ID of a summarized source.
+      // A plain checkpoint is one generated unit, without per-claim
+      // provenance. Retire that projection rather than splicing user edits
+      // into generated prose or restoring the omitted answer. Keep the
+      // verbatim requests, native suffix, branch boundary and audit intact.
+      if (requestOnly && context.value("plainCheckpoint").toBool()) {
+        context["checkpoint"] = "";
+        context.remove("plainCheckpoint");
+        usage.remove("checkpointPreview");
+        usage.remove("summaryThroughId");
+      }
       context["usage"] = usage;
     }
     return true;
@@ -123,7 +139,8 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
 
 bool saveMessageEdit(const Project &project, const QString &session,
                      QJsonObject &conversation, const QString &id,
-                     const QString &text, QString &error) {
+                     const QString &text, QJsonObject &revisedUsage,
+                     QString &error) {
   if (text.trimmed().isEmpty())
     return false;
   auto messages = conversation["messages"].toArray();
@@ -161,6 +178,8 @@ bool saveMessageEdit(const Project &project, const QString &session,
       return false;
     }
     conversation = saved;
+    if (revised)
+      revisedUsage = context.value("usage").toObject();
     return true;
   }
   return false;
@@ -271,14 +290,15 @@ bool HarnessController::editMessage(const QString &id, const QString &text,
     return false;
   QString error;
   auto value = activeConversation();
-  if (!saveMessageEdit(*project, session.Id, value, id, text, error)) {
+  QJsonObject usage;
+  if (!saveMessageEdit(*project, session.Id, value, id, text, usage, error)) {
     if (!error.isEmpty())
       emit operationError(error);
     return false;
   }
   Conversations[session] = value;
   if (runtime)
-    runtime->discardCompaction();
+    runtime->messageEdited(usage);
   emit messagesChanged();
   emit workspaceChanged();
   return true;
@@ -288,12 +308,14 @@ bool SideChat::editMessage(const QString &id, const QString &text) {
   if (running() || reviewPending())
     return false;
   QString error;
-  if (!saveMessageEdit(ProjectValue, Id, Conversation, id, text, error)) {
+  QJsonObject usage;
+  if (!saveMessageEdit(ProjectValue, Id, Conversation, id, text, usage,
+                       error)) {
     if (!error.isEmpty())
       emit operationError(error);
     return false;
   }
-  Runtime.discardCompaction();
+  Runtime.messageEdited(usage);
   const auto title = conversationTitle(Conversation);
   if (Title != title) {
     Title = title;

@@ -9384,6 +9384,137 @@ private slots:
               !codec.completed());
     }
   }
+  void responsesPartBoundaries() {
+    const auto frame = [](int index, const char *value, bool done) {
+      return sseEvent({{"type", done ? "response.output_text.done"
+                                     : "response.output_text.delta"},
+                       {"item_id", "m"},
+                       {"output_index", 0},
+                       {"content_index", index},
+                       {done ? "text" : "delta", value}});
+    };
+    auto item = answer("A").first().toObject();
+    item["id"] = "m";
+    auto parts = item["content"].toArray();
+    parts.append(QJsonObject{{"type", "output_text"}, {"text", "B"}});
+    item["content"] = parts;
+    const auto prefix = frame(0, "A", false) + frame(0, "A", true) +
+                        frame(1, "B", false) + frame(1, "B", true);
+    const auto sealed = sseEvent({{"type", "response.output_item.done"},
+                                  {"output_index", 0},
+                                  {"item", item}});
+    const auto end = sseEvent(
+        {{"type", "response.completed"}, {"response", response({item})}});
+    ProviderCodec valid(ModelProtocol::Responses);
+    QString shown;
+    QVERIFY(valid.feed(prefix + sealed + end + "data: [DONE]\n\n",
+                       [&](auto text) { shown += text; }));
+    QCOMPARE(shown, "AB");
+    QCOMPARE(valid.finish(true, {}).Text, shown);
+    QCOMPARE(valid.streamedBytes(), 2);
+
+    // Equal flattened text does not establish item identity. Neither a
+    // completed tool call nor a second terminal can rescue a contradiction.
+    const QJsonObject call{{"type", "function_call"},
+                           {"call_id", "id"},
+                           {"name", "inspect"},
+                           {"arguments", "{}"}};
+    const auto joined =
+        sseEvent({{"type", "response.completed"},
+                  {"response", response({answer("AB").first(), call})}});
+    item["status"] = "incomplete";
+    const auto unfinished = sseEvent({{"type", "response.output_item.done"},
+                                      {"output_index", 0},
+                                      {"item", item}});
+    for (const auto &tail :
+         {joined, unfinished + end, end + end, frame(1, "B", false) + end}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QVERIFY(!codec.feed(prefix + tail, [](auto) {}));
+      const auto result = codec.finish(true, {});
+      QVERIFY(result.MalformedResponse && !result.OutputLimited &&
+              result.Calls.isEmpty());
+    }
+    for (const auto &role : {"user", "assistant"}) {
+      item["role"] = role;
+      const auto bytes = QJsonDocument(response({call, item})).toJson();
+      ProviderCodec codec(ModelProtocol::Responses);
+      const auto result = codec.finish(false, bytes);
+      QVERIFY(result.MalformedResponse && result.Calls.isEmpty() &&
+              result.Text.isEmpty());
+    }
+  }
+  void responsesPartialMessageRole() {
+    for (const auto &role :
+         {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null),
+          QJsonValue("user")}) {
+      auto item = answer("draft").first().toObject();
+      item["role"] = role;
+      auto final = response({item});
+      ProviderCodec complete(ModelProtocol::Responses);
+      QVERIFY(complete.finish(false, QJsonDocument(final).toJson())
+                  .MalformedResponse);
+      final["status"] = "incomplete";
+      final["incomplete_details"] =
+          QJsonObject{{"reason", "max_output_tokens"}};
+      ProviderCodec partial(ModelProtocol::Responses);
+      QVERIFY(!partial.feed(
+          sseEvent({{"type", "response.incomplete"}, {"response", final}}),
+          [](auto) {}));
+      const auto stopped = partial.finish(true, {});
+      QCOMPARE(stopped.OutputLimited, role.isUndefined());
+      QCOMPARE(stopped.MalformedResponse, !role.isUndefined());
+      QCOMPARE(stopped.Text, role.isUndefined() ? QString("draft") : QString{});
+      QVERIFY(stopped.Calls.isEmpty());
+    }
+  }
+  void responsesStreamByteLimits() {
+    const auto ignore = [](auto) {};
+    ProviderCodec event(ModelProtocol::Responses);
+    const auto half =
+        "data: " + QByteArray(model_limits::kMaxEventBytes / 2, 'x') + "\n";
+    QVERIFY(event.feed(half, ignore));
+    QVERIFY(!event.feed(half, ignore));
+    QCOMPARE(event.exceededLimit(), model_limits::kMaxEventBytes);
+
+    const auto frame = [](const QString &type, const QString &value) {
+      return sseEvent({{"type", type}, {"delta", value}});
+    };
+    const auto block =
+        frame("response.reasoning_text.delta", QString(1024 * 1024, 'x'));
+    for (const auto &last :
+         {frame("response.output_text.delta", "x"),
+          frame("response.function_call_arguments.delta", "{"),
+          sseEvent({{"type", "response.completed"},
+                    {"response", response(answer("x"))}})}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      for (int i = 0; i < model_limits::kMaxResponseBytes / (1024 * 1024); ++i)
+        QVERIFY(codec.feed(block, ignore));
+      QCOMPARE(codec.streamedBytes(), model_limits::kMaxResponseBytes);
+      QString visible;
+      QVERIFY(!codec.feed(last, [&](auto text) { visible += text; }));
+      QCOMPARE(codec.exceededLimit(), model_limits::kMaxResponseBytes);
+      QVERIFY(visible.isEmpty() && !codec.completed());
+    }
+
+    // Idle traffic cannot impersonate output or consume the long-stream
+    // allowance. Genuine output resets the stall counter, never the wire cap.
+    const QByteArray comment = ":" + QByteArray(1024 * 1024 - 2, ' ') + "\n";
+    ProviderCodec idle(ModelProtocol::Responses);
+    for (qint64 n = 0; n < model_limits::kMaxResponseBytes; n += comment.size())
+      QVERIFY(idle.feed(comment, ignore));
+    QVERIFY(!idle.feed(frame("response.output_text.delta", ""), ignore));
+    QCOMPARE(idle.exceededLimit(), model_limits::kMaxResponseBytes);
+    QCOMPARE(idle.progressEvents(), 0);
+    ProviderCodec wire(ModelProtocol::Responses);
+    const auto pulse = frame("response.reasoning_text.delta", "x");
+    const auto padding =
+        comment.left(comment.size() - pulse.size() - 1) + "\n" + pulse;
+    for (qint64 n = 0; n < model_limits::kMaxChatStreamBytes;
+         n += padding.size())
+      QVERIFY(wire.feed(padding, ignore));
+    QVERIFY(!wire.feed("\n", ignore));
+    QCOMPARE(wire.exceededLimit(), model_limits::kMaxChatStreamBytes);
+  }
   void chatStreamByteLimits() {
     const auto ignore = [](auto) {};
     // Unfinished lines and events are bounded even across packet boundaries.
