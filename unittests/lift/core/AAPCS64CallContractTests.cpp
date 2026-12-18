@@ -4746,6 +4746,72 @@ TEST(AAPCS64CallContract, AMachineOutlinedRoutineRunsInItsCallersPlace) {
   }
 }
 
+TEST(AAPCS64CallContract, ARoutineEveryCallLiftsIsNoFunctionOfItsOwn) {
+  // A machine-outlined routine each call lifts in its caller's place is
+  // part of its callers: the whole image takes it for no function, whose
+  // own body would read a stack slot its callers alone set.  One a call
+  // keeps, as it branches, or a tail jump names, stays a function, and so
+  // does one a run asks for.
+  constexpr va_t UseFlags = Text, UseBranchy = Text + 0x40;
+  constexpr va_t TailUser = Text + 0x80, Flags = Text + 0x100;
+  constexpr va_t Branchy = Text + 0x120, Tail = Text + 0x140;
+  constexpr uint32_t SaveFrame = 0xA9BE7BFDu;    // stp x29, x30, [sp, #-32]!
+  constexpr uint32_t RestoreFrame = 0xA8C27BFDu; // ldp x29, x30, [sp], #32
+  constexpr uint32_t KeepX0 = 0xF9000FE0u;       // str x0, [sp, #24]
+  constexpr uint32_t ReadKept = 0xF9400FE0u;     // ldr x0, [sp, #24]
+  const auto Caller = [&](va_t At, va_t Target) {
+    return std::vector<uint32_t>{
+        SaveFrame, SetFrame,     KeepX0, bl(At + 12, Target),
+        AddW0One,  RestoreFrame, Ret};
+  };
+  const BinaryImage Img = outlinedImage({
+      {UseFlags, "use_kept", 28, Caller(UseFlags, Flags)},
+      {UseBranchy, "use_branchy", 28, Caller(UseBranchy, Branchy)},
+      {TailUser, "tail_user", 4, {b(TailUser, Tail)}},
+      {Flags, "OUTLINED_FUNCTION_0", 8, {ReadKept, Ret}},
+      // No size: the branch alone keeps its call.
+      {Branchy,
+       "OUTLINED_FUNCTION_3",
+       0,
+       {0xB4000040u /* cbz x0, +8 */, 0xD2800020u /* mov x0, #1 */, Ret}},
+      {Tail, "OUTLINED_FUNCTION_6", 8, {ReadKept, Ret}},
+  });
+  for (const bool Whole : {true, false}) {
+    SCOPED_TRACE(Whole);
+    llvm::LLVMContext Context;
+    const PipelineResult Result =
+        run(Img, Context,
+            Whole ? std::set<va_t>{}
+                  : std::set<va_t>{UseFlags, UseBranchy, TailUser, Flags,
+                                   Branchy, Tail});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Lifted = [&](va_t Entry) {
+      return llvm::any_of(Result.LowFuncs, [&](const LowFunc &Function) {
+        return Function.Entry == Entry;
+      });
+    };
+    EXPECT_TRUE(Lifted(UseFlags));
+    EXPECT_EQ(Lifted(Flags), !Whole);
+    EXPECT_TRUE(Lifted(Branchy));
+    EXPECT_TRUE(Lifted(Tail));
+    if (!Whole)
+      continue;
+    const auto Audit = llvm::find_if(
+        Result.FunctionAudits,
+        [&](const PipelineFunctionAudit &A) { return A.Entry == Flags; });
+    ASSERT_NE(Audit, Result.FunctionAudits.end());
+    EXPECT_EQ(Audit->Disposition,
+              PipelineFunctionDisposition::AbsorbedFunctionChunk);
+  }
+  const std::string Source = highC(Img, {});
+  EXPECT_EQ(Source.find("OUTLINED_FUNCTION_0("), std::string::npos) << Source;
+  const std::string Kept = body(Source, "use_kept");
+  ASSERT_FALSE(Kept.empty()) << Source;
+  EXPECT_EQ(Kept.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("OUTLINED_FUNCTION_3("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("OUTLINED_FUNCTION_6("), std::string::npos) << Source;
+}
+
 TEST(AAPCS64CallContract, AWindowsWordPairSurvivesARetryLoop) {
   // The Rust cleanup forwarder updates a counter in a retry loop between
   // the call returning a boxed trait object and the return of X0 and X1.
