@@ -443,6 +443,45 @@ int main(void) {
   }
 }
 
+TEST(AAPCS64CallContract, AnOutlineAtomicReturnsOneWordAcrossItsKeptX1) {
+  // __aarch64_ldadd8_rel returns the old value in X0 and keeps X1, where the
+  // caller still holds the pointer it passed: the next call that takes X0
+  // and X1 takes the caller's own X1, not a second word of the helper's
+  // result, whose X1 the helper never writes.
+  constexpr va_t Helper = Text + 0x40, Taker = Text + 0x60;
+  const auto bl = [](va_t At, va_t Target) {
+    return 0x94000000u | (((Target - At) / 4) & 0x03FFFFFFu);
+  };
+  const BinaryImage Image =
+      makeImage({{Text,
+                  {PushFrame, SetFrame,
+                   0xAA0003E1u, // mov x1, x0
+                   0x92800000u, // mov x0, #-1
+                   bl(Text + 16, Helper), bl(Text + 20, Taker), PopFrame, Ret}},
+                 {Helper, {0xF8600020u, Ret}}, // ldaddl x0, x0, [x1]
+                 {Taker, {0xF9000020u, Ret}}}, // str x0, [x1]
+                {{Text, "release_one"},
+                 {Helper, "__aarch64_ldadd8_rel"},
+                 {Taker, "consume"}},
+                {});
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Med =
+      std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
+                   [&](const MedFunc &F) { return F.Entry == Helper; });
+  ASSERT_NE(Med, Result.MedFuncs.end());
+  EXPECT_TRUE(Med->MultiReturn.empty());
+  const auto High =
+      std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
+                   [&](const HighFunc &F) { return F.Entry == Helper; });
+  ASSERT_NE(High, Result.HighFuncs.end());
+  ASSERT_TRUE(High->ReturnType);
+  EXPECT_EQ(High->ReturnType->Size, 8u);
+}
+
 TEST(AAPCS64CallContract, AWordTakenInPlaceKeepsBothProvenReturnWords) {
   // pair_caller passes what omitted_pair returns straight on to the next
   // call, as `resume_unwind(catch_unwind::cleanup(p))` does: no instruction

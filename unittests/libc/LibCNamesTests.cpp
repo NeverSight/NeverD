@@ -1771,6 +1771,24 @@ TEST(ReturnsDoubleWord, TakesTheTargetWord) {
   EXPECT_FALSE(returnsDoubleWord("strcmp", 8));
 }
 
+// An AArch64 outline atomic returns its operand's width in X0, and only
+// compare-and-swap has a 16-byte form, in X0:X1.
+TEST(OutlineAtomicResultBytes, NamesTheOperandWidth) {
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_ldadd8_rel"), 8u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_ldadd8_relax"), 8u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_swp1_acq"), 1u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_ldset2_acq_rel"), 2u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_ldeor4_rel"), 4u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_ldclr8_acq"), 8u);
+  EXPECT_EQ(outlineAtomicResultBytes("__aarch64_cas16_acq_rel"), 16u);
+  EXPECT_FALSE(outlineAtomicResultBytes("__aarch64_ldadd16_rel"));
+  EXPECT_FALSE(outlineAtomicResultBytes("__aarch64_ldadd8_seq_cst"));
+  EXPECT_FALSE(outlineAtomicResultBytes("__aarch64_ldadd3_rel"));
+  EXPECT_FALSE(outlineAtomicResultBytes("__aarch64_have_lse_atomics"));
+  EXPECT_FALSE(outlineAtomicResultBytes("__aarch64_sme_state"));
+  EXPECT_FALSE(outlineAtomicResultBytes("ldadd8_rel"));
+}
+
 TEST(ReturnsDoubleWord, ArmRuntimeDoubleResultsUseTheCorePair) {
   for (const char *Name :
        {"__aeabi_i2d", "__aeabi_ui2d", "__aeabi_l2d", "__aeabi_ul2d",

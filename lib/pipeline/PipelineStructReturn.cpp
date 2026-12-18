@@ -43,6 +43,18 @@ namespace neverd {
 // backedge alone supplies no initial value, and calls cut off older writes.
 // A caller that reads only the second word observed no argument passed
 // through: an untouched register is then what the caller itself left.
+namespace {
+/// Whether \p Function is an outline atomic helper that returns one register
+/// (libc::outlineAtomicResultBytes), which keeps the X1 its callers may hold
+/// a value in across the call: a later read of X1 is the caller's own.
+bool returnsOneWordAtomically(const MedFunc &Function, Arch Architecture,
+                              BinaryFormat Format, unsigned WordBytes) {
+  const auto Bytes = libc::outlineAtomicResultBytes(
+      cNameOfSymbol(Function.Name, Format, Architecture));
+  return Bytes && *Bytes <= WordBytes;
+}
+} // namespace
+
 bool returnsStructFields(const MedFunc &Function,
                          llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
                          BinaryFormat Format, bool PreservedArguments,
@@ -50,6 +62,9 @@ bool returnsStructFields(const MedFunc &Function,
   if (Function.SkippedSSA || Function.Blocks.empty())
     return false;
   const auto &TRI = getTargetRegInfo(Architecture);
+  if (Shape.size() >= 2 &&
+      returnsOneWordAtomically(Function, Architecture, Format, TRI.PointerSize))
+    return false;
   using Key = std::tuple<MedVar::VarKind, int, int>;
   const auto Identity = [](const MedVar &V) -> Key {
     return {V.Kind, V.Id, V.SSAVer};
@@ -500,7 +515,9 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
     if (!StructRetCallees.empty())
       for (auto &MF : Result.MedFuncs)
         if (auto It = StructRetCallees.find(MF.Entry);
-            It != StructRetCallees.end())
+            It != StructRetCallees.end() &&
+            !returnsOneWordAtomically(MF, Img.Arch, Img.Format,
+                                      TRI.PointerSize))
           MF.MultiReturn = It->second;
     // A compiler runtime routine declared to return a double word returns
     // the integer pair from its definition too (CompilerRuntimeDoubleWord.def):
