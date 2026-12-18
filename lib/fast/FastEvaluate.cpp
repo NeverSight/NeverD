@@ -260,7 +260,9 @@ void BlockEvaluator::enterLandingPad(va_t Pad) {
 Value BlockEvaluator::entryValue(uint32_t Cell) {
   if (const Value *Known = EntryFacts.find(Cell))
     return *Known;
-  return Values.entry(Cell, Current, Registers.cellBytes(Cell));
+  // A cell retains its first read until block exit. Retrying the
+  // evaluation clears the graph before revisiting this block.
+  return Values.entryOnFirstCellRead(Cell, Current, Registers.cellBytes(Cell));
 }
 
 void BlockEvaluator::settle(uint32_t Cell) {

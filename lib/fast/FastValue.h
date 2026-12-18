@@ -101,6 +101,9 @@ public:
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
+  /// The evaluator requests an incoming cell only on its first read.
+  /// Other clients use entry(), which can revisit any block.
+  Value entryOnFirstCellRead(uint32_t Cell, uint32_t Block, unsigned Size);
   Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
   Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
   Value result(uint32_t Statement, uint32_t Number, unsigned Size);
@@ -208,18 +211,20 @@ private:
   /// \p Holds says, and \p Cond itself that truth value, through at most
   /// \p Budget operations.
   Value assumed(Value V, Value Cond, bool Holds, unsigned &Budget);
-  void grow();
+  void rebuildIndex(size_t Slots);
 
   unsigned AddressBytes = 8;
   bool LittleEndian = true;
   /// assumed() is rewriting: a choice it makes is not rewritten again.
   bool Assuming = false;
+  /// A general lookup or a rebuild includes every earlier first read.
+  bool IndexEntries = false;
   std::vector<ValueNode> Nodes;
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
-  /// Open-addressed index by content. Every node except the sentinel at
-  /// zero occupies one slot. NoValue marks an empty slot.
+  /// Open-addressed index by content. First reads of incoming cells can
+  /// stay out until a general lookup. NoValue marks an empty slot.
   std::vector<Value> Index;
 };
 

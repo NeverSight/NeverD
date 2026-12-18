@@ -3230,6 +3230,27 @@ TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {
   EXPECT_EQ(Values.bytes(Slice, 0, 1), Slice);
 }
 
+TEST(FastDecompile, FindsIncomingCellsBeforeAndAfterIndexGrowth) {
+  fast::ValueGraph Values;
+  const auto First = Values.entryOnFirstCellRead(5, 2, 8);
+  const auto Other = Values.entryOnFirstCellRead(5, 3, 8);
+  EXPECT_NE(First, Other);
+  EXPECT_EQ(Values.entry(5, 2, 8), First);
+  EXPECT_EQ(Values.entry(5, 3, 8), Other);
+  EXPECT_NE(Values.entry(5, 2, 4), First);
+
+  Values.clear();
+  const auto Known = Values.entry(6, 1, 4);
+  EXPECT_EQ(Values.entryOnFirstCellRead(6, 1, 4), Known);
+
+  Values.clear();
+  const auto Saved = Values.entryOnFirstCellRead(3, 8, 8);
+  for (size_t I = 0; I < fast::limits::kInitialValueIndexSlots; ++I)
+    Values.constant(I, 8);
+  EXPECT_EQ(Values.entry(3, 8, 8), Saved);
+  EXPECT_NE(Values.entry(4, 8, 8), Saved);
+}
+
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
   fast::ValueGraph Values;
   constexpr uint64_t Base = 0x18000000;
