@@ -11269,27 +11269,32 @@ TEST(X86LinuxKernelSource, LargeUnsizedDataLabelUsesItsMappedAddress) {
     Options.TheArch = I.Arch;
     Options.Format = I.Format;
     Options.Image = &I;
-    // A zero-fill range needs no initializer, even past the embed limit.
-    // Once the image holds a byte, the large unsized range needs the
-    // original mapping instead. Exercise both with the same extent.
-    {
-      std::string ZeroFill;
-      llvm::raw_string_ostream OS(ZeroFill);
+    // Only the bytes through the last nonzero byte count against the
+    // initializer limit. Keep the mapped extent fixed in all three cases.
+    auto &Table = I.Segments.back();
+    const std::string Declaration =
+        "table_begin[" + std::to_string(Table.Size) + "]";
+    for (bool WithPrefix : {false, true}) {
+      if (WithPrefix) {
+        Table.Data = {'Z'};
+        Table.FileSz = Table.Data.size();
+      }
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
       ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
-      EXPECT_NE(ZeroFill.find("table_begin[" +
-                              std::to_string(I.Segments.back().Size) + "];"),
+      EXPECT_NE(Text.find(Declaration + (WithPrefix ? " = \"Z\";" : ";")),
                 std::string::npos)
-          << ZeroFill;
-      EXPECT_NE(ZeroFill.find("&table_begin[0]"), std::string::npos)
-          << ZeroFill;
-      EXPECT_EQ(ZeroFill.find("original image, unknown extent"),
-                std::string::npos);
+          << Text;
+      EXPECT_NE(Text.find("&table_begin[0]"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("original image, unknown extent"), std::string::npos);
     }
-    I.Segments.back().Data = {0xa5};
-    I.Segments.back().FileSz = I.Segments.back().Data.size();
+    Table.Data.resize(Table.Size);
+    Table.Data.back() = 0xA5;
+    Table.FileSz = Table.Data.size();
     std::string Text;
     llvm::raw_string_ostream OS(Text);
     EXPECT_THROW(HighCEmitter().emit({F}, OS, Options), std::invalid_argument);
+    Text.clear();
     I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
     ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
     EXPECT_NE(Text.find("original image, unknown extent"), std::string::npos)
