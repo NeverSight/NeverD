@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-18T00:55:48Z
+
+- Static review sampled the x86 Linux argument-recovery changes in MedABI and HighC in [#3085](https://github.com/NeverSight/NeverD/pull/3085), and the case-selection and ranking logic addressed by the existing [#3084](https://github.com/NeverSight/NeverD/pull/3084). The latter remains draft: the scheduled test lane reported 13 Python accounting tests, not native Harness replay. No new product patch in this review; the rest of the 130 paths in the comparison were not exhaustively assessed.
+- GitHub search indexed 60 open issues and one open dev-targeting product draft (#3084, no requested reviewers listed in the PR metadata). Since 2026-12-17T01:03:40Z: no new or closed issues, two product PR openings (#3084, #3085), two product merges ([#3082](https://github.com/NeverSight/NeverD/pull/3082), #3085), and no unmerged closures. Documentation PRs are excluded; search can lag and does not count direct commits as PRs.
+- Exact [dev](https://github.com/NeverSight/NeverD/commit/3af82b28fe10f68f17243e3656de840da7516a91) and #3084 head have no listed CI result. For #3085 the author reports a focused Release run with 2,848 passed, 224 skipped and no failures. [#3081](https://github.com/NeverSight/NeverD/issues/3081) remains open: 384 flagged in the author’s tracked cohort, with four more retained for callback review, not a full ledger count. No build, test, benchmark, or CI dispatch in this static review.
+- Suggested priorities: (1) run the three standalone Harness checks on the exact #3084 head with the matching Qt kit; (2) validate x86 on the merge commit and preserve all #3081 evidence classes; (3) for [#580](https://github.com/NeverSight/NeverD/issues/580), prove positive PE/ELF/Mach-O handler recovery before doing same-host whole-image FAST timings. The ARM64 PE SEH fixture has a scope, but stock FAST traversal has not been observed.
+
 ## Current snapshot — 2026-12-17T01:03:40Z
 
 - Static sample: [Wasm](https://github.com/NeverSight/NeverD/commit/9bff7304344078249dac259892495053b7b7fb1f) and [Python](https://github.com/NeverSight/NeverD/commit/2005bd3b04aa3415d94c0313eba20443d8b5d485) file-backed Worker inventory and recovery; separately reviewed the [Go stack-ABI test change](https://github.com/NeverSight/NeverD/commit/da8ea21fecc6fa26f0ae30485644d9bd8d47a83b). Warmed file-backed pages need a regression for changed-input handling; source inspection is not a Worker reproduction. Partial Go inspection is not full function recovery. No new product source change in this review.
@@ -3093,3 +3100,7 @@ See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No pr
 ## 2026-12-17 — static review
 
 - Reviewed selected file-backed Worker paths and Go partial-inspection acceptance. Kept product execution and FAST measurements pending; no source patch was published.
+
+## 2026-12-18 — static review
+
+- Reviewed the existing Harness scorecard fix and sampled the merged x86 argument work. Native replay, merge-head verification and FAST timing remain pending.
