@@ -851,7 +851,7 @@ TEST(ExceptionRewriteContract,
   llvm::IRBuilder<> Builder(Function->getEntryBlock().getTerminator());
   auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
   Builder.CreateStore(Builder.getInt32(7), Slot);
-  Builder.CreateLoad(Builder.getInt32Ty(), Slot);
+  auto *Load = Builder.CreateLoad(Builder.getInt32Ty(), Slot);
   exception_rewrite::setContract(
       *Function, exception_rewrite::SourceState::Complete,
       exception_rewrite::LoweringState::Missing,
@@ -861,14 +861,29 @@ TEST(ExceptionRewriteContract,
   const std::string BlockedBefore = moduleIR(*Blocked);
   LLVMSourceMap Sources;
   Sources.Functions[kFunctionVA] = Function;
+  Sources.Observations.push_back({kFunctionVA, {}, Slot});
+  Sources.Observations.push_back({kFunctionVA, {}, Load});
+  Sources.Observations.push_back(
+      {kFunctionVA, {}, Function->getEntryBlock().getTerminator()});
   ASSERT_EQ(tryOptimizeOwnedSourceModule(*Blocked, &Sources, {}),
             OwnedSourceResult::Unchanged);
   EXPECT_EQ(moduleIR(*Blocked), BlockedBefore);
   EXPECT_EQ(Sources.Functions.at(kFunctionVA), Function);
   EXPECT_EQ(Blocked->getFunction("f"), Function);
+  ASSERT_EQ(Sources.Observations.size(), 3u);
+  EXPECT_EQ(Sources.Observations[0].Value, Slot);
+  EXPECT_EQ(Sources.Observations[1].Value, Load);
   const OptimizationResult Promoted =
       Pipeline::optimizeOrPromoteModule(*Blocked, &Sources);
   EXPECT_EQ(Sources.Functions.at(kFunctionVA), Blocked->getFunction("f"));
+  // The map follows the clone, including a deletion, a replacement and
+  // an instruction that survived storage promotion.
+  ASSERT_EQ(Sources.Observations.size(), 3u);
+  EXPECT_EQ(Sources.Observations[0].Value, nullptr);
+  EXPECT_EQ(Sources.Observations[1].Value,
+            llvm::ConstantInt::get(llvm::Type::getInt32Ty(Context), 7));
+  EXPECT_EQ(Sources.Observations[2].Value,
+            Blocked->getFunction("f")->getEntryBlock().getTerminator());
   EXPECT_EQ(Promoted.Stop, OptimizationStopReason::InputInvalid);
   EXPECT_TRUE(Promoted.Changed);
   EXPECT_NE(moduleIR(*Blocked), BlockedBefore);
@@ -918,9 +933,10 @@ TEST(ExceptionRewriteContract,
 
   // A failed post-transform check cannot reuse the module or its handles.
   auto Owned = llvm::CloneModule(*Module);
+  const std::string OwnedBefore = moduleIR(*Owned);
   EXPECT_EQ(tryOptimizeOwnedSourceModule(*Owned, nullptr, {}),
             OwnedSourceResult::Rebuild);
-  EXPECT_NE(moduleIR(*Owned), Before);
+  EXPECT_NE(moduleIR(*Owned), OwnedBefore);
 
   // Eliminating the constant-dead invoke changes the strict native counter.
   // The failed optimizer transaction must leave its input intact.
