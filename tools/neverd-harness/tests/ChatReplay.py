@@ -1120,7 +1120,8 @@ def optional_envelopes():
             pressure(c)
             c.ask(status="failed")
             assert c.state["queuePaused"] and c.usage["compactions"] == 0
-            assert "diagnostic-only" not in next(c.book.rglob("context.json")).read_text()
+            context = next(c.book.rglob("context.json"))
+            assert "diagnostic-only" not in context.read_text(encoding="utf-8")
     with case("missing_no_margin", capacity(final=59800) + [{}]) as c:
         pressure(c)
         c.ask(status="interrupted")
@@ -1169,8 +1170,13 @@ def saved_replies():
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
                 deadline = time.monotonic() + 8
                 while True:
-                    files = [p for p in c.book.rglob("conversation.json") if TAIL in p.read_text()]
-                    if files and (variant != "saved" or RULE in files[0].read_text()):
+                    files = [
+                        p for p in c.book.rglob("conversation.json")
+                        if TAIL in p.read_text(encoding="utf-8")
+                    ]
+                    if files and (
+                        variant != "saved" or RULE in files[0].read_text(encoding="utf-8")
+                    ):
                         break
                     assert time.monotonic() < deadline, "reply was not autosaved"
                     time.sleep(0.05)
@@ -1182,13 +1188,13 @@ def saved_replies():
                 c.close(crash=True)
                 context = path.with_name("context.json")
                 if variant == "damaged":
-                    context.write_text('{"version":')
+                    context.write_text('{"version":', encoding="utf-8")
                 if variant == "edited":
                     saved["messages"][-2]["text"] = "Edited elsewhere"
-                    path.write_text(json.dumps(saved))
+                    path.write_text(json.dumps(saved), encoding="utf-8")
                 if variant == "other_run":
                     saved["messages"][-1]["runId"] = saved["messages"][1]["runId"]
-                    path.write_text(json.dumps(saved))
+                    path.write_text(json.dumps(saved), encoding="utf-8")
                 if variant in ("different", "committed"):
                     state = json.loads(context.read_bytes())
                     if variant == "different":
@@ -1206,7 +1212,7 @@ def saved_replies():
                                 ],
                             )
                         )
-                    context.write_text(json.dumps(state))
+                    context.write_text(json.dumps(state), encoding="utf-8")
                 c.open()
                 c.reopen()
                 assert len(c.requests) == plan.index("hold_text") + 1
@@ -1216,7 +1222,7 @@ def saved_replies():
                 else:
                     assert not row.get("contextSkipped")
                 if variant == "damaged":
-                    assert context.read_text() == '{"version":'
+                    assert context.read_text(encoding="utf-8") == '{"version":'
                     continue
                 if variant == "saved":
                     assert (c.side if side else c.state)["draft"] == RULE
