@@ -3403,8 +3403,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Copier la configuration</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>Outils disponibles : %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>Outils répertoriés : %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3431,20 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Échec de la découverte. Vérifiez les sources actives et leurs autorisations.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>Passerelle uniquement. La liste directe de ce client n’est pas prise en charge.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Seule la passerelle a été vérifiée. Actualisez « neverd » dans %1 et refaites le test sans vous déconnecter.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Seule la passerelle a été vérifiée. Le centre d’outils ne gère pas cette inscription.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>Une connexion active utilisant cette inscription a demandé cette liste. Le client peut la filtrer.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Ouvre une fenêtre VS Code temporaire sans votre profil ni vos extensions.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

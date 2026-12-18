@@ -275,6 +275,24 @@ assert Path.home() != Path.cwd()
 """ + body, encoding="utf-8")
         path.chmod(0o700)
 
+    editor = """
+data = Path(sys.argv[sys.argv.index("--user-data-dir") + 1])
+extensions = Path(sys.argv[sys.argv.index("--extensions-dir") + 1])
+assert data.parent.resolve() == extensions.parent.resolve() == Path.cwd()
+assert "--disable-extensions" in sys.argv and "--use-inmemory-secretstorage" in sys.argv
+script = Path(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--extensionTestsPath=")))
+assert script.is_file() and (script.parent/"package.json").is_file()
+servers = json.loads((data/"User/mcp.json").read_bytes())["servers"]
+assert list(servers) == ["neverd"] and "env" not in servers["neverd"]
+(script.parent/"result.json").write_text(json.dumps(["docs__search"]))
+"""
+    executable("code", editor)
+    assert manage("test", "vscode") == {"scope": "client", "tools": tools[1:2]}
+    executable("code", editor.replace("docs__search", "unknown"))
+    assert manage("test", "vscode") == {"scope": "changed", "tools": []}
+    executable("code", 'emit(neverd=["math__square"])')
+    assert manage("test", "vscode") == {"scope": "client-failed", "tools": tools}
+
     executable("codex", """
 assert sys.argv[1:] == ["app-server"]
 config = (Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()
@@ -494,7 +512,7 @@ def check_clients(cli, root):
         assert manage("cancel-test") == {"cancelled": True}
         for name in ("omp", "opencode", "gemini", "copilot", "qwen"):
             assert manage("test", name) == {"scope": "not-installed", "tools": []}, name
-        assert manage("test", "vscode") == {"scope": "gateway", "tools": []}
+        assert manage("test", "kiro") == {"scope": "gateway", "tools": []}
         assert manage("test", "codex") == {"scope": "not-installed", "tools": []}
 
         def add(*args):
@@ -516,8 +534,49 @@ def check_clients(cli, root):
         assert manage("test", "claude-code") == {"scope": "not-installed", "tools": visible}
         if os.name != "nt":
             check_native_listing(manage, root, visible)
-        assert grants == (home / "tools.json").read_bytes()
-        add("disable", "docs")
+
+        # A successful list through this registration is live evidence, not
+        # confirmation of client-side filtering. Handshake alone is insufficient.
+        def session(name):
+            config = json.loads(Path(initial[name]["path"]).read_bytes())
+            server = config[groups[name]]["neverd"]
+            return tool_hub.gateway(server["command"], home, env={**env, **server["env"]})
+
+        gateway = {"scope": "gateway", "tools": visible}
+        listed = {"scope": "observed", "tools": visible}
+        if os.name != "nt":
+            # The editor stub now fails. A real live request is stronger
+            # evidence, but must not be reported as an editor API result.
+            with session("vscode") as request:
+                request("tools/list")
+                assert manage("test", "vscode") == listed
+            assert manage("test", "vscode")["scope"] == "client-failed"
+
+        for name in ("windsurf", "claude-desktop", "kiro"):
+            with session(name) as request:
+                assert manage("test", name) == gateway
+                assert len(request("tools/list")["tools"]) == len(visible)
+                assert manage("test", name) == listed
+                other = "kiro" if name == "windsurf" else "windsurf"
+                assert manage("test", other) == gateway
+            assert manage("test", name) == gateway
+
+        with session("kiro") as first:
+            first("tools/list")
+            with session("kiro") as second:
+                second("tools/list")
+            assert manage("test", "kiro") == listed
+            # An otherwise identical manual entry has no provenance.
+            path = Path(initial["kiro"]["path"])
+            original = path.read_bytes()
+            data = json.loads(original)
+            del data["mcpServers"]["neverd"]["env"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            assert manage("test", "kiro") == gateway
+            path.write_bytes(original)
+            assert grants == (home / "tools.json").read_bytes()
+            add("disable", "docs")
+            assert manage("test", "kiro") == {"scope": "gateway", "tools": visible[-1:]}
         assert manage("test", "kiro")["tools"] == visible[-1:]
         add("add-mcp", "bad", "--", sys.executable, "-B", tool_hub.SCRIPT, "--mcp", "invalid", root / "bad")
         add("grant", "bad", "external")

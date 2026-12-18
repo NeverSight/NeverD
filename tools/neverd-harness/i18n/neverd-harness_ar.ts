@@ -3403,8 +3403,8 @@ Notes, scripts and reports appear here.</source>
         <translation>نسخ الإعدادات</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>الأدوات المتاحة: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>الأدوات المدرجة: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3431,20 @@ Notes, scripts and reports appear here.</source>
         <translation>تعذّر جلب أدوات البوابة. تحقّق من المصادر المفعّلة وأذوناتها.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>تم التحقق من البوابة فقط. لا يتوفر جلب القائمة من هذا العميل مباشرة.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>تم التحقق من البوابة فقط. حدّث «neverd» في %1 وأعِد الاختبار مع إبقاء الاتصال مفتوحًا.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>تم التحقق من البوابة فقط. لا يدير مركز الأدوات هذا التسجيل.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>طُلِبت هذه القائمة عبر اتصال نشط يستخدم هذا التسجيل. قد يستبعد العميل بعض الأدوات.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>يفتح نافذة مؤقتة في VS Code من دون ملفك الشخصي أو إضافاتك.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

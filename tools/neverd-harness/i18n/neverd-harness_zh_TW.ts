@@ -3403,8 +3403,8 @@ Notes, scripts and reports appear here.</source>
         <translation>複製設定</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>可用工具：%1</translation>
+        <source>Tools listed: %1</source>
+        <translation>列出的工具：%1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3431,20 @@ Notes, scripts and reports appear here.</source>
         <translation>無法取得閘道工具。請檢查已啟用的來源和權限。</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>僅驗證了閘道。尚不支援直接讀取此用戶端的工具清單。</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>僅驗證了閘道。請在 %1 中重新整理「neverd」，保持連線後再次測試。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>僅驗證了閘道。此註冊項目不由工具中心管理。</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>使用此註冊項目的連線已要求這份清單，且仍在線上。用戶端可能會篩選部分工具。</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>將開啟暫時的 VS Code 視窗，不載入你的個人設定和擴充功能。</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

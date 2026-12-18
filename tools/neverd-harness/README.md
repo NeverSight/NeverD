@@ -1091,11 +1091,28 @@ the result.
   With only the bundled CLI, `gemini mcp list` checks connectivity
   (`health`). Harness ships its adapters as Qt resources, not the third-party
   runtimes. It never installs them on a user's behalf.
-- **Gateway only** (`gateway`): Kiro, VS Code, Windsurf and Claude Desktop.
-  The window also labels gateway results when only connectivity was
-  verified or a client probe is unavailable or fails. Gateway failure is
-  not an empty list. Check external grants and retest. Project policies
-  and client approvals still apply in real sessions.
+- **VS Code** (`client`): an ephemeral [extension test host](https://code.visualstudio.com/api/working-with-extensions/testing-extension)
+  opens a separate window with its own data and extensions directories.
+  A compatible `code` on `PATH` or the standard macOS app is required.
+  The version-dependent [start command](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/mcp/browser/mcpCommands.ts)
+  targets only `neverd`, without a trust prompt. Only names published by
+  [`vscode.lm.tools`](https://code.visualstudio.com/api/references/vscode-api#lm)
+  count. No extension is installed and no user profile is copied.
+- **Live list request** (`observed`): in [Kiro](https://kiro.dev/docs/mcp/usage/),
+  [Windsurf Cascade](https://docs.windsurf.com/windsurf/cascade/mcp) or
+  [Claude Desktop](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop),
+  refresh `neverd` or restart the client, keep the connection open and
+  test again. This also works if VS Code cannot report names. The client
+  handles its own sign-in. After a successful `tools/list` reply, the
+  gateway holds a per-process lock keyed by the Tool Center registration
+  and the full catalog. A matching live lock confirms the **outgoing**
+  list, not client identity, filtering, approval or invocation. No history
+  or login data is stored. Closing the connection or changing the catalog
+  invalidates the match. Manual registrations cannot supply this signal.
+- **Gateway only** (`gateway`): no matching live request. The window also
+  labels results when only connectivity was verified or a client probe is
+  unavailable or fails. Gateway failure is not an empty list. Check external
+  grants and retest. Project policies and client approvals still apply.
 
 All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running

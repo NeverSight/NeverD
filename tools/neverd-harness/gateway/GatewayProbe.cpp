@@ -11,6 +11,7 @@
 
 #include "GatewayProbe.h"
 
+#include "ClientListing.h"
 #include "Config.h"
 #include "ToolCommands.h"
 #include "client/HarnessProtocol.h"
@@ -53,6 +54,53 @@ QString geminiCore(const QString &exe) {
   return {};
 }
 
+QString codeExecutable() {
+  auto exe = QStandardPaths::findExecutable("code");
+#ifdef Q_OS_MACOS
+  // Use the app directly, not the CLI shim that delegates to Launch Services.
+  // Cancellation must only close the test instance, never the user's window.
+  if (exe.isEmpty())
+    exe = "/Applications/Visual Studio Code.app/Contents/MacOS/Code";
+  const auto bin = QFileInfo(exe).canonicalPath();
+  if (bin.endsWith("/Contents/Resources/app/bin"))
+    exe = QDir(bin).absoluteFilePath("../../../MacOS/Code");
+#elif defined(Q_OS_WIN)
+  if (exe.endsWith(".cmd", Qt::CaseInsensitive))
+    exe = QFileInfo(exe).dir().absoluteFilePath("../Code.exe");
+#endif
+  return QFileInfo(exe).isExecutable() ? QDir::cleanPath(exe) : QString{};
+}
+
+bool prepareEditor(const QTemporaryDir &home, QStringList &args) {
+  const auto probe = home.filePath("probe");
+  const auto script = probe + "/vscode.js";
+  QFile settings(home.filePath("data/User/settings.json"));
+  const QByteArray options = R"({
+    "workbench.startupEditor":"none", "update.mode":"none",
+    "telemetry.telemetryLevel":"off", "extensions.autoCheckUpdates":false,
+    "extensions.autoUpdate":false, "chat.mcp.discovery.enabled":{},
+    "chat.mcp.autostart":"never"
+  })";
+  if (!QDir().mkpath(probe) || !QDir().mkpath(home.filePath("extensions")) ||
+      !QFile::copy(":/harness/gateway/vscode-package.json",
+                   probe + "/package.json") ||
+      !QFile::copy(":/harness/gateway/vscode.js", script) ||
+      !settings.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+      settings.write(options) != options.size() || !settings.flush())
+    return false;
+  args = {"--user-data-dir", home.filePath("data"), "--extensions-dir",
+          home.filePath("extensions"), "--new-window", "--skip-welcome",
+          "--skip-release-notes", "--disable-extensions",
+          "--use-inmemory-secretstorage",
+          // Keep the workbench's deferred MCP discovery running when the
+          // user switches back to the Tool Center during startup.
+          "--disable-renderer-backgrounding",
+          "--disable-background-timer-throttling", "--disable-updates",
+          "--disable-telemetry", "--extensionDevelopmentPath=" + probe,
+          "--extensionTestsPath=" + script};
+  return true;
+}
+
 // The OpenCode tool endpoint only lists built-ins. This file provider is
 // the sole enabled model (including title generation). It echoes just the
 // MCP names OpenCode supplies to it, with no HTTP listener or inference.
@@ -93,6 +141,7 @@ void GatewayProbe::start(const QString &client, const QString &command,
                          std::function<void(QJsonObject)> done) {
   Client = client;
   Profile = profile;
+  Directory = arguments.last();
   Done = std::move(done);
   Deadline.start(plugin::limits::kDefaultActionTimeoutMs);
   Gateway.start(
@@ -168,9 +217,32 @@ void GatewayProbe::checkClient() {
     args = {"--headless", "--stdio", "--no-auto-update", "--no-auto-login",
             "--disable-builtin-mcps"};
   } else {
-    return finish("gateway");
+    const auto group = Client == "vscode" ? "servers" : "mcpServers";
+    const auto server = QJsonDocument::fromJson(Profile)
+                            .object()
+                            .value(group)
+                            .toObject()
+                            .value(kGatewayServerName)
+                            .toObject();
+    Registration = server.value("env")
+                       .toObject()
+                       .value(kGatewayRegistrationVar)
+                       .toString()
+                       .toUtf8();
+    if (Client != "vscode" || Tools.isEmpty())
+      return finish("gateway");
+    Check = Mode::Editor;
+    relative = "data/User/mcp.json";
+    // The temporary editor must not impersonate a user's open registration.
+    auto isolated = server;
+    isolated.remove("env");
+    Profile =
+        QJsonDocument(
+            QJsonObject{{group, QJsonObject{{kGatewayServerName, isolated}}}})
+            .toJson(QJsonDocument::Compact);
   }
-  auto exe = QStandardPaths::findExecutable(program);
+  auto exe = Check == Mode::Editor ? codeExecutable()
+                                   : QStandardPaths::findExecutable(program);
   if (exe.isEmpty())
     return finish("not-installed");
 
@@ -182,7 +254,8 @@ void GatewayProbe::checkClient() {
   // Keep the working directory outside the user profile. Otherwise a
   // user-level .cursor/mcp.json can also be read as project-local.
   const QDir profile(Home->filePath("profile"));
-  QFile file(profile.filePath(relative));
+  QFile file(Check == Mode::Editor ? Home->filePath(relative)
+                                   : profile.filePath(relative));
   if (!QDir().mkpath(QFileInfo(file).absolutePath()) ||
       !file.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
       file.write(Profile) != Profile.size() || !file.flush())
@@ -205,7 +278,17 @@ void GatewayProbe::checkClient() {
   for (const auto *key : {"TMPDIR", "TEMP", "TMP"})
     env.insert(key, Home->path());
   const auto script = Home->filePath(Client + ".mjs");
-  if (Client == "opencode") {
+  if (Check == Mode::Editor) {
+    if (!QDir().mkpath(profile.path()) || !prepareEditor(*Home, args))
+      return finish("client-failed");
+#ifdef Q_OS_LINUX
+    for (const auto *key :
+         {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"})
+      if (inherited.contains(key))
+        env.insert(key, inherited.value(key));
+#endif
+    Process.setStandardOutputFile(QProcess::nullDevice());
+  } else if (Client == "opencode") {
     env.insert("OPENCODE_DISABLE_AUTOUPDATE", "1");
     env.insert("OPENCODE_DISABLE_MODELS_FETCH", "1");
     env.insert("OPENCODE_CONFIG_CONTENT", openCodeConfig(script));
@@ -260,11 +343,18 @@ void GatewayProbe::checkClient() {
         a->flags |= CREATE_NO_WINDOW;
       });
 #endif
-  connect(&Process, &QProcess::errorOccurred, this,
-          [this](auto) { finish("client-failed"); });
+  connect(&Process, &QProcess::errorOccurred, this, [this](auto) {
+    if (Check == Mode::Editor)
+      readEditorResult();
+    finish("client-failed");
+  });
   connect(&Process, &QProcess::readyReadStandardOutput, this,
           &GatewayProbe::readOutput);
   connect(&Process, &QProcess::started, this, [this] {
+    if (Check == Mode::Editor) {
+      Process.closeWriteChannel();
+      return readEditorResult();
+    }
     if (Client == "codex")
       send({{"id", 1},
             {"method", "initialize"},
@@ -291,7 +381,26 @@ void GatewayProbe::checkClient() {
   Process.start(exe, args);
 }
 
+// Some editor builds keep the main process alive even after the extension
+// host exits. Only the atomic report from this test host is evidence.
+void GatewayProbe::readEditorResult() {
+  if (!Done)
+    return;
+  QFile report(Home->filePath("probe/result.json"));
+  if (!report.exists() && Process.state() != QProcess::NotRunning)
+    return QTimer::singleShot(kClientStatusPollMs, this,
+                              &GatewayProbe::readEditorResult);
+  if (!report.open(QIODevice::ReadOnly) || report.size() > wire::kMaxFrameBytes)
+    return finish("client-failed");
+  const auto result = QJsonDocument::fromJson(report.readAll());
+  if (!result.isArray() || result.array().isEmpty())
+    return finish("client-failed");
+  parseNames(result.array());
+}
+
 void GatewayProbe::completed(bool success) {
+  if (Check == Mode::Editor)
+    return readEditorResult();
   if (Check == Mode::Module) {
     // Libraries may log progress first. Only the adapter's final JSON
     // record, after a successful disconnect, is evidence.
@@ -567,7 +676,11 @@ void GatewayProbe::finish(const QString &scope) {
                        &QObject::deleteLater);
     Process.closeWriteChannel();
   }
+  const bool observed = (scope == "gateway" || scope == "not-installed" ||
+                         scope == "client-failed" || scope == "timeout") &&
+                        hasListing(Directory, Registration, Gateway.tools());
   std::exchange(Done, nullptr)(
-      {{"scope", scope}, {"tools", scope == "changed" ? QJsonArray{} : Tools}});
+      {{"scope", observed ? "observed" : scope},
+       {"tools", scope == "changed" ? QJsonArray{} : Tools}});
 }
 } // namespace neverd::harness

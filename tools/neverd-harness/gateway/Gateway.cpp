@@ -9,6 +9,7 @@
 
 #include "Gateway.h"
 
+#include "ClientListing.h"
 #include "ToolCommands.h"
 #include "bridge/Stdio.h"
 #include "client/HarnessProtocol.h"
@@ -20,6 +21,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
 #include <QUuid>
@@ -59,7 +61,7 @@ Json toolResult(const QJsonObject &data, bool mcp) {
 class Gateway final : public QObject {
 public:
   explicit Gateway(const QString &home)
-      : Home(home),
+      : Home(home), Registration(desktopRegistration()),
         Tools("gateway", QUuid::createUuid().toString(QUuid::WithoutBraces)) {}
 
   bool frame(const QByteArray &bytes) {
@@ -100,6 +102,8 @@ private:
     bool Mcp;
   };
   QString Home;
+  QByteArray Registration;
+  std::unique_ptr<QLockFile> Listing;
   NphTools Tools;
   State Current = State::New;
   std::map<std::string, Tool> Catalog;
@@ -119,12 +123,13 @@ private:
     });
   }
 
-  void post(const Json &message) {
+  void post(const Json &message, bool listing = false) {
     QByteArray bytes;
     try {
       bytes = QByteArray::fromStdString(
           transport::serializeJson(message, wire::kMaxFrameBytes - 1));
     } catch (const transport::Error &) {
+      listing = false;
       bytes = QByteArray::fromStdString(
           failure(message.at("id"), -32603,
                   "MCP response exceeds the frame limit")
@@ -132,10 +137,19 @@ private:
     }
     if (!writeStdio(bytes + '\n'))
       WriteFailed = true;
+    else if (listing && !Listing && !Registration.isEmpty())
+      Listing = holdListing(Home, Registration,
+                            QJsonDocument::fromJson(bytes)
+                                .object()
+                                .value("result")
+                                .toObject()
+                                .value("tools")
+                                .toArray());
   }
 
-  void reply(const Json &id, Json result) {
-    post({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}});
+  void reply(const Json &id, Json result, bool listing = false) {
+    post({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}},
+         listing);
   }
 
   void initialize(const Json &id, Json &params) {
@@ -145,6 +159,9 @@ private:
         !params["capabilities"].is_object() ||
         !params["clientInfo"].is_object())
       return post(failure(id, -32602, "Missing initialization parameters"));
+    // The Tool Center's own fresh discovery is never client evidence.
+    if (params["clientInfo"]["name"] == "neverd-harness")
+      Registration.clear();
     const auto version =
         params["protocolVersion"] == "2025-06-18" ? "2025-06-18" : "2025-11-25";
     Current = State::Preparing;
@@ -254,7 +271,7 @@ private:
       Json tools = Json::array();
       for (const auto &[name, tool] : Catalog)
         tools.push_back(tool.Listed);
-      return reply(id, {{"tools", std::move(tools)}});
+      return reply(id, {{"tools", std::move(tools)}}, true);
     }
     if (method == "tools/call")
       return call(id, params);
@@ -265,8 +282,8 @@ private:
 
 int runGateway(const QString &home) {
   // The client registration marker does not belong to downstream servers.
-  qunsetenv(kGatewayRegistrationVar);
   Gateway server(home);
+  qunsetenv(kGatewayRegistrationVar);
   return serveStdio(
       server,
       [&server](const QByteArray &frame) { return server.frame(frame); },

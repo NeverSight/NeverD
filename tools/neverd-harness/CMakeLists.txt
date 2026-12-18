@@ -43,7 +43,7 @@ install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/tomlplusplus)
 
 set(NEVERD_HARNESS_SOURCES
-  gateway/ClientRegistration.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
+  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   runtime/SessionUsage.cpp
@@ -87,7 +87,8 @@ qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
   bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
-  PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs)
+  PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs
+  gateway/vscode.js gateway/vscode-package.json)
 include(runtime/Monty.cmake)
 set_target_properties(neverd-harness PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

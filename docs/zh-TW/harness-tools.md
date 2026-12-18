@@ -66,7 +66,8 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 - **OpenCode** 將備妥的工具清單交給暫時的本機介面，只回傳工具名稱。若未取得名稱，改用 `mcp list` 確認連線。
 - **OMP（Oh My Pi）** 使用官方 MCP 模組。請確認 `PATH` 中有 `bun` 和 `omp`，且 `omp` 指向已安裝的 `@oh-my-pi/pi-coding-agent` 套件。只有獨立執行檔而沒有模組時，僅顯示閘道結果。
 - **Gemini CLI** 使用 Node.js 及與 CLI 安裝在一起的 `@google/gemini-cli-core`。缺少模組時，`mcp list` 只驗證連線，不確認工具名稱。
-- **Kiro、VS Code、Windsurf 和 Claude Desktop** 僅驗證閘道。
+- **VS Code** 會開啟暫時的視窗，使用獨立的設定檔和擴充功能目錄。Harness 只啟動 `neverd`，讀取 `vscode.lm.tools` 實際公布的工具名稱。需要相容的桌面版（`PATH` 中的 `code` 或 macOS 預設位置的應用程式）。
+- **Kiro、Windsurf（Cascade）和 Claude Desktop**：在平常使用的用戶端重新整理 `neverd` 或重新啟動用戶端，保持連線後再次測試。對於工具中心註冊的閘道，Harness 會檢查是否有仍在線上的連線要求過與目前相同的 `tools/list`。VS Code 無法列舉時也會這樣檢查。不會讀取或複製登入資訊。這只能確認閘道送出的清單，**不代表**用戶端篩選或核准後的工具清單。找不到相符的連線時，僅顯示閘道結果。
 
 無法驗證用戶端或驗證失敗時，介面會標示工具名稱來自閘道。若連線成功但清單為空，請檢查外部存取權後重新測試。實際工作階段仍受專案原則和用戶端核准設定限制。
 

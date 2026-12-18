@@ -33,6 +33,7 @@ public:
 private:
   void checkClient();
   void readOutput();
+  void readEditorResult();
   void receive(const QJsonObject &frame);
   void send(const QJsonObject &frame);
   void requestStatus();
@@ -44,14 +45,14 @@ private:
   void listed(const QSet<QString> &names);
   void finish(const QString &scope);
 
-  enum class Mode { Native, Module, Health };
+  enum class Mode { Native, Module, Health, Editor };
   Mode Check = Mode::Native;
   StdioMcpClient Gateway;
   std::unique_ptr<QTemporaryDir> Home;
   QProcess Process;
   QTimer Deadline;
-  QByteArray Profile, Output;
-  QString Client, Session;
+  QByteArray Profile, Output, Registration;
+  QString Client, Session, Directory;
   QJsonArray Tools;
   QJsonValue PendingTools;
   std::function<void(QJsonObject)> Done;

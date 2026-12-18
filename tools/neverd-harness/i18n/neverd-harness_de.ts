@@ -3403,8 +3403,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Konfiguration kopieren</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>Verfügbare Tools: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>Aufgelistete Tools: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3431,20 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Gateway-Abfrage fehlgeschlagen. Prüfen Sie aktive Quellen und Berechtigungen.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>Nur Gateway geprüft. Eine direkte Tool-Liste ist für diesen Client nicht integriert.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Nur das Gateway wurde geprüft. Aktualisieren Sie „neverd“ in %1 und testen Sie erneut, während die Verbindung besteht.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Nur das Gateway wurde geprüft. Diese Registrierung wird nicht vom Tool-Center verwaltet.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>Eine aktive Verbindung mit dieser Registrierung hat die Liste angefordert. Der Client kann sie filtern.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Öffnet ein temporäres VS Code-Fenster ohne Ihr Profil oder Ihre Erweiterungen.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

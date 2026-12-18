@@ -8,6 +8,7 @@
 /// --setup, it must never replace an existing endpoint or project settings.
 //===----------------------------------------------------------------------===//
 
+#include "ClientListing.h"
 #include "Config.h"
 #include "ToolCommands.h"
 #include "common/transport/Json.h"
@@ -15,6 +16,7 @@
 #include "platform/AppPaths.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -89,6 +91,15 @@ QString userConfig(const Client &client) {
     return QDir(home).filePath(client.Relative);
   const auto target = binmcp::setupClientNamed(client.Id);
   return QFileInfo(binmcp::setupConfigPath(target.value(), env)).filePath();
+}
+
+QByteArray registrationLabel(const QString &client, const QString &path,
+                             const QString &command,
+                             const QStringList &arguments) {
+  const auto identity = QStringList{client, path, command} + arguments;
+  return "v1-" + QCryptographicHash::hash(identity.join(QChar::Null).toUtf8(),
+                                          QCryptographicHash::Sha256)
+                     .toHex();
 }
 
 // A user may already have registered exactly this endpoint. Only new Tool
@@ -336,6 +347,26 @@ std::optional<QByteArray> readConfig(const QString &path) {
 }
 } // namespace
 
+QByteArray desktopRegistration() {
+  const auto marker = qgetenv(kGatewayRegistrationVar);
+  if (marker.isEmpty())
+    return {};
+  // Reuse registration provenance without opening anyone's client settings.
+  // Isolated test profiles do not belong to the user's desktop registration.
+  for (const auto &client : Clients) {
+    const QString id = client.Id;
+    if (id != "kiro" && id != "vscode" && id != "windsurf" &&
+        id != "claude-desktop")
+      continue;
+    const auto label = registrationLabel(
+        id, userConfig(client), QCoreApplication::applicationFilePath(),
+        QCoreApplication::arguments().mid(1));
+    if (marker == label || marker == label + "-group")
+      return marker;
+  }
+  return {};
+}
+
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
                                 const QStringList &arguments,
@@ -368,12 +399,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     entry.Command = command.toStdString();
     for (const auto &arg : arguments)
       entry.Arguments.push_back(arg.toStdString());
-    const auto identity = QStringList{client, path, command} + arguments;
     entry.Label =
-        "v1-" + QCryptographicHash::hash(identity.join(QChar::Null).toUtf8(),
-                                         QCryptographicHash::Sha256)
-                    .toHex()
-                    .toStdString();
+        registrationLabel(client, path, command, arguments).toStdString();
     const auto state = target->Format == Syntax::Toml
                            ? entry.tomlEntry(original->toStdString())
                            : entry.json(original->toStdString(), *target);
