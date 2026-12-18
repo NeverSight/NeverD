@@ -248,13 +248,17 @@ find() { return 0; }
             "Backends/KernelFileObjectExecution.OriginalBufferedNativeFileTransfers",
             "Backends/KernelIntegerFormattingExecution.OriginalImportsAndLookupPreserveAllValueBits",
         )
-        variants = ("whpLegacyPreferred", "whpLegacyRebased",
-                    "whpCheckedPreferred", "whpCheckedRebased")
-        selected = {f"{method}/{variant}" for method in methods for variant in variants}
+        wdk = "Backends/KernelIntegerFormattingExecution.GenuineWdkCallsPreserveAllValueBits"
+        variants = ("LegacyPreferred", "LegacyRebased", "CheckedPreferred", "CheckedRebased")
+        selected = {f"{method}/whp{variant}" for method in methods for variant in variants}
+        genuine = {f"{wdk}/kvm{variant}" for variant in variants}
         neighbors = {
-            f"{method}/{backend}LegacyPreferred"
-            for method in methods for backend in ("unicorn", "kvm", "hvf")
-        } | {name + "Extra" for name in selected} | {
+            f"{method}/{backend}{variant}"
+            for method in (*methods, wdk)
+            for backend in ("unicorn", "kvm", "hvf", "whp")
+            for variant in variants
+        } - selected - genuine
+        neighbors |= {name + "Extra" for name in selected | genuine} | {
             "Other/KernelFileObjectExecution.OriginalBufferedNativeFileTransfers/whpLegacyPreferred",
             "Backends/KernelFileObjectExecution.OriginalDriverQueriesBufferedFileInformation/whpLegacyPreferred",
         }
@@ -262,7 +266,7 @@ find() { return 0; }
             with self.subTest(annotated=annotated), tempfile.TemporaryDirectory(
                     prefix="neverd-driver-batch-policy-") as directory:
                 root = Path(directory)
-                original = sorted(selected | neighbors)
+                original = sorted(selected | genuine | neighbors)
                 names = [name + ("  # GetParam() = bytes" if annotated else "")
                          for name in original]
                 source = ""
@@ -284,7 +288,10 @@ find() { return 0; }
                 for test in tests:
                     name = test["name"].split("  # GetParam() = ", 1)[0]
                     props = {p["name"]: p["value"] for p in test["properties"]}
-                    if name in selected:
+                    if name in genuine:
+                        # Two WDK builds, two schedulers and two entry modes.
+                        self.assertEqual(props["TIMEOUT"], 2 * 2 * 2 * 30 + 30)
+                    elif name in selected:
                         guest_allowance = 18 * 5 if "FileObject" in name else 4 * 30
                         self.assertGreater(props["TIMEOUT"], guest_allowance)
                         self.assertLessEqual(props["TIMEOUT"], 180)
