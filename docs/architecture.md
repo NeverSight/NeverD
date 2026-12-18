@@ -18650,10 +18650,12 @@ merge proved forwarded regparm inputs before the nonstandard register
 suffix even when EBP is not an input. Never insert an unused register
 to close a gap in that sparse layout.
 
-When a linked kernel callee is omitted from a selection, a libc name
-obtained by stripping underscores cannot override its recovered arity.
-For example, `__sched_setaffinity` takes two pointers rather than the
-three arguments of the user-space wrapper.
+Whether a linked kernel callee is selected or not, a libc name obtained
+by stripping underscores cannot override its recovered arity. For
+example, `__sched_setaffinity` takes two pointers, while
+`__sched_setscheduler` needs four arguments, not the three of the
+user-space wrapper. On i386, preserve the verified stack tail after
+the regparm prefix even when only the call-info record carries it.
 
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,

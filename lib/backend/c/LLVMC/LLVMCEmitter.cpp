@@ -527,8 +527,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       const std::string Spelled =
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
-          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format) ||
+          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
+      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
                         SpelledCopy ||
                         (libc::libcPrototype(CName, Opts.Format) &&
                          ImportCNames.count(CName.str()));

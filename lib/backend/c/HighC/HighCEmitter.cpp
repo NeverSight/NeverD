@@ -495,7 +495,7 @@ void HighCWriter::prepareFunctionIdentifiers(
     if (Stem.empty())
       Stem = RenderedName.str();
     Stem = canonicalizeCProjectionIdentifier(Stem, "nd_function");
-    if (Func.Entry && (copiesHeaderRoutine(Stem, Opts.Format) ||
+    if (Func.Entry && (copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) ||
                        libraryDeclaresDefinition(Func))) {
       Stem += "_" + llvm::utohexstr(Func.Entry);
       HeaderRoutineCopies.insert(&Func);

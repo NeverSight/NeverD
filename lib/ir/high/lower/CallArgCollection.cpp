@@ -1658,7 +1658,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   if (Policy && Policy->FillUnwrittenParams && CurMed && !SummarizedCallee)
     Policy->FillUnwrittenParams(Ctx, Hinted.size(), SelfCall, OwnParamCount);
 
-  auto BoundKnownCalleeArity = [&](std::vector<ExprPtr> Collected) {
+  auto BoundKnownCalleeArity = [&](std::vector<ExprPtr> Collected,
+                                   bool InternalRegparm = false) {
     if (CallIdx >= Ops.size())
       return Collected;
     if (PassesOwnSignature)
@@ -1706,8 +1707,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           Image ? getTargetRegInfo(Image->Arch).PointerSize : 0);
       // A linked kernel routine can share a name with a libc API
       // without sharing its signature. Keep the callee's measured inputs.
-      if (!Arity || (SummarizedCallee && Scan.CalleeInImage && Image &&
-                     isLinuxKernelTypeImage(*Image)))
+      // i386 records the regparm prefix and stack tail in MedCallInfo,
+      // not necessarily in the operation's register summary.
+      if (!Arity ||
+          ((SummarizedCallee || InternalRegparm) && Scan.CalleeInImage &&
+           Image && isLinuxKernelTypeImage(*Image)))
         return Collected;
       N = static_cast<size_t>(std::max(0, Arity->IntArgs) +
                               std::max(0, Arity->FpArgs));
@@ -1995,7 +1999,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
                K < FromABI.size();
                ++K)
             FromABI[K] = HighExpr::makeUndef(TRI.PointerSize);
-        return BoundKnownCalleeArity(std::move(FromABI));
+        return BoundKnownCalleeArity(
+            std::move(FromABI), CompleteSetup && Convention &&
+                                    Convention->RegparmOnlyForInternalCalls &&
+                                    CI->IntegerRegisterArgCount > 0 &&
+                                    !Call.SourceCallHint);
       }
     }
   }

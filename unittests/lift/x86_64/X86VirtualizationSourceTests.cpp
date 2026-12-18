@@ -5108,6 +5108,40 @@ TEST(X86LinuxKernelSource, I386ForwardedHighWordIsNotCallScratch) {
   });
 }
 
+TEST(X86LinuxKernelSource, LinkedKernelCallsKeepTheirFourthArgument) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    // The host sched_setscheduler prototype has three parameters. This
+    // image's helper reads one more, from the stack under regparm(3).
+    auto I = A == Arch::X86
+                 ? image(A, BinaryFormat::ELF,
+                         {0x6a, 13, 0xb8, 7,    0,    0,    0, 0xba, 9,
+                          0,    0,  0,    0xb9, 11,   0,    0, 0,    0xe8,
+                          4,    0,  0,    0,    0x83, 0xc4, 4, 0xc3, 1,
+                          0xd0, 1,  0xc8, 3,    0x44, 0x24, 4, 0xc3})
+                 : image(A, BinaryFormat::ELF,
+                         {0xbf, 7,    0,    0, 0,    0xbe, 9,    0,    0,
+                          0,    0xba, 11,   0, 0,    0,    0xb9, 13,   0,
+                          0,    0,    0xe8, 1, 0,    0,    0,    0xc3, 0x89,
+                          0xf8, 1,    0xf0, 1, 0xd0, 1,    0xc8, 0xc3});
+    I.Symbols.front().Size = 26;
+    I.addSymbol("__sched_setscheduler", Entry + 26, 9, true).Origin =
+        NameOrigin::Stated;
+    for (va_t Extra : {InvalidVA, Entry + 26})
+      checkKernelProjection(
+          I,
+          [A](const MedFunc &F, llvm::StringRef C) {
+            if (A == Arch::X86) {
+              ASSERT_EQ(F.CallInfos.size(), 1u);
+              ASSERT_EQ(F.CallInfos.front().Args.size(), 4u) << C.str();
+            }
+            EXPECT_TRUE(C.contains("(7, 9, 0xB, 0xD)")) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Extra);
+  }
+}
+
 TEST(X86LinuxKernelSource, I386LinkedCArgumentsExcludeScratchRegisters) {
   for (const char *Name : {"wp_page_copy", "__sched_setaffinity",
                            "blk_rq_append_bio", "icmp_build_probe"}) {
