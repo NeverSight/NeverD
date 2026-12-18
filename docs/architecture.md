@@ -10068,7 +10068,11 @@ template arguments and explicit ABI arguments remain visible. DWARF record
 identities supply type spellings, not guessed layouts or implicit member-call
 conventions. Overloads that C numbers apart (`f` and `f_2`) read by their one
 C++ name, each linking its own symbol; two functions of one symbol, or a
-function and an object of one name, keep their C identifiers. C declares a
+function and an object of one name, keep their C identifiers. The MSVC
+functions a unit calls under one C name merge into one declaration, unless
+their calls return floats of different widths, as the float and double
+instances of one template do: one declaration cannot return both, so each
+takes a name of its own. C declares a
 record by the last component of its C++ name (`std::__ndk1::__sp_mut` is
 `__sp_mut`), which the C++ view names back, and spells one whose name a
 function of the unit or of the C library has by its tag (`struct stat`,

@@ -3171,6 +3171,10 @@ definition where its identifier is another, and a C function to take no label.
 whose caller names its definitions itself, as the Objective-C source
 projection does (`CEmitterOptions::LinkDefinitionsByImageSymbol` off), to
 take no label, and a unit with the default to take one.
+`CSymbolNames.MsvcInstancesOfDifferentFloatResultsKeepTheirOwnNames`
+requires the float and double instances of one MSVC template a unit calls to
+take two names, each linking its own symbol, and two instances whose calls
+agree to keep one.
 `CSymbolNames.ASelectedDefinitionKeepsItsSymbolBesideItsCleanup` checks
 that a single-function HighC unit keeps the requested function's original
 link name when its native EH cleanup also has a definition in that unit.

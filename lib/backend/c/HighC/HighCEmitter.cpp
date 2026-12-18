@@ -524,9 +524,11 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   // `QDomNodeList_ctor`), instances of one Rust generic, Go and GCC names
   // with punctuation.  Each symbol of such a stem takes its own identifier,
   // in encounter order after a symbol that is its own identifier.  MSVC
-  // stems merge, as the MSVC rules want.
+  // stems merge, as the MSVC rules want, unless the functions they merge
+  // return floats of different widths.
   std::map<std::string, std::vector<std::string>> SymbolsByStem;
   std::map<std::string, std::set<std::string>> SourcesBySymbol;
+  std::map<std::string, std::set<uint16_t>> FloatWidthsBySymbol;
   ImageHeaderSymbols.clear();
   HighExprSet Calls;
   std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
@@ -571,6 +573,8 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     if (!llvm::is_contained(Symbols, Symbol))
       Symbols.push_back(Symbol);
     SourcesBySymbol[Symbol].insert(SourceName);
+    if (Expr->Type && Expr->Type->Kind == NdTypeKind::Float)
+      FloatWidthsBySymbol[Symbol].insert(Expr->Type->Size);
   };
   for (const auto &Func : Funcs)
     walkStmts(Func.Body,
@@ -590,7 +594,18 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     SourcesBySymbol[Symbol].insert(SourceName);
   }
   for (auto &[Stem, Symbols] : SymbolsByStem) {
-    if (llvm::none_of(Symbols,
+    // One declaration types every call to its identifier.  Distinct
+    // functions an MSVC stem merges whose calls return floats of different
+    // widths, as the float and double instances of one template do, keep
+    // identifiers of their own.
+    std::set<uint16_t> FloatWidths;
+    for (const std::string &Symbol : Symbols)
+      if (const auto Widths = FloatWidthsBySymbol.find(Symbol);
+          Widths != FloatWidthsBySymbol.end())
+        FloatWidths.insert(Widths->second.begin(), Widths->second.end());
+    const bool FloatsDiffer = Symbols.size() > 1 && FloatWidths.size() > 1;
+    if (!FloatsDiffer &&
+        llvm::none_of(Symbols,
                       [&](const std::string &Symbol) {
                         return ImageHeaderSymbols.count(Symbol);
                       }) &&
