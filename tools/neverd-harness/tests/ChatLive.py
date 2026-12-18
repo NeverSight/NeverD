@@ -353,6 +353,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             timeoutSeconds=TIMEOUT,
             effort=c.state["modelSettings"].get("reasoningEffort") or "server-default",
             case=name,
+            fault="cutoff" if last else name,
+            repeat=1,
             status=row["status"],
             draftRestored=c.state.get("draft") == prompt,
             passed=bool(good and exact),

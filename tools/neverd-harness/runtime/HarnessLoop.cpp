@@ -126,12 +126,6 @@ QByteArray fileReadFact(const QString &label, const QString &id,
   return line + '\n';
 }
 
-QString historicalRequest(const QString &prompt) {
-  return "Earlier user request, preserved verbatim as historical context; "
-         "later corrections take precedence. Continue the latest task:\n" +
-         prompt;
-}
-
 // Project only the model-facing copy. The audit log and evidence store retain
 // the full receipts, including URLs and individual pagination metadata.
 QJsonObject compactToolResult(const QString &tool, QJsonObject result) {
@@ -331,6 +325,39 @@ QString bindResultField(plugin::Json &value, const plugin::Json *declaredValue,
   }
 }
 } // namespace
+QString HarnessLoop::historicalRequest(const QString &prompt) {
+  return "Earlier user request, preserved verbatim as historical context; "
+         "later corrections take precedence. Continue the latest task:\n" +
+         prompt;
+}
+
+// Only an append may change a prepared source. Re-evaluate the exact cut
+// and the final wire size with the new tail before committing it.
+bool PreparedChat::matches(const QJsonObject &context) {
+  if (Source == context)
+    return true;
+  auto previous = Source, current = context;
+  const auto prefix = previous.take("groups").toArray();
+  const auto groups = current.take("groups").toArray();
+  if (prefix.isEmpty() || groups.size() <= prefix.size())
+    return false;
+  for (const auto key : {"usage", "chatInputHash"}) {
+    previous.remove(key);
+    current.remove(key);
+  }
+  if (previous != current ||
+      !std::equal(prefix.constBegin(), prefix.constEnd(), groups.constBegin()))
+    return false;
+  for (qsizetype i = prefix.size(); i < groups.size(); ++i) {
+    const auto group = groups[i].toObject();
+    if (!group["plainChat"].toBool() || group["requestOnly"].toBool() ||
+        group["answer"].toString().isEmpty())
+      return false;
+    Retained.append(group);
+  }
+  return true;
+}
+
 QJsonObject HarnessLoop::publicHistory(const ModelProfile &profile,
                                        const QJsonArray &messages) {
   // A later checkpoint can mention events after the cut. Reconstruct from
@@ -450,6 +477,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         turn.Output.first().toObject()["reasoning_content"].isString())
       RebuiltThinkingReply = true;
     if (turn.UnfinishedTextStream && chatReply) {
+      StopReason = "stream";
       // Some Responses gateways supply the last public part only on
       // response.failed. Never replace already displayed text on a mismatch.
       if (turn.TextOnly && turn.Text.startsWith(StreamedText) &&
@@ -468,6 +496,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       if (turn.Text.startsWith(StreamedText) &&
           turn.Text.size() > StreamedText.size())
         appendText(turn.Text.mid(StreamedText.size()));
+      StopReason = "stream";
       const auto reason = turn.Interrupted == ModelTurn::Interruption::Resources
                               ? tr("The service ran out of resources. You can "
                                    "continue in this chat.")
@@ -489,6 +518,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         if (audit({{"kind", "empty_reply_retry"}}))
           QTimer::singleShot(0, this, &HarnessLoop::next);
       } else {
+        StopReason = "no_answer";
         rejectInput(tr("No visible answer. You can resend your question."));
       }
       return;
@@ -600,6 +630,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
       }
+      if (turn.TimedOut)
+        StopReason = "timeout";
       finishModelFailure(turn.Text, turn.Error, turn.OutputLimited);
       return;
     }
@@ -669,6 +701,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
 }
 
 void HarnessLoop::rejectInput(const QString &reason) {
+  if (reason.isEmpty() || RecoveringOverflow)
+    StopReason = "context_limit";
   // Keep the rejected question in the transcript, not in future model
   // inputs. The composer can restore it unless the user is already typing.
   if (PendingSteers.isEmpty() && StreamedText.isEmpty())
@@ -853,6 +887,7 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     if (ContinuationPrefix.isEmpty() && StreamedText.trimmed().isEmpty() &&
         turn.Text.trimmed().isEmpty()) {
       StreamedText.clear();
+      StopReason = "no_answer";
       rejectInput(tr("No visible answer. You can resend your question."));
       return false;
     }
@@ -1584,6 +1619,7 @@ QString HarnessLoop::submitResult(const plugin::Json &result,
 }
 
 void HarnessLoop::finishChatTimeout(bool unfinishedText) {
+  StopReason = "timeout";
   complete(
       {},
       tr("This reply reached its time limit. You can continue in this chat."),
@@ -1593,6 +1629,7 @@ void HarnessLoop::finishChatTimeout(bool unfinishedText) {
 }
 
 void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
+  StopReason = "output_limit";
   // Some providers send the last text in the terminal event, not a delta.
   if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
     appendText(text.mid(StreamedText.size()));
@@ -1686,6 +1723,15 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
   PlainChat = AllowTextContinuation || CompactOnly;
   TextOnlyTrial =
       PlainChat && qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_TEXT_ONLY");
+  // Replay experiments only: never change a live route or a saved profile.
+  if (TextOnlyTrial && Profile.endpoint().host() == "127.0.0.1" &&
+      Profile.deepSeekFamily()) {
+    const auto arm = qEnvironmentVariable("NEVERD_HARNESS_CHAT_POLICY");
+    if (arm == "earlier")
+      Profile.Trial = ModelProfile::ChatTrial::Earlier;
+    else if (arm == "retention")
+      Profile.Trial = ModelProfile::ChatTrial::Retention;
+  }
   if (AllowTextContinuation && Profile.deepSeekChat()) {
     const auto arm = qEnvironmentVariable("NEVERD_HARNESS_CHAT_PREFIX");
     if (arm == "control" || arm == "reuse")
@@ -1734,7 +1780,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     }
     Prepared.Source = previous;
   } else if (!Prepared.Summary.isEmpty()) {
-    if (!PlainChat || Prepared.Source != previous)
+    if (!PlainChat || !Prepared.matches(previous))
       Prepared = {};
     Prepared.Source = {};
   }
@@ -2128,9 +2174,10 @@ void HarnessLoop::next() {
     if (estimate > Profile.ContextTokens - Profile.OutputTokens ||
         (RetryingEmpty && Budget->TokenLimit > 0 &&
          estimate >= Budget->TokenLimit - Budget->Tokens - Budget->Reserved)) {
-      if (RetryingEmpty)
+      if (RetryingEmpty) {
+        StopReason = "no_answer";
         rejectInput(tr("No visible answer. You can resend your question."));
-      else
+      } else
         finishModelFailure({}, {}, true);
       return;
     }
@@ -2340,10 +2387,11 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       (shrink ? std::min(basis, CompactBeforeEstimate) : basis) *
           model_limits::kCompactTargetPercent / 100 -
       (shrink ? 0 : Profile.compactionOutputTokens());
+  const int reserved = Profile.Trial == ModelProfile::ChatTrial::Retention
+                           ? model_limits::kTrialUserPercent
+                           : model_limits::kCompactUserPercent;
   const qint64 nativeBudget =
-      PastGroups.isEmpty()
-          ? target
-          : target * (100 - model_limits::kCompactUserPercent) / 100;
+      PastGroups.isEmpty() ? target : target * (100 - reserved) / 100;
   const auto range = [](const QJsonArray &items, qsizetype begin,
                         qsizetype end) {
     QJsonArray result;
@@ -2421,8 +2469,13 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                         {"requestOnly", true},
                         {"items", QJsonArray{ProviderCodec::message(
                                       "user", historicalRequest(prompt))}}};
-    if (PastGroups[i - 1].toObject()["plainChat"].toBool())
+    const auto original = PastGroups[i - 1].toObject();
+    if (original["plainChat"].toBool()) {
       request["plainChat"] = true;
+      for (const auto id : {"runId", "messageId"})
+        if (original.contains(id))
+          request[id] = original[id];
+    }
     candidate.prepend(request);
     for (const auto &group : RetainedGroups)
       candidate.append(group);
@@ -2451,11 +2504,13 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                   "request was sent."));
     return;
   }
+  SummarizedGroups = groupsFrom;
   Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
   // Reuse only for the very same history cut. In particular a larger
   // incoming question can leave less room for verbatim user requests.
   if (!PrepareOnly && !Prepared.Summary.isEmpty() && !forReplay &&
       !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
+      Prepared.Summarized == groupsFrom &&
       Prepared.Retained == RetainedGroups) {
     CompactSummary = Prepared.Summary;
     CompactSource.clear();
@@ -2641,6 +2696,7 @@ void HarnessLoop::compactNext() {
     if (PrepareOnly) {
       Prepared.Summary = CompactSummary;
       Prepared.Retained = RetainedGroups;
+      Prepared.Summarized = SummarizedGroups;
       complete({});
       return;
     }
@@ -2675,6 +2731,14 @@ void HarnessLoop::compactNext() {
     Usage.Compacting = false;
     DeferredForRepair = false;
     ++Usage.Compactions;
+    // The branch marker includes the retained suffix. The summary itself
+    // only covers the prefix sent to the summarizer.
+    if (PlainChat && SummarizedGroups > 0) {
+      const auto last = oldGroups[SummarizedGroups - 1].toObject();
+      Usage.SummaryThroughId =
+          last["runId"].toString(last["messageId"].toString());
+    } else if (!PlainChat)
+      Usage.SummaryThroughId.clear();
     // Imported public text has a message identity but no link to a run.
     if (PlainChat && !oldGroups.isEmpty()) {
       const auto last = oldGroups.last().toObject();

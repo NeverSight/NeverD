@@ -649,6 +649,11 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
             if (totals.Reasoning && !totals.ReasoningIncomplete)
               TurnUsage["reasoningTokens"] = totals.Reasoning;
             if (PlainTurn) {
+              if (!compactOnly() && (cancelled || !error.isEmpty()))
+                TurnUsage["stopReason"] = cancelled ? QString("cancelled")
+                                          : Root->StopReason.isEmpty()
+                                              ? QString("failed")
+                                              : Root->StopReason;
               auto phases = totals.Phases.toJson();
               if (!compactOnly() && !phases.contains("firstTextMs") &&
                   !text.isEmpty() && error.isEmpty() && !cancelled)

@@ -213,6 +213,8 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
     result["textOnlyHistory"] = true;
   if (!BeforeTurnId.isEmpty())
     result["beforeTurnId"] = BeforeTurnId;
+  if (!SummaryThroughId.isEmpty())
+    result["summaryThroughId"] = SummaryThroughId;
   if (Measured && CacheReported)
     result["cacheReported"] = true;
   if (Measured && EstimatedInput)
@@ -248,6 +250,7 @@ bool ContextUsage::restore(const QJsonObject &value) {
   candidate.Estimated = value["estimated"].toBool();
   candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
   candidate.BeforeTurnId = value["beforeTurnId"].toString();
+  candidate.SummaryThroughId = value["summaryThroughId"].toString();
   candidate.CacheReported = value["cacheReported"].toBool() &&
                             candidate.Measured &&
                             candidate.Cached <= candidate.Input;

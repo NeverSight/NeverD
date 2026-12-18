@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>次のメッセージのコンテキスト</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>要約なし</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>メッセージ %1 までの要約</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>要約範囲は不明です</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>反映された編集</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>保持された過去のリクエスト</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>履歴のみ</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>ストリームが中断されました</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>タイムアウト</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>表示できる回答なし</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>コンテキスト上限</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>出力上限</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>前回の停止理由：%1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>続けるにはメッセージを送信してください。</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>分岐をプレビュー</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

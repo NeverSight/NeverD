@@ -198,6 +198,7 @@ public:
   void createSideChatFromSelection(const QString &text);
   void cancelRun();
   bool createSideChat();
+  QVariantMap previewNextContext(bool side);
   QVariantMap previewBranch(const QString &id, bool side);
   bool branchFromMessage(const QString &id, bool side, const QString &revision);
   bool selectSideChat(const QString &id);

@@ -237,10 +237,16 @@ bool ProviderCodec::feed(const QByteArray &bytes,
     if (line.isEmpty()) {
       if (!EventData.isEmpty()) {
         EventData.chop(1);
-        if (!event(EventData, delta))
+        if (LastSequence >= 0 && (Completed || !StopReason.isEmpty())) {
+          // Reject contradictory terminal frames already in this read, but
+          // tolerate a gateway's trailing compatibility marker.
+          if (EventData != "[DONE]")
+            return inconsistentStream();
+        } else if (!event(EventData, delta) &&
+                   (LastSequence < 0 || StopReason.isEmpty()))
           return false;
         EventData.clear();
-        if (Completed)
+        if (Completed && LastSequence < 0)
           return true;
       }
     } else if (line == ": keep-alive") {
@@ -256,6 +262,43 @@ bool ProviderCodec::feed(const QByteArray &bytes,
     }
   }
   return Error.isEmpty();
+}
+
+bool ProviderCodec::inconsistentStream() {
+  Error = "Inconsistent response stream; no tool calls were executed.";
+  MalformedResponse = true;
+  Completed = false;
+  StopReason.clear();
+  Final = {};
+  return false;
+}
+
+bool ProviderCodec::matchesPublicText(const QJsonObject &response) const {
+  // Terminal-only replies are legal. Some gateways also omit unfinished
+  // public items from a length stop. Never replace a visible draft by a
+  // different final message, or reinterpret a conflict as a length stop.
+  if (Text.isEmpty() || NonTextOutput)
+    return true;
+  qsizetype matched = 0;
+  for (const auto &item : response["output"].toArray()) {
+    const auto block = item.toObject();
+    if (block["type"] != "message")
+      continue;
+    for (const auto &part : block["content"].toArray()) {
+      const auto content = part.toObject();
+      if (content["type"] != "output_text")
+        continue;
+      const auto text = content["text"].toString();
+      // A gateway can deliver the suffix only in the terminal snapshot.
+      const auto overlap = std::min(Text.size() - matched, text.size());
+      if (QStringView(Text).sliced(matched, overlap) !=
+          QStringView(text).first(overlap))
+        return false;
+      matched += overlap;
+    }
+  }
+  return matched == Text.size() ||
+         (!matched && response["status"] == "incomplete");
 }
 
 bool ProviderCodec::event(const QByteArray &data,
@@ -280,6 +323,27 @@ bool ProviderCodec::event(const QByteArray &data,
   }
   const auto obj = document.object();
   const QString type = obj["type"].toString();
+  if (Protocol == ModelProtocol::Responses &&
+      (LastSequence >= 0 || obj.contains("sequence_number"))) {
+    // Numbering is scoped to one HTTP response. Gateways may omit it
+    // entirely. Never deduplicate text by value: repeated words are valid.
+    const auto n = obj["sequence_number"].toInteger(-1);
+    if (n < 0 || (LastSequence < 0 && ProgressEvents) ||
+        (LastSequence >= 0 && (n <= LastSequence || n - LastSequence != 1)))
+      return inconsistentStream();
+    LastSequence = n;
+    if (type == "response.completed" || type == "response.incomplete" ||
+        type == "response.failed") {
+      const auto response = obj["response"].toObject();
+      Usage = response["usage"].toObject();
+      if (type != "response." + response["status"].toString() ||
+          (type == "response.completed" &&
+           response["incomplete_details"].isObject()) ||
+          (type != "response.failed" &&
+           (response["error"].isObject() || !matchesPublicText(response))))
+        return inconsistentStream();
+    }
+  }
   if (obj.contains("error")) {
     Final = obj;
     const auto error = obj["error"].toObject();
@@ -307,9 +371,12 @@ bool ProviderCodec::event(const QByteArray &data,
         type == "response.reasoning_text.delta" ||
         type == "response.custom_tool_call_input.delta")
       StreamedBytes += obj["delta"].toString().toUtf8().size();
-    if (type == "response.output_text.delta")
-      delta(obj["delta"].toString());
-    else if (type == "response.completed") {
+    if (type == "response.output_text.delta") {
+      const auto part = obj["delta"].toString();
+      if (LastSequence >= 0)
+        Text += part;
+      delta(part);
+    } else if (type == "response.completed") {
       Final = obj["response"].toObject();
       Completed = true;
     } else if (type == "response.failed" || type == "response.incomplete") {

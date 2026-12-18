@@ -192,7 +192,12 @@ ColumnLayout {
                     elide: Text.ElideRight
                 }
                 OutputRateLabel { session: view.chat }
-                ContextMeter { usage: view.chat ? view.chat.contextUsage : ({}); sessionBackend: view.backend }
+ContextMeter {
+                    usage: view.chat ? view.chat.contextUsage : ({})
+                    sessionBackend: view.backend
+                    sideContext: true
+                    onBranchRequested: id => messageList.previewBranch(id)
+                }
                 ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                 ActionButton {
                     primary: true

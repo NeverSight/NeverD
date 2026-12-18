@@ -95,6 +95,8 @@ public:
 
 private:
   bool exceed(qint64 limit);
+  bool inconsistentStream();
+  bool matchesPublicText(const QJsonObject &response) const;
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
@@ -102,6 +104,7 @@ private:
   QString Error, StopReason;
   QJsonObject Final, Usage;
   QString Text, Reasoning;
+  qint64 LastSequence = -1;
   QMap<int, QJsonObject> Blocks;
   QMap<int, QString> Arguments;
   bool Completed = false;

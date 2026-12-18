@@ -447,7 +447,11 @@ request. The conversation and its Markdown export mark changed messages
 Only edit an idle chat's own messages, not inherited snapshots, goal rounds
 or steering inputs. A retained edited turn supplies its public question and
 answer to future requests instead of replaying the original tool exchange.
-Edits do not rewrite existing summaries, side-chat snapshots or run history.
+After compaction, editing a preserved request changes only that request; it
+does not reintroduce the omitted answer. If the original turn was removed
+entirely, or a preserved request predates stable turn IDs, the change is
+transcript-only. Edits do not rewrite existing summaries, side-chat snapshots
+or run history.
 
 In a project's empty composer, type **/** to see local commands. Filter by
 command name or translated label. Use **↑/↓** to wrap through the list,
@@ -1478,6 +1482,16 @@ UTF-8 text, reasoning and call records. Other stream protocols keep the
 16 MiB wire limit. A byte-limit error names the limit in bytes and does
 not trigger an output-token continuation.
 
+For numbered Responses streams (including
+[DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)),
+Harness checks consecutive integer sequence numbers within each HTTP response.
+It checks the terminal status and visible text against the deltas already
+shown. A terminal snapshot may add a suffix. Duplicate, skipped, reversed or
+missing numbers, conflicting final text and contradictory terminal events in
+one read cannot turn an unfinished reply into a success or an automatic
+continuation. The visible draft remains available. These checks do not guess
+sequence numbers for unnumbered streams, or deduplicate repeated words.
+
 **Check server limits** (or **Follow model context limit** in manual mode)
 starts enabled for new configurations. Selecting a model can use limits in
 the fetched list without another request. Without a server response, known
@@ -1798,6 +1812,17 @@ checkpoint objective and shows current-run summary input/output and reasoning
 tokens when reported. These are subsets, not additional charges to add to
 the input/output totals. No summary is scheduled just because a chat is idle.
 
+While a chat is idle, open the ring and choose **Next message context**.
+This reads the last saved checkpoint on demand, not a forecast of future
+compaction. It lists public excerpts of retained questions and edits, marks
+transcript-only changes, and shows where the summary ends. That boundary
+excludes the retained suffix and can differ from the branch-before-compaction
+marker. A missing boundary in older data is shown as unknown. A previous
+stop and any need to send a new message are shown separately. Opening the
+panel never resends a request or exposes provider items. **Preview branch**
+uses the most recent branchable transcript-only edit, otherwise the latest
+eligible message. Nothing is copied until you confirm in the branch dialog.
+
 ### Cross-turn prefix experiment (off by default)
 
 For a DeepSeek Chat Completions text conversation, set `NEVERD_HARNESS_CHAT_PREFIX` to
@@ -1836,8 +1861,10 @@ gateway's wire format, token field or reasoning settings.
 The candidate summary lives only in memory. Check the context ring for status and
 usage. Open **/compact** again to cancel it or confirm compaction. The next
 ordinary reply can also reuse it **if compaction is already due**. Reuse
-requires an identical saved context, model settings and retained messages.
-The new question still has to fit. Otherwise normal compaction rules apply.
+requires the same settings, saved checkpoint, exact source prefix and cut.
+New complete plain turns can follow that prefix only if they remain in the
+retained suffix. The entire result, including the incoming question, is
+checked again for size and savings. Otherwise normal compaction rules apply.
 Foreground work never waits for an unfinished preview. Starting a new turn
 consumes or discards the preview; edits, model changes, switching chats and
 closing the app invalidate it. A discarded request may still be billable.
@@ -2412,11 +2439,23 @@ clicks both buttons with isolated client homes.
 CLI and a loopback fixture with Python 3.10+ (standard library only).
 They cover 413 prior fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
-They check request contents and counts, visible status, drafts,
-exports and subsequent turns. No provider account or live endpoint is needed.
+`NeverDHarness.ChatReliability` adds 142 checks: 40 numbered/unnumbered
+streams, 24 context previews, 30 prepared-summary lifetime and tail cases,
+and 48 route-policy comparisons. They check request contents and counts,
+visible status, drafts, exports and subsequent turns. No provider account or
+live endpoint is needed.
+
+The `route_policy` group varies one setting at a time on loopback:
+70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier
+requests, or one explicit background preview instead of waiting. The
+`NEVERD_HARNESS_CHAT_POLICY` arms (`earlier`, `retention`) only apply to
+text-only DeepSeek-family trials at 127.0.0.1. The control route checks
+isolation. Each `POLICY` row reports retained history, preview usage and
+total requests including discarded work. These simulated counters are not
+a tariff or justification for enabling automatic background work.
 
 ```sh
-ctest --test-dir build-harness -C Release -R '^NeverDHarness\.Chat(Replay|Continuity)$' --output-on-failure
+ctest --test-dir build-harness -C Release -R '^NeverDHarness\.Chat(Replay|Continuity|Reliability)$' --output-on-failure
 # Focus on one group, for example:
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group prefix_experiment
@@ -2432,10 +2471,11 @@ python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-har
 
 ### Reproducible chat comparisons
 
-`NeverDHarness.ChatScore` adds 32 loopback trials over two settings tracks,
+`NeverDHarness.ChatScore` runs 128 loopback trials over two settings tracks,
 Flash/Pro, simulated cold/warm cache, English/mixed Chinese and English, and
-short/long conversations. Each includes a correction and a cut-off answer;
-long trials also discard a prepared summary. `NeverDHarness.ChatScoreAccounting`
+short/long conversations. Each cell repeats a correction with a length stop
+and a correction with an empty answer twice. Long trials also discard a
+prepared summary. `NeverDHarness.ChatScoreAccounting`
 checks the scorer independently. To retain the samples and check reproducibility,
 use fresh output paths:
 
@@ -2447,7 +2487,8 @@ cmp scores.json recomputed.json
 ```
 
 Use `--input a.jsonl b.jsonl` for independent runs of the same suite. Each
-JSON line identifies one distinct `case` (include the repetition ID),
+JSON line identifies a `case`, `fault` and positive integer `repeat`
+(older samples default to `unspecified` and 1),
 `source` (`mock` or `live`), `suite`, `track`, `model`, `currency`, `cache`,
 `language`, `length`, `product`, `version` and `route`. Record unavailable
 combinations with `unsupported: true` rather than substituting a model.
@@ -2455,8 +2496,9 @@ For supported trials include:
 
 - Effective `context`, `output`, `timeoutSeconds` and `effort`. The `matched`
   track requires identical budgets and route. The `defaults` track reports
-  each product's settings separately. Models, suites, currencies and real
-  versus simulated runs never share a board.
+  each product's settings separately, still requiring the same service.
+  Routes, models, suites, currencies and real versus simulated runs never
+  share a board.
 - Booleans `passed` (meets the suite's acceptance criteria) and `manual`
   (needed a user follow-up), plus `correctionKept` and `draftConsistent`
   (boolean or null when inapplicable), `firstTextMs` (nullable) and `elapsedMs`.
@@ -2465,13 +2507,31 @@ For supported trials include:
   empty list only for a failure before any POST. A repeated fingerprint in a
   trial counts as a duplicate. Keep private content out of these files.
 
-The report gives per-stratum boards and per-model rollups. Only equal case
-sets across multiple configurations are ranked by unassisted acceptance.
-Rates include sample sizes and Wilson 95% intervals; timings use nearest-rank
+The report gives per-stratum boards and per-model rollups. Only identical
+sets of cases, fault types, strata and repetition IDs are compared. Check
+`repeated` before drawing conclusions. Each pair reports wins and ties for
+unassisted acceptance. `leftShare` is the fraction of decisive pairs won by
+the left configuration, not a success rate over all attempts. No decisive
+pairs means no interval. Rates include sample sizes and Wilson 95% intervals;
+timings use nearest-rank
 P95. Cost per qualified answer divides all costs by unassisted successes and
 is null if costs are missing or none qualify. The fixture uses **test units**
 (1 cached input, 10 uncached input, 20 output per million tokens); its scripted
 answers, timings and prices are not evidence of live quality, cost or rank.
+
+For optional offline blind review, provide `publicPrompt` (identical between
+paired samples) and `publicAnswer` in fully paired, repeated **public test**
+data. Inspect those fields for identifying text first. Live samples never
+include them. The moderator keeps the random assignment file and shares
+only the shuffled sheet. Return a JSON array of `{"id":"…","winner":"A"}`
+objects, one per pair, choosing `A`, `B` or `tie`. The scorer checks coverage
+and binds votes to the exact input samples. Preferences do not replace the
+automatic pass criteria.
+
+```sh
+python3 -IB "$score" --input a.jsonl b.jsonl --blind-sheet sheet.json --blind-key private.json
+python3 -IB "$score" --input a.jsonl b.jsonl --blind-key private.json --judgments votes.json --report compared.json
+```
 
 ### Opt-in text quality trials
 

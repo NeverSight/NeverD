@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>Contexte du prochain message</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Aucun résumé</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Résumé jusqu’au message %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Étendue du résumé inconnue</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Modification appliquée</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Demande antérieure</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Historique uniquement</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Flux interrompu</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Délai dépassé</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Aucune réponse visible</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Limite de contexte</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Limite de sortie</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Dernier arrêt : %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Envoyez un message pour continuer.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Aperçu de la branche</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

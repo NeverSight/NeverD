@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>Contesto del prossimo messaggio</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Nessun riepilogo</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Riepilogo fino al messaggio %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Estensione del riepilogo sconosciuta</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Modifica applicata</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Richiesta precedente</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Solo nella cronologia</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Flusso interrotto</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Tempo scaduto</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Nessuna risposta visibile</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Limite di contesto</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Limite di output</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Ultima interruzione: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Invia un messaggio per continuare.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Anteprima del ramo</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

@@ -9358,6 +9358,32 @@ private slots:
     QVERIFY(!codec.feed("data: [DONE]\n\n", [](auto) {}));
     QCOMPARE(codec.finish(true, {}).Error, "Unexpected stream terminator.");
   }
+  void numberedResponseFragments() {
+    const QByteArray first =
+        R"(data: {"type":"response.output_text.delta","sequence_number":1,"delta":"Ha"})"
+        "\n\n";
+    const QByteArray last =
+        R"(data: {"type":"response.completed","sequence_number":2,"response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ha"}]}]}})"
+        "\n\n";
+    const QByteArray wire = first + last;
+    for (qsizetype split = 0; split < wire.size(); ++split) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QString shown;
+      const auto append = [&](QString text) { shown += text; };
+      QVERIFY(codec.feed(wire.left(split), append));
+      QVERIFY(codec.feed(wire.mid(split) + "data: [DONE]\n\n", append));
+      QCOMPARE(shown, "Ha");
+      QCOMPARE(codec.finish(true, {}).Text, shown);
+    }
+    for (const auto &tail : {first, last}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QVERIFY(!codec.feed(wire + tail, [](auto) {}));
+      const auto turn = codec.finish(true, {});
+      QVERIFY(turn.MalformedResponse);
+      QVERIFY(!turn.OutputLimited && turn.Calls.isEmpty() &&
+              !codec.completed());
+    }
+  }
   void chatStreamByteLimits() {
     const auto ignore = [](auto) {};
     // Unfinished lines and events are bounded even across packet boundaries.
