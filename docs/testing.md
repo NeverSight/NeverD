@@ -15070,6 +15070,9 @@ physical CALL writes, unchanged refusals for ambiguous stacks and stale
 instruction/detail evidence. `SourceCallReturnWrites.*` in
 `NeverDOwnInteriorCallTests` executes original next-PC values and partial output
 writes in both C routes, with and without pipeline optimization, at O0/O2.
+A probed allocation keeps its bound after the MSVC runtime's probe in its plain
+and MPX-hinted (`bnd`) forms, each probe byte flipped in turn to show it is
+checked, and across the x87 state hand-off around the probe's call.
 `NativeTimestampSource.*` checks ordinary RDTSCP counter-only source as well.
 The LLVMC timestamp contract tests retain dead reads and reject changed types,
 calling conventions and side-effect attributes.

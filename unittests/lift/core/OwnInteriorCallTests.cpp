@@ -194,7 +194,8 @@ int main(void) { return sub_140001000() == 7 ? 0 : 1; }
 )";
 
 void checkComputedSource(const BinaryImage &Image, const std::string &Harness,
-                         bool Loops = false, const std::string &Prelude = {}) {
+                         bool Loops = false, const std::string &Prelude = {},
+                         bool HostHeaders = false) {
   for (bool LLVM : {false, true})
     for (bool NoOpt : {false, true}) {
       SCOPED_TRACE(LLVM);
@@ -212,7 +213,9 @@ void checkComputedSource(const BinaryImage &Image, const std::string &Harness,
       llvm::raw_string_ostream Output(Source);
       CEmitterOptions COptions;
       COptions.TheArch = Image.Arch;
-      COptions.Format = Image.Format;
+      // The same functions with the host's intrinsic headers where Windows
+      // <intrin.h>, which a Linux host lacks, would otherwise come in.
+      COptions.Format = HostHeaders ? BinaryFormat::ELF : Image.Format;
       COptions.Image = &Image;
       if (LLVM) {
         ASSERT_TRUE(Result.LlvmModule);
@@ -311,7 +314,9 @@ int main(void) {
 
 BinaryImage probedAllocationImage(unsigned Change = 0, bool TouchObject = false,
                                   bool RuntimeProbe = false,
-                                  bool NamedProbe = true) {
+                                  bool NamedProbe = true,
+                                  bool BoundedProbe = false,
+                                  bool UsesX87 = false) {
   // A negative signed allocation could put the second CALL over saved R13.
   // The first CALL probes the unsigned size before it can reach that point.
   std::vector<uint8_t> Code = {
@@ -336,6 +341,14 @@ BinaryImage probedAllocationImage(unsigned Change = 0, bool TouchObject = false,
     Code[35] = 0x39; // moved call to +96
     Code.insert(Code.begin() + 42, {0x0f, 0xb6, 0x44, 0x04, 0x1f});
   }
+  // An x87 push and pop with no net effect: the function uses the x87 stack,
+  // so the lift hands its state to memory around every call, the probe's too.
+  if (UsesX87) {
+    const uint8_t Restore[] = {0x48, 0x89, 0xdc}; // mov rsp,rbx
+    const auto At = std::search(Code.begin(), Code.end(), std::begin(Restore),
+                                std::end(Restore));
+    Code.insert(At, {0xd9, 0xe8, 0xdd, 0xd8}); // fld1; fstp st(0)
+  }
   const va_t End = Entry + Code.size();
   if (Change == 5) {
     Code[21] = 0x48; // mov rax,rdx: the allocation no longer uses probed RAX
@@ -357,6 +370,18 @@ BinaryImage probedAllocationImage(unsigned Change = 0, bool TouchObject = false,
                  0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
                  0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
                  0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+  // The same probe as a runtime built with MPX branch hints has it: a `bnd`
+  // prefix on both branches and the return.
+  else if (BoundedProbe)
+    Code.insert(
+        Code.end(),
+        {0x48, 0x83, 0xec, 0x10, 0x4c, 0x89, 0x14, 0x24, 0x4c, 0x89, 0x5c, 0x24,
+         0x08, 0x4d, 0x33, 0xdb, 0x4c, 0x8d, 0x54, 0x24, 0x18, 0x4c, 0x2b, 0xd0,
+         0x4d, 0x0f, 0x42, 0xd3, 0x65, 0x4c, 0x8b, 0x1c, 0x25, 0x10, 0,    0,
+         0,    0x4d, 0x3b, 0xd3, 0xf2, 0x73, 0x17, 0x66, 0x41, 0x81, 0xe2, 0,
+         0xf0, 0x4d, 0x8d, 0x9b, 0,    0xf0, 0xff, 0xff, 0x41, 0xc6, 3,    0,
+         0x4d, 0x3b, 0xd3, 0xf2, 0x75, 0xef, 0x4c, 0x8b, 0x14, 0x24, 0x4c, 0x8b,
+         0x5c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x10, 0xf2, 0xc3});
   // The MSVC runtime's probe, which walks down from the thread's stack limit.
   else
     Code.insert(Code.end(),
@@ -486,21 +511,26 @@ int main(void) {
 TEST(SourceCallReturnWrites, TheRuntimeProbeBoundsItsAllocationToo) {
   // The MSVC runtime's probe clamps a borrowed top to zero and walks down from
   // the thread's committed stack limit; its normal return bounds RAX too. Its
-  // bytes prove it where nothing names it.
-  auto Image = probedAllocationImage(0, false, true);
-  ASSERT_TRUE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
-  EXPECT_EQ(libc::stackProbeEffect(probedAllocationImage(0, false, true, false),
-                                   Entry + 128),
-            libc::StackProbeEffect::Probe);
-  for (size_t I = 128; I < Image.Segments[0].Data.size(); ++I) {
-    SCOPED_TRACE(I);
-    Image.Segments[0].Data[I] ^= 1;
-    EXPECT_FALSE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
-    Image.Segments[0].Data[I] ^= 1;
-  }
-  // Its original bytes read GS, so only the decompiled source runs here.
-  for (bool Named : {true, false})
-    checkComputedSource(probedAllocationImage(0, false, true, Named), R"C(
+  // bytes prove it where nothing names it, also where a runtime built with
+  // MPX branch hints prefixes its branches and return with `bnd`.
+  for (bool Bounded : {false, true}) {
+    SCOPED_TRACE(Bounded ? "bnd" : "plain");
+    auto Image = probedAllocationImage(0, false, true, true, Bounded);
+    ASSERT_TRUE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
+    EXPECT_EQ(
+        libc::stackProbeEffect(
+            probedAllocationImage(0, false, true, false, Bounded), Entry + 128),
+        libc::StackProbeEffect::Probe);
+    for (size_t I = 128; I < Image.Segments[0].Data.size(); ++I) {
+      SCOPED_TRACE(I);
+      Image.Segments[0].Data[I] ^= 1;
+      EXPECT_FALSE(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16));
+      Image.Segments[0].Data[I] ^= 1;
+    }
+    // Its original bytes read GS, so only the decompiled source runs here.
+    for (bool Named : {true, false})
+      checkComputedSource(probedAllocationImage(0, false, true, Named, Bounded),
+                          R"C(
 static unsigned calls;
 __typeof__(probed_frame_helper()) probed_frame_helper(void) {
   ++calls; return 7;
@@ -511,6 +541,27 @@ int main(void) {
   return calls != 1025;
 }
 )C");
+  }
+}
+
+TEST(SourceCallReturnWrites, AnX87HandOffAroundTheProbeKeepsItsBound) {
+  // A function that uses the x87 stack hands that state to memory before
+  // each call and takes it back after, the probe's call too. The hand-off
+  // writes no general register, so the size the probe checked still bounds
+  // the allocation that follows.
+  checkComputedSource(probedAllocationImage(0, false, true, true, true, true),
+                      R"C(
+static unsigned calls;
+__typeof__(probed_frame_helper()) probed_frame_helper(void) {
+  ++calls; return 7;
+}
+int main(void) {
+  for (unsigned size = 0; size <= 16384; size += 16)
+    if ((uint64_t)sub_140001000(size) != size) return 1;
+  return calls != 1025;
+}
+)C",
+                      false, {}, true);
 }
 
 TEST(WindowsKernelABI, ResumeThreadDoesNotTakeTheDispatchersAmbientRegisters) {

@@ -1440,13 +1440,18 @@ register restoration. Under the ordinary uninterrupted 48/57-bit linear-address
 contract, a descending probe cannot return normally after traversing the
 noncanonical address gap. The MSVC runtime's `__chkstk` instead walks down from
 the thread's committed stack limit in the TEB; a new top that borrows becomes
-zero, and its walk touches page zero, which Windows never maps. Either form,
-once authenticated, is a stack probe however the image names it, or when it is
-unnamed (`libc::stackProbeEffect`). The shared CALL-slot owner binds that fact
-to a subsequent `sub rsp` in the same original block of RAX or a whole-register
-copy of it, made before or after the call, which the probe preserves. It
-invalidates the fact on writes to those registers, other calls and exceptional
-entries, and composes only query-local stack ranges; ranges after one probed
+zero, and its walk touches page zero, which Windows never maps. A runtime
+built with MPX branch hints has the same helper with a `bnd` prefix on both
+branches and the return, which a processor without MPX, or with it off,
+ignores. Each form, once authenticated, is a stack probe however the image
+names it, or when it is unnamed (`libc::stackProbeEffect`). The shared
+CALL-slot owner binds that fact to a subsequent `sub rsp` in the same original
+block of RAX or a whole-register copy of it, made before or after the call,
+which the probe preserves. It invalidates the fact on writes to those
+registers, other calls and exceptional entries, and composes only query-local
+stack ranges. The x87 state hand-off a function that uses the x87 stack makes
+around each call (`X87ContextExport`, `X87ContextRefresh`) writes no general
+register and keeps the fact; ranges after one probed
 allocation seed the next. A block a scope guards keeps the fact: its
 exceptional edges leave at a call, so a path that leaves at the probe never
 reaches the subtraction. A helper name alone, a changed body, or a path
