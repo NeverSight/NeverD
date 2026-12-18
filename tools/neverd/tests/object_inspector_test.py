@@ -117,9 +117,10 @@ class ObjectInspector(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, umask=-1):
         request = subprocess.run(
-            [CLI, *map(str, args)], capture_output=True, timeout=30, check=False
+            [CLI, *map(str, args)], capture_output=True, timeout=30, check=False,
+            umask=umask if os.name == "posix" else -1,
         )
         self.assertEqual(request.returncode, code, (request.stderr, request.stdout))
         return json.loads(request.stdout)
@@ -272,6 +273,13 @@ class ObjectInspector(unittest.TestCase):
         self.assertTrue(receipt["published"])
         self.assertEqual(preview["changes"], receipt["changes"])
         self.assertEqual(dest.read_bytes(), original[:0x94] + b"Revised!" + original[0x9c:])
+        # Windows can deny reopening a delete-pending temporary file.
+        # On POSIX deny new reads without taking access from the open handle.
+        other = self.root / "masked-copy.o"
+        checked = self.cli("objedit", source, "--plan", plan_file, "--apply",
+                           "-o", other, umask=0o444)
+        self.assertEqual(checked["output_sha256"], receipt["output_sha256"])
+        self.assertEqual(other.read_bytes(), dest.read_bytes())
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), plan["sha256"])
         rejected = self.cli("objedit", source, "--plan", plan_file, "--apply", "-o", dest, code=2)
         self.assertEqual(rejected["diagnostic"]["code"], "destination_exists")
@@ -354,6 +362,10 @@ class ObjectInspector(unittest.TestCase):
         destination = self.root / "extracted.o"
         self.cli("objdump", archive, "--member=0", "--extract", "-o", destination)
         self.assertEqual(destination.read_bytes(), payload)
+        other = self.root / "masked-member.o"
+        self.cli("objdump", archive, "--member=0", "--extract", "-o", other, umask=0o444)
+        other.chmod(0o600)
+        self.assertEqual(other.read_bytes(), payload)
         for method, kind in [(zipfile.ZIP_STORED, "file"), (zipfile.ZIP_DEFLATED, "decoded")]:
             with self.subTest(method=method):
                 ipa = self.root / f"local-{method}.ipa"

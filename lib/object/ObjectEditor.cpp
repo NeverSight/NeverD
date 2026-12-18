@@ -56,9 +56,11 @@ std::string digest(StringRef Bytes, StopProbe Stop) {
   return toHex(BytesHash, /*LowerCase=*/true);
 }
 
-Expected<std::unique_ptr<MemoryBuffer>> snapshot(StringRef Path) {
+Expected<std::unique_ptr<MemoryBuffer>>
+snapshot(StringRef Path, std::optional<int> OpenFD = std::nullopt) {
   sys::fs::file_status Status;
-  if (auto EC = sys::fs::status(Path, Status))
+  if (auto EC = OpenFD ? sys::fs::status(*OpenFD, Status)
+                       : sys::fs::status(Path, Status))
     return errorCodeToError(EC);
   if (!sys::fs::is_regular_file(Status))
     return createStringError(errc::invalid_argument,
@@ -66,9 +68,16 @@ Expected<std::unique_ptr<MemoryBuffer>> snapshot(StringRef Path) {
   if (Status.getSize() > neverd::limits::patch::kMaxInputFileBytes)
     return createStringError(errc::file_too_large,
                              "File exceeds the native edit snapshot limit");
-  auto Read = MemoryBuffer::getFile(Path, /*IsText=*/false,
-                                    /*RequiresNullTerminator=*/true,
-                                    /*IsVolatile=*/true);
+  // TempFile is already open for reading and writing. Windows may mark
+  // it delete-pending, which prevents reopening its name. Read the same
+  // file the publisher owns, from offset zero after flushing the writer.
+  auto Read = OpenFD ? MemoryBuffer::getOpenFile(
+                           sys::fs::convertFDToNativeFile(*OpenFD), Path,
+                           Status.getSize(), /*RequiresNullTerminator=*/true,
+                           /*IsVolatile=*/true)
+                     : MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                             /*RequiresNullTerminator=*/true,
+                                             /*IsVolatile=*/true);
   if (!Read)
     return errorCodeToError(Read.getError());
   return std::move(*Read);
@@ -164,11 +173,11 @@ json::Object publish(StringRef Source, StringRef Destination, StringRef Input,
     }
   }
 
-  // Reopen the bytes actually written. Digest comparison accounts for every
+  // Recheck the bytes actually written. Digest comparison accounts for every
   // byte, including the original padding and every nonselected slice.
   const auto WrittenDigest = toHex(Expected.final(), /*LowerCase=*/true);
   {
-    auto TempFile = snapshot(Tmp->TmpName);
+    auto TempFile = snapshot(Tmp->TmpName, Tmp->FD);
     if (!TempFile)
       return failure("export_failed", toString(TempFile.takeError()));
     if (digest((*TempFile)->getBuffer(), Stop) != WrittenDigest)
@@ -602,7 +611,7 @@ json::Object publishExtracted(StringRef Bytes, StringRef Destination,
                        toString(std::move(Written)));
     }
     const auto SHA = toHex(Expected.final(), /*LowerCase=*/true);
-    auto Output = snapshot(Temp->TmpName);
+    auto Output = snapshot(Temp->TmpName, Temp->FD);
     if (!Output)
       return failure("export_failed", toString(Output.takeError()));
     if (digest((*Output)->getBuffer(), Stop) != SHA)
