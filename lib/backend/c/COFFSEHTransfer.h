@@ -16,8 +16,11 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <string>
@@ -26,6 +29,14 @@ namespace neverd::c_stub {
 
 inline constexpr llvm::StringLiteral ClangWinEH =
     "#if defined(__clang__) && defined(_MSC_VER)\n";
+
+/// Clang resumes a Win32 handler with the dispatcher's register values.
+/// Force the prologue and epilogue to preserve all three caller values.
+inline void preserveWin32HandlerRegisters(llvm::raw_ostream &OS) {
+  OS << ClangWinEH
+     << "    __asm__ volatile (\"\" ::: \"esi\", \"edi\", "
+        "\"ebx\");\n#endif\n";
+}
 
 /// In Win32 EH funclets Clang can reserve the base register both for
 /// realignment and for inline assembly. Align the address inside byte
@@ -44,6 +55,31 @@ inline std::string win32AlignedRecord(llvm::StringRef Tag,
      << " __neverd_frame;\n    " << Tag << " *const " << Pointer
      << " = &__neverd_frame;\n#endif\n";
   return Text;
+}
+
+/// Both C backends require the unpatched Win32 import jump and its exact
+/// CRT slot. A callback with a similar symbol can use a different protocol.
+inline bool isRegistrationImportThunk(const BinaryImage &Image, va_t Address,
+                                      llvm::StringRef Expected) {
+  constexpr unsigned ThunkBytes = 6;
+  if (Address < Image.Base || Address > UINT32_MAX - ThunkBytes ||
+      !Image.isCodeRange(Address, ThunkBytes) ||
+      Image.functionHasBytePatch(Address))
+    return false;
+  const auto *Bytes = Image.readVA(Address, ThunkBytes);
+  if (!Bytes || Bytes[0] != 0xff || Bytes[1] != 0x25)
+    return false;
+  const auto Slot = llvm::support::endian::read32le(Bytes + 2);
+  const auto *Import = Image.findImportAt(Slot);
+  return Import && Import->IATAddr == Slot && Import->Name == Expected &&
+         llvm::StringRef(Import->Module).equals_insensitive("vcruntime140.dll");
+}
+
+inline bool isRegistrationUnwindThunk(const BinaryImage &Image, va_t Address,
+                                      bool EH4) {
+  return isRegistrationImportThunk(Image, Address,
+                                   EH4 ? x86_registration::SEH4JumpUnwindName
+                                       : x86_registration::SEHJumpUnwindName);
 }
 
 /// Clang emits EH3 records on i386 even for C projected from EH4. Keep
@@ -140,7 +176,10 @@ inline void beginSEHTransfer(llvm::raw_ostream &OS, Arch Target,
                                               : "if (__neverd_seh_resume) ",
                           Indent + 1);
   }
-  OS << "goto " << Label << ";\n";
+  if (Label.empty())
+    OS << "return;\n";
+  else
+    OS << "goto " << Label << ";\n";
   writeCIndentedSnippet(OS, "#endif\n", Indent);
 }
 
@@ -155,7 +194,8 @@ inline void resumeSEHParent(llvm::raw_ostream &OS, Arch Target,
           : "__neverd_seh_resume = 1;\n"
             "__neverd_seh_restore(__neverd_seh_state, (void *)0);\n",
       Indent);
-  writeCIndentedSnippet(OS, "#else\ngoto ", Indent);
+  writeCIndentedSnippet(OS, Label.empty() ? "#else\nreturn" : "#else\ngoto ",
+                        Indent);
   OS << Label << ";";
   if (!Note.empty())
     OS << " " << Note;

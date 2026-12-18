@@ -16,6 +16,7 @@
 #include "../CExceptionSupport.h"
 #include "../CLogicalCondition.h"
 #include "../COFFArm64Break.h"
+#include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -3116,6 +3117,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           ? DefinedIndices.size()
       : Defined && !Defined->SourceTypeHint ? emittedParamCount(*Defined)
                                             : E.Operands.size();
+  if (!RegistrationCaptures.empty() && !Defined && !CalleeIsTarget &&
+      ArgCount == E.Operands.size()) {
+    if (Name == "_setjmp3" && RegistrationCaptures.count(&E))
+      Name = ArgCount == 5 ? "__neverd_eh4_setjmp" : "__neverd_eh3_setjmp";
+    else if (Name == "_longjmpex" && ArgCount == 2 && !E.IsIndirectCall) {
+      if (c_stub::isRegistrationImportThunk(*Opts.Image, E.CallAddr, Name))
+        Name = "__neverd_eh_resume_jump";
+    }
+  }
   // A function of this unit that takes AArch64 result storage in X8 is
   // called at its body; its symbol names its native entry.
   std::string S = (callsAArch64ResultBody(E, CalleeIsTarget)
@@ -11797,7 +11807,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
         if (auto Slot = namedFrameSlot(*Stmt.Dst->Operands[0])) {
           if (isReservedParamDisplayName(*Slot))
             return true;
-          if (isCompilerEHConstant(*Stmt.Val))
+          if (isCompilerEHStore(Stmt, *Stmt.Val))
             return true;
           if (isParamCopy(*Stmt.Val)) {
             // Hide the Win64 sret/home write into an address-taken C
@@ -11853,7 +11863,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
       return true;
     if (HiddenEH(Stmt.MemoryAddressSpace))
       return true;
-    if (isCompilerEHConstant(*Stmt.StoreVal))
+    if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       return true;
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {

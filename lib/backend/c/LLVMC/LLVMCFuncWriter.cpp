@@ -68,7 +68,6 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
-#include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
@@ -11030,20 +11029,7 @@ bool isRegistrationCapture(const llvm::CallBase &Call, const BinaryImage &Image,
         Hex.empty() || Hex.getAsInteger(16, Address))
       return false;
   }
-  constexpr unsigned ThunkBytes = 6;
-  if (Address < Image.Base || Address > UINT32_MAX - ThunkBytes ||
-      !Image.isCodeRange(Address, ThunkBytes) ||
-      Image.functionHasBytePatch(Address))
-    return false;
-  const auto *Bytes = Image.readVA(Address, ThunkBytes);
-  if (!Bytes || Bytes[0] != 0xff || Bytes[1] != 0x25)
-    return false;
-  const auto Slot = llvm::support::endian::read32le(Bytes + 2);
-  const auto *Import = Image.findImportAt(Slot);
-  const auto Expected = EH4 ? x86_registration::SEH4JumpUnwindName
-                            : x86_registration::SEHJumpUnwindName;
-  return Import && Import->IATAddr == Slot && Import->Name == Expected &&
-         llvm::StringRef(Import->Module).equals_insensitive("vcruntime140.dll");
+  return c_stub::isRegistrationUnwindThunk(Image, Address, EH4);
 }
 
 struct SEHBlockScopes {
@@ -12108,9 +12094,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       (IndirectFrameRecord ||
        (!FrameRecord && Analysis.RawFrameAllocas.empty() &&
         Analysis.RawFrameLocations.empty())))
-    OS << c_stub::ClangWinEH
-       << "    __asm__ volatile (\"\" ::: \"esi\", \"edi\", "
-          "\"ebx\");\n#endif\n";
+    c_stub::preserveWin32HandlerRegisters(OS.stream());
   {
     llvm::SmallPtrSet<const llvm::AllocaInst *, 8> Seen;
     for (const llvm::BasicBlock &BB : Fn) {

@@ -730,13 +730,57 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
   collectGotoTargets(Func.Body);
 }
 
+// The registration level in the original frame is not the one installed
+// by Clang. Accept only the CRT capture matching this frame's personality.
+// The arguments the macro replaces must not contain an effect or a load.
+bool HighCWriter::isRegistrationCapture(const HighExpr &Call, bool EH4) const {
+  if (Call.IsIndirectCall || Call.IntrinsicId != Intrinsic::None ||
+      Call.Operands.size() != (EH4 ? 5u : 4u) ||
+      !llvm::all_of(Call.Operands, [](const auto &Arg) {
+        return Arg && Arg->Type && Arg->Type->Size == sizeof(uint32_t);
+      }))
+    return false;
+  if (!c_stub::isRegistrationImportThunk(*Opts.Image, Call.CallAddr,
+                                         "_setjmp3"))
+    return false;
+  const auto &Count = *Call.Operands[1];
+  const auto &Level = *Call.Operands[3];
+  if (Count.Kind != ExprKind::Const ||
+      Count.ConstVal != Call.Operands.size() - 2 ||
+      (Level.Kind != ExprKind::Var && Level.Kind != ExprKind::Const))
+    return false;
+  if (EH4) {
+    const auto Cookie = constAddress(*Call.Operands[4]);
+    if (!Cookie || !isImageDataAt(*Opts.Image, *Cookie))
+      return false;
+  }
+  const auto Callback = constAddress(*Call.Operands[2]);
+  return Callback &&
+         c_stub::isRegistrationUnwindThunk(*Opts.Image, *Callback, EH4);
+}
+
 void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
   SEHExceptionCodeNames.clear();
+  RegistrationCaptures.clear();
+  const auto *EH = EmitFunctionWrapper && Opts.TheArch == Arch::X86 &&
+                           Opts.Format == BinaryFormat::COFF && Opts.Image &&
+                           Opts.Image->Bits == Bitness::Bits32 &&
+                           Func.ExceptionMetadata &&
+                           Func.ExceptionMetadata->Registration
+                       ? &*Func.ExceptionMetadata
+                       : nullptr;
+  const bool EH4 =
+      EH && EH->Personality == ExceptionPersonality::ExceptHandler4;
+  const bool Registration =
+      EH4 || (EH && EH->Personality == ExceptionPersonality::ExceptHandler3);
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
     std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
       if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
           E.Var.Kind == MedVar::SEHExceptionCode)
         SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
+      if (Registration && E.Kind == ExprKind::Call &&
+          isRegistrationCapture(E, EH4))
+        RegistrationCaptures.insert(&E);
       E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
     };
     for (const ExprPtr *E :
@@ -7402,6 +7446,17 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   const bool Win32WaitFrame =
       Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty();
   if (EmitFunctionWrapper) {
+    if (!RegistrationCaptures.empty()) {
+      OS << c_stub::ClangRegistrationCapture;
+      // Keep the exceptional successor of a resume inside a cleanup. With
+      // noreturn, Clang can remove the handler selected by the first pass.
+      OS << R"c(#if defined(__clang__) && defined(_MSC_VER) && defined(__i386__)
+extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longjmpex");
+#else
+#define __neverd_eh_resume_jump _longjmpex
+#endif
+)c";
+    }
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
@@ -7907,7 +7962,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           continue;
       }
       auto NotePrintedStore = [&](const HighExpr *Addr, const HighExpr *Val) {
-        if (!Addr || !Val || isCompilerEHConstant(*Val))
+        if (!Addr || !Val || isCompilerEHStore(S, *Val))
           return;
         if (auto Name = namedFrameSlot(*Addr);
             Name && !isCxxCatchObjectName(*Name))
@@ -8124,6 +8179,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     MemoryIdentifiers.allocate(Name);
   for (const auto &Name : ParamNames)
     MemoryIdentifiers.allocate(Name);
+  if (EmitFunctionWrapper && hasWin32HandlerContinuation(Func))
+    c_stub::preserveWin32HandlerRegisters(OS);
   collectDeferredUnknowns(Func);
   collectBitFieldStatements(Func);
 

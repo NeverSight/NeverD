@@ -658,7 +658,7 @@ public:
   /// protected body do not reach them, and their assignments do not leak out.
   void writeStmtsUnproved(const std::vector<HighStmt> &Stmts, int Indent);
   void writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts, int Indent);
-  bool isCompilerEHConstant(const HighExpr &Val) const;
+  bool isCompilerEHStore(const HighStmt &Stmt, const HighExpr &Val) const;
   void emitIndent(int Indent);
   /// Emit a possibly multi-line rendered statement, indenting every line.
   void emitRenderedStatement(int Indent, llvm::StringRef Text);
@@ -1785,10 +1785,15 @@ public:
   /// tryLeaveTargets of the try statement writeStmts is about to print.
   std::vector<va_t> NextTryLeaveTargets;
   /// The enclosing finally's single nonlocal destination, if any.
+  bool FinallyReturns = false;
   va_t FinallyResume = InvalidVA;
+  std::set<const HighExpr *> RegistrationCaptures;
+  bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
   bool TrackTryFallthrough = false;
   const HighStmt *FinallyTest = nullptr;
-  std::map<const HighStmt *, va_t> FinallyTransfers;
+  // A present entry with no label resumes with a void return.
+  std::map<const HighStmt *, std::optional<va_t>> FinallyTransfers;
+  bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
