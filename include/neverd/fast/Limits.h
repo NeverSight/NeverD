@@ -181,9 +181,12 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80 + kMaxGivenLoopRefusals;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
-/// Distinct stack failures a partial listing can stop at on separate paths.
-/// Each stop costs another walk, so keep the retries bounded.
-inline constexpr unsigned kMaxListingStackCuts = 4;
+/// Limit both the number of independent stack failures and the work
+/// spent replaying them. Short paths may have many exits. Preserve the
+/// previous instruction budget of four walks below the large-body limit.
+inline constexpr unsigned kMaxListingStackCuts = 16;
+inline constexpr size_t kListingStackReplayInstructions =
+    4 * kLargeListingInstructions;
 /// Bound the number of call and equation pairs visited across rounds
 /// when the linear stack cleanup rules leave coupled amounts.
 inline constexpr size_t kMaxStackConstraintVisits = size_t{1} << 20;

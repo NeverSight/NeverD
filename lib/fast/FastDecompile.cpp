@@ -593,9 +593,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(true);
   if (readBody(Entry, Facts, Use, Known, &Why))
     return true;
-  // An opaque floating operand can expose a second, independent
-  // failure at a call. Keep both diagnostics when the prefix survives.
-  if (Function.UnprovedStackAt != InvalidVA &&
+  // Opaque floating operands may expose a failing call or a shared
+  // continuation. Try the local paths only after the full listing.
+  if ((Function.UnprovedStackAt != InvalidVA || Explorer.reachedSharedCode()) &&
       readIndependentArm(Entry, Facts, Known, &Why))
     return true;
   Function.Refusal = std::move(Why);
@@ -614,7 +614,18 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   const bool TryFloating = FailedFloating && !FloatingFailure;
   auto Why = std::move(Function.Refusal);
   Explorer.setListing(true, true);
-  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) &&
+  bool Read = readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure);
+  // A failure in a shared stream can hide an unrelated local x87
+  // failure. Keep the shared boundary closed while reading the local
+  // operands again. An originally floating failure still gets its full
+  // retry first, so a readable shared path is never shortened here.
+  std::string LocalFloating;
+  if (!Read && !TryFloating && FailedFloating && !FloatingFailure) {
+    LocalFloating = std::move(Function.Refusal);
+    FloatingFailure = &LocalFloating;
+    Read = readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure);
+  }
+  if (!Read &&
       (TryFloating || FailedFloating ||
        !readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, true))) {
     Function.Refusal = std::move(Why);
@@ -684,14 +695,19 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   const auto HasIndependentWork = [&] {
     if (IntegerStack && Body.hasIndependentEffect(Values, KeepStackWork))
       return true;
-    const auto LiteralWord = [&](const Statement &S, int64_t Offset) {
-      return S.Kind == StatementKind::Store && !S.Space &&
-             S.Size == Registers.AddressBytes && Values.isStack(S.A) &&
-             Values.stackOffset(S.A) == Offset && Values.isConstant(S.B);
+    const auto FrameWord = [&](const Statement &S, int64_t Offset) {
+      if (S.Kind != StatementKind::Store || S.Space ||
+          S.Size != Registers.AddressBytes || !Values.isStack(S.A) ||
+          Values.stackOffset(S.A) != Offset)
+        return false;
+      const ValueNode &Word = Values.node(S.B);
+      return Values.isConstant(S.B) ||
+             (Word.Kind == ValueKind::Entry && Word.B == S.Block &&
+              Word.Size == S.Size && Word.A != Registers.StackPointer);
     };
-    // A lone pushed word can be the entire disputed cleanup. Keep an
-    // adjacent pair of literal stores immediately before the boundary
-    // without assuming that the call consumes either of them.
+    // A lone word or a pair of register saves can be just frame setup.
+    // Keep a literal beside another literal or a full incoming word.
+    // Neither store proves that the callee consumes it.
     if (IntegerStack && !CutReturn) {
       const int64_t Slot = -int64_t(Registers.AddressBytes);
       for (size_t I = 2; I < Body.Statements.size(); ++I) {
@@ -701,7 +717,8 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
         if (Stop.Kind == StatementKind::Gap &&
             llvm::is_contained(StackCutPoints, Stop.Address) &&
             First.Block == Stop.Block && Second.Block == Stop.Block &&
-            LiteralWord(First, Slot) && LiteralWord(Second, 2 * Slot))
+            FrameWord(First, Slot) && FrameWord(Second, 2 * Slot) &&
+            (Values.isConstant(First.B) || Values.isConstant(Second.B)))
           return true;
       }
     }
@@ -725,6 +742,7 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   };
   // Independent paths can each expose a different contradiction. Rebuild
   // from the entry with all previous stops, never reusing failed equations.
+  size_t Remaining = fast::limits::kListingStackReplayInstructions;
   for (;;) {
     const va_t Before = Function.UnprovedStackAt;
     if (Before == InvalidVA || Before == Entry || Graph.Entry == NoBlock ||
@@ -732,9 +750,11 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
         StackCutPoints.size() == fast::limits::kMaxListingStackCuts ||
         (!StackCutPoints.empty() &&
          (FailedFloating || !IntegerStack || Large ||
+          Function.Instructions.size() > Remaining ||
           Function.Instructions.size() >=
               fast::limits::kLargeListingInstructions)))
       break;
+    Remaining -= std::min(Remaining, Function.Instructions.size());
     const uint32_t Index = Function.indexOf(Before);
     if (Index == UINT32_MAX)
       break;

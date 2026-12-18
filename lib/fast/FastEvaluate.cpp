@@ -1677,11 +1677,19 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   // With no frame origin, a complete register write or external store
   // can still stand alone. A symbolic post-call position cannot prove
   // a displaced return.
-  // A direct call remains observable even if a later instruction
-  // replaces ESP. Its cleanup must still pass the ordinary checks.
-  const auto HasDirectCall = [&] {
-    return llvm::any_of(Body->Statements, [](const Statement &S) {
-      return S.Kind == StatementKind::Call && S.A == NoValue;
+  // A direct call or a call through a full pointer loaded outside
+  // the frame remains observable when a later instruction replaces
+  // ESP. Its cleanup must still pass the ordinary checks.
+  const auto HasIndependentCall = [&] {
+    return llvm::any_of(Body->Statements, [&](const Statement &S) {
+      if (S.Kind != StatementKind::Call)
+        return false;
+      if (S.A == NoValue)
+        return true;
+      const ValueNode &Pointer = Values.node(S.A);
+      return Pointer.Kind == ValueKind::Load && !Pointer.Aux &&
+             Pointer.Size == Registers.AddressBytes &&
+             !Values.isStackRelative(Pointer.A);
     });
   };
   const bool ThroughPush =
@@ -1694,7 +1702,7 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
                                   Body->hasIndependentEffect(Values, false) ||
-                                  HasDirectCall()));
+                                  HasIndependentCall()));
   if (!KeepEffects && Insn.Address >= Function->Entry &&
       !Function->OverlappingStreams && !UsesIncomingFrame() &&
       !Body->UnverifiedReturn && !llvm::any_of(Graph->Order, [&](uint32_t Id) {
