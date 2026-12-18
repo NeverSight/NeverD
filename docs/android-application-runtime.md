@@ -532,8 +532,11 @@ buffer on success and null with thread-local errno on failure. A non-null buffer
 with size zero returns `EINVAL`; a null buffer allocates guest memory, and size
 zero follows API 28's page allocation, exact string duplication and temporary
 release. Guest `free` owns returned allocations. Successful calls preserve errno.
-An absent cwd remains unknown. These inputs do not implement `chdir`, deleted
-or unreachable cwd, relative pathname traversal, mounts or filesystem mutation.
+An absent cwd remains unknown, and a relative pathname then stops. A declared cwd
+starts relative pathnames as [process emulation](process-emulation.md)
+describes: `open` and `openat` walk them, including `.` and `..`, and the other
+path services join a name without a `..` component. These inputs do not
+implement `chdir`, deleted or unreachable cwd, mounts or filesystem mutation.
 
 Behavior references are API 28 [File](https://android.googlesource.com/platform/libcore/+/android-9.0.0_r1/ojluni/src/main/java/java/io/File.java),
 [UnixFileSystem](https://android.googlesource.com/platform/libcore/+/android-9.0.0_r1/ojluni/src/main/java/java/io/UnixFileSystem.java)
