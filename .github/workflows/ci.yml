@@ -481,7 +481,14 @@ jobs:
         run: |
           PYTHON_EXECUTABLE="$("$PYTHON" -c 'import sys; print(sys.executable)')"
           fixture_compiler_args=()
-          if [ "$RUNNER_OS" = "macOS" ]; then
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # The capability manifest requires real normal and CFG driver
+            # variants on Linux, including cases registered only with a WDK.
+            "$PYTHON" scripts/build_wdk_driver_fixtures.py \
+              --clang clang-23 --linker lld-link-23 \
+              --output build-ci/driver-fixtures --cache build-ci/driver-packages
+            fixture_compiler_args+=(-C build-ci/driver-fixtures/fixtures.cmake)
+          elif [ "$RUNNER_OS" = "macOS" ]; then
             # Apple Clang's Darwin probe-stack method is not admitted by the
             # LLVM IR replacement backend. Select its supported frontend profile
             # explicitly without changing the compiler used to build NeverD.
@@ -796,9 +803,20 @@ jobs:
       - name: Audit configured and executable capability evidence
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # The Python integration tests load the same images as CTest.
+            export NEVERD_TEST_LIBNEVERD="$PWD/build-ci/bin/libneverd.so"
+            for fixture in dma dma_channel neither seh; do
+              for suffix in "" _cfg; do
+                name="wdm_${fixture}${suffix}_fixture"
+                export "NEVERD_TEST_${name^^}=$PWD/build-ci/driver-fixtures/neverd_$name.sys"
+              done
+            done
+          fi
           "$PYTHON" scripts/check_capabilities.py \
             --build-dir build-ci --build-config Release \
-            --ctest-inventory build-ci/ctest-inventory.json
+            --ctest-inventory build-ci/ctest-inventory.json \
+            --ctest-outcomes build-ci/ctest-outcomes.json
         env:
           PYTHON: ${{ matrix.python }}
 
