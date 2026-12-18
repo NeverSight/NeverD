@@ -2094,7 +2094,8 @@ private slots:
     tap();
     QVERIFY(!mode->isChecked());
     tap();
-    QTest::qWait(1100);
+    // Deliver the next key before a busy event loop can dispatch timers.
+    QTest::qSleep(::neverd::limits::gui_config::kFocusModeSequenceTimeoutMs);
     tap();
     QVERIFY(!mode->isChecked());
     input->setFocus();

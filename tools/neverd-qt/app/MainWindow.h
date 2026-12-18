@@ -519,7 +519,7 @@ private:
   QPointer<QToolBar> focusToolbar_;
   QPointer<ChooserView> focusFunctions_;
   QPointer<QWidget> focusSequenceView_;
-  QTimer focusSequenceTimer_;
+  QElapsedTimer focusSequenceTimer_;
   int focusSequenceCount_ = 0;
   QString lastTextSearch_, lastByteSearch_, lastImmediateSearch_;
   quint64 searchSerial_ = 0, searchSubscription_ = 0;

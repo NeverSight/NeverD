@@ -720,11 +720,6 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
             }
           });
   connectActions();
-  focusSequenceTimer_.setSingleShot(true);
-  focusSequenceTimer_.setInterval(
-      ::neverd::limits::gui_config::kFocusModeSequenceTimeoutMs);
-  connect(&focusSequenceTimer_, &QTimer::timeout, this,
-          &MainWindow::resetFocusSequence);
   connect(qApp, &QApplication::focusChanged, this,
           [this](QWidget *previous, QWidget *current) {
             resetFocusSequence();
@@ -824,7 +819,11 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
       key->accept();
       if (event->type() == QEvent::ShortcutOverride || key->isAutoRepeat())
         return true;
-      if (focusSequenceView_ != QApplication::focusWidget())
+      // A busy event loop can deliver a key before an overdue timer event.
+      if (focusSequenceView_ != QApplication::focusWidget() ||
+          !focusSequenceTimer_.isValid() ||
+          focusSequenceTimer_.elapsed() >=
+              ::neverd::limits::gui_config::kFocusModeSequenceTimeoutMs)
         resetFocusSequence();
       focusSequenceView_ = QApplication::focusWidget();
       if (++focusSequenceCount_ ==
@@ -7055,7 +7054,7 @@ QRect MainWindow::pluginViewArea(const QWidget &surface,
 }
 
 void MainWindow::resetFocusSequence() {
-  focusSequenceTimer_.stop();
+  focusSequenceTimer_.invalidate();
   focusSequenceCount_ = 0;
   focusSequenceView_.clear();
 }
