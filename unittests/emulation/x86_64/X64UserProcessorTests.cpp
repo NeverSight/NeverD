@@ -340,8 +340,10 @@ TEST(X64UserProcessorFeatures, EveryReportedFeatureIsAdmitted) {
   const auto Has = [&](llvm::StringRef Name) {
     return Publishes(Capabilities, Name);
   };
+  // LM has no instruction names. Keep a string argument even when the
+  // traditional MSVC preprocessor drops the omitted variadic argument.
 #define NEVERD_X64_USER_FEATURE(Number, Register, Bit, Name, ...)              \
-  for (llvm::StringRef Instruction : names(#__VA_ARGS__))                      \
+  for (llvm::StringRef Instruction : names("" #__VA_ARGS__))                   \
     EXPECT_TRUE(Has(Instruction)) << #Name << " states " << Instruction.str();
 #include "arch/x86_64/X64UserProcessor.def"
 #undef NEVERD_X64_USER_FEATURE
