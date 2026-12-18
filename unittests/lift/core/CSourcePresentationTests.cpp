@@ -1135,9 +1135,11 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
         target datalayout = "e-p:64:64"
         @message = private unnamed_addr constant [15 x i8] c"literal_record\00"
         declare i32 @puts(ptr)
-        define i64 @real_identifier() {
+        @real_identifier = external global i64
+        define i64 @read_value() {
           call i32 @puts(ptr @message)
-          ret i64 42
+          %value = load i64, ptr @real_identifier
+          ret i64 %value
         }
       )",
                                               Diagnostic, Context);
@@ -1147,9 +1149,9 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
           0x1100, 0x1120, 0x4020, {}, {{0x4000, 0x1000, 0x47}}};
       Value.Bytes.assign(Comment.begin(), Comment.end());
       Value.Bytes.push_back(0);
-      writeSourceImageBytes(*Module->getFunction("real_identifier"),
+      writeSourceImageBytes(*Module->getFunction("read_value"),
                             {{Value}, true});
-      auto *Function = Module->getFunction("real_identifier");
+      auto *Function = Module->getFunction("read_value");
       LLVMSourceMap Sources;
       Sources.Functions[0x1000] = Function;
       Sources.Observations.push_back(
@@ -1165,6 +1167,7 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
           SawCodeIdentifier |= Type->SourceName == "real_identifier";
+          EXPECT_NE(Type->SourceName, "read_value");
           EXPECT_NE(Type->SourceName, "comment_record");
           EXPECT_NE(Type->SourceName, "literal_record");
           EXPECT_NE(Type->SourceName, "entry");
