@@ -180,3 +180,8 @@ or assets were used.
 The 1.57 caption review compares user-supplied Codex and Harness screenshots.
 The Quick layout, project toggle and checks are local work; no code or assets
 were taken from Codex.
+
+The 1.58 caption review uses the user's screenshots and local Qt renders
+of the one-line and two-line alternatives. [Codex keyboard shortcuts](https://learn.chatgpt.com/docs/reference/commands)
+informed the previous/next chat gesture. Project scope, draft handling and
+the shared caption geometry are local decisions. No code or assets were imported.

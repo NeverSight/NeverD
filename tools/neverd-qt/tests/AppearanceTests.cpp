@@ -249,7 +249,8 @@ private slots:
     QCoreApplication::processEvents();
     auto *close = bar.findChild<QAbstractButton *>("closeButton");
     QVERIFY(close && close->isVisible());
-    QCOMPARE(close->size(), QSize(46, 35));
+    QCOMPARE(close->size(), QSize(36, 36));
+    QCOMPARE(close->geometry().right(), bar.width() - 1);
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     for (auto *button : {static_cast<QAbstractButton *>(&tool), close}) {
       button->setAttribute(Qt::WA_UnderMouse, false);
@@ -267,14 +268,18 @@ private slots:
       }
       button->setAttribute(Qt::WA_UnderMouse, false);
       // The margin belongs to the button but stays unpainted.
-      const int margin = (button->width() - 24) / 2;
+      const int side = button == close ? 20 : 24;
+      const int margin = (button->width() - side) / 2;
       const auto pixel = [&](const QImage &image, int x) {
         return image.pixelColor(QPoint(x, button->height() / 2) *
                                 image.devicePixelRatio());
       };
       const QPoint edge(margin - 2, button->height() / 2);
-      for (const auto *painted : {&hover, &down})
+      for (const auto *painted : {&hover, &down}) {
         QCOMPARE(pixel(*painted, margin - 2), pixel(idle, margin - 2));
+        QCOMPARE(pixel(*painted, button->width() - margin + 1),
+                 pixel(idle, button->width() - margin + 1));
+      }
       if (button == close || !theme.highContrast())
         QVERIFY(pixel(hover, margin + 2) != pixel(idle, margin + 2));
       QCOMPARE(button->grab().toImage(), idle);
@@ -486,6 +491,7 @@ private slots:
     QVERIFY(bar && bar->isVisible());
     auto *close = bar->findChild<QAbstractButton *>("closeButton");
     QVERIFY(close && close->isVisible());
+    QCOMPARE(close->size(), QSize(36, 36));
     QCOMPARE(dialog->windowHandle()->frameMargins(), QMargins());
     QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs));
     QCOMPARE(

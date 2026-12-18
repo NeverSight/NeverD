@@ -368,7 +368,7 @@ ApplicationWindow {
                     // Large interface fonts grow the strip, not the width
                     // of icon-only tools at the expense of the conversation.
                     component TitleAction: ActionButton {
-                        Layout.preferredWidth: labelled ? implicitWidth : Math.min(implicitWidth, Theme.captionButtonSize)
+                        Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
                         id: titleActions
@@ -385,10 +385,11 @@ ApplicationWindow {
                             onClicked: mainChat.findInChat()
                         }
                         TitleAction {
+                            objectName: "goalButton"
                             visible: titleActions.inProject
-                            text: titleBar.width >= 650 ? qsTr("Goal") : ""
                             glyph: "bookmark"
-                            compactFace: true
+                            Accessible.name: qsTr("Goal")
+                            Accessible.description: hint
                             hint: qsTr("Set a persistent goal…")
                             checked: backend.goal.status === "active"
                             onClicked: goalEditor.open()
@@ -400,6 +401,7 @@ ApplicationWindow {
                             onClicked: objectFileDialog.open()
                         }
                         TitleAction {
+                            objectName: "projectFilesButton"
                             visible: titleActions.inProject
                             glyph: "folder"
                             hint: qsTr("Project files")
@@ -899,7 +901,7 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
-    GoalEditor { id: goalEditor; backend: controller; parent: Overlay.overlay }
+    GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")

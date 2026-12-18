@@ -193,6 +193,15 @@ TextArea {
         if (!transcript || !enabled || inputMethodComposing) return
         history.showPrompts(transcript.promptHistory(), query)
     }
+    function restoreDraft(value) {
+        // Progress can repeat the current draft. Keep its selection intact.
+        if (value === text) return
+        // Like a recalled prompt, a saved draft may end with a literal @.
+        insertingPrompt = true
+        text = value
+        cursorPosition = length
+        insertingPrompt = false
+    }
     function insertPrompt(prompt) {
         // Insert once for Undo. Never replace a draft or replay a previous
         // turn's context, even when the old question ends with an @.

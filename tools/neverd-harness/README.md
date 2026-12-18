@@ -386,6 +386,11 @@ press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
 If only the conversation title fits, hover over it to see the project too.
 
+With the main input focused, **Ctrl+Tab** and **Ctrl+Shift+Tab** move to
+the next and previous conversation in this project, even with projects
+hidden. Use the **Control** key on macOS too. The order follows the sidebar,
+wraps at either end and skips archived chats. Each draft stays with its chat.
+
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
 a word or a single-line phrase first to start at **that occurrence**. The
@@ -1157,8 +1162,8 @@ grant; revocation does not undo work that has already started. See the
    tabs, use the × on the selected tab to close just that page. An earlier
    navigation request cannot reopen a panel you just dismissed. File views
    always follow the active project; there is no second project selector.
-   The speech-bubble button opens **Side chat**; the **Goal** button above the
-   main conversation opens persistent objective execution.
+   The speech bubble opens **Side chat**. The bookmark above the main
+   conversation opens **Persistent goal** and stays highlighted while active.
 6. To use **Open in ND GUI**, configure the workbench executable in settings.
    Otherwise the app checks its own executable directory and `PATH`. macOS
    settings also accept an `.app` bundle. GUI, MCP and write-worker discovery
@@ -2329,8 +2334,9 @@ include the session ID, and the copied transcript records its fork timestamp.
 
 ## Persistent goals
 
-Use **Goal** to enter an objective, cumulative token budget and maximum number of
-rounds. Each round uses the existing project analysis runtime and main context.
+Choose the bookmark in the title bar or type `/goal` in the main input to
+enter an objective, cumulative token budget and maximum number of rounds.
+Each round uses the existing project analysis runtime and main context.
 Before the final answer, the model reports progress through `report_goal_progress`:
 `continue` requires a concrete next step, `completed` requires evidence for the
 whole objective, and `blocked` records why progress needs attention. A successful

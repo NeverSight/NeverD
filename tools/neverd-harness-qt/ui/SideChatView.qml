@@ -19,7 +19,7 @@ ColumnLayout {
     spacing: 12
     function selectCurrent() {
         syncChooser()
-        composer.text = chat ? chat.draft : ""
+        composer.restoreDraft(chat ? chat.draft : "")
     }
     function syncChooser() { chooser.currentIndex = chat ? chooser.indexOfValue(chat.id) : -1 }
     onChatChanged: { showInherited = false; Qt.callLater(selectCurrent) }
@@ -251,5 +251,5 @@ ColumnLayout {
             height: composerColumn.y + composerActions.y
         }
     }
-    Connections { target: view.chat; function onDraftChanged() { composer.text = view.chat.draft } }
+    Connections { target: view.chat; function onDraftChanged() { composer.restoreDraft(view.chat.draft) } }
 }
