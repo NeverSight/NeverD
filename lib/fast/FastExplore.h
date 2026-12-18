@@ -206,10 +206,12 @@ public:
   }
   /// Give every occurrence its own evaluation bits, even where two
   /// instructions refer to the same lift. The evaluator assigns these
-  /// positions after each extension, with shared lifts after stored ones.
+  /// positions after each extension. Put shared lifts first so their offsets
+  /// need no lookup in the arena of stored operations.
   size_t offset(const ExploredInstruction &Insn) const {
-    return (Insn.Template ? storedSize() : Chunks[Insn.Chunk].Base) +
-           Insn.First;
+    if (Insn.Template)
+      return Insn.First;
+    return SharedSize + Chunks[Insn.Chunk].Base + Insn.First;
   }
   /// Template numbers are local to this reading.
   const X64Templates::Table &templates() const { return Templates; }

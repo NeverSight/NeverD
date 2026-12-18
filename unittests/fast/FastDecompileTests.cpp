@@ -3371,6 +3371,60 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   EXPECT_TRUE(Graph.Preds.empty());
 }
 
+// A call replaces earlier definitions, including a value read back as
+// a call result. Only later writes to clobbered cells restore ownership.
+TEST(FastDecompile, CountsOnlySurvivingWritesAfterACall) {
+  const auto Image = win64Caller({0xc3}, 1, "nd_fixture_334", "nd_fixture_335");
+  const auto Registers = fast::registerModel(Image);
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  const uint32_t Result = Registers.IntegerResult;
+  const uint32_t Argument = Registers.IntegerArguments.front();
+  ASSERT_LT(Result, 64u);
+  ASSERT_LT(Argument, 64u);
+  std::string Why;
+  fast::ExploredFunction Function;
+  Function.Entry = Image.Entry;
+  const auto AppendBlockInstruction = [&](LowOp Op, bool Call) {
+    auto &Insn = Function.Instructions.emplace_back();
+    Insn.Address = Function.Entry + Function.Instructions.size() - 1;
+    Insn.Size = 1;
+    Insn.Calls = Call;
+    Insn.Count = 1;
+    Function.Ops.append(Insn, {Op});
+  };
+  LowOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Output = NdVar::reg(Registers.cellOffset(Result), 8);
+  Copy.addInput(NdVar::cst(9, 8));
+  AppendBlockInstruction(Copy, false);
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(NdVar::cst(Function.Entry + 32, 8));
+  AppendBlockInstruction(Call, true);
+  Copy.Inputs[0] = Copy.Output;
+  Copy.Output = NdVar::reg(Registers.cellOffset(Argument), 8);
+  AppendBlockInstruction(Copy, false);
+  LowOp Ret;
+  Ret.Opcode = NdOp::RETURN;
+  AppendBlockInstruction(Ret, false);
+  Function.Instructions.back().Leaves = fast::Transfer::Return;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_TRUE(Evaluator.evaluate(Function, Graph, nullptr, Body, Why)) << Why;
+  ASSERT_EQ(Body.Blocks.size(), 1u);
+  const auto &Block = Body.Blocks.front();
+  uint64_t Expected = 0;
+  for (uint32_t I = 0; I < 64 && I < Registers.CellCount; ++I)
+    if (!Registers.CallPreserved[I] && I != Argument)
+      Expected |= uint64_t(1) << I;
+  EXPECT_EQ(Block.Lost, Expected);
+  EXPECT_NE(Block.Lost & (uint64_t(1) << Result), 0u);
+  EXPECT_EQ(Block.ResultOf[0], Block.LastCall);
+  EXPECT_EQ(Block.ArgumentsSet & 1u, 1u);
+}
+
 // The same worker continues after refusing a block. Writes in every word
 // of its register mask must be gone before it evaluates another function.
 TEST(FastDecompile, ClearsRegisterCellsAfterFailedAndCompletedBlocks) {

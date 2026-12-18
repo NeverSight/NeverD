@@ -1679,21 +1679,27 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
                     " at " + hex(Insn.Address) + " has " +
                     std::to_string(Op.NumInputs) + " inputs");
-      Value In[3] = {NoValue, NoValue, NoValue};
+      Value A = NoValue, B = NoValue, C = NoValue;
       if (Op.Bind == WalkOp::Binding::None) {
-        for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          if ((In[I] = read(Op.Inputs[I])) == NoValue)
-            return false;
-      } else {
-        const bool PC = Op.Bind == WalkOp::Binding::NextPC;
-        if (!PC && (In[0] = read(Op.Inputs[0])) == NoValue)
+        // The walk keeps the first two operands inline. Read in order and
+        // never touch the extended operand storage on unary or binary ops.
+        if (Op.NumInputs && (A = read(Op.Inputs[0])) == NoValue)
           return false;
-        In[PC ? 0 : 1] = read(WalkOperations::boundInput(Insn, Op));
+        if (Op.NumInputs >= 2 && (B = read(Op.Inputs[1])) == NoValue)
+          return false;
+        if (Op.NumInputs == 3 && (C = read(Op.Inputs[2])) == NoValue)
+          return false;
+      } else if (Op.Bind == WalkOp::Binding::NextPC) {
+        A = read(WalkOperations::boundInput(Insn, Op));
+      } else {
+        if ((A = read(Op.Inputs[0])) == NoValue)
+          return false;
+        B = read(WalkOperations::boundInput(Insn, Op));
       }
       if (Op.NumInputs == 2)
-        level(Op, In[0], In[1]);
-      if (!write(Op.Output, Values.operation(Op.Opcode, Op.Output.Size, In[0],
-                                             In[1], In[2])))
+        level(Op, A, B);
+      if (!write(Op.Output,
+                 Values.operation(Op.Opcode, Op.Output.Size, A, B, C)))
         return fail("the operation " + std::string(ndOpName(Op.Opcode)) +
                     " at " + hex(Insn.Address) + " has no output");
       continue;
@@ -2434,13 +2440,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Out.FirstOut = static_cast<uint32_t>(Body->Outs.size());
   Out.FirstFact = static_cast<uint32_t>(Body->Facts.size());
   // What the calls left, less what the block wrote after them.
-  Out.Lost = 0;
-  for (uint64_t Left = LostCells; Left; Left &= Left - 1) {
-    const unsigned Cell = llvm::countr_zero(Left);
-    if (!(Cells.size() > Cell && Cells[Cell].Touched &&
-          Cells[Cell].Stamp > LostTick[Cell]))
-      Out.Lost |= uint64_t(1) << Cell;
-  }
+  Out.Lost = LostCells;
   Out.WideLost = WideLostTick != 0;
   Out.ArgumentsSet = Out.ArgumentsLost = 0;
   unsigned Position = 0;
@@ -2461,26 +2461,32 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       static_cast<uint16_t>(Out.ArgumentsSet & ~ReadSinceWritten);
   Out.ArgumentsUntouched = static_cast<uint16_t>(
       ~(ArgumentsTouched | Out.ArgumentsSet | Out.ArgumentsLost));
-  const uint32_t ResultCells[3] = {Registers.IntegerResult,
-                                   Registers.IntegerResultHigh,
-                                   Registers.FloatResult};
-  for (unsigned K = 0; K < 3; ++K) {
-    const uint32_t Cell = ResultCells[K];
-    Out.ResultOf[K] =
-        Cell != UINT32_MAX && lostTick(Cell) != 0 &&
-                !(Cells[Cell].Touched && Cells[Cell].Stamp > lostTick(Cell))
-            ? lostBy(Cell)
-            : NoStatement;
-  }
-  // The halves of a value of two registers a call left are values of the
-  // block's like any other: a later block reads each as its half.
-  for (unsigned K = 0; K < 2; ++K)
-    if (const uint32_t By = Out.ResultOf[K];
-        By != NoStatement && Body->Statements[By].Kind == StatementKind::Call &&
-        Body->Statements[By].Size == 2 * Registers.cellBytes(ResultCells[K])) {
-      Body->Outs.push_back({ResultCells[K], cell(ResultCells[K])});
-      Out.ResultOf[K] = NoStatement;
+  // Only a call can supply a result. A fresh block already has
+  // NoStatement in all three result slots.
+  if (WideLostTick) {
+    const uint32_t ResultCells[3] = {Registers.IntegerResult,
+                                     Registers.IntegerResultHigh,
+                                     Registers.FloatResult};
+    for (unsigned K = 0; K < 3; ++K) {
+      const uint32_t Cell = ResultCells[K];
+      Out.ResultOf[K] =
+          Cell != UINT32_MAX && lostTick(Cell) != 0 &&
+                  !(Cells[Cell].Touched && Cells[Cell].Stamp > lostTick(Cell))
+              ? lostBy(Cell)
+              : NoStatement;
     }
+    // The halves of a value of two registers a call left are values of the
+    // block's like any other: a later block reads each as its half.
+    for (unsigned K = 0; K < 2; ++K)
+      if (const uint32_t By = Out.ResultOf[K];
+          By != NoStatement &&
+          Body->Statements[By].Kind == StatementKind::Call &&
+          Body->Statements[By].Size ==
+              2 * Registers.cellBytes(ResultCells[K])) {
+        Body->Outs.push_back({ResultCells[K], cell(ResultCells[K])});
+        Out.ResultOf[K] = NoStatement;
+      }
+  }
   // What the block was given and did not change still holds where it ends.
   for (const auto &[Cell, V] : EntryFacts) {
     const CellState &S = Cells[Cell];
@@ -2490,7 +2496,16 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   drainCells(TouchedBits, [&](uint32_t Cell) {
     const CellState &S = Cells[Cell];
     if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
-      const Value V = cell(Cell);
+      // Only a surviving write can supersede the last call. Account for
+      // it here, without walking the entire call-clobbered set again.
+      if (Cell < 64)
+        Out.Lost &= ~(uint64_t(1) << Cell);
+      // Full writes already have their final value. Only a partial
+      // write or a multi-cell value needs to be assembled here.
+      const Value V = S.Low == NoValue && S.Part == 0 &&
+                              Values.node(S.V).Size == Registers.cellBytes(Cell)
+                          ? S.V
+                          : cell(Cell);
       Body->Outs.push_back({Cell, V});
       // So is the exception object or selector every landing pad starts
       // with, which any block may name, as a pad keeps one in a register a

@@ -17755,9 +17755,14 @@ A worker can reuse the liveness of a shared scalar lift when both the
 template table and slot match and the same flags are live on exit. The
 worker copies the dead bits to this occurrence and accounts for all writes
 and surviving operations. A lift with a module save slot uses the full
-walk. The surviving operation count sizes the initial value index. When
-a small function follows a large one, the worker releases excess space in
-the value nodes and index.
+walk. Shared lifts get the first range of evaluation bits. A stored lift
+uses its chunk offset after that range. The surviving operation count
+sizes the initial value index. A block reads each incoming register cell
+once and keeps its value until block exit. The graph can defer indexing
+those first reads until a general lookup or index growth, preserving
+value identities across both. A retry clears the graph. When a small
+function follows a large one, the worker releases excess space in the
+value nodes and index.
 
 Only the reading pass may retain a partial function. The heading counts
 partial listings, and the body marks each gap with its reason. A decoded
