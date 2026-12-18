@@ -1104,7 +1104,7 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
   for (const MedFunc &MF : Result.MedFuncs)
     if (MF.takesVectorArgumentRegisters())
       VariadicVectorCallees[MF.Entry] = {MF.VariadicOverflowCount,
-                                         MF.VaNamedIntegerRegisters};
+                                         MF.VaStartNamedGPRs};
 
   const size_t Total = Result.MedFuncs.size();
   std::map<va_t, const LowFunc *> ReceiverFunctions;

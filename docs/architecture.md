@@ -15926,6 +15926,13 @@ not their unknown values. Where no store of that constant into a va_list
 shows, the count stays unknown and every saved register remains one a call
 passes.
 
+HighIR uses the same `gp_offset` count even when optimization obscures the
+other `va_list` fields. A named register may carry an incoming value on the
+first iteration and an unknown value on the back edge. Its slot stays in
+the argument list, so a later register set for this call keeps its position.
+HighC can substitute zero on the unknown path only when the emitted
+definition leaves the parameter unread.
+
 System V's vector registers do not share it. A call that loads AL with a
 constant, in its own block (`lowByteConstantAtCall`, which gives
 `MedOp::VariadicVectorCount`), passes a routine that saves the vector

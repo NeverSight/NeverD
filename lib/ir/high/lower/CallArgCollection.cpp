@@ -1041,6 +1041,19 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     }
   }
 
+  // A variadic callee that saves the vector argument registers takes every
+  // integer and vector argument register, as its parameters say: a caller
+  // passes the ones it sets, and the vector registers' low doubles carry its
+  // floating arguments.  Its summary lists none of them.
+  const VariadicVectorCallee *VariadicCallee = nullptr;
+  if (VariadicVectorCallees && CallIdx < Ops.size() &&
+      Ops[CallIdx].Opcode == NdOp::CALL && Ops[CallIdx].NumInputs >= 1 &&
+      Ops[CallIdx].Inputs[0].isConst())
+    if (const auto Callee =
+            VariadicVectorCallees->find(Ops[CallIdx].Inputs[0].ConstVal);
+        Callee != VariadicVectorCallees->end())
+      VariadicCallee = &Callee->second;
+
   if (ReachedBlockStart) {
     int MaxRegArg = -1;
     for (int K = 0; K < MaxArgs; ++K)
@@ -1129,10 +1142,15 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           break;
         continue;
       }
-      // The arguments end before such a join, and past the fixed ones an
-      // import reads, before what earlier calls left.  A parameter passed on
-      // is one only while nothing else has been in its register.
-      if (EntryJoin(LiveIn) ||
+      // A join with an unknown incoming value normally ends the arguments.
+      // A named System V register still occupies its slot when the callee
+      // specializes away its use. Keep the join, including its unknown
+      // paths, so it cannot discard later arguments set in this iteration.
+      // A previous call's clobber and a lost incoming parameter still end
+      // the scan.
+      const bool Named =
+          VariadicCallee && K < VariadicCallee->NamedIntegerRegisters;
+      if ((!Named && EntryJoin(LiveIn)) ||
           (K >= static_cast<int>(Fixed) && LeftByCall(LiveIn, ParamRegs[K])) ||
           (PassedOn && !HoldsIncoming(LiveIn, ParamRegs[K]))) {
         std::fill(Found.begin() + K, Found.end(), nullptr);
@@ -1347,19 +1365,6 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     for (size_t K = 0; K < ParamRegs.size() && K < static_cast<size_t>(MaxArgs);
          ++K)
       Found[K] = nullptr;
-
-  // A variadic callee that saves the vector argument registers takes every
-  // integer and vector argument register, as its parameters say: a caller
-  // passes the ones it sets, and the vector registers' low doubles carry its
-  // floating arguments.  Its summary lists none of them.
-  const VariadicVectorCallee *VariadicCallee = nullptr;
-  if (VariadicVectorCallees && CallIdx < Ops.size() &&
-      Ops[CallIdx].Opcode == NdOp::CALL && Ops[CallIdx].NumInputs >= 1 &&
-      Ops[CallIdx].Inputs[0].isConst())
-    if (const auto Callee =
-            VariadicVectorCallees->find(Ops[CallIdx].Inputs[0].ConstVal);
-        Callee != VariadicVectorCallees->end())
-      VariadicCallee = &Callee->second;
 
   // Stack arguments follow the register arguments found, though a variadic
   // callee's follow every register: a store to the outgoing area before a

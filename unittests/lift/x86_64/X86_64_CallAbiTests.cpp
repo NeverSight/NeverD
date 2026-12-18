@@ -643,6 +643,40 @@ static int si(int n, ...) {
                             "vsum_i", {"vsum_i", "si"}, {0, 1, -1, 0x41, 77});
 }
 
+// Clang specializes the loop in gather for a constant count. On later
+// calls RDI can hold what the previous call left. va_start still reserves
+// its slot, and each iteration sets the pointer arguments that follow it.
+TEST_F(X86_64_CallAbi, VariadicPointersFollowAnUnusedNamedRegisterInALoop) {
+  expectBothRoutesRunLikeSource(R"C(
+#include <stdarg.h>
+static int values[8] = {3, 1, 4, 1, 5, 9, 2, 6};
+static int gather(int count, ...) __attribute__((noinline));
+int sample(int seed) {
+  unsigned u = (unsigned)seed;
+  int sum = 0;
+  for (int i = 0; i < 16; ++i) {
+    u = u * 1103515245u + 12345u;
+    sum += gather(3, &values[(u >> 5) & 3], &values[(u >> 9) & 3],
+                  &values[(u >> 13) & 3]);
+  }
+  return sum;
+}
+static int gather(int count, ...) {
+  va_list ap;
+  va_start(ap, count);
+  int sum = 0;
+  for (int i = 0; i < count; ++i) {
+    int *p = va_arg(ap, int *);
+    sum += p[0] + p[1];
+  }
+  va_end(ap);
+  return sum;
+}
+)C",
+                                "sample", {"sample", "gather", "values"},
+                                {0, 1, -1, 0x51, 77});
+}
+
 static const char *const VariadicDoubles = R"C(
 #include <stdarg.h>
 static double sd(int n, ...) __attribute__((noinline));

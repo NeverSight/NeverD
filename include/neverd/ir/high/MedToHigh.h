@@ -309,7 +309,7 @@ void markVaListCalls(std::vector<MedFunc> &Funcs, Arch TheArch,
 /// A variadic function whose register save area holds the vector argument
 /// registers (System V): a call passes it every argument register, then
 /// OverflowCount stack slots.  Its named parameters take the first
-/// NamedIntegerRegisters integer registers (MedFunc::VaNamedIntegerRegisters),
+/// NamedIntegerRegisters integer registers (MedFunc::VaStartNamedGPRs),
 /// -1 where its va_start says nothing of them.
 struct VariadicVectorCallee {
   int OverflowCount = 0;
