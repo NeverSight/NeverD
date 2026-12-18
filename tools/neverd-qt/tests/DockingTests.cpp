@@ -492,9 +492,9 @@ private slots:
     auto *close = floating->findChild<QAbstractButton *>(
         QStringLiteral("floatingCloseButton"));
     QVERIFY(close && close->isVisible());
-    // The full window controls remain usable, unlike tiny dock-tool buttons.
-    QVERIFY(close->width() >= 40);
-    QVERIFY(close->height() >= 28);
+    // The floating caption uses the same square targets as the main window.
+    for (auto *button : {minimize, maximize, close})
+      QCOMPARE(button->size(), QSize(36, 36));
     // A shrink can be followed by input before the next paint. A stale drag
     // region must not cover any controls in that interval.
     floating->setUpdatesEnabled(false);

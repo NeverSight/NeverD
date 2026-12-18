@@ -99,7 +99,7 @@ In logical pixels, which Qt scales for the screen.
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
-| Title bar | 35 high; window controls 46 wide; the command center 22 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
+| Title bar | 36 high; window controls 36 wide; the command center 22 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
@@ -407,19 +407,20 @@ judge each change in the real window.
   their earlier values, so they mark rows without competing with the text.
   Legend swatches are 8-pixel squares with a 2-pixel radius.
 - The workbench draws its own title bar, after Visual Studio Code's custom
-  title bar (`TitleBar`, `WindowFrame`): the menus sit in a 35-pixel title bar
+  title bar (`TitleBar`, `WindowFrame`): the menus sit in a 36-pixel title bar
   on the menu bar's surface, a command center names the open file and opens
-  the command palette, and the 46-pixel window controls take a light wash on
+  the command palette, and the square window controls take a light wash on
   hover. Keep Close neutral at rest. Let a muted rose wash and a contrasting
   cross signal hover; deepen the wash on press instead of flashing salmon.
   Use WindowCloseHover, WindowClosePressed and WindowCloseText for the main
   frame, dialogs and floating title bars. Do not recolor tab close glyphs.
   In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
   cross at least 4.5:1 against either fill. In high contrast, distinguish the
-  face and keep the cross at least 7:1. The 46 × 35 target stays clickable;
-  center a 24 × 24 highlight with a 5-pixel radius and the 14-pixel Close
-  Codicon inside it. Use the same inset for small icon-only tools, not for
-  split buttons, labelled commands or tab scrollers. A floating caption
+  face and keep the cross at least 7:1. Use the full 36 × 36 target;
+  center a 20 × 20 highlight with a 4-pixel radius and the 14-pixel Close
+  Codicon inside it. Keep a 24 × 24 face with a 5-pixel radius for ordinary
+  icon-only tools. Don't inset split buttons, labelled commands or tab
+  scrollers. A floating caption
   draws its face once, without a toolbar fill under it. Check hover, press,
   keyboard focus and leave at integer and fractional scales. The bar dims
   while the window is inactive.
@@ -2009,6 +2010,20 @@ the workbench.
   state, draft and the opposite pane. Check pointer and keyboard toggling
   from a focused composer. Give the session priority when the full project
   path won't fit, with the full title in a plain-text hover hint.
+- Give the toggle the only icon in the project heading. Align the product
+  name with the labels below, shorten it to Harness before eliding and never
+  add a second title row. Keep the color logo for the app icon. On the
+  opposite side, keep Goal a bookmark at every width. Match the other tools
+  in hit area and hover face. Keep the localized name, hint, keyboard focus
+  and active state; don't let a label appear when the window grows.
+- In the main input, use physical Control+Tab and Control+Shift+Tab to cycle
+  visible project conversations in sidebar order. Test both directions with
+  projects hidden, an archived chat, the original empty session id and
+  unsent drafts. Don't take Tab from completion or interrupt composition.
+  Restore saved text in both composers without interpreting a final `@`
+  as a newly typed context request. Put the caret after a restored draft;
+  a repeat notification with the same text must not move it or clear a
+  selection.
 - Check the smallest window with a saved wide project list and the largest
   interface font. Search must stay on the conversation side of the grip.
   Keep the rate, context meter and send controls together. If the input tools

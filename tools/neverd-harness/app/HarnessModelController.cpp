@@ -711,7 +711,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
             }
             current["messages"] = pendingMessages;
             runtime->restoreRejectedInput(current);
-            commitConversation(session, current);
+            // Publish one final revision, not an intermediate running
+            // transcript after the context has already committed.
+            Conversations[session] = current;
             QString display = text;
             if (!error.isEmpty()) {
               const auto conversation = Conversations.value(session);
@@ -724,20 +726,27 @@ bool HarnessController::beginRequest(const SessionKey &session,
               display += error;
             }
             const auto reviewError = runtime->reviewError();
-            const auto interruption = error.isEmpty() ? reviewError : error;
-            updateAnswer(session, messageId, display, runtime->resultStatus(),
-                         false, runtime->turnUsage());
-            QString storageError;
-            if (const auto *target = findProject(session.ProjectId))
-              if (!ProjectStore::saveConversation(*target,
-                                                  Conversations.value(session),
-                                                  storageError, session.Id))
-                emit operationError(storageError);
-            DirtyRuns.remove(session);
+            auto interruption = error.isEmpty() ? reviewError : error;
             if ((cancelled || !interruption.isEmpty()) &&
                 (runtime->resultStatus() != "interrupted" ||
                  !current["pendingInputs"].toArray().isEmpty()))
-              setQueuePaused(session, true);
+              Conversations[session]["queuePaused"] = true;
+            updateAnswer(session, messageId, display, runtime->resultStatus(),
+                         false, runtime->turnUsage());
+            QString storageError;
+            const auto *target = findProject(session.ProjectId);
+            if (target && !ProjectStore::saveConversation(
+                              *target, Conversations.value(session),
+                              storageError, session.Id)) {
+              runtime->markSavePending(Conversations[session]);
+              interruption = storageError;
+              emit operationError(storageError);
+            }
+            DirtyRuns.remove(session);
+            if (session == activeSession()) {
+              emit conversationChanged();
+              emit messagesChanged();
+            }
             emit workspaceChanged();
             if (session == activeSession())
               emit runChanged();
@@ -745,7 +754,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
               refreshFiles();
             if (!goalId.isEmpty())
               goalRunFinished(session, goalId, interruption, cancelled);
-            emit runFinished(session.ProjectId, text, error, cancelled,
+            emit runFinished(session.ProjectId, text,
+                             error.isEmpty() ? storageError : error, cancelled,
                              reviewError);
             scheduleMemory();
             if (!cancelled && interruption.isEmpty())

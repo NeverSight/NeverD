@@ -298,6 +298,10 @@
         <translation>Risposta parziale acquisita alla creazione della chat laterale</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Salvataggio in sospeso. Riapri il progetto per recuperare questa risposta senza inviare nuovamente la richiesta.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Verrà aggiunto all’attività al termine della chiamata in corso</translation>
     </message>

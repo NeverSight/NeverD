@@ -298,6 +298,10 @@
         <translation>Часть ответа, сохранённая при создании побочного чата</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Ожидается сохранение. Снова откройте проект, чтобы восстановить ответ без повторной отправки.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Будет добавлено в задачу после завершения текущего вызова</translation>
     </message>

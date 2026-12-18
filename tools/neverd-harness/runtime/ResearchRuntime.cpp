@@ -95,17 +95,32 @@ QJsonObject ResearchRuntime::autosave(QJsonObject conversation,
   return conversation;
 }
 
+void ResearchRuntime::markSavePending(QJsonObject &conversation) const {
+  conversation["queuePaused"] = true;
+  auto messages = conversation.value("messages").toArray();
+  if (!PlainTurn || messages.isEmpty())
+    return;
+  auto reply = messages.last().toObject();
+  if (reply.value("runId") == RunId && reply.value("status") == "succeeded") {
+    reply["status"] = "save_pending";
+    messages.replace(messages.size() - 1, reply);
+    conversation["messages"] = messages;
+  }
+}
+
 bool ResearchRuntime::recoverChat(const Project &project,
                                   const QString &session,
                                   QJsonObject &conversation, QString &error) {
   const auto receipt = conversation.take("chatReceipt").toString();
   auto messages = conversation.value("messages").toArray();
-  if (receipt.isEmpty() || messages.size() < 2)
+  if (messages.size() < 2)
     return true;
   auto reply = messages.last().toObject();
   const auto user = messages.at(messages.size() - 2).toObject();
   const auto run = reply["runId"].toString();
-  if (reply["status"] != "running" || reply["role"] != "assistant")
+  if ((reply.value("status") != "running" &&
+       reply.value("status") != "save_pending") ||
+      reply.value("role") != "assistant")
     return true;
   // A changed or unreadable context must not make the transcript
   // inaccessible. Let the reader choose what to copy into a new turn.
@@ -115,14 +130,42 @@ bool ResearchRuntime::recoverChat(const Project &project,
     conversation["messages"] = messages;
     return error.isEmpty();
   };
-  if (run.isEmpty() || reply.contains("retryState") || user["role"] != "user")
-    return skip();
+  if (QUuid(run).isNull() || reply.contains("retryState") ||
+      user["role"] != "user")
+    return receipt.isEmpty() || skip();
   const auto path = QDir(ProjectStore::sessionDirectory(project, session))
                         .filePath("router/context.json");
   QByteArray base;
   QJsonObject context;
-  if (!ProjectStore::readJson(path, context, error, true, &base) ||
-      receipt != chatReceipt(project.Id, session, messages, base))
+  if (!ProjectStore::readJson(path, context, error, true, &base))
+    return skip();
+  // A crash can leave the transcript one atomic write behind the router.
+  // Match the final public turn, not a partial stream, audit or stale run.
+  auto groups = context.value("groups").toArray();
+  const auto tail = groups.isEmpty() ? QJsonObject{} : groups.last().toObject();
+  if (context.value("version") == 2 && context.value("committedChat") == run &&
+      tail["runId"] == run && tail["plainChat"].toBool() &&
+      !tail["requestOnly"].toBool() && user["status"] == "saved" &&
+      !reply.value("inherited").toBool() && !user["inherited"].toBool() &&
+      user["context"].toArray().isEmpty() && tail["prompt"] == user["text"] &&
+      !tail["answer"].toString().trimmed().isEmpty()) {
+    reply["text"] = tail["answer"];
+    reply["status"] = "succeeded";
+    messages.replace(messages.size() - 1, reply);
+    conversation["messages"] = messages;
+    if (!conversation.value("pendingInputs").toArray().isEmpty())
+      conversation["queuePaused"] = true;
+    if (ProjectStore::saveConversation(project, conversation, error, session))
+      return true;
+    reply["status"] = "save_pending";
+    messages.replace(messages.size() - 1, reply);
+    conversation["messages"] = messages;
+    conversation["queuePaused"] = true;
+    return false;
+  }
+  if (receipt.isEmpty())
+    return true;
+  if (receipt != chatReceipt(project.Id, session, messages, base))
     return skip();
   // No provider response was committed. Use only the autosaved public
   // pair, never the request log, a partial call, or private reasoning.
@@ -130,7 +173,7 @@ bool ResearchRuntime::recoverChat(const Project &project,
   const auto answer = "Unfinished reply:\n" + reply["text"].toString();
   const QJsonArray items{ProviderCodec::message("user", prompt),
                          ProviderCodec::message("assistant", answer)};
-  auto groups = context["groups"].toArray();
+  context.remove("committedChat");
   // A successful preflight can already have saved this question by itself.
   if (!groups.isEmpty() && groups.last().toObject()["runId"] == run) {
     const auto tail = groups.last().toObject();

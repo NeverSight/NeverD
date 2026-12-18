@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.57"
+  version: "1.58"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Align the Harness caption on both pages and check project folding without disturbing the active conversation."
+  changelog: "Match caption controls across Widgets and Quick, simplify the Harness heading and check keyboard switching between project chats."
 ---
 # Qt UI Design
 
@@ -54,6 +54,10 @@ Only an explicit resume should dispatch a paused queue.
 Measure the caption from the visible frame, not its shadow. Compare the
 control centers on the conversation and settings pages. Hide and restore
 projects with a draft focused, the other pane open and a long title.
+Check the one-line brand and compare the bookmark with the folder at
+ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
+project conversations with the sidebar hidden and verify each draft.
+Compare the workbench's main, dialog and floating controls with Harness.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

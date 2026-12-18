@@ -386,6 +386,11 @@ press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
 If only the conversation title fits, hover over it to see the project too.
 
+With the main input focused, **Ctrl+Tab** and **Ctrl+Shift+Tab** move to
+the next and previous conversation in this project, even with projects
+hidden. Use the **Control** key on macOS too. The order follows the sidebar,
+wraps at either end and skips archived chats. Each draft stays with its chat.
+
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
 a word or a single-line phrase first to start at **that occurrence**. The
@@ -1157,8 +1162,8 @@ grant; revocation does not undo work that has already started. See the
    tabs, use the × on the selected tab to close just that page. An earlier
    navigation request cannot reopen a panel you just dismissed. File views
    always follow the active project; there is no second project selector.
-   The speech-bubble button opens **Side chat**; the **Goal** button above the
-   main conversation opens persistent objective execution.
+   The speech bubble opens **Side chat**. The bookmark above the main
+   conversation opens **Persistent goal** and stays highlighted while active.
 6. To use **Open in ND GUI**, configure the workbench executable in settings.
    Otherwise the app checks its own executable directory and `PATH`. macOS
    settings also accept an `.app` bundle. GUI, MCP and write-worker discovery
@@ -1261,6 +1266,7 @@ sharing: anything already written in a message stays in the export.
   project.json                # project ID, objects, file references, hashes
   sessions.json               # conversation IDs, archives and active selection
   router/conversation.json    # first conversation, status and draft
+  router/conversation-<sha256>.json  # optional sealed transcript segments
   router/context.json         # first conversation's model history
   router/preview-usage.json   # optional summary receipts, separate from history
   router/memory.json          # shared project decisions/preferences/procedures
@@ -1281,6 +1287,16 @@ sharing: anything already written in a message stays in the export.
 
 <project>/reports/            # new Markdown artifacts, unique filenames
 ```
+
+Main and side chats still read single-file v1 transcripts. When a transcript
+outgrows one 8 MiB state file, Harness seals older rows in immutable local
+segments and atomically replaces the v2 index with their SHA-256 digests,
+the recent messages, queue and draft. Copy the whole project, not just the
+index. Missing or damaged segments are errors, not empty history. This does
+not compact the model context. Each file retains its 8 MiB limit; editing
+and export materialize at most 128 MiB of stored transcript per chat.
+The desktop workspace negotiates multipart transcript updates and Markdown
+exports without raising the 16 MiB limit on individual protocol frames.
 
 Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
 An object receives a separate local ID in every project, even when its file hash
@@ -2105,9 +2121,13 @@ text, Harness can continue again, up to three follow-ups in total. A
 context summary before the reply does not use this allowance.
 
 Each follow-up has no tools. It includes the question, the visible draft,
-a temporary instruction and, when they fit, recent public chat pairs
-and a text-only checkpoint. It does not copy
-native reasoning, tool calls or old unclassified turns. A successful
+a temporary instruction, the contiguous public chat history and any
+text-only checkpoint. With a valid original input receipt, Harness charges
+the added draft and instruction against the remaining window. Without one,
+it reserves earlier questions and corrections before fitting recent answers.
+If the required text cannot fit, it keeps the draft rather than silently
+dropping a rule. It does not copy native reasoning, tool calls or old
+unclassified turns. A successful
 continuation becomes one assistant message, including in saved history and
 Markdown exports. If the service repeats the entire draft or its final
 Markdown section starting at a complete heading, the repeated opening is
@@ -2131,6 +2151,12 @@ window can carry public text. The first request, output cap, number of
 follow-ups and next user turn are unchanged. If thinking exhausts that request too,
 Harness returns the question to the composer instead of retrying indefinitely.
 
+A recovered answer does not calibrate the whole conversation to a smaller
+retry. The original input measurement plus the estimated public suffix
+stays labelled estimated, including after reopening. This baseline belongs
+to the matching profile, checkpoint and retained turns, not a different
+model or an edited history. It does not create a cache hit or change billing.
+
 If the allowance runs out, a cutoff makes no progress or the service is
 unavailable, the next message can pick up from the saved public text, even
 after reopening the chat. This also applies when a plain text stream ends
@@ -2142,6 +2168,11 @@ assistant error into future requests. The transcript still shows the
 interrupted or failed status.
 
 After an unexpected exit, reopening a main or side chat sends no request.
+A completed public reply can outlast a failed transcript write. Harness
+pauses the queue, reports **Save pending** and keeps the answer available
+to copy. Reopening the project restores it locally only when the saved
+completion, run and question match the unfinished transcript. A partial
+stream, cancelled reply or preflight checkpoint is not a completion.
 Harness can restore an autosaved, unfinished public text reply and its
 question once, without changing a newer composer draft. It checks the
 session, run, saved messages and preceding context before doing so. A newer
@@ -2303,8 +2334,9 @@ include the session ID, and the copied transcript records its fork timestamp.
 
 ## Persistent goals
 
-Use **Goal** to enter an objective, cumulative token budget and maximum number of
-rounds. Each round uses the existing project analysis runtime and main context.
+Choose the bookmark in the title bar or type `/goal` in the main input to
+enter an objective, cumulative token budget and maximum number of rounds.
+Each round uses the existing project analysis runtime and main context.
 Before the final answer, the model reports progress through `report_goal_progress`:
 `continue` requires a concrete next step, `completed` requires evidence for the
 whole objective, and `blocked` records why progress needs attention. A successful
@@ -2339,6 +2371,10 @@ replayed automatically. An explicit continuation can reuse the evidence already
 obtained. Invalid saved context is reported without replacing it.
 Changing provider identity uses previous visible question/answer pairs rather
 than forwarding opaque continuation data to another provider.
+Older v2 contexts with a null `requestOnly` from a profile switch are
+repaired on the next write only for an exact migrated public pair. The
+original is preserved as `router/context.json.before-request-only-v2`.
+An unrelated backup or a malformed pair stops the migration.
 
 The project conversation and its subtasks have no model-call count
 limit. Request counts are progress statistics, including compaction requests;
@@ -2492,6 +2528,8 @@ through registration and connection tests for Codex, Claude, OpenCode and OMP.
 CLI and a loopback fixture with Python 3.10+ (standard library only).
 They cover 413 prior fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
+Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
+changes and legacy repairs, and 10 interrupted transcript commits.
 `NeverDHarness.ChatReliability` adds 142 checks: 40 numbered/unnumbered
 streams, 24 context previews, 30 prepared-summary lifetime and tail cases,
 and 48 route-policy comparisons. They check request contents and counts,

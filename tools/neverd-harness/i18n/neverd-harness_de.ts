@@ -298,6 +298,10 @@
         <translation>Teilantwort, erfasst beim Erstellen des Nebenchats</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Speichern ausstehend. Öffnen Sie das Projekt erneut, um diese Antwort ohne erneutes Senden wiederherzustellen.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Wird der Aufgabe hinzugefügt, sobald der aktuelle Aufruf endet</translation>
     </message>

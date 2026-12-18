@@ -53,6 +53,7 @@ public:
   // Only the on-disk transcript carries the receipt for an in-flight reply.
   static QJsonObject autosave(QJsonObject conversation,
                               const ResearchRuntime *runtime);
+  void markSavePending(QJsonObject &conversation) const;
   static bool recoverChat(const Project &project, const QString &session,
                           QJsonObject &conversation, QString &error);
   bool compact(const Project &project, const ModelProfile &profile,

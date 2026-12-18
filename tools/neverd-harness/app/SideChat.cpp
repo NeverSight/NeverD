@@ -94,8 +94,10 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             updateAnswer(text, Runtime.resultStatus(), false,
                          Runtime.turnUsage());
             QString storageError;
-            if (!flush(storageError))
+            if (!flush(storageError)) {
+              Runtime.markSavePending(Conversation);
               emit operationError(storageError);
+            }
             emit messagesChanged();
             emit runChanged();
             emit finished();

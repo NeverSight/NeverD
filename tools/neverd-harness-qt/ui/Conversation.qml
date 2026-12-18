@@ -23,6 +23,32 @@ Surface {
     color: Theme.content
     radius: Theme.workspaceRadius
 
+    // Follow sidebar order even if the projects column is folded. The
+    // original conversation has an empty id, not a missing selection.
+    function cycleChat(step) {
+        const project = backend.projects.find(p => p.id === backend.activeId)
+        if (!project || project.sessions.length < 2) return
+        const chats = project.sessions
+        const index = chats.findIndex(chat => chat.id === backend.activeProject.sessionId)
+        if (index < 0) return
+        backend.selectSession(project.id, chats[(index + step + chats.length) % chats.length].id)
+    }
+    Shortcut {
+        id: nextChat
+        // Qt maps Control to Command on macOS. Keep Command+Tab for the OS.
+        sequence: Qt.platform.os === "osx" ? "Meta+Tab" : "Ctrl+Tab"
+        enabled: composer.activeFocus && !composer.inputMethodComposing
+                 && !composer.localCommand && !messageList.editingId
+        autoRepeat: false
+        onActivated: conversation.cycleChat(1)
+    }
+    Shortcut {
+        sequence: Qt.platform.os === "osx" ? "Meta+Shift+Tab" : "Ctrl+Shift+Tab"
+        enabled: nextChat.enabled
+        autoRepeat: false
+        onActivated: conversation.cycleChat(-1)
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: Theme.spaceMedium
@@ -278,7 +304,7 @@ Surface {
                                 conversation.contextRequested()
                             }
                         }
-                        Component.onCompleted: text = conversation.backend.draft
+                        Component.onCompleted: restoreDraft(conversation.backend.draft)
                         onExportRequested: fileName => conversation.backend.exportCurrentSession(fileName, false)
                         contextUsage: conversation.backend.contextUsage
                         chatRunning: conversation.backend.running
@@ -432,6 +458,6 @@ Surface {
     }
     Connections {
         target: conversation.backend
-        function onConversationChanged() { composer.text = conversation.backend.draft }
+        function onConversationChanged() { composer.restoreDraft(conversation.backend.draft) }
     }
 }

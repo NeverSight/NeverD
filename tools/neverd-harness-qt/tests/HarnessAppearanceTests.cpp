@@ -967,6 +967,9 @@ ChatComposer {
   void compactCaptionAndProjectToggle() {
     checkMainWindow(WindowCheck::Caption);
   }
+  void cycleProjectChatsWithTheSidebarHidden() {
+    checkMainWindow(WindowCheck::CycleChats);
+  }
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
@@ -991,6 +994,7 @@ private:
   enum class WindowCheck {
     Resize,
     Caption,
+    CycleChats,
     Commands,
     Export,
     Find,
@@ -1269,6 +1273,17 @@ private:
       QCOMPARE(side->property("text").toString(), "Side draft");
       QCOMPARE(main->property("text").toString(), "Main draft");
       QVERIFY(workspace.sideChat()->messages().isEmpty());
+      QQmlExpression(qmlContext(side), side, "insertPrompt('Literal @')")
+          .evaluate();
+      const QString draft = "Side draft\nLiteral @";
+      QCOMPARE(workspace.sideChat()->draft(), draft);
+      QVERIFY(workspace.createSideChat());
+      QTRY_VERIFY(side->property("text").toString().isEmpty());
+      side->forceActiveFocus();
+      QVERIFY(workspace.selectSideChat(id));
+      QTRY_COMPARE(side->property("text").toString(), draft);
+      QCOMPARE(workspace.sideChat()->draft(), draft);
+      QCOMPARE(side->property("cursorPosition"), side->property("length"));
       return;
     }
     if (check == WindowCheck::Selection)
@@ -1396,6 +1411,59 @@ private:
       QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
       return;
     }
+    if (check == WindowCheck::CycleChats) {
+      const auto session = [&] {
+        return workspace.activeProject()["sessionId"].toString();
+      };
+      auto *editor = visibleItem(window->contentItem(), "requestComposer");
+      QVERIFY(editor);
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      const auto project = workspace.activeId();
+      const auto first = session();
+      // A recalled question ending in @ is text, not a new attachment.
+      QQmlExpression(qmlContext(editor), editor, "insertPrompt('Old draft@')")
+          .evaluate();
+      QCOMPARE(workspace.draft(), "Old draft@");
+      QVERIFY(workspace.createSession(project));
+      const auto archived = session();
+      QVERIFY(workspace.createSession(project));
+      const auto middle = session();
+      QVERIFY(workspace.createSession(project));
+      const auto newest = session();
+      QVERIFY(workspace.archiveSession(project, archived));
+      editor->setProperty("text", "New draft");
+      editor->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(!window->property("projectsVisible").toBool());
+      // Use physical Control even on macOS, where Command+Tab switches apps.
+#ifdef Q_OS_MACOS
+      constexpr auto control = Qt::MetaModifier;
+#else
+      constexpr auto control = Qt::ControlModifier;
+#endif
+      QTest::keyClick(window, Qt::Key_Tab, control);
+      QTRY_COMPARE(session(), middle);
+      QVERIFY(editor->hasActiveFocus());
+      QVERIFY(editor->property("text").toString().isEmpty());
+      QTest::keyClick(window, Qt::Key_Tab, control);
+      QTRY_COMPARE(session(), first);
+      QCOMPARE(editor->property("text").toString(), "Old draft@");
+      QCOMPARE(editor->property("cursorPosition"), editor->property("length"));
+      QTest::keyClick(window, Qt::Key_Tab, control);
+      QTRY_COMPARE(session(), newest);
+      QCOMPARE(editor->property("text").toString(), "New draft");
+      QTest::keyClick(window, Qt::Key_Tab, control | Qt::ShiftModifier);
+      QTRY_COMPARE(session(), first);
+      QVERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Old draft@");
+      QCOMPARE(workspace.draft(), "Old draft@");
+      QCOMPARE(sends.count(), 0);
+      // A new @ entered by the user still requests context.
+      editor->setProperty("text", "New @");
+      QTRY_COMPARE(editor->property("text").toString(), "New ");
+      return;
+    }
     if (check == WindowCheck::Caption) {
       const auto find = [window](const char *name) {
         return visibleItem(window->contentItem(), name);
@@ -1412,6 +1480,24 @@ private:
       QTRY_COMPARE(center(close), corner);
       QCOMPARE(center(toggle), QPoint(18, 18));
       QCOMPARE(center(title).y(), corner.y());
+      auto *brand = find("projectBrand");
+      auto *goal = find("goalButton");
+      auto *files = find("projectFilesButton");
+      auto *dialog = window->findChild<QObject *>("goalEditor");
+      QVERIFY(brand && goal && files && dialog);
+      QCOMPARE(brand->property("text").toString(), "NeverD Harness");
+      QCOMPARE(brand->mapToScene({0, 0}).x(), 40);
+      QCOMPARE(center(brand).y(), corner.y());
+      QCOMPARE(goal->property("glyph").toString(), "bookmark");
+      QVERIFY(goal->property("text").toString().isEmpty());
+      QCOMPARE(goal->property("hint").toString(), "Set a persistent goal…");
+      QCOMPARE(goal->size(), files->size());
+      QCOMPARE(center(goal).y(), center(files).y());
+      goal->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(window, Qt::Key_Space);
+      QTRY_VERIFY(dialog->property("opened").toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!dialog->property("visible").toBool());
       const auto start = title->mapToScene({0, 0}).x();
       editor->forceActiveFocus();
       editor->setProperty("text", "Keep this draft");
@@ -1456,6 +1542,8 @@ private:
       QVERIFY(sidebar && send);
       QTRY_VERIFY(sidebar->width() > 350);
       QTRY_VERIFY(close->height() > 36);
+      QTRY_COMPARE(goal->size(), files->size());
+      QVERIFY(goal->property("text").toString().isEmpty());
       QCOMPARE(center(close).y(), center(toggle).y());
       const auto *tools = close->parentItem();
       QVERIFY(tools->mapToScene({0, 0}).x() > sidebar->width());

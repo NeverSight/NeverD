@@ -234,7 +234,7 @@ void TitleBar::paintWindowControlFace(QPainter &painter,
   if (!button.isDown() && !button.underMouse())
     return;
   DeviceBox face;
-  face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  face.radius = ::neverd::limits::gui_config::kTitleBarButtonFaceRadius;
   if (button.isDown())
     face.fill = chrome(close ? "WindowClosePressed" : "WindowControlPressed");
   else
@@ -243,7 +243,8 @@ void TitleBar::paintWindowControlFace(QPainter &painter,
     face.border = chrome("ToolBarHoverBorder");
   else
     face.borderWidth = 0;
-  paintDeviceBox(painter, iconButtonFaceRect(button.rect()), face);
+  constexpr int side = ::neverd::limits::gui_config::kTitleBarButtonFaceSize;
+  paintDeviceBox(painter, iconButtonFaceRect(button.rect(), side), face);
 }
 
 void TitleBar::paintWindowControl(QPainter &painter,

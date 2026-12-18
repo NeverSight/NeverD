@@ -176,9 +176,9 @@ bool ProjectStore::readJson(const QString &path, QJsonObject &value,
   return true;
 }
 
-bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
-                             QString &error, QByteArray *digest) {
-  const QByteArray bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
+namespace {
+bool writeState(const QString &path, const QByteArray &bytes, QString &error,
+                QByteArray *digest = nullptr) {
   if (bytes.size() > kMaxStateBytes) {
     error = Text::tr("State exceeds %1 bytes; the existing file was not "
                      "overwritten.")
@@ -199,6 +199,62 @@ bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
   if (digest)
     *digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   return true;
+}
+
+// Conversation v2 is an atomic index plus the mutable tail. Immutable
+// prefix parts are local to this chat. Older clients must reject the index
+// rather than mistaking the tail for the entire conversation.
+constexpr int kSegmentedVersion = 2;
+QString partName(const QString &hash) {
+  return "conversation-" + hash + ".json";
+}
+QStringList conversationParts(const QDir &router) {
+  static const QRegularExpression name("^conversation-[0-9a-f]{64}\\.json$");
+  return router.entryList({"conversation-*.json"}, QDir::Files).filter(name);
+}
+bool restoreParts(const QString &path, QJsonObject &value, QString &error) {
+  const auto segments = value.take("messageSegments").toArray();
+  const auto invalid = [&] {
+    error = Text::tr("Invalid project conversation format: %1").arg(path);
+    return false;
+  };
+  if (segments.isEmpty() || !value.value("messages").isArray())
+    return invalid();
+  static const QRegularExpression hash("^[0-9a-f]{64}$");
+  const auto router = QFileInfo(path).dir();
+  qint64 remaining = kMaxTranscriptBytes - QFileInfo(path).size();
+  QJsonArray messages;
+  for (const auto &segment : segments) {
+    const auto id = segment.toString();
+    if (!hash.match(id).hasMatch())
+      return invalid();
+    const auto file = router.filePath(partName(id));
+    const QFileInfo info(file);
+    remaining -= info.size();
+    if (!info.isFile() || info.isSymLink() || remaining < 0)
+      return invalid();
+    QByteArray digest;
+    QJsonObject part;
+    if (!ProjectStore::readJson(file, part, error, false, &digest))
+      return false;
+    const auto rows = part.value("messages").toArray();
+    if (digest.toHex() != id.toLatin1() || rows.isEmpty())
+      return invalid();
+    for (const auto &row : rows)
+      messages.append(row);
+  }
+  for (const auto &row : value.value("messages").toArray())
+    messages.append(row);
+  value["messages"] = messages;
+  value["version"] = kStorageVersion;
+  return true;
+}
+} // namespace
+
+bool ProjectStore::writeJson(const QString &path, const QJsonObject &value,
+                             QString &error, QByteArray *digest) {
+  return writeState(path, QJsonDocument(value).toJson(QJsonDocument::Indented),
+                    error, digest);
 }
 
 std::optional<Project> ProjectStore::create(const QString &directory,
@@ -474,9 +530,13 @@ bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
       directories.append(root);
     for (const auto &name :
          {"router/conversation.json", "router/context.json", "router/goal.json",
+          "router/context.json.before-request-only-v2",
           "router/preview-usage.json", "router/session-usage.json",
           "research-plan.json", "side-chats.json"})
       files.append(dir.filePath(name));
+    const QDir router(dir.filePath("router"));
+    for (const auto &part : conversationParts(router))
+      files.append(router.filePath(part));
     const QDir goals(dir.filePath("goals"));
     for (const auto &entry : goals.entryInfoList({"*.json"}, QDir::Files))
       if (validId(entry.completeBaseName()))
@@ -583,8 +643,12 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if (!readJson(path, value, error))
     return false;
+  if (value.value("version").toInt() == kSegmentedVersion &&
+      !restoreParts(path, value, error))
+    return false;
   if (value.value("version").toInt(-1) != kStorageVersion ||
-      !value.value("draft").isString() || !value.value("messages").isArray() ||
+      value.contains("messageSegments") || !value.value("draft").isString() ||
+      !value.value("messages").isArray() ||
       (value.contains("forkedAt") &&
        !QDateTime::fromString(value["forkedAt"].toString(), Qt::ISODateWithMs)
             .isValid())) {
@@ -626,8 +690,11 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
          message.value("role").toString() != "assistant") ||
         !message.value("text").isString() ||
         !QStringList{"saved", "running", "succeeded", "partial", "failed",
-                     "cancelled", "interrupted", "snapshot", "pending"}
+                     "cancelled", "interrupted", "snapshot", "pending",
+                     "save_pending"}
              .contains(message.value("status").toString()) ||
+        (message["status"] == "save_pending" &&
+         (message["role"] != "assistant" || !validId(message["runId"]))) ||
         (message["status"] == "partial" && message["role"] != "assistant") ||
         (message.contains("inherited") && !message["inherited"].isBool()) ||
         (message.contains("edited") && !message["edited"].isBool()) ||
@@ -711,8 +778,80 @@ bool ProjectStore::saveConversation(const Project &project,
     error = "Invalid conversation identity.";
     return false;
   }
-  return writeJson(QDir(directory).filePath("router/conversation.json"), value,
-                   error);
+  const QDir router(QDir(directory).filePath("router"));
+  const auto path = router.filePath("conversation.json");
+  auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
+  QSet<QString> live;
+  if (bytes.size() > kMaxStateBytes) {
+    auto index = value;
+    const auto messages = index.take("messages").toArray();
+    QJsonArray segments;
+    qint64 remaining = kMaxTranscriptBytes;
+    QJsonArray tail;
+    qint64 size = 0;
+    // Cut only between records. Filling from the oldest message keeps
+    // existing segments stable as the current answer streams in.
+    const auto seal = [&] {
+      const auto data = QJsonDocument(QJsonObject{{"messages", tail}})
+                            .toJson(QJsonDocument::Compact);
+      const auto digest =
+          QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+      const auto id = QString::fromLatin1(digest.toHex());
+      const auto name = partName(id);
+      const auto file = router.filePath(name);
+      remaining -= data.size();
+      if (remaining < 0) {
+        error = Text::tr("State exceeds %1 bytes; the existing file was not "
+                         "overwritten.")
+                    .arg(kMaxTranscriptBytes);
+        return false;
+      }
+      if (QFileInfo::exists(file)) {
+        QFile old(file);
+        if (QFileInfo(file).isSymLink() || !old.open(QIODevice::ReadOnly) ||
+            old.size() != data.size() || old.readAll() != data) {
+          error = Text::tr("Invalid project conversation format: %1").arg(file);
+          return false;
+        }
+      } else if (!writeState(file, data, error))
+        return false;
+      segments.append(id);
+      live.insert(name);
+      tail = {};
+      size = 0;
+      return true;
+    };
+    for (const auto &message : messages) {
+      const auto length = QJsonDocument(message.toObject())
+                              .toJson(QJsonDocument::Compact)
+                              .size() +
+                          1;
+      if (!tail.isEmpty() && size + length > kMaxStateBytes / 2 && !seal())
+        return false;
+      tail.append(message);
+      size += length;
+    }
+    index["messages"] = tail;
+    if (!segments.isEmpty()) {
+      index["version"] = kSegmentedVersion;
+      index["messageSegments"] = segments;
+    }
+    bytes = QJsonDocument(index).toJson(QJsonDocument::Compact);
+    if (bytes.size() > remaining) {
+      error = Text::tr("State exceeds %1 bytes; the existing file was not "
+                       "overwritten.")
+                  .arg(kMaxTranscriptBytes);
+      return false;
+    }
+  }
+  // Only the atomic index replacement publishes a new revision. Until
+  // it succeeds, every part referenced by the old index must still exist.
+  if (!writeState(path, bytes, error))
+    return false;
+  for (const auto &name : conversationParts(router))
+    if (!live.contains(name))
+      QFile::remove(router.filePath(name));
+  return true;
 }
 
 bool ProjectStore::readMemory(const Project &project,

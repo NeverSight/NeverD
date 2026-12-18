@@ -3367,7 +3367,7 @@ MedFunc LowToMedConverter::convertFunction(
       auto It = LinuxCalls->Direct.find(Func.Entry);
       if (It != LinuxCalls->Direct.end() &&
           (!It->second.Result || It->second.Arguments.Parameters.empty() ||
-           It->second.MayForwardInput ||
+           It->second.BindDefinition ||
            It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;

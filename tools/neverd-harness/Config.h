@@ -21,6 +21,9 @@ inline constexpr int kToolProcessPollMs = 20;
 inline constexpr int kClientStatusPollMs = 250;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
+// A session is still materialized for editing and export. Bound the total
+// independently of the size of each atomic state file.
+inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
 // An execution row carries at most this much of a tool's result; the whole
 // result stays in the run's record and its evidence. Rows travel to the

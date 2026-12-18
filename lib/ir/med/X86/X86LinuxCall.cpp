@@ -72,8 +72,66 @@ static X86LinuxCall::Stack i386StackTransfer(llvm::StringRef Name) {
       .Default(Stack::None);
 }
 
+// These declarations pass a complete value in memory even though the
+// argument register bank is not exhausted. Keep the physical layout in
+// one place for both pre-SSA binding and source-signature validation.
+static llvm::ArrayRef<FixedIntegerCallArguments::Parameter>
+zstdMemoryParameters(llvm::StringRef Name) {
+  using Kind = SourceABICarrierKind;
+  // lib/zstd: ZSTD_customMem is a by-value aggregate of three
+  // pointers (alloc, free, opaque), a SysV MEMORY argument.
+  static constexpr FixedIntegerCallArguments::Parameter Descriptor[] = {
+      {Kind::IntegerRegister, x86reg::RDI, 0, 8},
+      {Kind::Stack, 0, 8, 8},
+      {Kind::Stack, 0, 16, 8},
+      {Kind::Stack, 0, 24, 8}};
+  if (Name == "ZSTD_customFree" || Name == "ZSTD_customMalloc" ||
+      Name == "ZSTD_customCalloc")
+    return Descriptor;
+  if (Name == "ZSTD_createDCtx_advanced" ||
+      Name == "ZSTD_createDStream_advanced")
+    return llvm::ArrayRef(Descriptor).drop_front();
+  if (Name == "ZSTD_createDDict_advanced") {
+    // dict, dictSize and the two 32-bit method / content enums.
+    static constexpr FixedIntegerCallArguments::Parameter Dict[] = {
+        Descriptor[0],
+        {Kind::IntegerRegister, x86reg::RSI, 0, 8},
+        {Kind::IntegerRegister, x86reg::RDX, 0, 4},
+        {Kind::IntegerRegister, x86reg::RCX, 0, 4},
+        Descriptor[1],
+        Descriptor[2],
+        Descriptor[3]};
+    return Dict;
+  }
+  return {};
+}
+
+static llvm::ArrayRef<FixedIntegerCallArguments::Parameter>
+stackedVoidParameters(llvm::StringRef Name, Arch TheArch) {
+  using Param = FixedIntegerCallArguments::Parameter;
+  using Kind = SourceABICarrierKind;
+  if (TheArch == Arch::X86) {
+    // fs/seq_file.c: a u64 cannot use just ECX under regparm(3).
+    // The optional width follows both halves on the stack.
+    static constexpr Param Sequence[] = {
+        {Kind::IntegerRegister, x86reg::RAX, 0, 4},
+        {Kind::IntegerRegister, x86reg::RDX, 0, 4},
+        {Kind::Stack, 0, 4, 4},
+        {Kind::Stack, 0, 8, 4},
+        {Kind::Stack, 0, 12, 4}};
+    if (Name == "seq_put_decimal_ull" || Name == "seq_put_decimal_ll")
+      return llvm::ArrayRef(Sequence).drop_back();
+    if (Name == "seq_put_decimal_ull_width" || Name == "seq_put_hex_ll")
+      return Sequence;
+  } else if (TheArch == Arch::X64 && Name == "ZSTD_customFree")
+    return zstdMemoryParameters(Name);
+  return {};
+}
+
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
                                                Arch TheArch) {
+  if (const auto Args = stackedVoidParameters(Name, TheArch); !Args.empty())
+    return Args.size();
   // DEFINE_IDTENTRY_IRQ takes regs and an unsigned long. Its inner
   // helper takes regs and the extracted u32 vector. Neither returns AX.
   if (Name == "common_interrupt" || Name == "__common_interrupt")
@@ -605,6 +663,21 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
+    // kernel/bpf/tnum.c: a tnum is two u64 fields. Under regparm(3)
+    // the entire record goes to the stack. The printers forward the
+    // buffer and its size in AX and DX; tnum_in compares two records.
+    if (Name == "tnum_in" || Name == "tnum_strn" || Name == "tnum_sbin") {
+      const bool Predicate = Name == "tnum_in";
+      auto Call = Predicate ? registers({}, RAX, Volatile)
+                            : registers({RAX, RDX}, RAX, Volatile);
+      Call.BindDefinition = true;
+      // Keep EAX as the machine result. The predicate is consumed
+      // through AL, but either return path can define the whole word.
+      for (int I = 1; I <= (Predicate ? 8 : 4); ++I)
+        Call.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::Stack, 0, I * 4, 4});
+      return Call;
+    }
     // drivers/pci/access.c: the third regparm input is an output pointer
     // for reads, but only the low byte/word/dword in ECX for writes.
     if (Name.starts_with("pci_")) {
@@ -612,7 +685,7 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       // in EAX. Its body need not write the register at all.
       if (Name == "pci_real_dma_dev") {
         auto Call = registers({RAX}, RAX, Volatile);
-        Call.MayForwardInput = true;
+        Call.BindDefinition = true;
         return Call;
       }
       const unsigned Width =
@@ -629,6 +702,21 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
         return Call;
       }
     }
+    // The weak platform hooks return resource_size_t, even when a
+    // default implementation returns a small constant without reading
+    // either argument. pci_cardbus_resource_alignment is unsigned long.
+    if (WidePhysical && (Name == "pci_iov_resource_size" ||
+                         Name == "pci_sriov_resource_alignment" ||
+                         Name == "pcibios_iov_resource_alignment" ||
+                         Name == "pcibios_window_alignment" ||
+                         Name == "pcibios_default_alignment")) {
+      Pair = true;
+      if (Name == "pcibios_default_alignment")
+        return registers({}, RAX, Volatile);
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      Call.BindDefinition = Name.starts_with("pcibios_");
+      return Call;
+    }
     // drivers/thermal/thermal_helpers.c: the second word is the output
     // pointer forwarded unchanged to tz->ops->get_temp.
     if (Name == "__thermal_zone_get_temp")
@@ -644,8 +732,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     // __sock_gen_cookie returns u64. resource_alignment returns
     // resource_size_t, a pair only when phys_addr_t is eight bytes.
-    if (Name == "__percpu_counter_sum" || Name == "rtc_tm_to_time64" ||
-        Name == "ktime_get_with_offset" ||
+    if (Name == "__delayacct_blkio_ticks" || Name == "__percpu_counter_sum" ||
+        Name == "rtc_tm_to_time64" || Name == "ktime_get_with_offset" ||
         Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
@@ -675,6 +763,12 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     if (Name == "devres_release")
       return fourRegparmWords();
     if (auto Count = x86LinuxVoidParameters(Name, Image.Arch)) {
+      if (*Count > 2) {
+        const auto Params = stackedVoidParameters(Name, Image.Arch);
+        X86LinuxCall Call;
+        Call.Arguments.Parameters.assign(Params.begin(), Params.end());
+        return Call;
+      }
       auto ABI = *Count == 2 ? registers({RAX, RDX}, std::nullopt, Volatile)
                  : *Count    ? registers({RAX}, std::nullopt, Volatile)
                              : registers({}, std::nullopt, Volatile);
@@ -1182,13 +1276,25 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
     }
     const auto Count =
         S.IsFunc ? x86LinuxVoidParameters(S.Name, Image.Arch) : std::nullopt;
-    if (S.IsFunc && (Count || S.Name == "__SCT__preempt_schedule" ||
-                     S.Name == "__SCT__preempt_schedule_notrace")) {
+    const auto Memory =
+        S.IsFunc && llvm::StringRef(S.Name).starts_with("ZSTD_")
+            ? zstdMemoryParameters(S.Name)
+            : llvm::ArrayRef<FixedIntegerCallArguments::Parameter>();
+    if (S.IsFunc &&
+        (Count || !Memory.empty() || S.Name == "__SCT__preempt_schedule" ||
+         S.Name == "__SCT__preempt_schedule_notrace")) {
       if (!S.Size || !Image.isCodeRange(S.Addr, S.Size) ||
           Image.functionHasBytePatch(S.Addr))
         continue;
       X86LinuxCall Call;
-      if (Count) {
+      if (!Memory.empty()) {
+        Call.Arguments.Parameters.assign(Memory.begin(), Memory.end());
+        if (!Count) {
+          Call.Result = RAX;
+          Call.ResultBytes = 8;
+          Call.BindDefinition = true;
+        }
+      } else if (Count) {
         if (*Count)
           Call.Arguments.Parameters.push_back(
               {SourceABICarrierKind::IntegerRegister, RDI, 0, 8});
@@ -1485,12 +1591,13 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   if (Op.NumInputs == 1)
     return Params.empty() &&
            isX86LinuxNullaryHelper(Image, Target, /*ReturnsWord=*/false);
-  if ((Params.size() != 1 && Params.size() != 2) ||
-      Op.NumInputs != 1 + Params.size() ||
+  if (Op.NumInputs != 1 + Params.size() ||
       (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
       !isLinuxKernelTypeImage(Image))
     return false;
   const auto Name = helperName(Image, Target);
+  if (Params.size() > 2)
+    return stackedVoidParameters(Name, Image.Arch) == llvm::ArrayRef(Params);
   if (x86LinuxVoidParameters(Name, Image.Arch) != Params.size() ||
       (Op.IsTailCall && i386StackTransfer(Name) != X86LinuxCall::Stack::None))
     return false;
@@ -1581,7 +1688,9 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
   // Only an indirect candidate needs the module-wide slot index.
   std::shared_ptr<const X86LinuxCalls> Slots;
   llvm::DenseMap<va_t, const LowFunc *> Bodies;
-  std::array<TypeRef, 3> Signatures;
+  // Physical word counts, including an unsplit i386 double word and
+  // the width of a sequence writer.
+  std::array<TypeRef, 6> Signatures;
   TypeRef VectorHandler;
   for (MedFunc &F : Functions) {
     std::optional<MedBlockIdIndex> Blocks;
@@ -1685,13 +1794,16 @@ struct X86LinuxCalls::CallbackIndex {
     llvm::StringRef Record;
     const Symbol *Object;
   };
-  llvm::SmallVector<Table, 4> Tables;
+  llvm::SmallVector<Table, 5> Tables;
 
-  // arch/x86/kernel/x86_init.c. Older BTF producers omit the VAR records
-  // for these objects. Bind only the published object/struct pairs; never
-  // infer a type from a name suffix or the initial contents of a slot.
+  // arch/x86/kernel/{x86_init,paravirt}.c. Older BTF producers omit the VAR
+  // records for these objects. Bind only the published object/struct pairs;
+  // never infer a type from a name suffix or the initial contents of a slot.
   void indexTable(const BinaryImage &Image, const Symbol &S) {
     const auto Record = llvm::StringSwitch<llvm::StringRef>(S.Name)
+                            // Typed paravirt callbacks only. Callee-save
+                            // wrappers hold void *, not function pointers.
+                            .Case("pv_ops", "paravirt_patch_template")
                             .Case("x86_init", "x86_init_ops")
                             .Case("x86_cpuinit", "x86_cpuinit_ops")
                             .Case("x86_platform", "x86_platform_ops")
@@ -1734,7 +1846,7 @@ struct X86LinuxCalls::CallbackIndex {
       if (S.IsBoundaryGuess || S.Origin != NameOrigin::Stated || S.Name.empty())
         continue;
       if (!Image.IsRelocatable && !S.IsSection &&
-          llvm::StringRef(S.Name).starts_with("x86_"))
+          (llvm::StringRef(S.Name).starts_with("x86_") || S.Name == "pv_ops"))
         indexTable(Image, S);
       if (!S.IsFunc)
         continue;

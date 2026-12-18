@@ -76,30 +76,23 @@ Surface {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
             WindowDrag { anchors.fill: parent }
-            RowLayout {
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.captionButtonSize + Theme.spaceSmall
-                anchors.right: parent.right
+            // Align the name with the actions below. The only icon on
+            // this strip is the projects toggle, even when space is tight.
+            Label {
+                id: brandLabel
+                objectName: "projectBrand"
+                anchors.fill: parent
+                anchors.leftMargin: Theme.captionButtonSize + Theme.spaceTiny
                 anchors.rightMargin: Theme.spaceSmall
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spaceSmall
-                Image {
-                    source: "qrc:/harness/icons/brand.svg"
-                    sourceSize: Qt.size(Theme.iconSize + Theme.spaceTiny, Theme.iconSize + Theme.spaceTiny)
-                }
-                Label {
-                    id: brandLabel
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignLeft
-                    TextMetrics { id: brand; text: "NeverD Harness"; font: brandLabel.font }
-                    text: brand.advanceWidth <= width ? brand.text : "Harness"
-                    color: sidebar.windowActive ? Theme.text : Theme.secondary
-                    font.pointSize: Theme.basePointSize
-                    font.weight: Font.Medium
-                }
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                TextMetrics { id: brand; text: "NeverD Harness"; font: brandLabel.font }
+                text: brand.advanceWidth <= width ? brand.text : "Harness"
+                color: sidebar.windowActive ? Theme.text : Theme.secondary
+                font.pointSize: Theme.basePointSize
+                font.weight: Font.Medium
             }
         }
         ColumnLayout {

@@ -100,7 +100,7 @@ ListView {
     }
     function isPrompt(entry) {
         return entry.role === "user" && !entry.inherited && !entry.goalId
-               && entry.status !== "pending" && entry.text.trim().length > 0
+               && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
     }
     // Take a snapshot only on opening the picker, not on every stream update.
     function promptHistory(navigating = false) {
@@ -479,7 +479,7 @@ ListView {
         readonly property string interruptionText: entry.contextSkipped
             ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
             : qsTr("Interrupted. This turn will not resume automatically.")
-        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         height: messageColumn.implicitHeight
         onHeightChanged: {
@@ -749,7 +749,7 @@ ListView {
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
                 text: messageRow.statusText
-                color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
+                color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
@@ -828,6 +828,7 @@ ListView {
                     visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
                              && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
                              && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
+                             && messageRow.entry.status !== "save_pending"
                              && messageList.canEdit && !messageList.editingId
                     glyph: "edit"
                     hint: qsTr("Edit message")

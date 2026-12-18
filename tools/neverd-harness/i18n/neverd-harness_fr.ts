@@ -298,6 +298,10 @@
         <translation>Réponse partielle capturée lors de la création de la discussion parallèle</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Enregistrement en attente. Rouvrez le projet pour récupérer cette réponse sans renvoyer la demande.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Sera ajouté à la tâche à la fin de l’appel en cours</translation>
     </message>

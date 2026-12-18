@@ -8,6 +8,7 @@
 #include "client/WorkspaceClient.h"
 #include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
+#include "project/ProjectStore.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
 #include "runtime/ContextUsage.h"
@@ -774,6 +775,50 @@ private slots:
     QCOMPARE(answer["status"].toString(), "succeeded");
     QCOMPARE(answer["text"].toString(), "微风拂过，柳条轻摇。");
     QCOMPARE(server.Requests.size(), 4);
+    QVERIFY(workspace.prepareClose());
+  }
+
+  void segmentedTranscriptReopensAndExportsBeyondOneFrame() {
+    QTemporaryDir temp;
+    QString error;
+    const auto path = temp.filePath("project");
+    QVERIFY(QDir().mkpath(path));
+    const auto project = ProjectStore::create(path, "Notes", error);
+    QVERIFY2(project, qPrintable(error));
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readConversation(*project, saved, error));
+    QJsonArray rows;
+    for (int i = 0; i < 18; ++i)
+      rows.append(QJsonObject{
+          {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+          {"role", i % 2 ? "assistant" : "user"},
+          {"status", i % 2 ? "succeeded" : "saved"},
+          {"text",
+           QString("第%1行:").arg(i) + QString(kMaxStateBytes / 8, 'a')},
+          {"objectId", ""},
+          {"createdAt", "2026-12-14T10:00:00.123Z"}});
+    saved["messages"] = rows;
+    QVERIFY2(ProjectStore::saveConversation(*project, saved, error),
+             qPrintable(error));
+    WorkspaceClient workspace(temp.filePath("home"));
+    QVERIFY2(workspace.initialize(path, error), qPrintable(error));
+    QCOMPARE(workspace.messages().size(), rows.size());
+    const auto markdown = temp.filePath("all.md");
+    QVERIFY(workspace.exportSession(workspace.activeId(), {}, {},
+                                    QUrl::fromLocalFile(markdown)));
+    QFile file(markdown);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto text = QString::fromUtf8(file.readAll());
+    // The heading also contains the start of the first message.
+    qsizetype offset = text.indexOf(u'\n');
+    QVERIFY(offset > 0);
+    for (const auto &row : rows) {
+      const auto body = row.toObject()["text"].toString();
+      const auto start = text.indexOf(u'第', offset);
+      QVERIFY(start >= offset);
+      QVERIFY(QStringView(text).mid(start, body.size()) == body);
+      offset = start + body.size();
+    }
     QVERIFY(workspace.prepareClose());
   }
 

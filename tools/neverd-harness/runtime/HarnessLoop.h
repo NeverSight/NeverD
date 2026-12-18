@@ -150,7 +150,7 @@ private:
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const ModelProfile &profile,
-                               const QString &instructions);
+                               const QString &instructions, qint64 &estimate);
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
@@ -179,7 +179,8 @@ private:
   bool restoreResearch(const QJsonObject &context, QString &error);
   bool recoverEffect(QJsonObject &group, bool native, QString &error);
   bool saveToolProgress();
-  bool persist(const QString &answer, const QJsonArray &items, QString &error);
+  bool persist(const QString &answer, const QJsonArray &items, QString &error,
+               bool commitReply = false);
   QJsonObject contextSnapshot(const QString &answer, const QJsonArray &items,
                               const QJsonObject &pending = {}) const;
   void describeResearchTools();
@@ -205,6 +206,7 @@ private:
   QByteArray ChatBase;
   QString PrefixArm, PreviousChatInput, ChatInput;
   QString ContinuationPrefix;
+  qint64 FullChatInput = 0;
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;

@@ -298,6 +298,10 @@
         <translation>Partial reply captured when the side chat was created</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Save pending. Reopen the project to recover this reply without resending.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Will be added to the task when the current call finishes</translation>
     </message>
