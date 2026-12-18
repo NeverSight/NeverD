@@ -13,6 +13,12 @@ output adapter and the PE registration data. This checks each application
 from its generated entry through all 90 test lines, including original skips.
 It does not rebuild the CRT or establish the behavior of uncalled routines.
 
+[A second Windows run](https://github.com/gmh5225/test_mac_intel/actions/runs/50272953252)
+after merging the Fast changes through `1c0fd1e84f` matched all 300 rows
+and the same 457 function bodies. On that runner MSVC still crashed while
+compiling the original Fast scheduler at /O2. The extracted worker loop
+in `ebe5974a66` compiled successfully with the same compiler and options.
+
 `feda7e23db` shares the filter return decision between HighIR and LLVM.
 A void parent's EAX can still carry the filter decision. Dropping a merged
 value left three undefined filter references in each of six optimized images.
