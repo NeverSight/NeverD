@@ -3215,6 +3215,38 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>Restore</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>Undo the last connection to %1</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>Restore the gateway disconnected from %1</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: previous gateway setting restored. Restart the client.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>Add MCP server</translation>
     </message>

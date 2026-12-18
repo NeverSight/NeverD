@@ -3215,6 +3215,38 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>Ripristina</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>Annulla l’ultima connessione a %1</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>Ripristina il gateway disconnesso da %1</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: impostazione precedente del gateway ripristinata. Riavvia il client.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: gateway ripristinato, ma non è stato possibile eliminare il backup. Riavvia il client.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: il backup o il gateway è cambiato. Nessun ripristino eseguito. Aggiorna l’elenco e controlla le impostazioni.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: backup non riuscito. Controlla client-backups nella cartella dati di Harness. Nessuna impostazione del client è cambiata.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>Prima di collegare o disconnettere il client viene salvata una copia locale dell’intero file. Il ripristino modifica solo il gateway.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>Aggiungi server MCP</translation>
     </message>

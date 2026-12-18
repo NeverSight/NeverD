@@ -1059,7 +1059,7 @@ Restart the affected client. Other servers, Harness sources, grants and
 client approvals are unchanged; running sessions are not terminated.
 
 Tool Center uses the same `manageTools` workspace request for `clients`, `status`,
-`connect` and `disconnect`. The window sends the displayed path with each
+`connect`, `disconnect` and `restore`. The window sends the displayed path with each
 action. Harness resolves the target itself and refuses a mismatch. Refresh
 the list before retrying. Only a new registration gets the non-secret
 `NEVERD_HARNESS_REGISTRATION` environment marker, bound to the client file,
@@ -1075,6 +1075,26 @@ A matching entry without a marker (including an older registration or
 or disabled entries, name conflicts, invalid files and symlinks are left
 alone. To remove a manual entry, verify its command and data directory first;
 only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
+
+**Automatic backup and Restore.** Before committing a registration or
+disconnection, Harness saves one local snapshot per registration under
+`client-backups` in the Harness data directory. A backup failure stops
+the edit. Status checks, tests and actions that change nothing do not
+rotate the snapshot. It records whether the file existed and its exact
+bytes. Keep this directory private: settings can contain credentials.
+The backup uses owner-only file permissions and Base64, not encryption.
+Its SHA-256 checksum detects corruption, not who wrote the file.
+
+Click **Restore** beside a client, then restart it. The window sends
+`manageTools(["restore", id, path, restoreId])` with the opaque ID from
+`clients`, never backup contents or a backup path. Harness checks the
+current registration and recomputes the saved edit under the same lock.
+If the file still matches the result byte for byte, it restores the
+original bytes or removes the file it created. Otherwise it undoes only
+the `neverd` entry in the current file, keeping later edits. A stale ID,
+changed gateway, occupied name or deleted file stops recovery. Restoring
+consumes the backup; if cleanup fails the window reports the retained
+copy. Do not replace a changed settings file with the full snapshot.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends

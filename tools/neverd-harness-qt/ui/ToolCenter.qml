@@ -81,11 +81,25 @@ Dialog {
         }
     }
 
-    function changeClient(info, disconnect) {
+    function changeClient(info, action) {
         const title = info.title
-        const result = backend.manageTools([disconnect ? "disconnect" : "connect", info.id, info.path])
+        const args = [action, info.id, info.path]
+        if (action === "restore") args.push(info.restoreId)
+        const result = backend.manageTools(args)
         refreshClients()
         switch (result.registration) {
+        case "restored":
+            registration = qsTr("%1: previous gateway setting restored. Restart the client.").arg(title)
+            break
+        case "restored-retained":
+            problem = qsTr("%1: gateway setting restored, but the backup could not be deleted. Restart the client.").arg(title)
+            break
+        case "restore-blocked":
+            problem = qsTr("%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.").arg(title)
+            break
+        case "backup-failed":
+            problem = qsTr("%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.").arg(title)
+            break
         case "added":
             registration = qsTr("%1: gateway registered. Restart the client to load it.").arg(title)
             break
@@ -211,12 +225,16 @@ Dialog {
                 HoverHandler { id: pathHover }
             }
         }
-        RowLayout {
+        GridLayout {
             id: controls
             Layout.alignment: Qt.AlignRight
-            spacing: Theme.spaceSmall
+            columnSpacing: Theme.spaceSmall
+            rowSpacing: Theme.spaceTiny
+            columns: row.width >= testButton.implicitWidth + changeButton.implicitWidth
+                     + restoreButton.implicitWidth + 2 * columnSpacing ? 3 : 2
             visible: row.info.testable || row.code === "missing"
             ActionButton {
+                id: testButton
                 objectName: "test" + row.suffix
                 visible: !!row.info.testable
                 text: qsTr("Test connection")
@@ -224,12 +242,22 @@ Dialog {
                 onClicked: dialog.testClient(row.info)
             }
             ActionButton {
+                id: changeButton
                 objectName: (row.registered ? "disconnect" : "connect") + row.suffix
                 visible: row.registered || row.code === "missing"
                 text: row.registered ? qsTr("Disconnect") : qsTr("Connect")
                 hint: row.registered ? qsTr("Disconnect %1").arg(row.info.title)
                     : qsTr("Connect %1").arg(row.info.title)
-                onClicked: dialog.changeClient(row.info, row.registered)
+                onClicked: dialog.changeClient(row.info, row.registered ? "disconnect" : "connect")
+            }
+            ActionButton {
+                id: restoreButton
+                objectName: "restore" + row.suffix
+                visible: !!row.info.restoreId
+                text: qsTr("Restore")
+                hint: row.registered ? qsTr("Undo the last connection to %1").arg(row.info.title)
+                    : qsTr("Restore the gateway disconnected from %1").arg(row.info.title)
+                onClicked: dialog.changeClient(row.info, "restore")
             }
         }
     }
@@ -437,6 +465,7 @@ Dialog {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.")
+                    + "\n" + qsTr("Connect and disconnect back up the whole file locally. Restore only changes the gateway.")
                 color: Theme.secondary
                 wrapMode: Text.Wrap
             }

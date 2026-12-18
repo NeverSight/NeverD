@@ -1,5 +1,6 @@
 """Exercise Tool Center client registration and live workspace discovery."""
 
+import base64
 import contextlib
 import json
 import os
@@ -496,16 +497,135 @@ def check_opencode_paths(manage, path):
         alternate.unlink()
 
 
+def client_env(root):
+    return dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+                APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
+                CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
+                OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+
+
+def undo(manage, name):
+    row = next(item for item in manage("clients")["clients"] if item["id"] == name)
+    return ("restore", name, row["path"], row["restoreId"]) if row.get("restoreId") else None
+
+
+def check_backups(cli, root):
+    home = root / "Harness"
+    env = client_env(root)
+    directory = home / "client-backups"
+    path = root / ".claude.json"
+    name = "claude-code"
+    before = b'{"preferences":{"local":"preserve-me"},"number":1.100}\r\n'
+    root.mkdir()
+    path.write_bytes(before)
+    with workspace(cli, home, env) as manage:
+        assert not undo(manage, name) and not directory.exists()
+        directory.parent.mkdir(exist_ok=True)
+        directory.write_bytes(b"not a directory")
+        assert manage("connect", name)["registration"] == "backup-failed"
+        assert path.read_bytes() == before and directory.read_bytes() == b"not a directory"
+        directory.unlink()
+        if os.name != "nt":
+            elsewhere = root / "shared"
+            elsewhere.mkdir()
+            directory.symlink_to(elsewhere, target_is_directory=True)
+            assert manage("connect", name)["registration"] == "backup-failed"
+            assert path.read_bytes() == before and not list(elsewhere.iterdir())
+            directory.unlink()
+        assert manage("connect", name)["registration"] == "added"
+        request = undo(manage, name)
+        assert request and "preserve-me" not in json.dumps(manage("clients"))
+        backup, = directory.glob("*.json")
+        saved = backup.read_bytes()
+        assert base64.b64decode(json.loads(saved)["content"]) == before
+        if os.name != "nt":
+            assert backup.stat().st_mode & 0o777 == 0o600
+        assert manage("connect", name)["registration"] == "existing"
+        assert manage("test", name)["scope"] == "not-installed"
+        assert backup.read_bytes() == saved
+
+    with workspace(cli, home, env) as manage:
+        assert undo(manage, name) == request
+        connected = path.read_bytes()
+        # The same settings copied to another profile are not a restore target.
+        assert manage("restore", name, str(root / "other"), request[-1])["registration"] == "invalid"
+        assert path.read_bytes() == connected and not (root / "other").exists()
+        changed = json.loads(connected)
+        changed["mcpServers"]["neverd"]["disabled"] = True
+        custom = json.dumps(changed).encode()
+        path.write_bytes(custom)
+        assert not undo(manage, name)
+        assert manage(*request)["registration"] != "restored"
+        assert path.read_bytes() == custom and backup.read_bytes() == saved
+        # A valid marker from the other group layout is not the one we wrote.
+        relabelled = connected.replace(b'-group"', b'"')
+        assert relabelled != connected
+        path.write_bytes(relabelled)
+        assert manage(*request)["registration"] == "restore-blocked"
+        assert path.read_bytes() == relabelled and backup.read_bytes() == saved
+        path.write_bytes(connected)
+        backup.write_bytes(saved.replace(b'"content":"', b'"content":"AAAA'))
+        assert not undo(manage, name)
+        assert manage(*request)["registration"] != "restored"
+        assert manage("disconnect", name)["registration"] == "backup-failed"
+        assert path.read_bytes() == connected
+        backup.write_bytes(saved)
+        assert manage("disconnect", name)["registration"] == "removed"
+        # A stale click cannot undo the opposite change, even at the same path.
+        assert manage(*request)["registration"] != "restored"
+        assert path.read_bytes() == before
+        newer = undo(manage, name)
+        assert newer and newer != request
+        occupied = b'{"mcpServers":{"neverd":{"command":"mine"}}}'
+        path.write_bytes(occupied)
+        assert manage(*newer)["registration"] != "restored"
+        assert path.read_bytes() == occupied
+        path.unlink()
+        assert not undo(manage, name) and manage(*newer)["registration"] != "restored"
+        assert not path.exists()
+        path.write_bytes(before)
+        assert manage(*newer)["registration"] == "restored"
+        assert path.read_bytes() == connected and not undo(manage, name)
+        assert manage(*newer)["registration"] != "restored"
+        assert not backup.exists()
+
+        # An absent file is distinct from a pre-existing empty TOML file.
+        for client, target in (("cursor", root / ".cursor/mcp.json"),
+                               ("codex", root / ".codex/config.toml")):
+            assert manage("connect", client)["registration"] == "added"
+            request = undo(manage, client)
+            if os.name != "nt":
+                target.chmod(0o400)
+                assert manage(*request)["registration"] == "unavailable"
+                assert target.exists() and undo(manage, client) == request
+                target.chmod(0o600)
+            assert manage(*request)["registration"] == "restored"
+            assert not target.exists()
+        target.touch()
+        assert manage("connect", "codex")["registration"] == "added"
+        assert manage(*undo(manage, "codex"))["registration"] == "restored"
+        assert target.read_bytes() == b""
+
+        # A file created by Tool Center now holds the user's own server,
+        # too. Removing it wholesale would lose that server and the new key.
+        cursor = root / ".cursor/mcp.json"
+        assert manage("connect", "cursor")["registration"] == "added"
+        added = json.loads(cursor.read_bytes())
+        added["theme"] = "new"
+        added["mcpServers"]["other"] = {"command": "keep"}
+        cursor.write_text(json.dumps(added, indent=2), encoding="utf-8")
+        assert manage(*undo(manage, "cursor"))["registration"] == "restored"
+        del added["mcpServers"]["neverd"]
+        assert json.loads(cursor.read_bytes()) == added
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tool_hub
 
     home = root / "Harness"
-    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
-               APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
-               CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
-               OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+    env = client_env(root)
     groups = {"codex": None, "claude-code": "mcpServers", "opencode": "mcp",
               "grok": None, "omp": "mcpServers", "cursor": "mcpServers",
               "gemini": "mcpServers", "copilot": "mcpServers", "kiro": "mcpServers",
@@ -592,6 +712,23 @@ def check_clients(cli, root):
                 shared.unlink()
             assert manage("disconnect", name)["registration"] == "removed"
             assert path.read_bytes() == before
+            # Undo both directions after an unrelated edit, preserving
+            # the new bytes rather than restoring a whole old profile.
+            later = (before.replace(b'"dark"', b'"light"') if group else
+                     before + b'\r\n[other]\r\nkey = "later"\r\n')
+            path.write_bytes(later)
+            assert manage(*undo(manage, name))["registration"] == "restored"
+            assert manage("status", name)["registration"] == "connected"
+            assert manage("disconnect", name)["registration"] == "removed"
+            assert path.read_bytes() == later
+            assert manage("connect", name)["registration"] == "added"
+            current = path.read_bytes()
+            changed = (current.replace(b'"light"', b'"auto"') if group else
+                       current.replace(b'"later"', b'"changed"'))
+            path.write_bytes(changed)
+            assert manage(*undo(manage, name))["registration"] == "restored"
+            expected = later.replace(b'"light"', b'"auto"').replace(b'"later"', b'"changed"')
+            assert path.read_bytes() == expected and not undo(manage, name)
             assert manage("connect", name)["registration"] == "added"
             registered[path] = path.read_bytes()
 
@@ -691,6 +828,7 @@ def check_clients(cli, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="harness-clients-") as directory:
+        check_backups(sys.argv[1], Path(directory).resolve() / "backups")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

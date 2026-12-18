@@ -3215,6 +3215,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>Restaurar</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>Deshacer la última conexión a %1</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>Restaurar la pasarela desconectada de %1</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: se ha restaurado la configuración anterior de la pasarela. Reinicia el cliente.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: se ha restaurado la pasarela, pero no se pudo eliminar la copia de seguridad. Reinicia el cliente.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: la copia o la pasarela ha cambiado. No se ha restaurado nada. Actualiza la lista y revisa la configuración.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: falló la copia de seguridad. Revisa client-backups en el directorio de datos de Harness. La configuración del cliente no ha cambiado.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>Al conectar o desconectar se guarda una copia local del archivo completo. Restaurar solo cambia la pasarela.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>Añadir servidor MCP</translation>
     </message>

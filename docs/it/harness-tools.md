@@ -56,6 +56,14 @@ Usa le stesse variabili d’ambiente per Qt e il client. Il centro strumenti non
 
 Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se coincidono. Sono protette anche le voci personalizzate, disattivate o in conflitto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo dopo aver verificato la voce che desideri rimuovere manualmente.
 
+### Backup e ripristino della registrazione
+
+Prima che **Collega** o **Disconnetti** modifichino il file, Harness ne salva il contenuto completo o annota che non esisteva. Conserva un backup per registrazione in `client-backups` nella directory dati di Harness. Se il backup non riesce, il file del client rimane intatto. L’aggiornamento dell’elenco, i test e le operazioni ripetute senza modifiche non sostituiscono il backup.
+
+Premi **Ripristina** nella riga interessata per annullare l’ultima modifica, quindi riavvia il client. In assenza di altre modifiche, Harness ripristina i byte originali o elimina il file appena creato. Altrimenti modifica solo `neverd`, mantenendo ad esempio i server aggiunti in seguito. Se il gateway è cambiato, il nome è occupato, il file è stato eliminato o il backup non corrisponde, Harness si ferma. Il ripristino riuscito elimina il backup.
+
+**Mantieni privato il backup.** Il file può contenere credenziali. Base64 non è una forma di crittografia. Non caricare il backup online e non usarlo per sovrascrivere le impostazioni correnti.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.
