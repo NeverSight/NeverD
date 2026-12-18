@@ -1077,6 +1077,12 @@ are observed through integer registers, including raw x87-converted NaN bits;
 an unused floating temporary must not determine the source return type.
 The x64 test also executes F16C stores and reads when the host supports AVX
 and F16C; hosts without those features still check both source projections.
+`Win64CallContract.ADeclaredRecordResultIsNoFloatTheBodyLeaves` gives a method
+that leaves a float in XMM0 a declaration returning a record, an integer or a
+float, and checks both routes: the record and the integer make its result
+RAX, so the method returns the pointer it came with. A float declaration, a
+vector union such as `__m128`, no declaration and a convention the debug
+information does not name keep the float its body shows.
 
 `MedABIPass.IntrinsicStoresInvalidateStackSetupButPreserveRegisters` checks
 i386/x64 F16C and ARM64 writeback calls in COFF, ELF and Mach-O. Local and

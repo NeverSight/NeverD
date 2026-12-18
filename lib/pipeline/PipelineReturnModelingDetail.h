@@ -179,7 +179,10 @@ void materializeX64RecordCallSites(
 
 /// Bind declared scalar floating results to their physical return register,
 /// and propagate the resulting types through forwarding calls in both routes.
-void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result);
+/// A function \p Dbg declares returning its result in an integer register
+/// returns no float, whatever its body leaves in the vector one.
+void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
+                          const DebugContext *Dbg = nullptr);
 
 /// After binding float and record results, keep the caller's value where
 /// a callee preserves RAX (x86-64 register summary) or an argument word (ARM

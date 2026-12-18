@@ -9382,3 +9382,97 @@ TEST(SummarizedCallArguments, IndirectSetupCannotRegrowAClobberedTail) {
     EXPECT_EQ(ConsumerCalls, 1u);
   }
 }
+
+TEST(Win64CallContract, ADeclaredRecordResultIsNoFloatTheBodyLeaves) {
+  // get(this, result, value) is an MSVC method that returns a four-byte
+  // class through the pointer in RDX: it scales value by this->scale,
+  // stores the float through the pointer and returns that pointer, the
+  // float still in XMM0.  The body alone reads as returning the float; the
+  // declaration says the result is a record, which the Microsoft x64
+  // convention never returns in XMM0.
+  const std::vector<uint8_t> Code = {
+      0x48, 0x89, 0xD0,             // mov rax, rdx
+      0xF3, 0x41, 0x0F, 0x2A, 0xC0, // cvtsi2ss xmm0, r8d
+      0xF3, 0x0F, 0x59, 0x01,       // mulss xmm0, [rcx]
+      0xF3, 0x0F, 0x11, 0x02,       // movss [rdx], xmm0
+      0xC3};                        // ret
+  const BinaryImage Img = makeImage(Code, {{Text, "get"}}, {});
+  class Declaring : public NullDebugContext {
+  public:
+    TypeRef Return;
+    DebugCallConv Convention = DebugCallConv::Cdecl;
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != Text || !Return)
+        return std::nullopt;
+      auto Scaler = NdType::makeNamedRecord("Scaler", 4);
+      Scaler->Passing = NdRecordPassing::Microsoft;
+      FunctionSym Function;
+      Function.Addr = Text;
+      Function.Name = "get";
+      Function.CallConv = Convention;
+      Function.ReturnType = Return;
+      Function.Params = {{"this", NdType::makePtr(Scaler)},
+                         {"value", NdType::makeInt(4)}};
+      return Function;
+    }
+  };
+  auto Result = NdType::makeNamedRecord("Result", 4);
+  Result->Passing = NdRecordPassing::Microsoft;
+  auto Vector = NdType::makeNamedRecord("__m128", 16);
+  Vector->IsUnion = true;
+  Vector->Passing = NdRecordPassing::Microsoft;
+  struct Case {
+    const char *Name;
+    TypeRef Return;
+    DebugCallConv Convention;
+    bool Float;
+  };
+  for (const Case &C :
+       {Case{"no declaration", nullptr, DebugCallConv::Cdecl, true},
+        Case{"record", Result, DebugCallConv::Cdecl, false},
+        Case{"integer", NdType::makeInt(4), DebugCallConv::Cdecl, false},
+        Case{"float", NdType::makeFloat(4), DebugCallConv::Cdecl, true},
+        // The compiler's vector unions come back in XMM0.
+        Case{"vector union", Vector, DebugCallConv::Cdecl, true},
+        // A convention the debug information does not name, as PDB's
+        // vectorcall reads, may return a record of floats in XMM0.
+        Case{"unnamed convention", Result, DebugCallConv::Unknown, true}}) {
+    SCOPED_TRACE(C.Name);
+    Declaring Debug;
+    Debug.Return = C.Return;
+    Debug.Convention = C.Convention;
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVM" : "HighC");
+      llvm::LLVMContext Ctx;
+      PipelineOptions Opts;
+      Opts.EmitDumpOutput = false;
+      Opts.OnlyFunctionEntries = {Text};
+      Opts.LiftMode = LLVM;
+      Opts.SourceProjection = LLVM;
+      const PipelineResult Lifted = Pipeline().run(Img, Ctx, Opts, &Debug);
+      ASSERT_TRUE(Lifted.Success) << Lifted.Error;
+      ASSERT_EQ(Lifted.MedFuncs.size(), 1u);
+      const TypeRef &Returned = Lifted.MedFuncs.front().ReturnType;
+      ASSERT_TRUE(Returned);
+      EXPECT_EQ(Returned->Kind == NdTypeKind::Float, C.Float)
+          << static_cast<int>(Returned->Kind) << " " << Returned->Size;
+      if (LLVM || C.Return != Result || C.Convention != DebugCallConv::Cdecl)
+        continue;
+      // The pointer the method came with is what it hands back.
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      CEmitterOptions COptions;
+      COptions.TheArch = Img.Arch;
+      COptions.Format = Img.Format;
+      COptions.Image = &Img;
+      ASSERT_TRUE(HighCEmitter().emit(Lifted.HighFuncs, Out, COptions, &Debug));
+      Out.flush();
+      EXPECT_NE(Source.find("return result;"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("Result* get(Scaler* this, Result* result, "
+                            "int32_t value) {"),
+                std::string::npos)
+          << Source;
+    }
+  }
+}

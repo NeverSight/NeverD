@@ -6530,7 +6530,19 @@ register beside an integer in the integer one. The type pass chooses from
 the body first (`inferReturnType`); where something a direct caller does
 depends on the integer register after the call and nothing depends on the
 vector one, the integer is the result and the function is typed again
-without the float (`settleFloatReturnsByCallers`).
+without the float (`settleFloatReturnsByCallers`). A declaration settles
+it first (`settleFloatReturnsByDeclarations`): on an x64 COFF image, a
+function the debug information declares under the C convention returning an
+integer, a pointer, an enumeration or any record returns it in RAX. The
+Microsoft convention returns a record of one, two, four or eight bytes as
+its bytes, and any other through a hidden pointer to the caller's copy,
+which the function hands back in RAX; an instance method returns every
+record that way. A method that clamps floats and stores the result through
+that pointer still leaves the float in XMM0, which is no result. A
+`__vectorcall` function, which may return a record of floats in vector
+registers, keeps what its body shows: the PDB loader does not name that
+convention. So does a function returning one of the compiler's vector
+unions (`__m128` and wider), which come back in XMM0.
 `sqlite3IntFloatCompare` reloads the double it compares before it returns
 -1, 0 or 1, and its callers test EAX. A caller that hands a register back
 as the call left it shows nothing itself, and a read of what that caller
