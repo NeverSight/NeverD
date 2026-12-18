@@ -129,6 +129,9 @@ std::vector<AnalysisQuery> catalog() {
        "android.entry_symbol and optional hex arguments instead. A "
        "linux-elf64-v1 guest reads stdin text, or stdin_hex bytes, from a pipe "
        "that then reaches end of file; without either, reading stdin stops. "
+       "Its clocks read 2026-01-01 00:00:00 UTC, or unix_time seconds since "
+       "1970, stand still while it computes and advance by its sleeps without "
+       "waiting. "
        "It sees no files except, for a dynamically linked program, its "
        "interpreter and the libraries it needs, taken from the host's Linux "
        "libraries; opening any other path fails with ENOENT, and relative "
@@ -157,6 +160,10 @@ std::vector<AnalysisQuery> catalog() {
                 {{"type", "string"},
                  {"maxLength", 2 * kQueryEmulateMaxInput},
                  {"format", "hex-bytes"}}},
+               {"unix_time",
+                {{"type", "integer"},
+                 {"minimum", 0},
+                 {"maximum", kQueryEmulateMaxUnixTime}}},
                {"android",
                 object({{"entry_symbol", text(kQueryMaxArgumentLength)},
                         {"arguments", array(Hex, process::MaxArguments)}},

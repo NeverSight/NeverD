@@ -43,7 +43,7 @@ inline constexpr std::size_t kPatchTextBytes =
 /// Paired Clang/GCC requests cross over to streamed range rows at 32 entries.
 inline constexpr std::size_t kPatchMinEncodedRangeRows = 32;
 
-// tools/neverd-worker/EngineAnalysis.cpp
+// tools/neverd-worker/LinuxGuest.cpp
 // The pipes a Linux guest's standard streams are, as `printf input | guest`
 // creates them: pipefs FIFOs of mode 0600 owned by the model's identity, with
 // page-sized I/O and fixed workload-local identities and times.
@@ -52,7 +52,6 @@ inline constexpr std::uint64_t kGuestPipeFirstInode = 41;
 inline constexpr std::uint32_t kGuestPipeMode = 010600;
 inline constexpr std::uint32_t kGuestPipeBlockSize = 4096;
 inline constexpr std::uint32_t kGuestIdentity = 1000;
-// tools/neverd-worker/LinuxLibraries.cpp
 // The status a guest sees for the interpreter and libraries supplied from the
 // Linux library root: root-owned regular files with their own permission bits
 // and size, on one fixed device with sequential inodes and epoch times, so a
@@ -78,6 +77,14 @@ inline constexpr char kGuestDomainName[] = "(none)";
 // The working directory a guest starts in, from which its relative names
 // resolve.
 inline constexpr char kGuestWorkingDirectory[] = "/";
+// The clocks a guest reads, which stand still while it computes and advance
+// by its sleeps without waiting: Unix time at 2026-01-01 00:00:00 UTC unless a
+// request names another, the monotonic clocks and boot time a little over a
+// minute and a half after boot, no CPU time used yet, and UTC.
+inline constexpr std::int64_t kGuestUnixTime = 1767225600;
+inline constexpr std::int64_t kGuestUptimeSeconds = 100;
+inline constexpr std::int64_t kGuestCPUTimeSeconds = 0;
+inline constexpr std::int32_t kGuestMinutesWest = 0;
 
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.

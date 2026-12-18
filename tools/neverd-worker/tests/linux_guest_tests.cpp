@@ -161,8 +161,8 @@ int main() {
   };
   const auto Declare = [&](const char *Program, Json &Options) {
     try {
-      neverd::worker::declareLinuxGuest(Options, std::string("6869"), Program,
-                                        Read);
+      neverd::worker::declareLinuxGuest(Options, std::string("6869"),
+                                        kGuestUnixTime, Program, Read);
       return std::string();
     } catch (const Error &Problem) {
       return std::string(Problem.what());
@@ -229,6 +229,26 @@ int main() {
                    {"version", kGuestKernelVersion},
                    {"domainname", kGuestDomainName}}),
          "uname reports a fixed identity, not the host's");
+  // Realtime, the monotonic clocks, boot time and process CPU time, which a
+  // sleep advances except CPU time; coarse and thread clocks stay unknown.
+  const auto clock = [](int ID, std::int64_t Seconds) {
+    return Json({{"id", ID}, {"seconds", Seconds}, {"nanoseconds", 0}});
+  };
+  expect(
+      Options.at("linux_time") ==
+          Json({{"clocks",
+                 {clock(0, kGuestUnixTime), clock(1, kGuestUptimeSeconds),
+                  clock(2, kGuestCPUTimeSeconds), clock(4, kGuestUptimeSeconds),
+                  clock(7, kGuestUptimeSeconds)}},
+                {"timezone",
+                 {{"minutes_west", kGuestMinutesWest}, {"dst_time", 0}}},
+                {"advance_on_idle", true}}),
+      "clocks start fixed and advance by sleeps");
+  Json Later = Json::object();
+  neverd::worker::declareLinuxGuest(Later, std::nullopt, 1234567890, "static",
+                                    Read);
+  expect(Later.at("linux_time").at("clocks")[0] == clock(0, 1234567890),
+         "a requested Unix time starts realtime");
 
   // A static program needs nothing from the root.
   Json Static = Json::object();
@@ -301,7 +321,8 @@ int main() {
 
   // An engine without dependency reports runs static programs only.
   Json Unread = Json::object();
-  neverd::worker::declareLinuxGuest(Unread, std::nullopt, "program", {});
+  neverd::worker::declareLinuxGuest(Unread, std::nullopt, kGuestUnixTime,
+                                    "program", {});
   expect(paths(Unread).empty() &&
              !Unread.at("linux_files").contains("stdin_hex"),
          "no reader declares no libraries and no input without one");
