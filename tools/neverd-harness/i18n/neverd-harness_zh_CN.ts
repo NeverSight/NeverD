@@ -298,6 +298,10 @@
         <translation>创建侧边聊天时的回复片段</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>待保存。重新打开项目即可恢复这条回复，无需重新发送。</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>等待当前调用结束后补充到任务</translation>
     </message>

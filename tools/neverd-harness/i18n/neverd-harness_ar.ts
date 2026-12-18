@@ -298,6 +298,10 @@
         <translation>رد جزئي التُقط عند إنشاء الدردشة الجانبية</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>الحفظ معلّق. أعد فتح المشروع لاستعادة هذا الرد دون إعادة الإرسال.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>ستُضاف إلى المهمة عند انتهاء الاستدعاء الحالي</translation>
     </message>

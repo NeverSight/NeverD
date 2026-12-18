@@ -298,6 +298,10 @@
         <translation>사이드 채팅을 만들 때 캡처한 부분 응답</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>저장 대기 중입니다. 프로젝트를 다시 열면 재전송 없이 이 답변을 복원할 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>현재 호출이 끝나면 작업에 추가됩니다</translation>
     </message>

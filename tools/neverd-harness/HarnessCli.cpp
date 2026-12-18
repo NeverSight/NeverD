@@ -6,6 +6,7 @@
 /// \file
 /// Serve both Harness frontends or run a request directly from a terminal.
 
+#include "Config.h"
 #include "ToolCommands.h"
 #include "app/HarnessController.h"
 #include "bridge/HarnessWorkbench.h"
@@ -55,6 +56,7 @@ public:
       const auto publish = [this](const auto &message) { post(message); };
       const auto mode = request.value("mode");
       if (mode == "workspace") {
+        TranscriptFrames = request.value("transcriptFrames").toBool();
         Workspace = std::make_unique<HarnessWorkspace>(Home, publish);
         QString error;
         if (!Workspace->initialize(request, error))
@@ -90,7 +92,7 @@ public:
     else
       reply["error"] =
           tr("Invalid or unavailable Harness action: %1").arg(method);
-    post(reply);
+    post(reply, method == "sessionMarkdown");
   }
 
   void reject(const QString &error) {
@@ -115,10 +117,32 @@ public:
   }
 
 private:
-  void post(const QJsonObject &message) {
+  void post(const QJsonObject &message, bool markdown = false) {
     if (Closing || ExitCode)
       return;
     auto frame = wire::encode(message);
+    // A restored transcript (or its export) can now exceed one IPC
+    // frame. Send one logical update, never expose a half-applied tail.
+    if (frame.isEmpty() && TranscriptFrames &&
+        (markdown || message.value("type") == "workspace_messages" ||
+         message.value("type") == "side_chat")) {
+      const auto data = QJsonDocument(message).toJson(QJsonDocument::Compact);
+      if (data.size() <= kMaxTranscriptBytes + wire::kMaxFrameBytes) {
+        constexpr auto chunk = wire::kMaxFrameBytes / 2;
+        for (qsizetype i = 0; i < data.size(); i += chunk) {
+          const auto part = wire::encode(
+              {{"type", "transcript_part"},
+               {"offset", i},
+               {"last", i + chunk >= data.size()},
+               {"data", QString::fromLatin1(data.mid(i, chunk).toBase64())}});
+          if (part.isEmpty() || !writeStdio(part)) {
+            ExitCode = 1;
+            break;
+          }
+        }
+        return;
+      }
+    }
     if (frame.isEmpty()) {
       // One oversized answer must not end the session, or the frontend could
       // neither stop the analysis nor save: the request gets an error reply,
@@ -139,7 +163,7 @@ private:
   QString Home;
   std::unique_ptr<HarnessWorkspace> Workspace;
   std::unique_ptr<HarnessWorkbench> Workbench;
-  bool Closing = false;
+  bool Closing = false, TranscriptFrames = false;
   int ExitCode = 0;
 };
 

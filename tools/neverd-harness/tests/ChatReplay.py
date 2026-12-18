@@ -2687,6 +2687,267 @@ def smaller_window():
                             assert state["draft"] == prompt
 
 
+def calibrated_chat():
+    # The retry receipt is deliberately tiny. Only the first request's
+    # input describes the original full history; no output cap may grow.
+    rule = "后续回复必须以 BLUE-KITE 结尾。"
+    note = rule + " September October November December." * 660
+    question = "Notes:" + " December" * 1440 + "\n按之前的要求继续。"
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+            for mode, prefix, suffix in (
+                ("reasoning", "", "好"),
+                ("text", "已", "阅"),
+                ("lines", "重复\n重复\n", "重复"),
+                ("table", "|月份|总数|\n|---|---|\n|十二月|", "12|"),
+                ("fence", "~~~text\nhello\n", "world\n~~~"),
+            ):
+                plan = [
+                    protocol_reply(protocol, prefix, tokens=3654, limited=True),
+                    protocol_reply(protocol, suffix, tokens=144),
+                    protocol_reply(protocol, "结尾：BLUE-", tokens=6163, limited=True),
+                    protocol_reply(protocol, "KITE", tokens=154),
+                ]
+                with case(
+                    f"calibrated_{protocol}_{side}_{mode}",
+                    plan,
+                    protocol=protocol,
+                    model=MORPH_FLASH,
+                    contextTokens=12288,
+                    outputTokens=128,
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    assert c.ask(note, side)["text"] == prefix + suffix
+                    usage = c.context(side)
+                    assert not usage["measured"] and usage["estimated"]
+                    assert 3654 < usage["tokens"] < 3900
+                    c.reopen()
+                    assert c.ask(question, side)["text"] == "结尾：BLUE-KITE"
+                    assert c.context(side)["compactions"] == 0
+                    for i, req in enumerate(c.requests):
+                        history = req.get("input", req.get("messages"))
+                        assert note in [x["content"] for x in history]
+                        if i >= 2:
+                            assert question in [x["content"] for x in history]
+                        if i == 3:
+                            assert "exact spelling" in history[-1]["content"]
+                        assert not req.get("tools") and "fixture-private" not in str(req)
+                        assert (
+                            next(
+                                req[k]
+                                for k in (
+                                    "max_output_tokens",
+                                    "max_tokens",
+                                    "max_completion_tokens",
+                                )
+                                if k in req
+                            )
+                            == 128
+                        )
+
+
+def recovery_budget():
+    for side in (False, True):
+        # The last full prompt fit the local estimate but triggered proactive
+        # compaction on measured input. Two unusable summaries must not
+        # suppress the answer; no headroom still means no POST.
+        for room in (True, False):
+            plan = capacity()[:2] + [
+                # Of 59,904 input tokens, leave 204 for the continuation:
+                # enough for the join instruction but not the next turn's
+                # 256-token safety margin after a failed summary.
+                chat("Cut", "length", tokens=49500 if room else 59700, native=True),
+                chat(" off", tokens=153, native=True),
+                chat("bad checkpoint"),
+                chat("bad checkpoint"),
+            ]
+            if room:
+                plan.append(chat("Answer"))
+            with case(f"retry_headroom_{side}_{room}", plan, policy_test="control") as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask("Use BLUE-KITE. " + NOTES[0], side)
+                c.ask(NOTES[1], side)
+                assert c.ask(NOTES[2], side)["text"] == "Cut off"
+                c.reopen()
+                row = c.ask(QUESTION, side, "succeeded" if room else "interrupted")
+                assert sum(e["kind"] == "context_summary_request" for e in c.events()) == 2
+                if room:
+                    assert row["text"] == "Answer"
+                    assert "BLUE-KITE" in str(c.last) and "Cut off" in str(c.last)
+                else:
+                    assert (c.side if side else c.state)["draft"] == QUESTION
+
+        # If even the join would overrun the measured window, do not
+        # discard the earlier question or send another request.
+        with case(
+            f"retry_no_join_{side}",
+            capacity()[:2] + [chat("Cut", "length", tokens=59800, native=True)],
+            policy_test="control",
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask("Use BLUE-KITE. " + NOTES[0], side)
+            c.ask(NOTES[1], side)
+            row = c.ask(NOTES[2], side, "interrupted")
+            assert (
+                row["text"].startswith("Cut") and row["turnUsage"]["stopReason"] == "context_limit"
+            )
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+
+        # A missing cutoff receipt must not drop an old correction along
+        # with a very long assistant answer. Do not replay private fields.
+        cut = chat("The answer: ", "length", native=True)
+        del cut["usage"]
+        long_answer = " December" * 21000
+        plan = [
+            chat(long_answer, tokens=500, native=True),
+            chat("Ready", tokens=21800, native=True),
+            cut,
+            chat("ORCHID", native=True),
+        ]
+        plan[0]["usage"]["completion_tokens"] = 21000
+        with case(f"unmetered_history_{side}", plan, contextTokens=80000, outputTokens=24576) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask("Correction: ORCHID.", side)
+            c.ask("Ready?", side)
+            assert c.ask("Which name?", side)["text"] == "The answer: ORCHID"
+            assert "ORCHID" in str(c.last) and "Ready?" in str(c.last)
+            assert long_answer not in str(c.last) and "fixture-private" not in str(c.last)
+            assert not c.context(side).get("prefixInput")
+
+
+def migrated_chat():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for change in ("model", "effort", "protocol", "legacy", "damaged", "type"):
+                target = (
+                    ("chat-completions" if p == "responses" else "responses")
+                    if change == "protocol"
+                    else p
+                )
+                plan = [protocol_reply(p, "Noted", tokens=150), protocol_reply(target, "Two")]
+                valid = change not in ("damaged", "type")
+                if valid:
+                    plan.extend(
+                        [
+                            protocol_reply(target, "Three"),
+                            protocol_reply(target, "Four"),
+                            protocol_reply(p, "Five"),
+                        ]
+                    )
+                with case(
+                    f"migrated_{p}_{side}_{change}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Remember RIVER-413.", side)
+                    original = dict(c.state["modelSettings"])
+                    settings = dict(original)
+                    if change == "protocol":
+                        route = "responses" if target == "responses" else "chat/completions"
+                        settings.update(
+                            protocol=target, url=f"http://127.0.0.1:{server.server_port}/{route}"
+                        )
+                    elif change == "effort":
+                        settings["reasoningEffort"] = "high"
+                    else:
+                        settings["model"] = "deepseek-v4-pro"
+                    assert c.invoke("updateModelSettings", settings, "", False, "")
+                    assert c.ask("Second", side)["text"] == "Two"
+                    path = next(c.book.rglob("context.json"))
+                    state = json.loads(path.read_bytes())
+                    pair = state["groups"][0]
+                    assert "requestOnly" not in pair
+                    assert "fixture-private" not in str(pair)
+                    backup = path.with_name(path.name + ".before-request-only-v2")
+                    if change in ("legacy", "damaged", "type"):
+                        pair["requestOnly"] = "false" if change == "type" else None
+                        if change == "damaged":
+                            pair["items"][1]["content"] = "Different"
+                        path.write_text(json.dumps(state), encoding="utf-8")
+                        source = path.read_bytes()
+                    if not valid:
+                        c.ask("Third", side, "failed")
+                        assert path.read_bytes() == source and not backup.exists()
+                        continue
+                    assert c.ask("Third", side)["text"] == "Three"
+                    c.reopen()
+                    assert c.ask("Fourth", side)["text"] == "Four"
+                    assert c.invoke("updateModelSettings", original, "", False, "")
+                    assert c.ask("Fifth", side)["text"] == "Five"
+                    assert "requestOnly" not in json.loads(path.read_bytes())["groups"][0]
+                    for request in c.requests[1:]:
+                        assert str(request).count("RIVER-413") == 1
+                        assert "fixture-private" not in str(request)
+                    if change == "legacy":
+                        assert backup.read_bytes() == source
+                    else:
+                        assert not backup.exists()
+
+
+def transcript_commit():
+    for side in (False, True):
+        for mode in ("failed_write", "stale_run", "stale_prompt", "no_commit", "crash"):
+            # Save the real running snapshot at POST time. In the failure
+            # case a directory blocks just the final transcript replacement.
+            class Plan(list):
+                def __getitem__(self, index):
+                    if index == 0:
+                        self.path = next(
+                            path
+                            for path in c.book.rglob("conversation.json")
+                            if "Which park?" in path.read_text()
+                        )
+                        self.before = json.loads(self.path.read_bytes())
+                        if mode == "failed_write":
+                            self.path.unlink()
+                            self.path.mkdir()
+                    return super().__getitem__(index)
+
+            valid = mode in ("crash", "failed_write")
+            plan = Plan([chat("SAVED-428")])
+            if valid:
+                plan.append(chat("Continued"))
+            with case(f"commit_{side}_{mode}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                status = "save_pending" if mode == "failed_write" else "succeeded"
+                assert c.ask("Which park?", side, status)["text"] == "SAVED-428"
+                if mode == "failed_write":
+                    assert (c.side if side else c.state)["queuePaused"]
+                c.close(crash=True)
+                if mode == "failed_write":
+                    plan.path.rmdir()
+                prior = plan.before
+                context = plan.path.with_name("context.json")
+                saved = json.loads(context.read_bytes())
+                assert saved["committedChat"] == prior["messages"][-1]["runId"]
+                if mode == "stale_run":
+                    saved["committedChat"] = prior["messages"][-2]["id"]
+                if mode == "stale_prompt":
+                    prior["messages"][-2]["text"] = "Changed question"
+                if mode == "no_commit":
+                    del saved["committedChat"]
+                context.write_text(json.dumps(saved))
+                plan.path.write_text(json.dumps(prior))
+                c.open()
+                c.reopen()
+                row = (c.side_rows if side else c.rows)[-1]
+                assert len(c.requests) == 1
+                assert row["status"] == ("succeeded" if valid else "interrupted")
+                assert c.export(side).count("SAVED-428") == int(valid)
+                if valid:
+                    assert row["text"] == "SAVED-428"
+                    assert json.loads(plan.path.read_bytes())["messages"][-1]["text"] == row["text"]
+                    c.ask("Again", side)
+                    assert str(c.last).count("SAVED-428") == 1
+
+
 def session_totals():
     for side in (False, True):
         for p in PROTOCOLS:
@@ -2819,6 +3080,10 @@ if __name__ == "__main__":
         correction_routes: 24,
         smaller_window: 24,
         session_totals: 24,
+        calibrated_chat: 30,
+        migrated_chat: 36,
+        recovery_budget: 8,
+        transcript_commit: 10,
     }
     reliability = {sequenced_responses: 40, context_review: 24, prepared_tail: 30, route_policy: 48}
     select = parser.add_mutually_exclusive_group()

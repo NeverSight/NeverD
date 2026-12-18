@@ -108,9 +108,12 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     groups[i] = group;
     context["groups"] = groups;
     context.remove("chatInputHash");
+    context.remove("committedChat");
     if (context.contains("usage")) {
       auto usage = context["usage"].toObject();
       usage["measured"] = false;
+      usage.remove("prefixInput");
+      usage.remove("prefixDigest");
       context["usage"] = usage;
     }
     return true;
@@ -130,6 +133,7 @@ bool saveMessageEdit(const Project &project, const QString &session,
       continue;
     if (entry.value("inherited").toBool() || entry["status"] == "snapshot" ||
         entry["status"] == "running" || entry["status"] == "pending" ||
+        entry["status"] == "save_pending" ||
         entry.value("inputKind") == "steer" ||
         !entry.value("goalId").toString().isEmpty())
       return false;

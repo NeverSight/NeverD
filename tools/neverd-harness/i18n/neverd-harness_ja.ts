@@ -298,6 +298,10 @@
         <translation>サイドチャット作成時に取得した途中までの返信</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>保存待ちです。プロジェクトを開き直すと、再送せずにこの返信を復元できます。</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>現在の呼び出しの終了後にタスクへ追加</translation>
     </message>

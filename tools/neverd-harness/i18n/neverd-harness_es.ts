@@ -298,6 +298,10 @@
         <translation>Respuesta parcial capturada al crear el chat lateral</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Guardado pendiente. Vuelve a abrir el proyecto para recuperar esta respuesta sin reenviar la solicitud.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Se añadirá a la tarea cuando termine la llamada actual</translation>
     </message>
