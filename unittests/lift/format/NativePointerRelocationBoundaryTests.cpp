@@ -2813,6 +2813,43 @@ int main(int argc, char **argv) {
 }
 
 TEST_F(NativePointerRelocationBoundary,
+       AReturnConvertsToTheTypeItsSignatureSpells) {
+  // An MSVC program's SetUnhandledExceptionFilter returns the
+  // LPTOP_LEVEL_EXCEPTION_FILTER its unit defines, whose LONG is int32_t.
+  // Its return converted the import's result to the type's expansion as
+  // the import's declaration spells it, whose LONG is long: C's pointers to
+  // functions returning int and long do not convert to each other.
+  if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the MinGW headers";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot));
+  const fs::path Program = fs::path(__FILE__).parent_path().parent_path() /
+                           ".." / "Inputs" / "source-patch" /
+                           "native-processes" / "x64-original.exe";
+  ASSERT_TRUE(fs::is_regular_file(Program)) << Program;
+  const fs::path CFile = tmpFile("filter_return.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Program.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  ASSERT_NE(Text.find("LPTOP_LEVEL_EXCEPTION_FILTER "
+                      "SetUnhandledExceptionFilter("),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return (LPTOP_LEVEL_EXCEPTION_FILTER)"),
+            std::string::npos)
+      << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=x86_64-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
+}
+
+TEST_F(NativePointerRelocationBoundary,
        CRTPrototypesAgreeWithTheirOwningHeaders) {
   if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
     GTEST_SKIP() << "needs the MinGW compiler and headers";

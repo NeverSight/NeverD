@@ -10279,6 +10279,10 @@ std::string HighCWriter::collapseHiLo(const HighExpr &Expr) {
   return Result.Collapsed;
 }
 
+// A conversion of the returned value spells the type as the function's
+// signature does (declaredAs): a typedef the unit defines by its name, which
+// its expansion need not match where the unit spells an integer otherwise
+// (Windows' LONG in LPTOP_LEVEL_EXCEPTION_FILTER).
 std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   if (FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int) {
     const HighExpr *Value = &Expr;
@@ -10330,8 +10334,8 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
     }
     if (Expr.Type && equalSourceTypes(Expr.Type, FuncReturnType))
       return exprStr(Expr);
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + exprStr(Expr) +
-           ")";
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" +
+           exprStr(Expr) + ")";
   }
 
   auto HiLo = collapseHiLo(Expr);
@@ -10353,7 +10357,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
     if (Raw->Type && Raw->Type->Kind == NdTypeKind::Int &&
         Raw->Type->Size >= FuncReturnType->Size) {
       auto RawType = NdType::makeInt(FuncReturnType->Size, false);
-      return "__builtin_bit_cast(" + typeToC(FuncReturnType) + ", (" +
+      return "__builtin_bit_cast(" + declaredAs(FuncReturnType, "") + ", (" +
              typeToC(RawType) + ")(" + exprStr(*Raw) + "))";
     }
   }
@@ -10365,7 +10369,8 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   if (const HighExpr *Inner = unwrapIntegerView(&Expr);
       Inner && Inner->Kind == ExprKind::Const)
     if (std::string Text = exprStr(*Inner); isStringLiteralText(Text))
-      return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + Text + ")";
+      return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" + Text +
+             ")";
 
   // EAX/RAX leftovers are Cast / same-width zext / SUBBYTES 0 around the
   // i32 add. A real widen (i16→i64) stays so narrowing the C return does
@@ -10391,7 +10396,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   // So does an object the unit declares a pointer (`return
   // variable_buffer;`), whose integer the machine returns.
   if (Inner && (PointerCall(*Inner) || printedPointerType(*Inner)))
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)" +
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)" +
            castOperand(exprStr(*Inner));
   if (Inner && Inner != &Expr) {
     const bool SameWidth = Inner->Type &&
@@ -10403,7 +10408,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       return *Converted;
     if (Inner->Kind == ExprKind::Const || SameSign)
       return exprStr(*Inner);
-    return "(" + typeToC(FuncReturnType) + ")" + exprStr(*Inner, 99);
+    return "(" + declaredAs(FuncReturnType, "") + ")" + exprStr(*Inner, 99);
   }
 
   if (Expr.Kind == ExprKind::UnaryOp &&
@@ -10422,7 +10427,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
           Printed && Printed->first == FuncReturnType->Size &&
           Printed->second == FuncReturnType->IsSigned)
         return Text;
-      return "(" + typeToC(FuncReturnType) + ")(" + Text + ")";
+      return "(" + declaredAs(FuncReturnType, "") + ")(" + Text + ")";
     }
   }
 
@@ -10430,7 +10435,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       Expr.Type->Size > FuncReturnType->Size) {
     if (auto Converted = implicitIntegerConversion(Expr, FuncReturnType))
       return *Converted;
-    return "(" + typeToC(FuncReturnType) + ")" + exprStr(Expr);
+    return "(" + declaredAs(FuncReturnType, "") + ")" + exprStr(Expr);
   }
 
   if (Expr.Type && Expr.Type->Kind == NdTypeKind::Int &&
@@ -10443,9 +10448,10 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   // an assignment converts it.
   std::string Text = exprStr(Expr);
   if (printsPointer(Expr, Text))
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)" + castOperand(Text);
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)" +
+           castOperand(Text);
   if (!Text.empty() && Text.front() == '&')
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + Text + ")";
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" + Text + ")";
   return Text;
 }
 
