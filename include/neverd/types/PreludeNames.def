@@ -23,7 +23,8 @@
 ///   An identifier a C library's own headers define as a macro, as the
 ///   <sys/cdefs.h> of macOS, bionic and the BSDs do, which a member of a
 ///   system's types may be named: it is undefined for the header's
-///   definitions and defined again after them.
+///   definitions and defined again after them.  A decompiled unit, which
+///   spells every member's whole path, undefines it for good.
 ///
 /// NEVERD_PRELUDE_RECORD(Name, Platform, Header, Declared)
 ///   A standard header's record tag, including records supplied by several
@@ -118,6 +119,41 @@ NEVERD_PRELUDE_MACRO(__nonnull)
 NEVERD_PRELUDE_MACRO(__nullable)
 NEVERD_PRELUDE_MACRO(__deprecated)
 NEVERD_PRELUDE_MACRO(__unavailable)
+
+// <signal.h>'s, which glibc, bionic and macOS define as the path to a
+// member of a union their records hold (`__sigaction_handler.sa_handler`).
+NEVERD_PRELUDE_MACRO(sa_handler)
+NEVERD_PRELUDE_MACRO(sa_sigaction)
+NEVERD_PRELUDE_MACRO(si_pid)
+NEVERD_PRELUDE_MACRO(si_uid)
+NEVERD_PRELUDE_MACRO(si_timerid)
+NEVERD_PRELUDE_MACRO(si_overrun)
+NEVERD_PRELUDE_MACRO(si_status)
+NEVERD_PRELUDE_MACRO(si_utime)
+NEVERD_PRELUDE_MACRO(si_stime)
+NEVERD_PRELUDE_MACRO(si_value)
+NEVERD_PRELUDE_MACRO(si_int)
+NEVERD_PRELUDE_MACRO(si_ptr)
+NEVERD_PRELUDE_MACRO(si_addr)
+NEVERD_PRELUDE_MACRO(si_addr_lsb)
+NEVERD_PRELUDE_MACRO(si_lower)
+NEVERD_PRELUDE_MACRO(si_upper)
+NEVERD_PRELUDE_MACRO(si_pkey)
+NEVERD_PRELUDE_MACRO(si_band)
+NEVERD_PRELUDE_MACRO(si_fd)
+NEVERD_PRELUDE_MACRO(si_call_addr)
+NEVERD_PRELUDE_MACRO(si_syscall)
+NEVERD_PRELUDE_MACRO(si_arch)
+NEVERD_PRELUDE_MACRO(sigev_notify_function)
+NEVERD_PRELUDE_MACRO(sigev_notify_attributes)
+// <sys/stat.h>'s, the seconds of a timespec member.
+NEVERD_PRELUDE_MACRO(st_atime)
+NEVERD_PRELUDE_MACRO(st_mtime)
+NEVERD_PRELUDE_MACRO(st_ctime)
+// <netinet/in.h>'s, members of the union an in6_addr holds.
+NEVERD_PRELUDE_MACRO(s6_addr)
+NEVERD_PRELUDE_MACRO(s6_addr16)
+NEVERD_PRELUDE_MACRO(s6_addr32)
 
 #undef NEVERD_PRELUDE_TYPE
 #undef NEVERD_PRELUDE_MACRO
