@@ -7,6 +7,7 @@ Dialog {
     id: editor
     required property var backend
     property bool editing: false
+    readonly property var goal: backend.goal
     property string initialObjective: ""
     // Only a deliberately empty field removes the cumulative limit. A bad
     // paste, an overflow or a zero typed into the field must not do so.
@@ -32,8 +33,7 @@ Dialog {
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: Label { textFormat: Text.PlainText; text: qsTr("Persistent goal"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
     onOpened: {
-        const goal = backend.goal
-        editing = !!goal.id && goal.status !== "completed"
+        editing = !!goal.id && goal.status !== "completed" && !goal.reviewLimitReached
         objective.text = initialObjective || goal.objective || ""
         initialObjective = ""
         const budget = editing ? goal.tokenBudget : goal.defaultTokenBudget
@@ -54,10 +54,13 @@ Dialog {
                 wrapMode: Text.Wrap
                 text: editor.editing
                       ? qsTr("Usage so far: %1 tokens · Rounds: %2")
-                          .arg((editor.backend.goal.estimated ? "≈ " : "")
-                               + Number(editor.backend.goal.usedTokens).toLocaleString(Qt.locale(), "f", 0))
-                          .arg(editor.backend.goal.rounds)
-                      : qsTr("NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.")
+                          .arg((editor.goal.estimated ? "≈ " : "")
+                               + Number(editor.goal.usedTokens).toLocaleString(Qt.locale(), "f", 0))
+                          .arg(editor.goal.rounds)
+                      : editor.goal.reviewLimitReached
+                      ? qsTranslate("neverd::harness::HarnessController", "Review limit reached. Start a new goal to continue.")
+                      : qsTr("Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.")
+                          .arg(editor.goal.stallLimit || "")
             }
             ScrollView {
                 Layout.fillWidth: true; Layout.preferredHeight: Math.max(104, 5 * Theme.baseMetrics.height); clip: true
@@ -147,19 +150,52 @@ Dialog {
                     text: qsTr("The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server's metering is authoritative. Resuming a goal keeps the budget already used.")
                 }
             }
-            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.summary; text: qsTr("Current progress"); color: Theme.text; font.weight: Font.Medium }
-            MarkdownView { visible: !!editor.backend.goal.summary; source: editor.backend.goal.summary || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
-            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.evidence; text: qsTr("Recorded evidence"); color: Theme.text; font.weight: Font.Medium }
-            MarkdownView { visible: !!editor.backend.goal.evidence; source: editor.backend.goal.evidence || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
-            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.nextStep; text: qsTr("Next step: %1").arg(editor.backend.goal.nextStep); color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; visible: !!editor.backend.goal.error; text: editor.backend.goal.error || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Rectangle {
+                visible: editor.goal.reviewCount > 0
+                Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine
+            }
+            RowLayout {
+                visible: editor.goal.reviewCount > 0
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                Icon { name: editor.goal.status === "completed" ? "check" : "review" }
+                Label {
+                    objectName: "goalReviewHeading"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    color: Theme.text; font.weight: Font.Medium
+                    text: editor.goal.reviewing
+                          ? qsTranslate("GoalStrip", "Reviewing completion")
+                          : qsTr("Completion review · %1/%2").arg(editor.goal.reviewCount || 0)
+                              .arg(editor.goal.reviewLimit || 0)
+                }
+            }
+            Label {
+                visible: !!editor.goal.reviewNote
+                Layout.fillWidth: true
+                Layout.topMargin: -Theme.spaceTiny
+                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                text: editor.goal.reviewNote || ""; color: Theme.secondary
+            }
+            Label { textFormat: Text.PlainText; visible: !!editor.goal.summary; text: qsTr("Current progress"); color: Theme.text; font.weight: Font.Medium }
+            MarkdownView { visible: !!editor.goal.summary; source: editor.goal.summary || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
+            Label { textFormat: Text.PlainText; visible: !!editor.goal.evidence; text: qsTr("Recorded evidence"); color: Theme.text; font.weight: Font.Medium }
+            MarkdownView { visible: !!editor.goal.evidence; source: editor.goal.evidence || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
+            Label { textFormat: Text.PlainText; visible: !!editor.goal.nextStep && editor.goal.nextStep !== editor.goal.reviewNote; text: qsTr("Next step: %1").arg(editor.goal.nextStep); color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label {
+                Layout.fillWidth: true
+                visible: !!editor.goal.error && !editor.goal.reviewLimitReached
+                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                text: editor.goal.error || ""
+                color: editor.goal.status === "blocked" ? Theme.secondary : Theme.error
+            }
         }
     }
     footer: RowLayout {
         spacing: 8
         ActionButton {
             Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
-            visible: editor.backend.goal.status === "active"
+            visible: editor.goal.status === "active"
             compactFace: true
             text: qsTr("Pause goal"); onClicked: editor.backend.pauseGoal()
         }
@@ -168,8 +204,10 @@ Dialog {
         ActionButton {
             objectName: "submitGoal"
             compactFace: true
-            text: editor.editing ? qsTr("Save and resume") : qsTr("Start goal")
+            text: editor.goal.reviewLimitReached ? qsTr("Start new goal")
+                : editor.editing ? qsTr("Save and resume") : qsTr("Start goal")
             primary: true; Layout.bottomMargin: Theme.dialogPadding - 4; Layout.rightMargin: Theme.dialogPadding
+            visible: !editor.editing || (!editor.goal.reviewLimitReached && editor.goal.status !== "completed")
             enabled: !editor.backend.running && objective.text.trim().length > 0 && editor.validLimits && !editor.atLimit
             onClicked: {
                 const ok = editor.editing

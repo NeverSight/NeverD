@@ -780,10 +780,19 @@ bool HarnessController::beginRequest(const SessionKey &session,
   if (goalRound) {
     const auto &goal = Goals[session];
     options.Budget = GoalBudgets.value(session);
+    // A queued human request pauses the goal but lets the answer finish.
+    // It must not trigger another paid request in the meantime.
+    options.CanReviewGoal = [this, session, goalId, round = goal.Rounds + 1] {
+      const auto current = Goals.value(session);
+      return current.Id == goalId && current.Rounds == round &&
+             current.Status == "active";
+    };
     options.Goal = {{"id", goal.Id},
                     {"objective", goal.Objective},
                     {"summary", goal.Summary},
                     {"nextStep", goal.NextStep},
+                    {"previousEvidence", goal.Evidence},
+                    {"reviewCount", goal.ReviewCount},
                     {"round", goal.Rounds + 1}};
   }
   foregroundStarted();

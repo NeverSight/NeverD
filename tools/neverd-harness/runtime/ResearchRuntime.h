@@ -35,6 +35,7 @@ struct ResearchRunOptions {
   bool SideConversation = false;
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
+  std::function<bool()> CanReviewGoal;
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
@@ -88,6 +89,7 @@ public:
   QJsonObject turnUsage() const { return TurnUsage; }
   QString runId() const { return RunId; }
   QJsonObject goalReport() const { return GoalReport; }
+  bool reviewingGoal() const { return !GoalReviewer.isNull(); }
   QVariantList execution() const { return Trace.rows(); }
   QJsonObject forkContext(const QString &visibleAnswer) const {
     return Root ? Root->forkContext(visibleAnswer) : QJsonObject{};
@@ -158,6 +160,8 @@ private:
   QString SessionId, ContextDirectory, UserPrompt;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
+  QPointer<ModelClient> GoalReviewer;
+  void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;
   bool UseMemory = true, GenerateMemory = false;

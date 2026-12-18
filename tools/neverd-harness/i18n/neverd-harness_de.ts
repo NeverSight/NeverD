@@ -883,16 +883,24 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>Der Abschluss wird in einer separaten Anfrage geprüft. Nach %1 Runden ohne neue Belege pausiert das Ziel.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>Abschlussprüfung · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Neues Ziel starten</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>Dauerhaftes Ziel</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>Bisher verbraucht: %1 Token · Runden: %2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness arbeitet so lange an einem Ziel, bis es abgeschlossen oder pausiert ist oder ein Limit erreicht.</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>Abschluss wird geprüft</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>Keine neuen Belege · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>In Arbeit</translation>
@@ -2259,6 +2275,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Prüflimit erreicht. Starten Sie ein neues Ziel, um fortzufahren.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>Dieselbe Lücke wurde zweimal ohne neue Belege gemeldet.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>Abschluss nicht bestätigt. Prüfen Sie vor dem Fortsetzen die Belege.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>Seit %1 Runden keine neuen Belege. Prüfen Sie vor dem Fortsetzen die ausstehenden Aufgaben.</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>Ausgewählter Text</translation>

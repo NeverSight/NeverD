@@ -2447,7 +2447,7 @@ include the session ID, and the copied transcript records its fork timestamp.
 ## Persistent goals
 
 Choose the bookmark in the title bar or type `/goal` in the main input to
-enter an objective. New goals default to **20 rounds** and **no cumulative
+enter an objective. New goals default to **256 rounds** and **no cumulative
 token limit**. Leave the budget blank for **Unlimited**, or enter a positive
 whole number to cap usage. Clear the field to remove an existing cap.
 The desktop passes and saves an explicit zero for Unlimited; a missing,
@@ -2458,11 +2458,37 @@ the first round. Each uses the project runtime and main context and can
 make several model requests. This is not a polling interval or a limit on
 individual requests. Unlimited goals still record usage, and model context,
 output, provider limits and charges still apply.
+Saved goals retain their own limits. The round count is not a percentage or a
+target; a verified goal can finish on its first round.
+
 Before the final answer, the model reports progress through `report_goal_progress`:
-`continue` requires a concrete next step, `completed` requires evidence for the
-whole objective, and `blocked` records why progress needs attention. A successful
-`continue` round schedules the next one automatically. A final answer alone does
-not mark a goal complete or create an unbounded retry loop.
+`continue` requires a concrete next step, `completed` proposes completion with
+evidence, and `blocked` records why progress needs attention. A final answer
+by itself does not establish completion.
+
+- **Continuing:** A successful `continue` schedules another round without an
+  extra model check. Three consecutive rounds without a new, nonblank evidence
+  line stop automatic continuation. Case, whitespace, line order and changes
+  to the summary or next step do not count. The first new line establishes
+  progress. This is a repetition check, not semantic comparison: rephrased or
+  fabricated evidence can still look new. Explicit resume opens a fresh
+  progress window seeded with the most recent report.
+- **Reviewing completion:** Only a successful, non-partial completion candidate
+  gets a separate request to the configured model. No tools, previous chat or
+  write access are supplied to the reviewer. It receives the objective, the
+  report, the preceding evidence, evidence IDs, submitted result and final
+  answer. A pass must map every nonblank objective line to quotations from
+  the current evidence or exact observed IDs. Put distinct criteria on
+  separate lines. The host checks coverage and quotations, not the truth of
+  the claims. This is a second inference, not a test run or another provider.
+- **Resolving gaps:** If the reviewer identifies a fixable gap it becomes the
+  next step, subject to the same budget and round limit. The same gap twice
+  without new evidence stops the loop. A blocker, failed review, malformed
+  verdict, unverifiable citation or missing coverage cannot grant completion.
+  Open **Details** to inspect the reason or the evidence cited. Review text
+  is separate from the conversation. A goal allows at most **three review
+  requests** across edits, resumes and restarts. After that, start a new goal
+  explicitly rather than silently resetting the allowance.
 
 **Pause** cancels the current task tree and prevents another round. Manual main
 requests also stop automatic continuation. Completion, a blocked/missing progress
@@ -2472,16 +2498,15 @@ the app preserves progress; interrupted goals always require explicit resume on
 reopen. No background scheduler is installed.
 
 The goal's usage is cumulative input plus output across the main task, delegated
-tasks and compaction requests. It differs from the ring's current-context size.
+tasks, compaction and completion checks. A review is billed to the work round
+that requested it, not another round. This differs from the ring's current-context size.
 Before a request, the runtime reserves estimated input plus permitted output
 and checks the remaining budget if capped. It settles with provider usage when available.
 Missing usage is labelled estimated; interrupted requests conservatively retain
 their reservations rather than resetting the allowance. Actual tokenizer counts
 can differ from the admission estimate, so this is not an exact billing cap.
 Persisted pending reservations are also charged conservatively after interruption.
-Goal completion is an evidenced model progress report, not automatic proof of
-binary-analysis correctness; the recorded findings and tool receipts remain
-available for review.
+Recorded findings and tool receipts remain available for manual review.
 
 ## Execution and analysis boundaries
 

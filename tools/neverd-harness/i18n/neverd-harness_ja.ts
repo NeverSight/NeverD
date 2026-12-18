@@ -883,16 +883,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>完了報告は別のリクエストで検証します。%1 ラウンド連続で新しい根拠がないと目標を一時停止します。</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>完了の検証 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>新しい目標を開始</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>継続目標</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>累計使用量：%1 トークン · ラウンド数：%2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness は、目標が完了するか、一時停止されるか、上限に達するまで、1 つの目標に取り組み続けます。</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>完了を検証中</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>新しい根拠なし · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>進行中</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>検証回数の上限に達しました。続けるには新しい目標を開始してください。</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>新しい根拠がなく、同じ不足点が 2 回指摘されました。</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>完了を確認できませんでした。根拠を確認してから再開してください。</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>%1 ラウンド連続で新しい根拠がありません。残りの作業を確認してから再開してください。</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>選択したテキスト</translation>

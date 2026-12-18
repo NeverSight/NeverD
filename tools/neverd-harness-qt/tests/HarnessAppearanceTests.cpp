@@ -513,10 +513,10 @@ GoalEditor {
     property int submitted: -1
     backend: QtObject {
         property bool running: false
-        property var goal: ({defaultTokenBudget:0, defaultRoundLimit:20})
+        property var goal: ({defaultTokenBudget:0, defaultRoundLimit:256, stallLimit:3, reviewLimit:3})
         function startGoal(text, tokens, rounds) {
             submitted = tokens
-            return rounds === 20
+            return rounds === 256
         }
         function updateGoal(text, tokens, rounds) {
             submitted = tokens
@@ -539,7 +539,7 @@ GoalEditor {
     QTRY_VERIFY(editor->property("opened").toBool());
     QCOMPARE(tokens->property("text").toString(), "");
     QCOMPARE(tokens->property("placeholderText").toString(), "Unlimited");
-    QCOMPARE(rounds->property("text").toString(), "20");
+    QCOMPARE(rounds->property("text").toString(), "256");
     for (const auto &bad : {"0", "-1", "1.5", "9007199254740992"}) {
       tokens->setProperty("text", bad);
       QVERIFY(!submit->isEnabled());
@@ -547,7 +547,7 @@ GoalEditor {
     tokens->setProperty("text", "");
     rounds->setProperty("text", "0");
     QVERIFY(!submit->isEnabled());
-    rounds->setProperty("text", "20");
+    rounds->setProperty("text", "256");
     QVERIFY(submit->isEnabled());
     QVERIFY(QMetaObject::invokeMethod(submit, "click"));
     QTRY_VERIFY(!editor->property("visible").toBool());
@@ -583,12 +583,27 @@ GoalEditor {
     auto done = backend->property("goal").toMap();
     done["status"] = "completed";
     done["defaultTokenBudget"] = 0;
-    done["defaultRoundLimit"] = 20;
+    done["defaultRoundLimit"] = 256;
     backend->setProperty("goal", done);
     QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
     QTRY_VERIFY(editor->property("opened").toBool());
     QCOMPARE(tokens->property("text").toString(), "");
-    QCOMPARE(rounds->property("text").toString(), "20");
+    QCOMPARE(rounds->property("text").toString(), "256");
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "close"));
+    QTRY_VERIFY(!editor->property("visible").toBool());
+    done["status"] = "blocked";
+    done["reviewLimitReached"] = true;
+    done["reviewCount"] = 3;
+    done["reviewLimit"] = 3;
+    done["reviewNote"] = "Need report B";
+    backend->setProperty("goal", done);
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
+    QTRY_VERIFY(editor->property("opened").toBool());
+    const auto *heading = editor->findChild<QQuickItem *>("goalReviewHeading");
+    QVERIFY(heading && heading->isVisible());
+    QCOMPARE(heading->property("text").toString(), "Completion review · 3/3");
+    QCOMPARE(submit->property("text").toString(), "Start new goal");
+    QVERIFY(!editor->property("editing").toBool());
   }
 
   void pausedGoalResumesWithoutACumulativeLimit() {
@@ -631,6 +646,14 @@ GoalStrip {
                                              {"roundLimit", 5}});
     QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
     QCOMPARE(edit.count(), 1);
+    backend->setProperty("goal", QVariantMap{{"status", "active"},
+                                             {"reviewing", true},
+                                             {"reviewCount", 1},
+                                             {"reviewLimit", 3},
+                                             {"rounds", 1},
+                                             {"roundLimit", 256}});
+    QCOMPARE(strip->property("stateText").toString(), "Reviewing completion");
+    QVERIFY(toggle->isEnabled());
   }
 
   void contextReviewIsOnDemand() {

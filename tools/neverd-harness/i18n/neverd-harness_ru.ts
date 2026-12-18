@@ -883,16 +883,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>Выполнение цели проверяется отдельным запросом. Через %1 раунда без новых подтверждений работа приостановится.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>Проверка результата · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Начать новую цель</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>Постоянная цель</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>Использовано токенов: %1 · Раундов: %2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness работает над одной целью, пока она не будет выполнена, приостановлена или не достигнет лимита.</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>Проверка результата</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>Нет новых подтверждений · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>Выполняется</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Лимит проверок исчерпан. Задайте новую цель, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>Один и тот же недочёт отмечен дважды без новых подтверждений.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>Выполнение цели не подтверждено. Проверьте данные перед продолжением.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>Нет новых подтверждений за %1 раунда. Проверьте оставшиеся задачи перед продолжением.</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>Выделенный текст</translation>

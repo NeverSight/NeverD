@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.60"
+  version: "1.61"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate wheel steps from trackpad pixels in result lists; switch conversations across projects without losing drafts."
+  changelog: "Show completion review separately from work rounds, expose pauses for repeated evidence and keep goal limits explicit."
 ---
 # Qt UI Design
 
@@ -63,8 +63,11 @@ Reopen model settings with a saved ID but no fetched list. Check the
 arrow, Down, type-ahead and Escape during loading. In a long list, compare
 one mouse detent with four partial steps and a precision gesture. Reverse
 mid-scroll, then filter and page by keyboard without changing the saved ID.
-Start a goal without
-a token cap, then edit a capped goal and verify metering, rounds and resume.
+Check a new 256-round goal with the token cap blank and reopen a saved
+20-round goal. In each theme inspect the completion review, a missing
+requirement, a pause during review and a stalled run. Confirm that the
+review is charged to this round without entering the transcript. Test
+explicit restart at the review limit as well as ordinary edit and resume.
 Compare the workbench's main, dialog and floating controls with Harness.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the

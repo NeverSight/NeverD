@@ -2079,22 +2079,30 @@ bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
   }
   RequestSent = false;
   RequestEstimate = ContextUsage::estimate(request);
-  if (Budget->TokenLimit > 0) {
-    const auto available = Budget->TokenLimit - Budget->Tokens -
-                           Budget->Reserved - RequestEstimate;
-    if (available <= 0) {
-      Budget->LimitReached = true;
-      complete({}, tr("The remaining goal token budget cannot cover the "
-                      "next request."));
-      return false;
-    }
-    requestProfile.OutputTokens =
-        int(std::min<qint64>(requestProfile.OutputTokens, available));
+  RequestReservation = Budget->reserve(requestProfile, RequestEstimate);
+  if (!RequestReservation) {
+    complete({}, tr("The remaining goal token budget cannot cover the "
+                    "next request."));
+    return false;
   }
-  RequestReservation = RequestEstimate + requestProfile.OutputTokens;
-  Budget->Reserved += RequestReservation;
   return true;
 }
+
+qint64 RunBudget::reserve(ModelProfile &profile, qint64 estimate) {
+  if (TokenLimit > 0) {
+    const auto available = TokenLimit - Tokens - Reserved - estimate;
+    if (available <= 0) {
+      LimitReached = true;
+      return 0;
+    }
+    profile.OutputTokens =
+        int(std::min<qint64>(profile.OutputTokens, available));
+  }
+  const auto reservation = estimate + profile.OutputTokens;
+  Reserved += reservation;
+  return reservation;
+}
+
 void HarnessLoop::refreshEditedUsage(const QJsonObject &saved) {
   // An idle meter reads the last loop rather than reopening context.json.
   // Refresh its projection only, never the completed run or its receipts.
@@ -2122,6 +2130,36 @@ QVariantMap HarnessLoop::contextUsage() const {
   }
   return value;
 }
+void RunBudget::settle(const ModelTurn &turn, const ContextUsage &measured,
+                       qint64 estimate, qint64 reservation) {
+  Reserved -= reservation;
+  auto &totals = Turn;
+  totals.Incomplete |= turn.UsageIncomplete;
+  if (measured.CacheReported)
+    totals.Cached = totals.Cached.value_or(0) + measured.Cached;
+  else if (!measured.Measured || measured.Input > 0)
+    totals.CacheIncomplete = true;
+  if (!measured.Measured && (turn.Cancelled || !turn.Error.isEmpty())) {
+    // Keep the reservation against the goal, but never report it as usage.
+    Tokens += reservation;
+    totals.Incomplete = Estimated = true;
+  } else {
+    const auto input = measured.Measured ? measured.Input : estimate;
+    const auto output =
+        measured.Measured
+            ? measured.Output
+            : turn.Text.toUtf8().size() / model_limits::kEstimatedBytesPerToken;
+    totals.Input += input;
+    totals.Output += output;
+    totals.ModelMs += turn.RequestMs;
+    Tokens += input + output;
+    if (!measured.Measured)
+      totals.Estimated = Estimated = true;
+  }
+  if (TokenLimit > 0 && Tokens >= TokenLimit)
+    LimitReached = true;
+}
+
 void HarnessLoop::settleRequest(const ModelTurn &turn) {
   if (RequestReservation == 0)
     return;
@@ -2132,11 +2170,10 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
       measured.Measured && measured.Input > 0 &&
       measured.Input <= Profile.ContextTokens - Profile.OutputTokens)
     FullChatInput = measured.Input;
-  Budget->Reserved -= RequestReservation;
   auto &totals = Budget->Turn;
   const auto beforeInput = totals.Input;
   const auto beforeOutput = totals.Output;
-  totals.Incomplete |= turn.UsageIncomplete;
+  Budget->settle(turn, measured, RequestEstimate, RequestReservation);
   if (PlainChat && Usage.Compacting) {
     ++totals.Summaries;
     totals.SummaryIncomplete |= !measured.Measured || turn.UsageIncomplete;
@@ -2154,27 +2191,6 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     else
       totals.ReasoningIncomplete = true;
   }
-  if (measured.CacheReported)
-    totals.Cached = totals.Cached.value_or(0) + measured.Cached;
-  else if (!measured.Measured || measured.Input > 0)
-    totals.CacheIncomplete = true;
-  if (!measured.Measured && (turn.Cancelled || !turn.Error.isEmpty())) {
-    // Keep the reservation against the goal, but never report it as usage.
-    Budget->Tokens += RequestReservation;
-    totals.Incomplete = Budget->Estimated = true;
-  } else {
-    const auto input = measured.Measured ? measured.Input : RequestEstimate;
-    const auto output =
-        measured.Measured
-            ? measured.Output
-            : turn.Text.toUtf8().size() / model_limits::kEstimatedBytesPerToken;
-    totals.Input += input;
-    totals.Output += output;
-    totals.ModelMs += turn.RequestMs;
-    Budget->Tokens += input + output;
-    if (!measured.Measured)
-      totals.Estimated = Budget->Estimated = true;
-  }
   if (PlainChat) {
     // A retried summary is charged once, to retry. The existing summary
     // counters above still describe the entire summary operation.
@@ -2188,8 +2204,6 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     phase.record(turn, measured, totals.Input - beforeInput,
                  totals.Output - beforeOutput);
   }
-  if (Budget->TokenLimit > 0 && Budget->Tokens >= Budget->TokenLimit)
-    Budget->LimitReached = true;
   RequestReservation = 0;
   RequestSent = false;
   emit changed();

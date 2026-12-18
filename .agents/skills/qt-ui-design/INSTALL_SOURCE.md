@@ -192,7 +192,7 @@ Qt renders. Compare [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-h
 [Codex](https://learn.chatgpt.com/docs/config-file/config-reference) and
 [Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/04-slash-commands.md#goal)
 for the distinction between goal continuation and token budgets. The 20-round
-default is NeverD's own, not a shared standard. No external code or assets
+default at that revision was a local choice, not a shared standard. No external code or assets
 were imported.
 
 The 1.60 review compares [Codex chat commands](https://learn.chatgpt.com/docs/reference/commands)
@@ -200,3 +200,10 @@ with the existing Harness sidebar and conversation shortcuts. The caption
 chevron, Ctrl+K binding, title-only project search and wheel distances are
 local design decisions tested with Quick input events and four themes.
 No external code or assets were imported.
+
+
+The 1.61 review uses the same public references as 1.59, plus local
+Harness runs with scripted model replies. The 256-round default, three
+automatic review attempts, evidence quotations and stall indicators describe
+NeverD's own policy, not a reproduction of another client's design. No
+external code or assets were imported.

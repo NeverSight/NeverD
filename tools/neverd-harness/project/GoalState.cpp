@@ -10,6 +10,7 @@
 
 #include "Config.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -18,6 +19,20 @@
 #include <cmath>
 
 namespace neverd::harness {
+// Count a new piece of reported evidence once, even if a later round
+// rearranges lines, changes case or alternates between earlier reports.
+// Summaries, next steps and model call counts are not evidence.
+bool GoalState::recordEvidence() {
+  const auto before = SeenEvidence.size();
+  for (const auto &line : QStringView(Evidence).tokenize(u'\n')) {
+    auto text = line.toString().simplified().toCaseFolded();
+    if (!text.isEmpty())
+      SeenEvidence.insert(
+          QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256));
+  }
+  return SeenEvidence.size() > before;
+}
+
 QJsonObject GoalState::toJson() const {
   return {{"version", 1},
           {"id", Id},
@@ -34,6 +49,8 @@ QJsonObject GoalState::toJson() const {
           {"pendingTokens", PendingTokens},
           {"rounds", Rounds},
           {"roundLimit", RoundLimit},
+          {"reviewCount", ReviewCount},
+          {"reviewNote", ReviewNote},
           {"estimated", Estimated}};
 }
 bool GoalState::save(const Project &project, QString &error,
@@ -94,6 +111,14 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
       rounds > INT_MAX || limit > INT_MAX || limit == 0 ||
       !value["estimated"].isBool())
     return invalid();
+  // Version 1 goals saved before completion checks have neither field.
+  if (value.contains("reviewCount") || value.contains("reviewNote")) {
+    candidate.ReviewCount = value["reviewCount"].toInt(-1);
+    if (candidate.ReviewCount < 0 || candidate.ReviewCount > kGoalReviewLimit ||
+        candidate.ReviewCount > rounds || !value["reviewNote"].isString())
+      return invalid();
+    candidate.ReviewNote = value["reviewNote"].toString();
+  }
   candidate.Rounds = int(rounds);
   candidate.RoundLimit = int(limit);
   candidate.Estimated = value["estimated"].toBool();

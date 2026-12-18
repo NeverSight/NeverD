@@ -41,6 +41,10 @@ struct RunBudget {
   // Only an explicitly configured goal supplies a positive token limit.
   qint64 TokenLimit = 0, Tokens = 0, Reserved = 0;
   bool Estimated = false, LimitReached = false;
+  // The same admission and settlement rules apply to tool-free goal reviews.
+  qint64 reserve(ModelProfile &profile, qint64 estimate);
+  void settle(const ModelTurn &turn, const ContextUsage &measured,
+              qint64 estimate, qint64 reservation);
   // All loops in one reply share these counters. A goal can span replies.
   struct {
     ChatPhases Phases;

@@ -2086,6 +2086,19 @@ the workbench.
   explain that a round can make several requests. An uncapped goal is still
   a goal: show measured or estimated usage without a zero denominator. Check
   pause, resume, a spent cap and a completed goal followed by a new one.
+- The goal strip is a status line, not a progress bar. Read limits from
+  the controller: new goals currently have 256 work rounds, saved goals
+  may have fewer. A completion claim is not success. Use the quiet review
+  glyph and **Reviewing completion** until a verdict arrives; use the check
+  only after acceptance. Keep **Pause** reachable, including on the last
+  round. Meter the review without incrementing the work round.
+- Keep review notes plain and separate from the answer. Do not repeat a
+  missing requirement as both a review note and a next step. Show the
+  no-evidence streak and a reason for stopping. Only offer resume when
+  possible; distinguish a new goal from extending a budget. Check the third
+  missed round, repeated gap, invalid review, review cap and a saved goal
+  without review fields. Inspect narrow and mirrored forms with long notes,
+  larger fonts and pinned actions on both ordinary and high contrast pairs.
 - Let the editor receive the **initial press** of a selection. A passive
   tap handler covering a scroll view can block that press even with
   `selectByMouse` set. Cover an empty prompt for click-to-focus, then put

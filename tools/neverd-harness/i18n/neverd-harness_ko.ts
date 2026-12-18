@@ -883,16 +883,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>완료 보고는 별도 요청으로 검토합니다. %1회 연속으로 새 근거가 없으면 목표를 일시 중지합니다.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>완료 검토 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>새 목표 시작</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>지속 목표</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>누적 사용량: %1 토큰 · 라운드 수: %2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness는 목표가 완료되거나 일시 중지되거나 한도에 도달할 때까지 하나의 목표를 계속 수행합니다.</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>완료 여부 검토 중</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>새 근거 없음 · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>진행 중</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>검토 횟수 한도에 도달했습니다. 계속하려면 새 목표를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>새 근거 없이 같은 누락 사항이 두 번 보고되었습니다.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>완료 여부를 확인하지 못했습니다. 근거를 확인한 후 재개하세요.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>%1회 연속으로 새 근거가 없습니다. 남은 작업을 확인한 후 재개하세요.</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>선택한 텍스트</translation>

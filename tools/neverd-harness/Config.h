@@ -99,7 +99,11 @@ inline constexpr int kTitleTimeoutSeconds = 20;
 // Zero keeps metering without a cumulative cap. Each goal still has a
 // positive round limit, independent of the model's per-request limits.
 inline constexpr qint64 kDefaultGoalTokens = 0;
-inline constexpr int kDefaultGoalRounds = 20;
+inline constexpr int kDefaultGoalRounds = 256;
+// A review is a separate, tool-free request, not a new work round.
+inline constexpr int kGoalReviewLimit = 3;
+inline constexpr int kGoalReviewOutputTokens = 2048;
+inline constexpr int kGoalStallRounds = 3;
 // Goal counters must round-trip through the JSON state and QML numbers.
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.

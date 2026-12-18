@@ -883,16 +883,24 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>Completion review · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Start new goal</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>Persistent goal</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>Usage so far: %1 tokens · Rounds: %2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>Reviewing completion</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>No new evidence · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>In progress</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Review limit reached. Start a new goal to continue.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>The same gap was reported twice without new evidence.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>Completion could not be verified. Check the evidence before resuming.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>No new evidence for %1 rounds. Check the remaining work before resuming.</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>Selected text</translation>

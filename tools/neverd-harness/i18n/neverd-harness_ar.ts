@@ -883,16 +883,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>يُتحقّق من اكتمال الهدف بطلب منفصل. يتوقف العمل مؤقتًا بعد %1 جولات بلا أدلة جديدة.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>مراجعة الاكتمال · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>بدء هدف جديد</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>الهدف المستمر</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>الاستهلاك حتى الآن: %1 رمز · الجولات: %2</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>يواصل NeverD Harness العمل على هدف واحد حتى يكتمل أو يُوقَف مؤقتًا أو يبلغ حدًّا.</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>جارٍ التحقق من الاكتمال</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>لا أدلة جديدة · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>قيد التنفيذ</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>بلغت الحد الأقصى للمراجعات. ابدأ هدفًا جديدًا للمتابعة.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>أُبلغ عن النقص نفسه مرتين دون أدلة جديدة.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>تعذر التحقق من اكتمال الهدف. راجع الأدلة قبل الاستئناف.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>لم تظهر أدلة جديدة خلال %1 جولات. راجع العمل المتبقي قبل الاستئناف.</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>النص المحدد</translation>

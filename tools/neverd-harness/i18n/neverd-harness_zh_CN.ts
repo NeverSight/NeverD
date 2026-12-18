@@ -883,16 +883,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>模型报告完成后，会另发一次请求复核。连续 %1 轮没有新证据时自动暂停。</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>完成复核 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>开始新目标</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>持续目标</translation>
     </message>
     <message>
         <source>Usage so far: %1 tokens · Rounds: %2</source>
         <translation>已用 %1 tokens · 已推进 %2 轮</translation>
-    </message>
-    <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>让 Harness 围绕一个目标持续推进，直到完成、暂停或达到上限。</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -953,6 +961,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>正在复核完成情况</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>暂无新证据 · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>推进中</translation>
@@ -2259,6 +2275,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>复核次数已用完。如需继续，请开始新目标。</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>两次复核发现同一处遗漏，且没有新证据。</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>无法确认目标已完成。请核对证据后再继续。</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>连续 %1 轮没有新证据。请检查剩余工作后再继续。</translation>
+    </message>
     <message>
         <source>Selected text</source>
         <translation>选中文字</translation>

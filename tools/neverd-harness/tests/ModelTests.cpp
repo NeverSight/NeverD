@@ -6581,6 +6581,198 @@ private slots:
     QCOMPARE(budget->Active, 0);
     QVERIFY(done[0][2].toBool());
   }
+  void goalGuards_data() {
+    QTest::addColumn<QString>("scenario");
+    for (const auto *name :
+         {"stall", "empty", "newEvidence", "repeatedGap", "fixGap", "manual",
+          "pause", "invalid", "fakeQuote", "tool", "reviewLimit", "lastRound",
+          "reviewBudget", "missingItem", "queued", "reviewFailure"})
+      QTest::newRow(name) << QString(name);
+  }
+  void goalGuards() {
+    QFETCH(QString, scenario);
+    Server server;
+    QTemporaryDir dir;
+    HarnessController controller(dir.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("project", dir.filePath("project")));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    const auto objective =
+        scenario == "missingItem"
+            ? QStringLiteral("Check both reports\nConfirm dates")
+            : QStringLiteral("Check both reports");
+    const int limit = scenario == "lastRound" ? 1 : 256;
+    QVERIFY(controller.startGoal(
+        objective,
+        scenario == "reviewBudget" || scenario == "lastRound" ? 100000 : 0,
+        limit));
+    int request = 0;
+    auto round = [&](const QString &status, const QString &evidence) {
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      const auto id = QString::number(request);
+      server.respond(
+          request++,
+          response({toolCall(
+              "report_goal_progress", id,
+              {{"status", status},
+               {"summary", "Summary " + id},
+               {"next_step", status == "continue" ? "Try " + id : QString("")},
+               {"evidence", evidence}})}));
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      auto message = response(answer("The reports are ready."));
+      if (scenario == "reviewBudget")
+        message["usage"] =
+            QJsonObject{{"input_tokens", 99973}, {"output_tokens", 7}};
+      server.respond(request++, message);
+    };
+    if (scenario == "stall" || scenario == "empty" ||
+        scenario == "newEvidence") {
+      if (scenario != "empty")
+        round("continue", "Report A");
+      for (int n = 0; n < 3; ++n)
+        round("continue", scenario == "empty" ? ""
+                          : n == 2 && scenario == "newEvidence"
+                              ? "Report B"
+                              : " REPORT   a ");
+      if (scenario == "newEvidence") {
+        QTRY_COMPARE(server.Requests.size(), request + 1);
+        QCOMPARE(controller.goal()["stalledRounds"].toInt(), 0);
+        controller.pauseGoal();
+        QTRY_VERIFY(!controller.running());
+        return;
+      }
+      QTRY_COMPARE(controller.goal()["status"].toString(), "blocked");
+      QCOMPARE(controller.goal()["stalledRounds"].toInt(), 3);
+      QVERIFY(!controller.goal()["error"].toString().isEmpty());
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    if (scenario == "queued") {
+      controller.setDraft("Summarize the remaining questions.");
+      QVERIFY(controller.submitRequest({}, "queue"));
+    }
+    round("completed", scenario == "lastRound" || scenario == "missingItem"
+                           ? "Reports A and B"
+                           : "Report A");
+    if (scenario == "queued") {
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      QCOMPARE(controller.goal()["status"].toString(), "paused");
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QVERIFY(QJsonDocument(server.Requests.at(request))
+                  .toJson()
+                  .contains("Summarize the remaining questions."));
+      server.respond(request++, response(answer("No more questions.")));
+      QTRY_VERIFY(!controller.running());
+      return;
+    }
+    if (scenario == "reviewBudget") {
+      QTRY_COMPARE(controller.goal()["status"].toString(), "budget_exhausted");
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 99999);
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    QTRY_COMPARE(server.Requests.size(), request + 1);
+    QVERIFY(controller.goal()["reviewing"].toBool());
+    QVERIFY(controller.running());
+    QCOMPARE(controller.goal()["reviewCount"].toInt(), 1);
+    QVERIFY(controller.goal()["pendingTokens"].toLongLong() > 0);
+    const auto review = server.Requests.at(request);
+    QVERIFY(review["tools"].toArray().isEmpty());
+    QCOMPARE(review["input"].toArray().size(), 1);
+    const auto body = QJsonDocument(review).toJson();
+    QVERIFY(body.contains("Check both reports"));
+    QVERIFY(body.contains("Report A") || body.contains("Reports A and B"));
+    QVERIFY(!body.contains("report_goal_progress"));
+    if (scenario == "reviewFailure") {
+      server.respond(
+          request++,
+          {{"error", QJsonObject{{"message", "Temporarily unavailable"}}}},
+          503);
+      QTRY_VERIFY(!controller.running());
+      QCOMPARE(controller.goal()["status"].toString(), "blocked");
+      QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+      QVERIFY(controller.goal()["estimated"].toBool());
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    if (scenario == "pause") {
+      controller.pauseGoal();
+      QTRY_VERIFY(!controller.running());
+      QCOMPARE(controller.goal()["status"].toString(), "paused");
+      QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+      QCOMPARE(server.Requests.size(), request + 1);
+      return;
+    }
+    const QString gap = R"({"verdict":"continue","reason":"Check report B"})";
+    if (scenario == "fixGap" || scenario == "repeatedGap" ||
+        scenario == "reviewLimit") {
+      server.respond(request++, response(answer(gap)));
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      QVERIFY(QJsonDocument(server.Requests.at(request))
+                  .toJson()
+                  .contains("Check report B"));
+      round("completed",
+            scenario == "repeatedGap" ? "Report A" : "Reports A and B");
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      if (scenario == "reviewLimit") {
+        server.respond(
+            request++,
+            response(answer(
+                R"({"verdict":"continue","reason":"Verify the dates"})")));
+        round("completed", "Both dates");
+        QTRY_COMPARE(server.Requests.size(), request + 1);
+      }
+    }
+    const QString pass =
+        R"({"verdict":"pass","checks":[{"item":1,"quote":"Reports A and B"}]})";
+    if (scenario == "tool")
+      server.respond(request++, response({toolCall("report_goal_progress",
+                                                   "forbidden", {})}));
+    else {
+      const QString verdict =
+          scenario == "manual"
+              ? R"({"verdict":"blocked","reason":"Need report B"})"
+          : scenario == "invalid" ? "I checked everything."
+          : scenario == "repeatedGap" || scenario == "reviewLimit" ? gap
+                                                                   : pass;
+      auto reply = response(answer(verdict));
+      if (scenario == "lastRound")
+        reply["usage"] =
+            QJsonObject{{"input_tokens", 99955}, {"output_tokens", 7}};
+      server.respond(request++, reply);
+    }
+    QTRY_VERIFY(!controller.running());
+    const auto goal = controller.goal();
+    QCOMPARE(goal["status"].toString(),
+             scenario == "fixGap" || scenario == "lastRound" ? "completed"
+                                                             : "blocked");
+    QVERIFY(!goal["reviewing"].toBool());
+    QCOMPARE(goal["pendingTokens"].toLongLong(), 0);
+    QCOMPARE(goal["usedTokens"].toLongLong(),
+             scenario == "lastRound" ? 100000 : 19 * request);
+    QCOMPARE(goal["reviewCount"].toInt(), request / 3);
+    QCOMPARE(goal["rounds"].toInt(), request / 3);
+    QCOMPARE(server.Requests.size(), request);
+    if (scenario == "reviewLimit") {
+      QVERIFY(goal["reviewLimitReached"].toBool());
+      QVERIFY(!controller.resumeGoal());
+      QVERIFY(!controller.updateGoal(objective, 0, 300));
+    }
+    if (scenario == "manual")
+      QCOMPARE(goal["reviewNote"].toString(), "Need report B");
+    if (scenario == "invalid" || scenario == "tool" || scenario == "fakeQuote")
+      QVERIFY(!goal["error"].toString().isEmpty());
+    QVERIFY(!QJsonDocument::fromVariant(controller.messages())
+                 .toJson()
+                 .contains("verdict"));
+  }
   void partialDeliveryDoesNotCompleteGoal() {
     Server server;
     QTemporaryDir dir;
@@ -6665,6 +6857,11 @@ private slots:
             QJsonObject{{"input_tokens", 51000}, {"output_tokens", 7}};
       server.respond(request + 1, result);
     }
+    QTRY_COMPARE(server.Requests.size(), 5);
+    server.respond(
+        4,
+        response(answer(
+            R"({"verdict":"pass","checks":[{"item":1,"quote":"Observed test results"}]})")));
     QTRY_COMPARE(controller.goal()["status"].toString(), "completed");
     for (const int request : {0, 2})
       QVERIFY(server.Requests[request]["instructions"].toString().contains(
@@ -6672,13 +6869,14 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
     const qint64 inputPerRound = budget ? 24 : 51012;
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(),
-             2 * (inputPerRound + 14));
+             2 * (inputPerRound + 14) + 19);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     for (int round : {1, 2}) {
       const auto usage =
           controller.messages().at(round).toMap()["turnUsage"].toMap();
-      QCOMPARE(usage["input"].toLongLong(), inputPerRound);
-      QCOMPARE(usage["output"].toLongLong(), 14);
+      QCOMPARE(usage["input"].toLongLong(),
+               inputPerRound + (round == 2 ? 12 : 0));
+      QCOMPARE(usage["output"].toLongLong(), round == 2 ? 21 : 14);
     }
     QCOMPARE(controller.draft(), "unrelated draft");
     QCOMPARE(controller.messages().size(), 3);
@@ -6773,7 +6971,7 @@ private slots:
       QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
                                              "", false, ""));
       QCOMPARE(controller.goal()["defaultTokenBudget"].toLongLong(), 0);
-      QCOMPARE(controller.goal()["defaultRoundLimit"].toInt(), 20);
+      QCOMPARE(controller.goal()["defaultRoundLimit"].toInt(), 256);
       QVERIFY(!controller.startGoal("Invalid budget", -1, 1));
       QVERIFY(!controller.startGoal("Overflow", qint64{1} << 53, 1));
       QVERIFY(!controller.startGoal("Invalid rounds", budget, 0));
@@ -6821,6 +7019,7 @@ private slots:
     original.TokenBudget = 10000;
     original.UsedTokens = 100;
     original.PendingTokens = 700;
+    original.ReviewCount = 1;
     original.Rounds = 1;
     original.RoundLimit = 5;
     original.CreatedAt =
@@ -6835,6 +7034,19 @@ private slots:
     QJsonObject malformed = resumed.toJson();
     const auto path =
         directory.filePath("project/.nd-harness/router/goal.json");
+    QCOMPARE(resumed.ReviewCount, 1);
+    malformed["reviewCount"] = -1;
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(!GoalState::load(*project, resumed, error));
+    // Pre-review saves keep their explicit limits, not the current defaults.
+    malformed.remove("reviewCount");
+    malformed.remove("reviewNote");
+    malformed["roundLimit"] = 20;
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(GoalState::load(*project, resumed, error));
+    QCOMPARE(resumed.ReviewCount, 0);
+    QCOMPARE(resumed.RoundLimit, 20);
+    QCOMPARE(resumed.TokenBudget, 10000);
     malformed.remove("tokenBudget");
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
