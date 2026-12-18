@@ -3215,24 +3215,64 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>سجل النسخ الاحتياطية</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: تمت استعادة إعدادات البوابة للإصدار المحدد. أعد تشغيل العميل.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: تغيّرت الإعدادات ولكن تعذّر حذف أقدم نسخة احتياطية. أعد تشغيل العميل.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>يُنسخ الملف احتياطيًا على الجهاز قبل كل تغيير. الاستعادة تغيّر البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>قبل الاستعادة</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>قبل الاتصال</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>قبل قطع الاتصال</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>تطابق البوابة هذا الإصدار بالفعل. لا حاجة إلى الاستعادة.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>لا يمكن استعادة هذا الإصدار بأمان. تحقّق من النسخة الاحتياطية وإعدادات البوابة الحالية.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>سيُحذف الملف الذي أنشأه مركز الأدوات ولم يطرأ عليه أي تعديل.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>سيُعاد إنشاء الملف ليتضمن البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>ستُضاف البوابة مع الاحتفاظ بجميع الإعدادات الأخرى.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>ستُزال البوابة مع الاحتفاظ بجميع الإعدادات الأخرى.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>تغييرات البوابة</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>استعادة</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>التراجع عن آخر اتصال بـ %1</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>استعادة البوابة التي قُطع اتصالها بـ %1</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1: تمت استعادة إعداد البوابة السابق. أعد تشغيل العميل.</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1: تمت استعادة إعداد البوابة، لكن تعذر حذف النسخة الاحتياطية. أعد تشغيل العميل.</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1: تعذر إنشاء نسخة احتياطية. تحقّق من client-backups في مجلد بيانات Harness. لم تتغيّر إعدادات العميل.</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>يُنسخ الملف بالكامل احتياطيًا على الجهاز قبل التوصيل وقطع الاتصال. لا تغيّر الاستعادة إلا إعداد البوابة.</translation>
     </message>
     <message>
         <source>Add MCP server</source>

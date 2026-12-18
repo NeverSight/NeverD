@@ -54,11 +54,13 @@ Use the same environment for Qt and the client. Tool Center leaves invalid files
 
 Manual and older entries without a marker remain unmanaged, even if they match. Customized, disabled or conflicting entries are protected too. To remove an entry manually, verify its command and data directory first. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
-### Back up and restore a registration
+### Backup history and restore preview
 
-Before **Connect** or **Disconnect** changes a file, Harness saves its full contents or records that it did not exist. It keeps one backup per registration in `client-backups` under the Harness data directory. If backup fails, the client file is left alone. Refresh, tests and repeated clicks that change nothing do not replace the backup.
+Before **Connect**, **Disconnect** or **Restore** changes a file, Harness saves the entire file or records that it was absent. It keeps the latest 10 versions per registration in `client-backups` under the Harness data directory, including any previous single backup. Backup failure stops the edit. Refresh, previews, tests and no-ops do not create versions.
 
-Click **Restore** in that row to undo the last change, then restart the client. If nothing else changed, you get the original bytes back, or the newly created file is removed. Otherwise Harness edits only `neverd`. For example, a server you added later stays in the file. If the gateway itself changed, the name is taken, the file was deleted or the backup no longer matches, Harness stops. A successful restore consumes the backup.
+Open **Backup history** beside the client. Choose a time and action, newest first. Each version shows the state **before** that action. Review the proposed addition (`+`) or removal (`-`) of `neverd`, then click **Restore** and restart the client. The preview omits unrelated settings and environment variables. Other servers and later edits stay in place. To undo a restore, choose **Before restore**.
+
+If the file changes after preview, refresh and review it again. No write is offered for a match, a protected gateway, a manually deleted file or an invalid backup. Only undoing the latest change to an otherwise unchanged file can restore the exact original bytes or remove the file Tool Center created.
 
 **Keep backups private.** The file may contain credentials. Base64 is not encryption. Do not upload the backup or copy it over your current settings.
 

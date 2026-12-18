@@ -23,6 +23,8 @@ inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // A complete client file in Base64 plus its versioned restore metadata.
 inline constexpr qint64 kMaxClientBackupBytes = 2 * kMaxStateBytes;
+// Include the current snapshot and up to nine earlier edits per profile.
+inline constexpr int kClientBackupVersions = 10;
 // A session is still materialized for editing and export. Bound the total
 // independently of the size of each atomic state file.
 inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;

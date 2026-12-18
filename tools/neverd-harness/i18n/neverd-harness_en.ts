@@ -3215,24 +3215,64 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>Backup history</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: selected gateway setting restored. Restart the client.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Each change backs up the file locally. Restore only changes the gateway.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>Before restore</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>Before connecting</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>Before disconnecting</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>The gateway already matches this version. Nothing to restore.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>Cannot safely restore this version. Check the backup and the current gateway settings.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Remove the unchanged file created by Tool Center.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Recreate the file with only the gateway.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>Add the gateway. Keep all other settings.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>Remove the gateway. Keep all other settings.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Gateway changes</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>Restore</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>Undo the last connection to %1</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>Restore the gateway disconnected from %1</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1: previous gateway setting restored. Restart the client.</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</translation>
     </message>
     <message>
         <source>Add MCP server</source>

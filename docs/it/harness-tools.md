@@ -56,11 +56,13 @@ Usa le stesse variabili d’ambiente per Qt e il client. Il centro strumenti non
 
 Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se coincidono. Sono protette anche le voci personalizzate, disattivate o in conflitto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo dopo aver verificato la voce che desideri rimuovere manualmente.
 
-### Backup e ripristino della registrazione
+### Cronologia backup e anteprima
 
-Prima che **Collega** o **Disconnetti** modifichino il file, Harness ne salva il contenuto completo o annota che non esisteva. Conserva un backup per registrazione in `client-backups` nella directory dati di Harness. Se il backup non riesce, il file del client rimane intatto. L’aggiornamento dell’elenco, i test e le operazioni ripetute senza modifiche non sostituiscono il backup.
+Prima di modificare il file con **Collega**, **Disconnetti** o **Ripristina**, Harness salva l’intero file o annota che non esisteva. Conserva le ultime 10 versioni per registrazione in `client-backups` nella directory dei dati di Harness. Riconosce anche il vecchio backup singolo. Se il backup non riesce, il file resta invariato. Aggiornamento, anteprima, test e azioni senza modifiche non creano versioni.
 
-Premi **Ripristina** nella riga interessata per annullare l’ultima modifica, quindi riavvia il client. In assenza di altre modifiche, Harness ripristina i byte originali o elimina il file appena creato. Altrimenti modifica solo `neverd`, mantenendo ad esempio i server aggiunti in seguito. Se il gateway è cambiato, il nome è occupato, il file è stato eliminato o il backup non corrisponde, Harness si ferma. Il ripristino riuscito elimina il backup.
+Apri **Cronologia backup** accanto al client e scegli per data e azione, dalla più recente. Ogni versione mostra lo stato **prima** dell’azione. Controlla l’aggiunta (`+`) o la rimozione (`-`) di `neverd`, premi **Ripristina** e riavvia il client. L’anteprima esclude le altre impostazioni e le variabili di ambiente. I server aggiunti e le modifiche successive restano intatti. Per annullare un ripristino, scegli «Prima del ripristino».
+
+Se il file cambia dopo l’anteprima, aggiorna e verifica di nuovo. Nessuna scrittura se lo stato coincide, la voce è protetta, il file è stato eliminato manualmente o il backup non è valido. Solo annullando l’ultima modifica senza altri interventi sul file si ripristinano i byte originali o si elimina il file creato dal Centro strumenti.
 
 **Mantieni privato il backup.** Il file può contenere credenziali. Base64 non è una forma di crittografia. Non caricare il backup online e non usarlo per sovrascrivere le impostazioni correnti.
 

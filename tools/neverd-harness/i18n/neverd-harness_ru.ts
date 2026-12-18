@@ -3215,24 +3215,64 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>История копий</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: настройки шлюза восстановлены из выбранной версии. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: настройки изменены, но удалить самую старую копию не удалось. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Перед каждым изменением файл сохраняется локально. Восстанавливаются только настройки шлюза.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>До восстановления</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>До подключения</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>До отключения</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>Шлюз уже соответствует этой версии. Восстанавливать нечего.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>Безопасное восстановление этой версии невозможно. Проверьте копию и текущие настройки шлюза.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Будет удалён файл, созданный Центром инструментов и с тех пор не менявшийся.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Файл будет создан заново только с настройками шлюза.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>Шлюз будет добавлен. Остальные настройки сохранятся.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>Шлюз будет удалён. Остальные настройки сохранятся.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Изменения шлюза</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>Восстановить</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>Отменить последнее подключение к %1</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>Восстановить шлюз, отключённый от %1</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1: прежняя настройка шлюза восстановлена. Перезапустите клиент.</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1: настройка шлюза восстановлена, но удалить резервную копию не удалось. Перезапустите клиент.</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1: не удалось создать резервную копию. Проверьте папку client-backups в каталоге данных Harness. Настройки клиента не изменены.</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>Перед подключением и отключением весь файл копируется локально. Восстановление меняет только запись шлюза.</translation>
     </message>
     <message>
         <source>Add MCP server</source>

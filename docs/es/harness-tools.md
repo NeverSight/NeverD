@@ -56,11 +56,13 @@ Usa las mismas variables de entorno para Qt y el cliente. No se modifican archiv
 
 Las entradas manuales o antiguas sin marca no se gestionan, aunque coincidan. También se protegen las entradas personalizadas, desactivadas o en conflicto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo si has verificado la entrada y quieres eliminarla manualmente.
 
-### Copia de seguridad y restauración del registro
+### Historial de copias y vista previa
 
-Antes de que **Conectar** o **Desconectar** modifiquen un archivo, Harness guarda una copia completa o anota que no existía. Conserva una copia por registro en `client-backups`, en el directorio de datos de Harness. Si falla la copia, el archivo del cliente queda intacto. Actualizar, probar la conexión y repetir acciones sin cambios no reemplazan la copia.
+Antes de modificar el archivo al **Conectar**, **Desconectar** o **Restaurar**, Harness guarda una copia completa o anota que no existía. Conserva las 10 versiones más recientes de cada registro en `client-backups`, en el directorio de datos de Harness. También reconoce la copia única anterior. Si falla la copia, no escribe. Actualizar, previsualizar, probar la conexión o repetir una acción sin cambios no crea versiones.
 
-Pulsa **Restaurar** en la fila correspondiente para deshacer el último cambio y reinicia el cliente. Si no hubo otros cambios, Harness recupera los bytes originales o elimina el archivo recién creado. De lo contrario, solo modifica `neverd`. Por ejemplo, se mantienen los servidores añadidos después. Si cambió la pasarela, el nombre está ocupado, el archivo se eliminó o la copia ya no coincide, Harness se detiene. Tras una restauración correcta se elimina la copia.
+Abre **Historial de copias** junto al cliente. Elige por fecha y acción, de la más reciente a la más antigua. Cada versión refleja el estado **anterior** a esa acción. Revisa la entrada `neverd` que se añadirá (`+`) o eliminará (`-`), pulsa **Restaurar** y reinicia el cliente. La vista previa omite los demás ajustes y las variables de entorno. Los servidores añadidos y los cambios posteriores se conservan. Para deshacer una restauración, elige «Antes de restaurar».
+
+Si el archivo cambia tras la vista previa, actualiza y vuelve a comprobarlo. No se escribe si el estado coincide, la entrada está protegida, el archivo se borró a mano o la copia no es válida. Solo al deshacer el último cambio sin otras modificaciones se recuperan los bytes originales o se elimina el archivo creado por el Centro de herramientas.
 
 **Mantén la copia en privado.** Puede contener credenciales. Base64 no es cifrado. No subas la copia ni la uses para sobrescribir toda la configuración actual.
 

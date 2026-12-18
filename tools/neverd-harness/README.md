@@ -1076,25 +1076,39 @@ or disabled entries, name conflicts, invalid files and symlinks are left
 alone. To remove a manual entry, verify its command and data directory first;
 only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
-**Automatic backup and Restore.** Before committing a registration or
-disconnection, Harness saves one local snapshot per registration under
-`client-backups` in the Harness data directory. A backup failure stops
-the edit. Status checks, tests and actions that change nothing do not
-rotate the snapshot. It records whether the file existed and its exact
-bytes. Keep this directory private: settings can contain credentials.
-The backup uses owner-only file permissions and Base64, not encryption.
-Its SHA-256 checksum detects corruption, not who wrote the file.
+**Backup history and restore preview.** Before connecting, disconnecting
+or restoring, Harness records the current file bytes or its absence. The
+latest 10 versions per registration live under `client-backups` in the
+Harness data directory. A failed backup stops the change; status, tests,
+previews and no-ops do not rotate history. The original v1 snapshot remains
+readable. Its replacement contains a checksummed index of the earlier
+snapshots in the adjacent `.history` directory, newest first. An expired
+snapshot is removed only after the client edit succeeds. If cleanup fails
+the window reports it. Keep the directory private: owner-only files may
+contain credentials. Base64 is not encryption and SHA-256 detects corruption,
+not who wrote the file.
 
-Click **Restore** beside a client, then restart it. The window sends
-`manageTools(["restore", id, path, restoreId])` with the opaque ID from
-`clients`, never backup contents or a backup path. Harness checks the
-current registration and recomputes the saved edit under the same lock.
-If the file still matches the result byte for byte, it restores the
-original bytes or removes the file it created. Otherwise it undoes only
-the `neverd` entry in the current file, keeping later edits. A stale ID,
-changed gateway, occupied name or deleted file stops recovery. Restoring
-consumes the backup; if cleanup fails the window reports the retained
-copy. Do not replace a changed settings file with the full snapshot.
+Open **Backup history** next to a client and select the version *before*
+the desired change. Review the proposed gateway addition or removal and
+any file creation or deletion, then choose **Restore** and restart the
+client. To undo that restore, select **Before restore**. The window uses
+the existing workspace `manageTools` messages:
+
+- `["history", id, path]` returns opaque version IDs, dates and actions
+  for the displayed registration. Old single backups use the file date.
+- `["preview", id, path, versionId]` returns a gateway-only diff and
+  revision for a valid change. No other settings, environment variables or
+  backup paths are sent. Neither read starts a client or writes its file.
+- `["restore", id, path, versionId, revision]` recomputes the same plan
+  under the registration lock. The selected snapshot, latest version and
+  current file must still match the preview. Refresh and review after edits.
+
+Only the latest change with a byte-for-byte match can restore the original
+file verbatim or delete a file Tool Center created. Otherwise the same
+registration editor applies just the selected `neverd` state to the current
+file, retaining later settings and servers. Protected entries, conflicts,
+invalid backups and manually deleted files block recovery. Only a file
+removed by Tool Center itself can be recreated by restoring a version.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends

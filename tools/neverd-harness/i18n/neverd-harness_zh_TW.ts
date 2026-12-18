@@ -3215,24 +3215,64 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>備份歷程</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1：已還原所選版本的閘道設定。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1：已變更設定，但無法刪除最舊的備份。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>每次變更前都會在本機備份整份檔案。還原時只變更閘道項目。</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>還原前</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>連線前</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>中斷連線前</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>目前的閘道與此版本相同，無需還原。</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>無法安全還原此版本。請檢查備份和目前的閘道設定。</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>將刪除工具中心建立且未經修改的檔案。</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>將重新建立檔案，只寫入閘道項目。</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>將新增閘道，保留其他所有設定。</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>將移除閘道，保留其他所有設定。</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>閘道差異</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>還原</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>復原上次連接 %1 的操作</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>還原上次從 %1 中斷連線的閘道</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1：已還原先前的閘道設定。請重新啟動用戶端。</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1：已還原閘道設定，但無法刪除備份。請重新啟動用戶端。</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1：備份失敗，未變更用戶端設定。請檢查 Harness 資料目錄中的 client-backups。</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>連接與中斷連線前會在本機備份整份設定檔。還原時只變更閘道項目。</translation>
     </message>
     <message>
         <source>Add MCP server</source>

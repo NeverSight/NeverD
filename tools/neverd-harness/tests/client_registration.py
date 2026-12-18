@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -504,9 +505,20 @@ def client_env(root):
                 OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
 
 
-def undo(manage, name):
+def undo(manage, name, index=0):
     row = next(item for item in manage("clients")["clients"] if item["id"] == name)
-    return ("restore", name, row["path"], row["restoreId"]) if row.get("restoreId") else None
+    if not row.get("hasHistory"):
+        return None
+    args = (name, row["path"])
+    versions = manage("history", *args).get("versions", [])
+    if not versions:
+        return None
+    selected = versions[index]["id"]
+    preview = manage("preview", *args, selected)
+    if preview["registration"] != "preview":
+        return None
+    assert "neverd" in preview["diff"] and "NEVERD_HARNESS_REGISTRATION" not in preview["diff"]
+    return ("restore", *args, selected, preview["revision"])
 
 
 def check_backups(cli, root):
@@ -548,7 +560,7 @@ def check_backups(cli, root):
         assert undo(manage, name) == request
         connected = path.read_bytes()
         # The same settings copied to another profile are not a restore target.
-        assert manage("restore", name, str(root / "other"), request[-1])["registration"] == "invalid"
+        assert manage("restore", name, str(root / "other"), *request[-2:])["registration"] == "invalid"
         assert path.read_bytes() == connected and not (root / "other").exists()
         changed = json.loads(connected)
         changed["mcpServers"]["neverd"]["disabled"] = True
@@ -585,9 +597,9 @@ def check_backups(cli, root):
         assert not path.exists()
         path.write_bytes(before)
         assert manage(*newer)["registration"] == "restored"
-        assert path.read_bytes() == connected and not undo(manage, name)
+        assert path.read_bytes() == connected and undo(manage, name)
         assert manage(*newer)["registration"] != "restored"
-        assert not backup.exists()
+        assert backup.exists()
 
         # An absent file is distinct from a pre-existing empty TOML file.
         for client, target in (("cursor", root / ".cursor/mcp.json"),
@@ -600,6 +612,10 @@ def check_backups(cli, root):
                 assert target.exists() and undo(manage, client) == request
                 target.chmod(0o600)
             assert manage(*request)["registration"] == "restored"
+            assert not target.exists()
+            assert manage(*undo(manage, client))["registration"] == "restored"
+            assert target.exists()
+            assert manage(*undo(manage, client))["registration"] == "restored"
             assert not target.exists()
         target.touch()
         assert manage("connect", "codex")["registration"] == "added"
@@ -617,6 +633,85 @@ def check_backups(cli, root):
         assert manage(*undo(manage, "cursor"))["registration"] == "restored"
         del added["mcpServers"]["neverd"]
         assert json.loads(cursor.read_bytes()) == added
+
+        # An exact restore can put back the original "-group" marker even
+        # when another server now shares that group. Undo must recognize it.
+        assert manage(*undo(manage, "cursor"))["registration"] == "restored"
+        assert manage(*undo(manage, "cursor"))["registration"] == "restored"
+        assert json.loads(cursor.read_bytes()) == added
+
+
+def check_history(cli, root):
+    root.mkdir()
+    home = root / "Harness"
+    args = ("claude-code", (root / ".claude.json").as_posix())
+    path = Path(args[1])
+    before = b'{"preferences":"private-setting","number":1.100}\r\n'
+    path.write_bytes(before)
+    with workspace(cli, home, client_env(root)) as manage:
+        assert manage("connect", *args)["registration"] == "added"
+        backup, = (home / "client-backups").glob("*.json")
+        # A v1 single-slot installation has no date or history index.
+        record = json.loads(backup.read_bytes())
+        legacy = {key: record[key] for key in
+                  ("version", "registration", "id", "action", "existed", "content")}
+        canonical = json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()
+        legacy["sha256"] = hashlib.sha256(canonical).hexdigest()
+        backup.write_text(json.dumps(legacy), encoding="utf-8")
+        first, = manage("history", *args)["versions"]
+        assert first["id"] == legacy["id"] and first["created"] > 0
+        assert manage("disconnect", *args)["registration"] == "removed"
+        assert manage("connect", *args)["registration"] == "added"
+
+    with workspace(cli, home, client_env(root)) as manage:
+        history = manage("history", *args)
+        latest, middle, oldest = history["versions"]
+        assert first == oldest and latest["id"] != oldest["id"]
+        assert manage("preview", *args, middle["id"])["registration"] == "unchanged"
+        assert manage("preview", *args, "../missing")["registration"] == "restore-blocked"
+        request = undo(manage, args[0], 2)
+        assert request[3] == oldest["id"]
+        preview = manage("preview", *args, request[3])
+        assert preview["operation"] == "remove" and preview["diff"].startswith("- ")
+        assert "private-setting" not in json.dumps([history, preview])
+        assert "gateway" in preview["diff"]
+        saved = backup.read_bytes()
+        assert manage(*request[:-1])["registration"] == "restore-blocked"
+        assert manage(*request[:3], latest["id"], request[-1])["registration"] == "restore-blocked"
+        # A later edit makes confirmation stale, not a reason to overwrite it.
+        path.write_bytes(path.read_bytes().replace(b"private-setting", b"new-setting"))
+        current = path.read_bytes()
+        assert manage(*request)["registration"] == "restore-blocked"
+        assert path.read_bytes() == current and backup.read_bytes() == saved
+        request = undo(manage, args[0], 2)
+        archive = Path(str(backup) + ".history") / (oldest["id"] + ".json")
+        archived = archive.read_bytes()
+        if os.name != "nt":
+            assert archive.stat().st_mode & 0o777 == 0o600
+            archive.unlink()
+            archive.symlink_to(backup)
+            assert not undo(manage, args[0], 2)
+            archive.unlink()
+        archive.write_bytes(b"{}")
+        assert manage(*request)["registration"] == "restore-blocked"
+        assert path.read_bytes() == current and backup.read_bytes() == saved
+        archive.write_bytes(archived)
+        assert manage(*request)["registration"] == "restored"
+        assert path.read_bytes() == before.replace(b"private-setting", b"new-setting")
+        versions = manage("history", *args)["versions"]
+        assert versions[0]["restore"] and versions[1:] == history["versions"]
+        path.write_bytes(b'{"mcpServers":{"later":{"command":"keep"}},"n":1.100}')
+        preview = manage("preview", *args, middle["id"])
+        assert preview["operation"] == "add" and preview["diff"].startswith("+ ")
+        assert "later" not in preview["diff"]
+        assert manage(*undo(manage, args[0], 2))["registration"] == "restored"
+        assert b'"later":{"command":"keep"}' in path.read_bytes() and b'1.100' in path.read_bytes()
+        for _ in range(5):
+            assert manage("disconnect", *args)["registration"] == "removed"
+            assert manage("connect", *args)["registration"] == "added"
+        assert len(manage("history", *args)["versions"]) == 10
+        assert len(list(archive.parent.glob("*.json"))) == 9 and not archive.exists()
+        assert manage("preview", *args, oldest["id"])["registration"] == "restore-blocked"
 
 
 def check_clients(cli, root):
@@ -726,9 +821,11 @@ def check_clients(cli, root):
             changed = (current.replace(b'"light"', b'"auto"') if group else
                        current.replace(b'"later"', b'"changed"'))
             path.write_bytes(changed)
-            assert manage(*undo(manage, name))["registration"] == "restored"
+            # Select the state before the first restore, not the latest connect.
+            assert not undo(manage, name, 1)
+            assert manage(*undo(manage, name, 2))["registration"] == "restored"
             expected = later.replace(b'"light"', b'"auto"').replace(b'"later"', b'"changed"')
-            assert path.read_bytes() == expected and not undo(manage, name)
+            assert path.read_bytes() == expected and undo(manage, name)
             assert manage("connect", name)["registration"] == "added"
             registered[path] = path.read_bytes()
 
@@ -829,6 +926,7 @@ def check_clients(cli, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="harness-clients-") as directory:
         check_backups(sys.argv[1], Path(directory).resolve() / "backups")
+        check_history(sys.argv[1], Path(directory).resolve() / "history")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

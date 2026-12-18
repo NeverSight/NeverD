@@ -18,6 +18,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -298,6 +299,7 @@ QString Registration::json(const std::string &text, const Client &client) {
   if (adding) {
     Marker = newGroup ? Label + "-group" : Label;
     entry[envKey] = {{kGatewayRegistrationVar, Marker}};
+    Standalone = QByteArray::fromStdString(config.dump());
     const auto begin =
         newGroup ? text.find('{') : jsonObject(text, groupKey, false).Begin;
     const bool comma = newGroup ? root.size() > 1 : !servers.empty();
@@ -396,15 +398,49 @@ std::optional<ConfigFile> readConfig(const QString &path,
   return ConfigFile{bytes.toStdString(), true};
 }
 
-// One private undo slot per registration. The label already binds the client,
-// resolved file, executable and Harness home. Only the random id goes to Qt.
-// Keep the prior slot until the client replacement succeeds.
+// The existing v1 file is still the latest snapshot. Its checksummed index
+// points at immutable earlier snapshots, so listing versions never needs to
+// read every archived client file. Never construct a path from a request id.
+struct BackupVersion {
+  QString Id, Action;
+  qint64 Created = 0;
+  bool Restore = false;
+  std::string Digest;
+
+  bool read(const Json &record, qint64 legacyDate = 0) {
+    Id = QString::fromStdString(record.at("id").get<std::string>());
+    Action = QString::fromStdString(record.at("action").get<std::string>());
+    Created = record.value("created", legacyDate);
+    Restore = record.value("restore", false);
+    Digest = record.at("sha256").get<std::string>();
+    const QUuid uuid(Id);
+    return !uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == Id &&
+           Created > 0 && (Action == "connect" || Action == "disconnect");
+  }
+
+  QVariantMap summary() const {
+    return {{"id", Id},
+            {"action", Action},
+            {"created", Created},
+            {"restore", Restore}};
+  }
+
+  Json indexEntry() const {
+    return {{"id", Id.toStdString()},
+            {"action", Action.toStdString()},
+            {"created", Created},
+            {"restore", Restore},
+            {"sha256", Digest}};
+  }
+};
+
 struct ClientBackup {
   QString Path;
   std::string Label;
-  ConfigFile Previous;
-  QString Id, Action;
-  ConfigFile Before;
+  ConfigFile Previous, Before;
+  QList<BackupVersion> Versions;
+  std::string ConnectedMarker;
+  bool Removed = false;
 
   ClientBackup(const QString &home, const QString &client,
                const std::string &label)
@@ -429,22 +465,38 @@ struct ClientBackup {
       return true;
     try {
       auto record = transport::parseJson(raw->Text, kMaxClientBackupBytes);
-      const auto digest = record.at("sha256");
+      BackupVersion latest;
+      if (!latest.read(record,
+                       QFileInfo(Path).lastModified().toMSecsSinceEpoch()))
+        return false;
       record.erase("sha256");
       if (record.at("version") != kStorageVersion ||
-          record.at("registration") != Label || digest != checksum(record))
+          record.at("registration") != Label ||
+          latest.Digest != checksum(record))
         return false;
-      Action = QString::fromStdString(record.at("action").get<std::string>());
-      Id = QString::fromStdString(record.at("id").get<std::string>());
+      Removed = record.value("removed", false);
+      ConnectedMarker = record.value("connectedMarker", "");
       Before.Exists = record.at("existed").get<bool>();
       const auto bytes = QByteArray::fromBase64Encoding(
           QByteArray::fromStdString(record.at("content").get<std::string>()),
           QByteArray::AbortOnBase64DecodingErrors);
       if (!bytes || bytes.decoded.size() > kMaxStateBytes ||
-          bytes.decoded.contains('\0') || QUuid(Id).isNull() ||
-          (Action != "connect" && Action != "disconnect") ||
-          (!Before.Exists && (Action != "connect" || !bytes.decoded.isEmpty())))
+          bytes.decoded.contains('\0') ||
+          (!Before.Exists &&
+           (latest.Action != "connect" || !bytes.decoded.isEmpty())))
         return false;
+      Versions.append(latest);
+      const auto history = record.value("history", Json::array());
+      if (!history.is_array() || history.size() >= kClientBackupVersions)
+        return false;
+      for (const auto &item : history) {
+        BackupVersion older;
+        if (!older.read(item) ||
+            std::any_of(Versions.begin(), Versions.end(),
+                        [&](const auto &v) { return v.Id == older.Id; }))
+          return false;
+        Versions.append(older);
+      }
       Before.Text = bytes.decoded.toStdString();
       Previous = std::move(*raw);
       return true;
@@ -454,33 +506,181 @@ struct ClientBackup {
     }
   }
 
-  bool write(const ConfigFile &record) const {
+  QString archivePath(const BackupVersion &version) const {
+    return Path + ".history/" + version.Id + ".json";
+  }
+
+  std::optional<ClientBackup> archive(const QString &id) const {
+    for (const auto &version : Versions) {
+      if (version.Id != id)
+        continue;
+      ClientBackup archived;
+      archived.Path = archivePath(version);
+      archived.Label = Label;
+      if (archived.load() && !archived.Versions.isEmpty() &&
+          archived.Versions.first().Id == version.Id &&
+          archived.Versions.first().Digest == version.Digest)
+        return archived;
+    }
+    return std::nullopt;
+  }
+
+  static bool write(const QString &path, const ConfigFile &record) {
     if (!record.Exists)
-      return QFile::remove(Path);
+      return QFile::remove(path);
     const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
-    QSaveFile file(Path);
+    QSaveFile file(path);
     const auto size = static_cast<qint64>(record.Text.size());
-    return QDir().mkpath(QFileInfo(Path).absolutePath(),
+    return QDir().mkpath(QFileInfo(path).absolutePath(),
                          permissions | QFile::ExeOwner) &&
            file.open(QIODevice::WriteOnly) &&
            file.setPermissions(permissions) &&
            file.write(record.Text.data(), size) == size && file.commit();
   }
 
-  bool save(const ConfigFile &original, const QString &action) const {
+  bool save(const ConfigFile &original, const Registration &entry,
+            bool restoring, bool removing) const {
+    Json history = Json::array();
+    for (const auto &version : Versions) {
+      if (history.size() == kClientBackupVersions - 1)
+        break;
+      history.push_back(version.indexEntry());
+    }
     Json record{
         {"version", kStorageVersion},
         {"registration", Label},
         {"id",
          QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()},
-        {"action", action.toStdString()},
+        {"action", entry.Action.toStdString()},
+        {"created", QDateTime::currentMSecsSinceEpoch()},
+        {"restore", restoring},
+        {"removed", removing},
+        {"history", std::move(history)},
         {"existed", original.Exists},
         {"content",
          QByteArray::fromStdString(original.Text).toBase64().toStdString()}};
+    if (entry.Action == "connect")
+      record["connectedMarker"] = entry.Marker;
     record["sha256"] = checksum(record);
-    return write({record.dump(), true});
+    const ConfigFile next{record.dump(), true};
+    if (linkedDirectory(Path) ||
+        readConfig(Path, kMaxClientBackupBytes) != Previous)
+      return false;
+    if (!Previous.Exists)
+      return write(Path, next);
+    const auto archive = archivePath(Versions.first());
+    if (linkedDirectory(archive))
+      return false;
+    const auto existing = readConfig(archive, kMaxClientBackupBytes);
+    if (!existing ||
+        (existing->Exists ? *existing != Previous : !write(archive, Previous)))
+      return false;
+    if (write(Path, next))
+      return true;
+    if (!existing->Exists)
+      QFile::remove(archive);
+    return false;
   }
+
+  bool rollback() const {
+    return write(Path, Previous) &&
+           (!Previous.Exists || QFile::remove(archivePath(Versions.first())));
+  }
+
+  // Prune only a verified, superseded snapshot after the client commit.
+  bool prune() const {
+    if (Versions.size() < kClientBackupVersions)
+      return true;
+    const auto last = archive(Versions.last().Id);
+    return last && QFile::remove(last->Path);
+  }
+
+private:
+  ClientBackup() = default;
 };
+
+struct RestorePlan {
+  QString Status = "restore-blocked";
+  QString Operation, Revision;
+};
+
+// Preview and confirmation share this plan. Verify the selected preimage
+// by replaying its edit, then apply the inverse to the *current* file.
+RestorePlan planRestore(const ClientBackup &backup, const QString &id,
+                        const ConfigFile &original, const Client &client,
+                        Registration &entry) {
+  if (backup.Versions.isEmpty() || (!original.Exists && !backup.Removed))
+    return {};
+  const auto &latest = backup.Versions.first();
+  std::optional<ClientBackup> archived;
+  if (id != latest.Id) {
+    archived = backup.archive(id);
+    if (!archived)
+      return {};
+  }
+  const auto &selected = archived ? *archived : backup;
+  const auto &version = selected.Versions.first();
+  Registration replay = entry;
+  replay.Action = version.Action;
+  if (replay.edit(selected.Before, client) == "invalid" || !replay.Update)
+    return {};
+
+  entry.Action = version.Action == "connect" ? "disconnect" : "connect";
+  const auto state = entry.edit(original, client);
+  if ((state == "connected" && entry.Action == "connect") ||
+      (state == "missing" && entry.Action == "disconnect"))
+    return {"unchanged", {}, {}};
+  if (state == "invalid" || !entry.Update)
+    return {};
+  // The live registration can have different group/newline ownership
+  // than an older snapshot. Legacy single backups use the replayed marker.
+  const auto &marker =
+      backup.ConnectedMarker.empty() ? replay.Marker : backup.ConnectedMarker;
+  if (entry.Action == "disconnect" && entry.Marker != marker)
+    return {};
+
+  // Only the latest edit with its exact result still present may restore
+  // bytes verbatim. Save the actual marker put back, not the one a fresh
+  // insertion would use if the user's other servers now share the group.
+  QString operation = entry.Action == "connect" ? "add" : "remove";
+  if (!original.Exists) {
+    operation = "create";
+  } else if (!archived && *replay.Update == original.Text) {
+    entry.Update = backup.Before.Text;
+    entry.Marker = replay.Marker;
+    if (!backup.Before.Exists)
+      operation = "delete";
+  }
+
+  // Bind confirmation to both snapshots and the entire live file,
+  // including settings deliberately omitted from the visible diff.
+  QCryptographicHash hash(QCryptographicHash::Sha256);
+  hash.addData(QByteArray::fromStdString(latest.Digest));
+  hash.addData(QByteArray::fromStdString(version.Digest));
+  hash.addData(operation.toUtf8());
+  hash.addData(QByteArray::fromStdString(original.Text));
+  return {"preview", operation, QString::fromLatin1(hash.result().toHex())};
+}
+
+// Display the actual gateway command, not a diff of two private profiles.
+// Standalone is constructed by Registration from the verified gateway only.
+QString gatewayDiff(const Registration &entry, const Client &client) {
+  QString text;
+  if (client.Format == Syntax::Toml) {
+    text = QString::fromStdString(
+        binmcp::setupEntryText(SetupClient::Codex, kGatewayServerName,
+                               entry.Command, entry.Arguments));
+  } else {
+    auto config = Json::parse(entry.Standalone.toStdString());
+    config.begin()
+        .value()
+        .at(kGatewayServerName)
+        .erase(client.Format == Syntax::OpenCode ? "environment" : "env");
+    text = QString::fromStdString(config.dump(2));
+  }
+  const QString sign = entry.Action == "connect" ? "+ " : "- ";
+  return sign + text.trimmed().replace("\n", "\n" + sign);
+}
 } // namespace
 
 QByteArray desktopRegistration() {
@@ -507,7 +707,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
                                 const QStringList &arguments, QByteArray *probe,
                                 const QString &expectedPath,
-                                const QString &restoreId) {
+                                const QString &restoreId,
+                                const QString &revision) {
   const auto *target =
       std::find_if(std::begin(Clients), std::end(Clients),
                    [&](const Client &item) { return client == item.Id; });
@@ -523,19 +724,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
         (!expectedPath.isEmpty() && path != expectedPath) ||
         linkedDirectory(path))
       return result("invalid");
-    QLockFile lock(path + ".neverd.lock");
-    // Age alone cannot establish that an existing sidecar is our lock.
-    lock.setStaleLockTime(0);
-    if (action == "connect" && !QDir().mkpath(QFileInfo(path).absolutePath()))
-      return result("unavailable");
-    if (action == "disconnect" && !QFileInfo(path).dir().exists())
-      return result("missing");
-    if (action != "status" &&
-        (QFileInfo(lock.fileName()).isSymLink() || !lock.tryLock()))
-      return result("unavailable");
-    const auto original = readConfig(path);
-    if (!original)
-      return result("invalid");
+    const bool preview = action == "preview";
+    const bool restoring = preview || action == "restore";
     Registration entry;
     entry.Action = action;
     entry.Command = command.toStdString();
@@ -543,76 +733,89 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
       entry.Arguments.push_back(arg.toStdString());
     entry.Label =
         registrationLabel(client, path, command, arguments).toStdString();
-    const bool restoring = action == "restore";
     ClientBackup backup(arguments.last(), client, entry.Label);
-    bool exact = false;
-    std::string connectedMarker;
+    if (action == "history") {
+      if (!backup.load())
+        return result("restore-blocked");
+      QVariantList versions;
+      for (const auto &version : backup.Versions)
+        versions.append(version.summary());
+      return {{"versions", versions}};
+    }
+
+    QLockFile lock(path + ".neverd.lock");
+    // Age alone cannot establish that an existing sidecar is our lock.
+    lock.setStaleLockTime(0);
+    if (action == "connect" && !QDir().mkpath(QFileInfo(path).absolutePath()))
+      return result("unavailable");
+    if (action == "disconnect" && !QFileInfo(path).dir().exists())
+      return result("missing");
+    if (action != "status" && !preview &&
+        (QFileInfo(lock.fileName()).isSymLink() || !lock.tryLock()))
+      return result("unavailable");
+    const auto original = readConfig(path);
+    if (!original)
+      return result("invalid");
+
+    bool removing = false;
     if (restoring) {
-      if (!original->Exists || !backup.load() || backup.Id.isEmpty() ||
-          backup.Id != restoreId)
+      if (!backup.load())
         return result("restore-blocked");
-      // Recompute what we actually wrote from the saved bytes using the
-      // usual ownership checks. Only a byte-for-byte match can be reverted
-      // verbatim. Otherwise splice the inverse into the current file.
-      Registration replay = entry;
-      replay.Action = backup.Action;
-      if (replay.edit(backup.Before, *target) == "invalid" || !replay.Update)
+      const auto plan =
+          planRestore(backup, restoreId, *original, *target, entry);
+      if (plan.Status != "preview")
+        return result(preview ? plan.Status : QString("restore-blocked"));
+      if (preview)
+        return {{"registration", plan.Status},
+                {"operation", plan.Operation},
+                {"diff", gatewayDiff(entry, *target)},
+                {"revision", plan.Revision}};
+      if (revision != plan.Revision)
         return result("restore-blocked");
-      if (backup.Action == "connect")
-        connectedMarker = replay.Marker;
-      exact = *replay.Update == original->Text;
-      entry.Action = backup.Action == "connect" ? "disconnect" : "connect";
+      removing = plan.Operation == "delete";
+    } else {
+      const auto state = entry.edit(*original, *target);
+      if (state == "invalid")
+        return result(state);
+      if (probe)
+        *probe = entry.Standalone;
+      if (!entry.Update) {
+        if (action == "connect" && state != "conflict")
+          return result("existing");
+        return result(state);
+      }
     }
-    const auto state = entry.edit(*original, *target);
-    if (state == "invalid")
-      return result(state);
-    if (restoring && (!entry.Update || (!connectedMarker.empty() &&
-                                        entry.Marker != connectedMarker)))
-      return result("restore-blocked");
-    if (probe)
-      *probe = entry.Standalone;
-    if (!entry.Update) {
-      if (action == "connect" && state != "conflict")
-        return result("existing");
-      return result(state);
+
+    QSaveFile file(path);
+    if (removing) {
+      // Unlike QSaveFile, unlink only needs a writable parent on Unix.
+      const QFileInfo existing(path);
+      if (!existing.permission(QFile::WriteOwner) || !existing.isWritable())
+        return result("unavailable");
+    } else {
+      const auto &updated = *entry.Update;
+      const auto size = static_cast<qint64>(updated.size());
+      if (size > kMaxStateBytes || !file.open(QIODevice::WriteOnly) ||
+          (!original->Exists &&
+           !file.setPermissions(QFileDevice::ReadOwner |
+                                QFileDevice::WriteOwner)) ||
+          file.write(updated.data(), size) != size)
+        return result("unavailable");
     }
+    if ((!restoring && !backup.load()) ||
+        !backup.save(*original, entry, restoring, removing))
+      return result("backup-failed");
 
     // Other applications don't take our lock. Recheck immediately before
     // replacing or removing anything, including after saving the backup.
-    const auto unchanged = [&] {
-      return userConfig(*target) == path && !linkedDirectory(path) &&
-             readConfig(path) == original;
-    };
-    const auto restored = [&] {
-      return result(QFile::remove(backup.Path) ? "restored"
-                                               : "restored-retained");
-    };
-    if (exact && !backup.Before.Exists) {
-      // Unlike QSaveFile, unlink only needs a writable parent on Unix.
-      // Respect a user who made the generated file read-only afterwards.
-      const QFileInfo file(path);
-      if (!file.permission(QFile::WriteOwner) || !file.isWritable() ||
-          !unchanged() || !QFile::remove(path))
-        return result("unavailable");
-      return restored();
-    }
-    QSaveFile file(path);
-    const auto &updated = exact ? backup.Before.Text : *entry.Update;
-    const auto size = static_cast<qint64>(updated.size());
-    if (size > kMaxStateBytes || !file.open(QIODevice::WriteOnly) ||
-        (!original->Exists && !file.setPermissions(QFileDevice::ReadOwner |
-                                                   QFileDevice::WriteOwner)) ||
-        file.write(updated.data(), size) != size)
-      return result("unavailable");
-    if (!restoring && (!backup.load() || !backup.save(*original, action)))
-      return result("backup-failed");
-    if (!unchanged() || !file.commit()) {
-      if (!restoring && !backup.write(backup.Previous))
-        return result("backup-failed");
-      return result("unavailable");
-    }
+    if (userConfig(*target) != path || linkedDirectory(path) ||
+        readConfig(path) != original ||
+        !(removing ? QFile::remove(path) : file.commit()))
+      return result(backup.rollback() ? "unavailable" : "backup-failed");
+    if (!backup.prune())
+      return result("history-retained");
     if (restoring)
-      return restored();
+      return result("restored");
     return result(action == "disconnect" ? "removed" : "added");
   } catch (const std::exception &) {
     // Neither parser diagnostics nor client settings belong on the wire.
@@ -627,16 +830,13 @@ QVariantList gatewayClients(const QString &command,
     QByteArray probe;
     auto row =
         manageGatewayClient("status", client.Id, command, arguments, &probe);
-    const auto state = row.value("registration").toString();
     const auto path = row.value("path").toString();
-    if ((state == "connected" || state == "missing") &&
-        QFileInfo::exists(path)) {
+    if (!path.isEmpty()) {
       ClientBackup backup(
           arguments.last(), client.Id,
           registrationLabel(client.Id, path, command, arguments).toStdString());
-      if (backup.load() && !backup.Id.isEmpty() &&
-          ((state == "connected") == (backup.Action == "connect")))
-        row.insert("restoreId", backup.Id);
+      row.insert("hasHistory", !linkedDirectory(backup.Path) &&
+                                   QFileInfo::exists(backup.Path));
     }
     row.insert("testable", !probe.isEmpty());
     row.insert("id", client.Id);

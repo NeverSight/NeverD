@@ -3215,24 +3215,64 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>Historique des sauvegardes</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1 : la configuration de la passerelle de la version choisie a été restaurée. Redémarrez le client.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1 : les paramètres ont changé, mais la sauvegarde la plus ancienne n’a pas pu être supprimée. Redémarrez le client.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Le fichier est sauvegardé localement avant chaque modification. Seule la passerelle est restaurée.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>Avant restauration</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>Avant connexion</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>Avant déconnexion</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>La passerelle correspond déjà à cette version. Rien à restaurer.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>Impossible de restaurer cette version en toute sécurité. Vérifiez la sauvegarde et les paramètres actuels de la passerelle.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Le fichier créé par le Centre d’outils et resté intact sera supprimé.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Le fichier sera recréé avec la passerelle uniquement.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>La passerelle sera ajoutée sans modifier les autres paramètres.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>La passerelle sera supprimée sans modifier les autres paramètres.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Modifications de la passerelle</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>Restaurer</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>Annuler la dernière connexion à %1</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>Restaurer la passerelle déconnectée de %1</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1 : réglage précédent de la passerelle restauré. Redémarrez le client.</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1 : la passerelle a été restaurée, mais la sauvegarde n’a pas pu être supprimée. Redémarrez le client.</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1 : échec de la sauvegarde. Vérifiez client-backups dans le dossier de données de Harness. Les paramètres du client restent inchangés.</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>La connexion et la déconnexion sauvegardent tout le fichier en local. La restauration ne modifie que la passerelle.</translation>
     </message>
     <message>
         <source>Add MCP server</source>

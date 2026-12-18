@@ -73,10 +73,17 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
                               DataDirectory};
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
-  if (args.size() == 4 && args.first() == "restore" &&
-      QDir::isAbsolutePath(args[2]) && !args[3].isEmpty())
-    return manageGatewayClient("restore", args[1], command, arguments, nullptr,
-                               args[2], args[3]);
+  if (!args.isEmpty() &&
+      (args.first() == "history" || args.first() == "preview" ||
+       args.first() == "restore")) {
+    const int count = args.first() == "history"   ? 3
+                      : args.first() == "preview" ? 4
+                                                  : 5;
+    if (args.size() != count || !QDir::isAbsolutePath(args[2]))
+      return {{"registration", "restore-blocked"}};
+    return manageGatewayClient(args.first(), args[1], command, arguments,
+                               nullptr, args[2], args.value(3), args.value(4));
+  }
   // Older windows send just the id. New ones also bind the operation to
   // the displayed file, which can change between listing and clicking.
   const bool clientRequest =
