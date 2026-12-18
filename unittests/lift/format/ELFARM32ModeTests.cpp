@@ -1706,8 +1706,10 @@ scale_floor:
       ASSERT_EQ(Code.find("__builtin_trap"), std::string::npos) << Code;
       const auto Harness = tmpFile("double-words.c");
       // Avoid passing a host pointer through a 32-bit guest register.
+      // The UCRT declares atof in math.h too, before the fixture macro.
       std::ofstream(Harness) << R"(
 #define _GNU_SOURCE 1
+#include <math.h>
 #include <stdlib.h>
 #undef atof
 #define atof(s) (0x1.2345681234567p0)
