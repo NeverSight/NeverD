@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>下条消息的上下文</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>暂无摘要</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>摘要覆盖至第 %1 条消息</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>摘要范围未知</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>已生效的编辑</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>保留的原始请求</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>仅修改了会话记录</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>响应流中断</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>请求超时</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>未生成可见回复</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>达到上下文上限</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>达到输出上限</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>上次中断：%1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>需手动发送消息才能继续。</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>预览分支</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

@@ -53,6 +53,9 @@ struct ModelProfile {
   int MaxAgents = 4;
   int MaxDepth = 3;
 
+  // Process-local text replay arm; not part of profile storage or identity.
+  enum class ChatTrial { Control, Earlier, Retention };
+  ChatTrial Trial = ChatTrial::Control;
   QString protocolName() const;
   QUrl endpoint() const;
   QUrl modelsEndpoint() const;
@@ -104,6 +107,8 @@ inline constexpr int kReplayHistoryPercent = 25;
 inline constexpr int kCompactTargetPercent = 50;
 // Reserve part of retained history for exact earlier user requests.
 inline constexpr int kCompactUserPercent = 25;
+inline constexpr int kTrialUserPercent = 40;
+inline constexpr int kTrialAutoCompactPercent = 70;
 inline constexpr int kCompactOutputTokens = 4096;
 // Target the visible handoff at half the ordinary completion allowance.
 // Reasoning headroom and truncation retries must not enlarge this target.

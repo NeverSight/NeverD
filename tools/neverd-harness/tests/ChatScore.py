@@ -2,12 +2,13 @@
 """Compare matched chat trials without mixing routes, missing costs or live and mock data."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from decimal import Decimal
 import hashlib
 import itertools
 import json
 import math
+import secrets
 from pathlib import Path
 import sys
 import threading
@@ -15,7 +16,8 @@ import time
 
 # These fields describe the experiment, not the product. Default settings
 # have their own track and are reported, never equated to a matched budget.
-STRATA = ("source", "suite", "track", "model", "currency", "cache", "language", "length")
+DIMENSIONS = ("cache", "language", "length", "fault")
+STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
 
 
@@ -54,6 +56,8 @@ def validate(row):
             raise ValueError(f"invalid {key}")
     if row["track"] not in ("matched", "defaults") or row["source"] not in ("mock", "live"):
         raise ValueError("invalid track or source")
+    if type(row.get("repeat",1)) is not int or row.get("repeat",1) < 1:
+        raise ValueError("invalid repeat")
     if type(row.get("unsupported", False)) is not bool:
         raise ValueError("invalid support flag")
     if row.get("unsupported") is True:
@@ -108,57 +112,161 @@ def measure(rows):
     )
 
 
-def scoreboard(rows):
+def scoreboard(rows, ratings=None, *, collect=None):
     groups = defaultdict(lambda: defaultdict(dict))
     overall = defaultdict(lambda: defaultdict(dict))
     unsupported = []
     unavailable = set()
     identities = set()
-    for row in rows:
+    for sample in rows:
+        row = {"fault": "unspecified", "repeat": 1, **sample}
         validate(row)
-        axes = STRATA + PROFILE[2:] if row["track"] == "matched" else STRATA
-        budget_known = all(type(row.get(k)) is int for k in PROFILE[3:6]) and isinstance(row.get("effort"), str)
+        axes = STRATA + (PROFILE[2:] if row["track"] == "matched" else ("route",))
+        budget_known = all(type(row.get(k)) is int for k in PROFILE[3:6]) and isinstance(
+            row.get("effort"), str
+        )
         if budget_known:
-            identity = tuple(row[k] for k in (*STRATA, *PROFILE, "case"))
+            identity = tuple(row[k] for k in (*STRATA, *PROFILE, "case", "repeat"))
             if identity in identities:
                 raise ValueError(f"duplicate trial: {row['case']}")
             identities.add(identity)
         if row.get("unsupported") is True:
-            unsupported.append({k: row[k] for k in (*STRATA, *PROFILE[:3], "case")})
-            coverage_axes = axes if budget_known else STRATA
+            unsupported.append({k: row[k] for k in (*STRATA, *PROFILE[:3], "case", "repeat")})
+            coverage_axes = axes if budget_known else (*STRATA, "route")
             unavailable.add(tuple((k, row[k]) for k in coverage_axes))
-            unavailable.add(tuple((k, row[k]) for k in coverage_axes if k not in ("language", "cache", "length")))
+            unavailable.add(tuple((k, row[k]) for k in coverage_axes if k not in DIMENSIONS))
             continue
         group = tuple((k, row[k]) for k in axes)
         settings = tuple((k, row[k]) for k in PROFILE)
         cells = groups[group][settings]
-        if row["case"] in cells:
+        trial = tuple(row[k] for k in (*DIMENSIONS, "case", "repeat"))
+        if trial in cells:
             raise ValueError(f"duplicate trial: {row['case']}")
-        cells[row["case"]] = row
-        model = tuple((k, v) for k, v in group if k not in ("language", "cache", "length"))
-        trial = (row["cache"], row["language"], row["length"], row["case"])
+        cells[trial] = row
+        model = tuple((k, v) for k, v in group if k not in DIMENSIONS)
         overall[model][settings][trial] = row
     if not groups and not unsupported:
         raise ValueError("no trials")
-    return {"boards": panels(groups, unavailable), "overall": panels(overall, unavailable), "unsupported": unsupported}
+    return {
+        "boards": panels(groups, unavailable, ratings, collect),
+        "overall": panels(overall, unavailable, ratings),
+        "unsupported": unsupported,
+    }
 
 
-def panels(groups, unavailable):
+def paired_counts(outcomes):
+    # Conditional Wilson interval on decisive pairs, not on all attempts.
+    left, right = outcomes.count(1), outcomes.count(-1)
+    return dict(
+        leftWins=left,
+        rightWins=right,
+        ties=outcomes.count(0),
+        leftShare=rate([x > 0 for x in outcomes if x]),
+    )
+
+
+def compare(products, left, right, ratings, collect):
+    wins, votes = [], []
+    for trial, a in products[left].items():
+        b = products[right][trial]
+        wins.append((a["passed"] and not a["manual"]) - (b["passed"] and not b["manual"]))
+        if collect is not None or ratings is not None:
+            # Bind judgments to the exact samples, even if input files are reordered.
+            data = json.dumps([a, b], sort_keys=True, allow_nan=False).encode()
+            digest = hashlib.sha256(data).hexdigest()
+            if collect is not None:
+                collect[digest] = (a, b)
+            if ratings is not None:
+                votes.append(ratings[digest])
+    pair = dict(left=dict(left), right=dict(right), qualified=paired_counts(wins))
+    if votes:
+        pair["preference"] = paired_counts(votes)
+    return pair
+
+
+def panels(groups, unavailable, ratings, collect=None):
     result = []
     for group, products in sorted(groups.items()):
         # Never reward a missing hard case. Unequal panels get descriptive
         # results only; failures in the input stay in the denominator.
         panel = {tuple(sorted(cases)) for cases in products.values()}
-        coarse_group = tuple((k, v) for k, v in group if k in STRATA)
+        coarse_group = tuple((k, v) for k, v in group if k in STRATA or k == "route")
         complete = group not in unavailable and coarse_group not in unavailable
         comparable = complete and len(products) > 1 and len(panel) == 1
-        board = []
+        repeated = len(panel) == 1 and min(Counter(t[:-1] for t in next(iter(panel))).values()) >= 2
+        board, pairs = [], []
         for settings, cases in sorted(products.items()):
             board.append({**dict(settings), **measure(list(cases.values()))})
         if comparable:
             board.sort(key=lambda r: -r["qualified"]["rate"])
-        result.append({**dict(group), "comparable": comparable, "rows": board})
+            for left, right in itertools.combinations(sorted(products), 2):
+                pairs.append(compare(products, left, right, ratings, collect))
+        result.append(
+            {
+                **dict(group),
+                "comparable": comparable,
+                "repeated": repeated,
+                "rows": board,
+                "pairs": pairs,
+            }
+        )
     return result
+
+
+def blind_pairs(rows):
+    pairs = {}
+    report = scoreboard(rows, collect=pairs)
+    if (
+        not pairs
+        or report["unsupported"]
+        or not all(b["comparable"] and b["repeated"] for b in report["overall"])
+    ):
+        raise ValueError("blind review requires complete repeated pairs on the same service")
+    return pairs
+
+
+def blind_sheet(rows):
+    # Public test material must be supplied explicitly. No transcript lookup,
+    # inferred prompt, product name, audit data, score or latency in the sheet.
+    sheet, key = [], {}
+    for digest, (a, b) in blind_pairs(rows).items():
+        if (
+            a.get("publicPrompt") != b.get("publicPrompt")
+            or not isinstance(a.get("publicPrompt"), str)
+            or not a["publicPrompt"].strip()
+            or not all(isinstance(r.get("publicAnswer"), str) for r in (a, b))
+        ):
+            raise ValueError("blind review needs matching public prompts and public answers")
+        token = secrets.token_hex(16)
+        flip = bool(secrets.randbits(1))
+        if flip:
+            a, b = b, a
+        sheet.append(
+            dict(id=token, prompt=a["publicPrompt"], A=a["publicAnswer"], B=b["publicAnswer"])
+        )
+        key[token] = dict(pair=digest, flip=flip)
+    secrets.SystemRandom().shuffle(sheet)
+    return sheet, key
+
+
+def blind_ratings(rows, key, votes):
+    pairs = blind_pairs(rows)
+    ratings = {}
+    if len(key) != len(pairs) or len(votes) != len(pairs):
+        raise ValueError("incomplete judgments")
+    for vote in votes:
+        entry = key.get(vote["id"])
+        if (
+            not entry
+            or entry["pair"] not in pairs
+            or entry["pair"] in ratings
+            or type(entry["flip"]) is not bool
+            or vote["winner"] not in ("A", "B", "tie")
+        ):
+            raise ValueError("invalid, duplicate or stale judgment")
+        choice = {"A": 1, "B": -1, "tie": 0}[vote["winner"]]
+        ratings[entry["pair"]] = -choice if entry["flip"] else choice
+    return ratings
 
 
 def fixture(cli):
@@ -174,14 +282,18 @@ def fixture(cli):
         replay.server = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for track, model, cache, language, length in itertools.product(
+            for track, model, cache, language, length, fault, repeat in itertools.product(
                 ("matched", "defaults"),
                 ("deepseek-flash", "deepseek-v4-pro"),
                 ("cold", "warm"),
                 ("en", "mixed"),
                 ("short", "long"),
+                ("cutoff", "empty"),
+                (1, 2),
             ):
                 label = f"{track}_{model}_{cache}_{language}_{length}"
+                if (fault, repeat) != ("cutoff", 1):
+                    label += f"_{fault}_{repeat}"
                 correction = (
                     "Blue kite: 37, not 42."
                     if language == "en"
@@ -199,7 +311,8 @@ def fixture(cli):
                 if long:
                     replies.append(reply(replay.SUMMARY))
                     kinds.append("unused-summary")
-                replies.extend([reply(replay.DRAFT, "length"), reply("37")])
+                draft = replay.DRAFT if fault == "cutoff" else ""
+                replies.extend([reply(draft, "length" if draft else "stop"), reply("37")])
                 kinds.extend(["answer", "recovery"])
                 with replay.case(
                     "score_" + label,
@@ -262,11 +375,18 @@ def fixture(cli):
                             timeoutSeconds=settings["timeoutSeconds"],
                             effort=settings.get("reasoningEffort") or "server-default",
                             case="correct-and-continue",
-                            passed=row["text"] == replay.DRAFT + "37",
+                            repeat=repeat,
+                            fault=fault,
+                            publicPrompt=correction + " " + prompt,
+                            publicAnswer=row["text"],
+                            passed=row["text"] == draft + "37",
                             manual=False,
                             correctionKept=all(correction in str(r) for r in c.requests[-2:]),
-                            draftConsistent=row["text"].startswith(replay.DRAFT)
-                            and row["text"].count(replay.DRAFT) == 1,
+                            draftConsistent=(
+                                row["text"].startswith(draft) and row["text"].count(draft) == 1
+                                if draft
+                                else None
+                            ),
                             firstTextMs=phases["firstTextMs"],
                             elapsedMs=elapsed,
                             posts=posts,
@@ -274,7 +394,7 @@ def fixture(cli):
                     )
         finally:
             server.shutdown()
-    assert len(replay.passed) == len(samples) == 32
+    assert len(replay.passed) == len(samples) == 128
     return samples
 
 
@@ -285,7 +405,15 @@ def main():
     action.add_argument("--input", metavar="TRIALS.jsonl", nargs="+")
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--report", type=Path)
+    review = parser.add_mutually_exclusive_group()
+    review.add_argument("--blind-sheet", type=Path)
+    review.add_argument("--judgments", type=Path)
+    parser.add_argument("--blind-key", type=Path)
     args = parser.parse_args()
+    if bool(args.blind_key) != bool(args.blind_sheet or args.judgments) or (
+        args.blind_key and args.replay
+    ):
+        parser.error("use --input and --blind-key with --blind-sheet or --judgments")
     if args.replay and not __debug__:
         parser.error("replay requires assertions")
     try:
@@ -299,7 +427,20 @@ def main():
                 if line.strip()
             ]
         )
-        report = scoreboard(samples)
+        ratings = None
+        if args.blind_sheet:
+            sheet, key = blind_sheet(samples)
+            with args.blind_key.open("x", encoding="utf-8") as private:
+                json.dump(key, private)
+            with args.blind_sheet.open("x", encoding="utf-8") as public:
+                json.dump(sheet, public, ensure_ascii=False, indent=2)
+        if args.judgments:
+            ratings = blind_ratings(
+                samples,
+                json.loads(args.blind_key.read_text(encoding="utf-8")),
+                json.loads(args.judgments.read_text(encoding="utf-8")),
+            )
+        report = scoreboard(samples, ratings)
         if args.samples:
             with args.samples.open("x", encoding="utf-8") as raw:
                 for sample in samples:
@@ -312,12 +453,14 @@ def main():
     except (KeyError, TypeError, ValueError, OSError) as e:
         parser.error(str(e))
     if args.replay:
-        assert len(report["boards"]) == 32
+        assert len(report["boards"]) == 64
         for board in report["boards"]:
             cell = board["rows"][0]
-            assert all(cell[k]["passed"] == 1 for k in ("qualified", "correction", "consistency"))
+            assert board["repeated"]
+            assert cell["qualified"]["passed"] == cell["correction"]["passed"] == 2
+            assert cell["consistency"]["passed"] == (2 if board["fault"] == "cutoff" else 0)
             assert cell["costPerQualified"] and cell["duplicatePosts"] == 0
-        print("Passed 32 scorecard replays")
+        print("Passed 128 scorecard replays")
 
 
 if __name__ == "__main__":

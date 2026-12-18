@@ -164,6 +164,55 @@ class Scores(unittest.TestCase):
         self.assertTrue(b["comparable"])
         self.assertEqual(b["rows"][0]["product"], "two")
 
+    def test_defaults_do_not_compare_separate_services(self):
+        rows = [trial(track="defaults"), trial(product="two", track="defaults", route="proxy")]
+        self.assertFalse(any(b["comparable"] for b in score.scoreboard(rows)["overall"]))
+
+    def test_repeats_pair_on_fault_and_number_not_input_order(self):
+        rows = [
+            trial(product=product, fault=fault, repeat=i, manual=product == "one" and i == 2)
+            for product in ("one", "two")
+            for i in (2, 1)
+            for fault in ("empty", "limit")
+        ]
+        report = score.scoreboard(rows[::-1])
+        self.assertEqual(len(report["boards"]), 2)
+        total = report["overall"][0]
+        self.assertTrue(total["comparable"] and total["repeated"])
+        pair = total["pairs"][0]["qualified"]
+        self.assertEqual((pair["leftWins"], pair["rightWins"], pair["ties"]), (0, 2, 2))
+        self.assertIsNotNone(pair["leftShare"]["ci95"])
+        self.assertFalse(score.scoreboard(rows[:-1])["overall"][0]["comparable"])
+        self.assertFalse(
+            score.scoreboard([*rows[:-1], dict(rows[-1], repeat=3)])["overall"][0]["comparable"]
+        )
+        for bad in [dict(repeat=True), dict(repeat=-1), dict(fault=" ")]:
+            with self.assertRaises(ValueError):
+                score.scoreboard([trial(**bad)])
+
+    def test_blind_sheet_never_exports_profile_or_audit_fields(self):
+        rows = [
+            trial(product=p, repeat=i, publicPrompt="Question", publicAnswer=a, private="secret")
+            for p, a in [("one", "Alpha"), ("two", "Beta")]
+            for i in (1, 2)
+        ]
+        sheet, key = score.blind_sheet(rows)
+        self.assertEqual(len(sheet), 2)
+        self.assertTrue(all(set(x) == {"id", "prompt", "A", "B"} for x in sheet))
+        votes = [dict(id=x["id"], winner="A" if x["A"] == "Alpha" else "B") for x in sheet]
+        ratings = score.blind_ratings(rows, key, votes[::-1])
+        pair = score.scoreboard(rows[::-1], ratings)["overall"][0]["pairs"][0]
+        self.assertEqual(pair["preference"]["leftWins"], 2)
+        self.assertEqual(pair["qualified"]["ties"], 2)
+        for bad in (votes[:1], votes * 2, [*votes[:1], dict(votes[1], winner="other")]):
+            with self.assertRaises(ValueError):
+                score.blind_ratings(rows, key, bad)
+        with self.assertRaises(ValueError):
+            score.blind_ratings([dict(rows[0], publicAnswer="changed"), *rows[1:]], key, votes)
+        for bad in (rows[:1], rows[:-1], [dict(rows[0], publicPrompt="different"), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                score.blind_sheet(bad)
+
     def test_missing_case_is_not_a_win(self):
         b = score.scoreboard([trial(), trial(product="two", case="other")])
         self.assertFalse(b["boards"][0]["comparable"])

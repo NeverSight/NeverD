@@ -250,6 +250,7 @@ class Workspace:
     def __init__(self, cli, server, root, prefix_test=""):
         self.cli, self.server, self.root = cli, server, root
         self.prefix_test = prefix_test
+        self.policy_test = ""
         self.automatic_titles = False
         self.book = root / "book"
         self.proc = None
@@ -258,6 +259,12 @@ class Workspace:
         self.state, self.rows, self.notices, self.i = {}, [], [], 0
         self.side_opened = 0
         self.side, self.side_rows, self.side_id = {}, [], ""
+        if env is None:
+            env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
+            if self.policy_test:
+                env.update(
+                    NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
+                )
         self.proc = subprocess.Popen(
             [
                 self.cli,
@@ -270,9 +277,7 @@ class Workspace:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            env=env
-            if env is not None
-            else dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test),
+            env=env,
             cwd=cwd,
             stderr=stderr,
             text=True,
@@ -441,6 +446,7 @@ def case(name, plan, **settings):
     with tempfile.TemporaryDirectory() as root:
         c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
         c.automatic_titles = settings.pop("automatic_titles", False)
+        c.policy_test = settings.pop("policy_test", "")
         if settings.get("protocol") in ("messages", "responses"):
             settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:
@@ -2170,6 +2176,307 @@ def continuation_join():
                     assert (c.side_rows if side else c.rows)[-1]["text"] == expected
 
 
+def context_review():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for kind in ("summary", "legacy", "edit"):
+                compact = kind != "edit"
+                plan = [
+                    protocol_reply(p, "Spring. " * (1200 if compact else 1)),
+                    protocol_reply(p, "Second"),
+                ]
+                if compact:
+                    plan.append(protocol_reply(p, SUMMARY))
+                plan.append(protocol_reply(p, "Next"))
+                with case(f"review_{p}_{side}_{kind}", plan, protocol=p, model=MORPH_FLASH) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Remember MAPLE.", side)
+                    c.ask("What next?", side)
+                    if compact:
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    path = next(c.book.rglob("context.json"))
+                    if kind == "legacy":
+                        saved = json.loads(path.read_bytes())
+                        del saved["usage"]["summaryThroughId"]
+                        del saved["groups"][0]["runId"]
+                        path.write_text(json.dumps(saved), encoding="utf-8")
+                    c.reopen()
+                    rows = list(c.side_rows if side else c.rows)
+                    preview = c.invoke("previewNextContext", side)
+                    assert preview["summary"] == compact
+                    assert preview["through"] == (2 if kind == "summary" else 0), preview
+                    assert preview["turns"] == (1 if compact else 2)
+                    assert preview["requests"] == int(compact)
+                    if kind == "summary":
+                        assert preview["entries"] == [
+                            dict(kind="request", number=1, excerpt="Remember MAPLE."),
+                            dict(kind="request", number=3, excerpt="What next?"),
+                        ]
+                    for i, text in (
+                        (0, "Correction: ORCHID."),
+                        (1, "Earlier answer"),
+                        (3, "Latest answer"),
+                    ):
+                        assert c.invoke("editMessage", rows[i]["id"], text, side)
+                    c.reopen()
+                    before = path.read_bytes()
+                    view = c.invoke("previewNextContext", side)
+                    kinds = [e["kind"] for e in view["entries"]]
+                    assert kinds == [
+                        "record" if kind == "legacy" else "edit",
+                        "record" if compact else "edit",
+                        "request",
+                        "edit",
+                    ], view
+                    assert not view["stopReason"] and not view["manualRetry"]
+                    assert "fixture-private" not in str(view) and "items" not in str(view)
+                    assert view["branchId"] == rows[1 if compact else 3]["id"]
+                    branch = c.invoke("previewBranch", view["branchId"], side)
+                    assert branch["kept"] == (2 if compact else 4) and not c.side_opened
+                    assert path.read_bytes() == before and len(c.requests) == len(plan) - 1
+                    c.ask("Please confirm.", side)
+                    wire = str(c.requests[-1])
+                    assert wire.count("Latest answer") == 1
+                    assert ("Earlier answer" in wire) != compact
+                    assert ("ORCHID" in wire) == (kind != "legacy")
+                    assert ("MAPLE" in wire) == (kind == "legacy")
+            with case(
+                f"review_empty_{p}_{side}",
+                [length_stop(p, ""), length_stop(p, ""), protocol_reply(p, "Next")],
+                protocol=p,
+                model=MORPH_FLASH,
+                outputTokens=128,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side, "interrupted")
+                c.reopen()
+                view = c.invoke("previewNextContext", side)
+                assert view["manualRetry"] and view["stopReason"] == "no_answer", view
+                assert len(c.requests) == 2
+                c.ask("Next?", side)
+                latest = c.invoke("previewNextContext", side)
+                assert not latest["manualRetry"] and latest["stopReason"] == "no_answer"
+
+
+def prepared_tail():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for reason in ("append", "prefix", "restart", "edit", "model"):
+                plan = [protocol_reply(p, "Spring. " * 1200), protocol_reply(p, SUMMARY)]
+                if reason != "append":
+                    plan.append(
+                        protocol_reply(p, SUMMARY.replace("Keep BLUE-KITE", "New checkpoint"))
+                    )
+                plan.append(protocol_reply(p, "Confirmed."))
+                with case(
+                    f"prepared_tail_{p}_{side}_{reason}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Question", side)
+                    assert c.manage("prepare", side)
+                    c.wait_summary("ready", side)
+                    path = next(c.book.rglob("context.json"))
+                    if reason in ("append", "prefix"):
+                        saved = json.loads(path.read_bytes())
+                        if reason == "prefix":
+                            saved["groups"][0]["prompt"] = "Edited question"
+                            saved["groups"][0]["items"][0]["content"] = "Edited question"
+                        saved["groups"].append(
+                            dict(
+                                plainChat=True,
+                                prompt="Late turn",
+                                answer="Late answer",
+                                runId="tail",
+                                items=[
+                                    dict(role="user", content="Late turn"),
+                                    dict(role="assistant", content="Late answer"),
+                                ],
+                            )
+                        )
+                        saved.pop("chatInputHash", None)
+                        path.write_text(json.dumps(saved), encoding="utf-8")
+                    if reason == "restart":
+                        c.reopen()
+                    if reason == "edit":
+                        rows = c.side_rows if side else c.rows
+                        assert c.invoke("editMessage", rows[0]["id"], "Updated question", side)
+                    if reason == "model":
+                        profile = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    assert c.invoke("compactSession", side)
+                    c.idle(side)
+                    usage = c.context(side)
+                    assert usage["compactions"] == 1, (reason, c.notices)
+                    assert usage["manualUsage"].get("prepared", False) == (reason == "append")
+                    c.ask("Latest request", side)
+                    wire = str(c.requests[-1])
+                    assert ("New checkpoint" in wire) != (reason == "append")
+                    assert wire.count("Late answer") == int(reason in ("append", "prefix"))
+                    assert wire.count("Latest request") == 1
+                    if reason == "prefix":
+                        assert "Edited question" in str(c.requests[-2])
+                    if reason == "edit":
+                        assert "Updated question" in str(c.requests[-2])
+
+
+def route_policy():
+    # Identical transcripts and pressure within each route. Change one knob
+    # at a time; the control and aliases never acquire DeepSeek wire fields.
+    routes = [
+        ("responses", MORPH_FLASH),
+        ("chat-completions", "deepseek-flash"),
+        ("chat-completions", "deepseek-v4-pro"),
+        ("responses", "text-fixture"),
+    ]
+    correction = "蓝风筝 Blue Kite: 37, not 42."
+    tail = "Autumn. " * 6100
+    for p, model in routes:
+        for pressure in (44000, 49500, 50500):
+            for arm in ("control", "earlier", "retention", "prepare"):
+                earlier = arm == "earlier" and model != "text-fixture"
+                retention = arm == "retention" and model != "text-fixture"
+                due = pressure >= 49500 or earlier
+                # At 50500 a shorter prefix gives the manual preview a
+                # different history cut, so the foreground must replan.
+                same_cut = pressure != 50500
+                preview = arm == "prepare" and model != "text-fixture"
+                plan = [
+                    protocol_reply(p, "Spring. " * (11500 if same_cut else 9500), tokens=22000),
+                    protocol_reply(p, tail, tokens=pressure),
+                ]
+                if preview:
+                    plan.append(protocol_reply(p, SUMMARY))
+                if due and not (preview and same_cut):
+                    plan.append(protocol_reply(p, SUMMARY))
+                plan.append(protocol_reply(p, "37"))
+                with case(
+                    f"policy_{p}_{model}_{pressure}_{arm}",
+                    plan,
+                    protocol=p,
+                    model=model,
+                    policy_test=arm,
+                ) as c:
+                    c.ask(correction)
+                    c.ask("Read the autumn story.")
+                    assert c.usage["trigger"] == (64000 - 4096) * (70 if earlier else 80) // 100, (
+                        c.usage
+                    )
+                    if preview:
+                        assert c.manage("prepare")
+                        c.wait_summary("ready")
+                    elif arm == "prepare":
+                        assert not c.manage("prepare")
+                    row = c.ask("How many? 请确认。")
+                    wire = str(c.requests[-1])
+                    assert row["text"] == "37" and wire.count(correction) == 1
+                    assert c.usage["compactions"] == int(due)
+                    assert ("Autumn." in wire) == (not due or not retention)
+                    assert ("Spring." in wire) != due
+                    if p == "responses":
+                        assert "thinking" not in c.requests[-1]
+                    totals = c.usage["sessionTotals"]
+                    assert totals["requests"] == len(plan) and totals["unknown"] == 0
+                    ready = bool(row["turnUsage"]["phases"].get("prepared"))
+                    assert ready == (due and preview and same_cut)
+                    if preview:
+                        assert c.usage["previewTotals"]["unused"] == int(not ready)
+                    print(
+                        "POLICY",
+                        json.dumps(
+                            dict(
+                                model=model,
+                                protocol=p,
+                                arm=arm,
+                                pressure=pressure,
+                                trigger=c.usage["trigger"],
+                                retained=c.usage["retainedTurns"],
+                                preserved=c.usage["preservedRequests"],
+                                compacted=due,
+                                used=ready,
+                                unused=preview and not ready,
+                                requests=totals["requests"],
+                                input=totals["input"],
+                                output=totals["output"],
+                                cached=totals.get("cached"),
+                                answerBytes=len(json.dumps(c.requests[-1]).encode()),
+                            )
+                        ),
+                    )
+
+
+def sequenced_responses():
+    def delta(n, word):
+        return packet(type="response.output_text.delta", sequence_number=n, delta=word)
+
+    def stop(n, text, status="completed", **extra):
+        final = dict(
+            status=extra.get("status_override", status),
+            output=[response_item(text)] if text else [],
+            usage=dict(input_tokens=112, output_tokens=30),
+        )
+        if status == "incomplete" or extra.get("cutoff"):
+            final["incomplete_details"] = dict(reason="max_output_tokens")
+        if extra.get("error"):
+            final["error"] = dict(message="BAD")
+        return packet(type="response." + status, sequence_number=n, response=final)
+
+    prefix = "Spring "
+    first = delta(1, prefix)
+    limit = stop(2, prefix, "incomplete")
+    normal = stop(2, prefix)
+    for side in (False, True):
+        for name, wire in (
+            ("duplicate_limit", first + first + limit),
+            ("duplicate", first + delta(1, "BAD") + normal),
+            ("gap", first + stop(3, prefix)),
+            ("error_and_success", first + stop(2, prefix, error=True)),
+            ("limit_and_success", first + stop(2, prefix, cutoff=True)),
+            ("late_number", packet(type="response.output_text.delta", delta=prefix) + normal),
+            ("backward", first + delta(0, "BAD") + normal),
+            ("lost_number", first + packet(type="response.output_text.delta", delta="BAD")),
+            ("string", first + delta("2", "BAD")),
+            ("fraction", first + delta(2.5, "BAD")),
+            ("status", first + stop(2, prefix, "incomplete", status_override="completed")),
+            ("empty_final", first + stop(2, "")),
+            ("conflict", first + stop(2, "BAD")),
+            ("shifted_limit", first + stop(2, "BAD", "incomplete")),
+        ):
+            with case(
+                f"sequence_{name}_{side}",
+                [wire, protocol_reply("responses", "Next")],
+                protocol="responses",
+                model=MORPH_FLASH,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(QUESTION, side, "interrupted")
+                assert len(c.requests) == 1 and row["text"].startswith(prefix)
+                assert row["text"].count(prefix) == 1 and "BAD" not in row["text"]
+                c.reopen()
+                c.ask("Please continue.", side)
+                history = str(c.requests[-1]["input"])
+                preview = c.invoke("previewNextContext", side)
+                assert not preview["manualRetry"] and preview["stopReason"] == "stream", preview
+                assert "Unfinished reply:" in history and history.count(prefix) == 1
+                assert "BAD" not in history
+        for name, plan, answer in (
+            ("ordered", [delta(0, "Ha") + delta(1, "Ha") + stop(2, "HaHa")], "HaHa"),
+            ("terminal_only", [stop(1, "Sun")], "Sun"),
+            ("terminal_suffix", [first + stop(2, prefix + "time")], prefix + "time"),
+            ("length", [first + limit, stop(0, "time")], prefix + "time"),
+            ("draft_only", [first + stop(2, "", "incomplete"), stop(0, "time")], prefix + "time"),
+            ("unnumbered", [protocol_reply("responses", "Sun")], "Sun"),
+        ):
+            with case(f"sequence_{name}_{side}", plan, protocol="responses") as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                assert c.ask(QUESTION, side)["text"] == answer
+
+
 def small_output_windows():
     prompt = (
         "Print the integers 1 through 100 in order, separated by spaces, then END. Nothing else."
@@ -2513,14 +2820,20 @@ if __name__ == "__main__":
         smaller_window: 24,
         session_totals: 24,
     }
+    reliability = {sequenced_responses: 40, context_review: 24, prepared_tail: 30, route_policy: 48}
     select = parser.add_mutually_exclusive_group()
-    select.add_argument("--group", choices=[fn.__name__ for fn in groups | continuity])
-    select.add_argument("--suite", choices=("replay", "continuity"))
+    select.add_argument(
+        "--group", choices=[fn.__name__ for fn in groups | continuity | reliability]
+    )
+    select.add_argument("--suite", choices=("replay", "continuity", "reliability"))
     args = parser.parse_args()
     if args.suite == "continuity":
         groups = continuity
+    elif args.suite == "reliability":
+        groups = reliability
     elif not args.suite:
         groups.update(continuity)
+        groups.update(reliability)
     passed = set()
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()

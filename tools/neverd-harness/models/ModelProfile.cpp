@@ -180,8 +180,10 @@ int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
   return std::min(initial, available);
 }
 qint64 ModelProfile::compactionThreshold() const {
-  return qint64(ContextTokens - OutputTokens) *
-         model_limits::kAutoCompactPercent / 100;
+  const int percent = Trial == ChatTrial::Earlier
+                          ? model_limits::kTrialAutoCompactPercent
+                          : model_limits::kAutoCompactPercent;
+  return qint64(ContextTokens - OutputTokens) * percent / 100;
 }
 QString ModelProfile::identity() const {
   const QByteArray bytes =

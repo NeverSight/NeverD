@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>Kontext der nächsten Nachricht</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Keine Zusammenfassung</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Zusammenfassung bis Nachricht %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Umfang der Zusammenfassung unbekannt</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Wirksame Änderung</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Frühere Anfrage</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Nur im Verlauf</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Stream unterbrochen</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Zeitüberschreitung</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Keine sichtbare Antwort</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Kontextgrenze</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Ausgabegrenze</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Letzter Abbruch: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Zum Fortfahren eine Nachricht senden.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Abzweigung ansehen</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

@@ -31,6 +31,8 @@ class AnswerSchema;
 struct PreparedChat {
   QJsonObject Source;
   QJsonArray Retained;
+  qsizetype Summarized = 0;
+  bool matches(const QJsonObject &context);
   QString Summary;
 };
 struct RunBudget {
@@ -72,6 +74,7 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  static QString historicalRequest(const QString &prompt);
   static QJsonObject publicHistory(const ModelProfile &profile,
                                    const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
@@ -94,7 +97,7 @@ public:
   bool CompactOnly = false;
   bool PrepareOnly = false;
   PreparedChat Prepared;
-  QString RejectedPrompt;
+  QString RejectedPrompt, StopReason;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
@@ -232,6 +235,7 @@ private:
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
+  qsizetype SummarizedGroups = 0;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;
   qsizetype CompactRetryLimit = 0;

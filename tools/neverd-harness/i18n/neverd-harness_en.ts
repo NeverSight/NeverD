@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>Next message context</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>No summary</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Summary through message %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Summary range unknown</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Active edit</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Earlier request</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Transcript only</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Stream interrupted</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Timed out</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>No visible answer</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Context limit</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Output limit</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Last stop: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Send a message to continue.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Preview branch</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>

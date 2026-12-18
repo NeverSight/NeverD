@@ -43,7 +43,8 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
   }
   for (qsizetype i = 0; i < groups.size(); ++i) {
     auto group = groups[i].toObject();
-    if (group.value("requestOnly").toBool())
+    const bool requestOnly = group.value("requestOnly").toBool();
+    if (requestOnly && (!user || !group.contains("runId")))
       continue;
     if (group.contains("runId")
             ? group["runId"] != run
@@ -56,7 +57,9 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     const auto answer =
         user ? reply["text"].toString() : change["text"].toString();
     group["prompt"] = prompt;
-    group["answer"] = answer;
+    group["runId"] = run;
+    if (!requestOnly)
+      group["answer"] = answer;
     // The old tool calls and provider reasoning belong to the original
     // exchange. Replay only the edited, public pair, as on a model switch.
     group.remove("requiresTextOnly");
@@ -66,10 +69,14 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       context.remove("activePlan");
       context.remove("investigationNotes");
     }
-    group["items"] = QJsonArray{ProviderCodec::message("user", prompt),
-                                ProviderCodec::message("assistant", answer)};
+    QJsonArray items{ProviderCodec::message(
+        "user", requestOnly ? HarnessLoop::historicalRequest(prompt) : prompt)};
+    if (!requestOnly)
+      items.append(ProviderCodec::message("assistant", answer));
+    group["items"] = items;
     groups[i] = group;
     context["groups"] = groups;
+    context.remove("chatInputHash");
     if (context.contains("usage")) {
       auto usage = context["usage"].toObject();
       usage["measured"] = false;
@@ -124,6 +131,96 @@ bool saveMessageEdit(const Project &project, const QString &session,
   return false;
 }
 } // namespace
+
+QVariantMap HarnessController::previewNextContext(bool side) {
+  const auto *project = findProject(ActiveId);
+  const auto *chat = side ? sideChat() : nullptr;
+  if (!project || (side && !chat) || (chat ? chat->running() : running()))
+    return {};
+  const auto session = chat ? chat->id() : activeSession().Id;
+  const auto path = QDir(ProjectStore::sessionDirectory(*project, session))
+                        .filePath("router/context.json");
+  QJsonObject context;
+  QString error;
+  if (!ProjectStore::readJson(path, context, error, true)) {
+    emit operationError(error);
+    return {};
+  }
+  // Join on saved identities, never by searching for repeated text. Only
+  // return transcript excerpts, not provider items or attachment contents.
+  QHash<QString, bool> retained;
+  const auto groups = context["groups"].toArray();
+  qsizetype requests = 0;
+  for (const auto &value : groups) {
+    const auto group = value.toObject();
+    const auto id = group["runId"].toString(group["messageId"].toString());
+    const bool requestOnly = group["requestOnly"].toBool();
+    if (requestOnly)
+      ++requests;
+    if (!id.isEmpty())
+      retained.insert(id, requestOnly);
+  }
+  const auto through =
+      context["usage"].toObject()["summaryThroughId"].toString();
+  const auto messages =
+      chat ? chat->transcript() : activeConversation()["messages"].toArray();
+  QVariantList entries;
+  QString branch, latest, reason;
+  qsizetype boundary = 0;
+  bool retry = false;
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    const auto entry = messages[i].toObject();
+    const auto id = entry["id"].toString();
+    const bool user = entry["role"] == "user";
+    const auto status = entry["status"].toString();
+    if (!user && entry["role"] != "assistant")
+      continue;
+    const auto run = user ? QString{} : entry["runId"].toString();
+    if (!through.isEmpty() && (id == through || run == through))
+      boundary = i + 1;
+    if (!user && (status == "failed" || status == "interrupted" ||
+                  status == "cancelled" || status == "partial")) {
+      reason = entry["turnUsage"].toObject()["stopReason"].toString();
+      if (reason != "stream" && reason != "timeout" && reason != "no_answer" &&
+          reason != "context_limit" && reason != "output_limit")
+        reason = status;
+      retry = status != "cancelled";
+    } else if (status == "succeeded")
+      retry = false;
+
+    auto key = run.isEmpty() ? id : run;
+    if (user && !retained.contains(key) && i + 1 < messages.size()) {
+      const auto next = messages[i + 1].toObject();
+      if (next["role"] == "assistant")
+        key = next["runId"].toString(next["id"].toString());
+    }
+    const bool selectable =
+        user ? status == "saved" : status == "succeeded" || status == "partial";
+    if (selectable)
+      latest = id;
+    const bool active =
+        retained.contains(key) && (user || !retained.value(key));
+    const bool edited = entry["edited"].toBool();
+    if (!edited && !(user && active))
+      continue;
+    entries.append(
+        QVariantMap{{"number", i + 1},
+                    {"kind", !active  ? "record"
+                             : edited ? "edit"
+                                      : "request"},
+                    {"excerpt", entry["text"].toString().left(160)}});
+    if (!active && selectable)
+      branch = id;
+  }
+  return {{"entries", entries},
+          {"turns", groups.size() - requests},
+          {"requests", requests},
+          {"summary", !context["checkpoint"].toString().isEmpty()},
+          {"through", boundary},
+          {"stopReason", reason},
+          {"manualRetry", retry},
+          {"branchId", branch.isEmpty() ? latest : branch}};
+}
 
 bool HarnessController::editMessage(const QString &id, const QString &text,
                                     bool side) {

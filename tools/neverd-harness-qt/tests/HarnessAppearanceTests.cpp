@@ -487,6 +487,65 @@ private slots:
     QVERIFY(label->property("text").toString().contains('/'));
   }
 
+  void contextReviewIsOnDemand() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/ContextMeter.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ContextMeter {
+    id: meter
+    property int reads: 0
+    property string selected: ""
+    sideContext: true
+    sessionBackend: QtObject {
+        property var sideChat: ({running: false})
+        function previewNextContext(side) {
+            ++meter.reads
+            return {through:4, summary:true, stopReason:"stream", manualRetry:true,
+                    entries:[{kind:"record",number:2,excerpt:"<b>hello</b>"}],
+                    branchId:side ? "side" : "main"}
+        }
+    }
+    onBranchRequested: id => selected = id
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ReviewTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *meter = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(380, 550);
+    meter->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "reviewNextContext"));
+    QCOMPARE(root->property("reads").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(
+        visibleItem(window.contentItem(), "reviewNextContext"), "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "previewContextBranch"));
+    QCOMPARE(root->property("reads").toInt(), 1);
+    QCOMPARE(root->property("selected").toString(), QString{});
+    auto *boundary = visibleItem(window.contentItem(), "contextBoundary");
+    QVERIFY(boundary);
+    QCOMPARE(boundary->property("text").toString(),
+             "Summary through message 4");
+    auto *stop = visibleItem(window.contentItem(), "lastChatStop");
+    QVERIFY(stop);
+    QVERIFY(stop->property("text").toString().contains("Send a message"));
+    QVERIFY(QMetaObject::invokeMethod(
+        visibleItem(window.contentItem(), "previewContextBranch"), "click"));
+    QCOMPARE(root->property("selected").toString(), "side");
+  }
+
   void sessionTotalsDoNotInventUsage() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

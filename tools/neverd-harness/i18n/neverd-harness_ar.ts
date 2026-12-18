@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>سياق الرسالة التالية</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>لا يوجد ملخص</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>ملخص حتى الرسالة %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>نطاق الملخص غير معروف</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>تعديل مطبّق</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>طلب سابق</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>في السجل فقط</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>انقطع تدفق الرد</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>انتهت المهلة</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>لا توجد إجابة ظاهرة</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>حد السياق</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>حد الإخراج</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>آخر توقف: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>أرسل رسالة للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>معاينة الفرع</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1 مليون</translation>
     </message>

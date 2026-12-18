@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>Контекст следующего сообщения</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Сводки нет</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Сводка до сообщения %1 включительно</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Охват сводки неизвестен</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Применённая правка</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Предыдущий запрос</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Только в истории</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Поток прерван</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Время истекло</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Нет видимого ответа</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Лимит контекста</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Лимит вывода</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Последняя остановка: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Отправьте сообщение, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Предпросмотр ветки</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1 млн</translation>
     </message>

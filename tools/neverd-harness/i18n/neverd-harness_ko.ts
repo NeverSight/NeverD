@@ -360,6 +360,66 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Next message context</source>
+        <translation>다음 메시지의 컨텍스트</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>요약 없음</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>메시지 %1까지 요약됨</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>요약 범위 알 수 없음</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>적용된 수정</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>보관된 이전 요청</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>대화 기록에만 반영</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>응답 스트림 중단</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>시간 초과</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>표시할 답변 없음</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>컨텍스트 한도</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>출력 한도</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>최근 중단 사유: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>계속하려면 메시지를 보내세요.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>분기 미리 보기</translation>
+    </message>
+    <message>
         <source>%1M</source>
         <translation>%1M</translation>
     </message>
