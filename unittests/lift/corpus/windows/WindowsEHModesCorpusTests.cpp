@@ -366,11 +366,27 @@ TEST(WindowsEHModesCorpus, ARMEmptyExceptHandlersKeepTheirLabels) {
         std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / Program,
         /*TimeoutSeconds=*/240);
     ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    // Source mode indents labels inside structured arms. A definition in
+    // another function cannot satisfy a jump in this one.
+    const std::regex Label(R"(\n[ \t]*(L_[0-9A-F]+):)");
     const std::regex Goto("goto (L_[0-9A-F]+);");
-    for (auto It = std::sregex_iterator(Source->begin(), Source->end(), Goto);
-         It != std::sregex_iterator(); ++It)
-      EXPECT_NE(Source->find("\n" + (*It)[1].str() + ":"), std::string::npos)
-          << (*It)[1].str();
+    SmallVector<StringRef> Functions;
+    StringRef(*Source).split(Functions, "/* neverd.entry: ");
+    size_t Jumps = 0;
+    for (StringRef Function : Functions) {
+      std::set<std::string> Labels;
+      for (auto It =
+               std::cregex_iterator(Function.begin(), Function.end(), Label);
+           It != std::cregex_iterator(); ++It)
+        Labels.insert((*It)[1].str());
+      for (auto It =
+               std::cregex_iterator(Function.begin(), Function.end(), Goto);
+           It != std::cregex_iterator(); ++It) {
+        ++Jumps;
+        EXPECT_TRUE(Labels.count((*It)[1].str())) << (*It)[1].str();
+      }
+    }
+    EXPECT_GT(Jumps, 0u);
   }
 }
 
