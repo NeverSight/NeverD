@@ -103,8 +103,6 @@ llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image) {
   std::optional<bool> ExecutableStack;
   bool HasTLS = false;
   for (const auto &Header : Metadata.ProgramHeaders) {
-    if (Header.Type == PT_INTERP)
-      return failure(Dynamic);
     if (Header.Type == PT_DYNAMIC) {
       if (!Header.FileSize || Header.FileSize > Header.MemorySize ||
           Header.FileSize > DynamicEntryLimit * sizeof(Elf64_Dyn) ||
@@ -159,14 +157,26 @@ llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image) {
   }
   if (!TableAddress || (DeclaredAddress && DeclaredAddress != TableAddress))
     return failure(ProgramHeaders);
-  if (auto E = validateDynamicDependencies(Image))
-    return E;
+  // An interpreter resolves the dependencies; a program entered directly
+  // has nobody to load them.
+  const bool Interpreted = std::any_of(
+      Metadata.ProgramHeaders.begin(), Metadata.ProgramHeaders.end(),
+      [](const ELFProgramHeader &H) { return H.Type == PT_INTERP; });
+  if (Interpreted && Metadata.Interpreter.empty())
+    return failure(Dynamic);
+  if (!Interpreted)
+    if (auto E = validateDynamicDependencies(Image))
+      return E;
   auto Calls = IntegerABI::get(X64 ? IntegerCallingConvention::SysVAMD64
                                    : IntegerCallingConvention::AAPCS64);
   if (!Calls)
     return Calls.takeError();
-  return ProcessLayout{
-      Architecture,  *Calls,   {UserLimit, PageSize},
-      *TableAddress, LoadBias, ExecutableStack.value_or(false)};
+  return ProcessLayout{Architecture,
+                       *Calls,
+                       {UserLimit, PageSize},
+                       *TableAddress,
+                       LoadBias,
+                       ExecutableStack.value_or(false),
+                       Interpreted ? Metadata.Interpreter : std::string()};
 }
 } // namespace neverd::emulation::linux_model

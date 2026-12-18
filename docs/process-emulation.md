@@ -140,9 +140,18 @@ The mapping source is explicitly the original file, so analysis-time pointer
 fixups cannot leak into guest execution. Guest startup must perform its own
 relocations and initialization. The loader decodes `PT_DYNAMIC` from bounded
 original file records, independently of optional sections; the process model
-requires a readable, terminated table of at most 4096 entries when present. `PT_INTERP`
-and external dependency/filter/audit tags are rejected. The model does not
-silently provide a dynamic linker, symbol resolver or constructor runner.
+requires a readable, terminated table of at most 4096 entries when present. A program
+with `PT_INTERP` is entered through that interpreter, which must be a
+`linux_files` catalogue file at exactly the named path; the model never reads
+a host path or provides a dynamic linker of its own. The interpreter must be
+an `ET_DYN` image of the program's architecture without its own `PT_INTERP`.
+It is mapped at the first mmap address, `0x100000000` aligned for its
+segments, and entered with that bias as `AT_BASE`, as Linux's
+[`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) enters it; the program's own `AT_PHDR` and
+`AT_ENTRY` stay in the auxiliary vector, and its program break follows the
+program. The interpreter loads the dependencies through the catalogue. Without
+`PT_INTERP`, external dependency, filter and audit tags are rejected, since
+nothing would load them.
 
 The initial stack contains aligned argc/argv/envp/auxv, mapped PHDR/PHENT/PHNUM,
 entry/page-size values and identity entries. Model PID/TID/UID/GID are 1000.
@@ -425,8 +434,8 @@ one template, bounded file/memory extents, alignment congruence and readable
 initialized bytes. Guest startup allocates and initializes each TLS block and
 installs its thread pointer; the Linux model does not invent a libc-specific
 TCB or DTV. This permits compiler-generated local-exec TLS in freestanding
-programs. Dynamic TLS, a dynamic linker and OS thread creation remain separate
-work.
+programs. A loaded interpreter sets up dynamic TLS itself; OS thread creation
+remains separate work.
 
 On x64, `arch_prctl` supports `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS` and
 `ARCH_GET_GS`. Set accepts an unmapped user-range base; a later dereference still
@@ -450,8 +459,10 @@ Linux pipes can reject that same small cross-page write completely. Output
 limits stop before publishing an over-budget write.
 
 Anonymous memory services use the same process address space and physical
-memory budget as the loaded image and stack. `mmap` accepts exactly
-`MAP_PRIVATE | MAP_ANONYMOUS`, with ordinary `PROT_NONE`, `PROT_READ`,
+memory budget as the loaded image and stack. `mmap` accepts
+`MAP_PRIVATE | MAP_ANONYMOUS`, optionally with `MAP_FIXED` and the
+`MAP_DENYWRITE` and `MAP_NORESERVE` flags Linux ignores for private mappings,
+with ordinary `PROT_NONE`, `PROT_READ`,
 `PROT_READ | PROT_WRITE`, `PROT_READ | PROT_EXEC` and readable RWX permissions.
 Free, page-aligned hints are honored; otherwise placement searches gaps from
 `0x100000000`, then from the minimum user address, reserving the stack guards.
@@ -470,6 +481,34 @@ and the memory budget; shrinking preserves bytes in its remaining partial page.
 Rules and error precedence for the supported subset follow the Linux
 [mapping](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) and
 [protection](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c) services.
+
+`MAP_FIXED` refuses a range past the user limit with `ENOMEM`, then an
+unaligned address with `EINVAL` and one below `0x10000` with `EPERM`, and
+replaces what is mapped there only once every other check passes. The
+replaced pages count as released against the memory budget; a replacement
+that would still exceed it returns `ENOMEM` and keeps them, as Linux keeps
+them when its address-space limit refuses. If allocating the new pages then
+fails, the range is left unmapped. Replacing the stack, its guards, a device
+or a GPU object stops. A private mapping of a catalogue file copies
+its bytes when it is made: the contents up to the end of the file, zeros to
+the end of the last page, and no access to pages wholly past the end, which
+stay inaccessible whatever protection they are later given, where Linux raises
+SIGBUS. `MAP_FIXED` and `munmap` replace such pages, as a dynamic linker does
+when it maps a library's whole extent and then each segment over it. An
+unaligned offset is `EINVAL` before the descriptor is looked up. After
+placement, a last page past the largest file offset is `EOVERFLOW`; then the
+file must be open for reading, so an output stream declared as a pipe is
+`EACCES`, and an input stream declared as a pipe, a directory, an epoll or a
+process descriptor has no mapping (`ENODEV`). Mapping a writable memory file,
+a device, a proc file, a socket or an undeclared standard stream stops, as
+does `madvise(MADV_DONTNEED)` on file pages. `pread64` reads at its offset
+without moving the cursor: a negative offset is `EINVAL`, a pipe `ESPIPE` and
+a directory `EISDIR`. `ptrace(PTRACE_TRACEME)` makes the parent the task's
+tracer once and returns `EPERM` after, as for a program not started under a
+debugger; a traced task's later signal stop waits for its tracer, which is
+unmodeled, so delivering it a signal other than SIGKILL stops. Other ptrace
+requests stop. See the Linux [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) and [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c)
+implementations.
 
 `madvise` admits `MADV_MERGEABLE` and `MADV_UNMERGEABLE`. It records KSM
 eligibility over guest RAM, including read-only and `PROT_NONE` pages. The
@@ -523,7 +562,7 @@ mapping lifetime independent of descriptor close and bounded permission
 changes. See [device contracts](linux-device-contracts.md) for the supplied
 page format and supported operations.
 
-Ordinary file, anonymous shared and fixed mappings, grow-down, huge pages, memory locking, protection
+Shared ordinary file and anonymous mappings, grow-down, huge pages, memory locking, protection
 keys, execute-only/write-only policy and other flags remain explicit unsupported
 service contracts. They stop before publishing effects or inventing a syscall
 return. Ordinary range/length/alignment errors within the admitted subset return

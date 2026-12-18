@@ -66,7 +66,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 标签、segment 对齐、已映射的 program-header 表及用户地址边界。通用映射计划会在分配前检查范围、权限、重叠和预算，只发布完全准备好的私有地址空间。保留文件页前缀／尾部字节，将 BSS 清零，遵循 segment 权限并为栈保留 guard gaps。页重叠布局和矛盾 header 会被拒绝，不会猜测。
 
-静态 PIE 使用不低于 `0x40000000` 的确定性 load bias，并按较大的 `PT_LOAD` 对齐要求递增。所有映射段、入口 PC、`AT_PHDR`/`AT_ENTRY` 共用该 bias；原始 program header 值不变，没有 interpreter 时 `AT_BASE` 为零。映射来源明确为原始文件字节，不使用分析阶段的 pointer fixup；来宾启动代码必须自行完成 relocation 和初始化。Loader 从有界的原始文件记录中解码 `PT_DYNAMIC`，不依赖 section header。若存在，该表必须可读、正确终止且最多 4096 项。拒绝 `PT_INTERP` 和外部 dependency/filter/audit 标签；不会提供 dynamic linker、符号解析器或 constructor runner。
+静态 PIE 使用不低于 `0x40000000` 的确定性 load bias，并按较大的 `PT_LOAD` 对齐要求递增。所有映射段、入口 PC、`AT_PHDR`/`AT_ENTRY` 共用该 bias；原始 program header 值不变，没有 interpreter 时 `AT_BASE` 为零。映射来源明确为原始文件字节，不使用分析阶段的 pointer fixup；来宾启动代码必须自行完成 relocation 和初始化。Loader 从有界的原始文件记录中解码 `PT_DYNAMIC`，不依赖 section header。若存在，该表必须可读、正确终止且最多 4096 项。带 `PT_INTERP` 的程序经由该 interpreter 进入：它必须是 `linux_files` 中路径完全一致的文件，模型从不读取主机路径，也不自带 dynamic linker。interpreter 必须是同一架构、自身不带 `PT_INTERP` 的 `ET_DYN` 映像；它按其段对齐映射在首个 mmap 地址 `0x100000000`，并像 Linux [`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) 那样以该 bias 作为 `AT_BASE` 进入。程序自己的 `AT_PHDR`、`AT_ENTRY` 保留在辅助向量中，program break 跟随程序。依赖由 interpreter 从 `linux_files` 加载；没有 `PT_INTERP` 时仍拒绝外部 dependency/filter/audit 标签，因为没有谁会加载它们。
 
 初始栈含对齐的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、页大小和身份值。模型 PID/TID/UID/GID 均为 1000。为保证可复现，`AT_RANDOM` 是输入 SHA-256 的前 16 字节；这是确定性的模型策略，不是加密熵。x64 上 `AT_HWCAP` 是受检用户处理器的 CPUID 叶 1 EDX，与 Linux 的报告方式一致；`AT_HWCAP2` 及 AArch64 的值为 0。没有 vDSO。
 
@@ -74,17 +74,19 @@ OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 
 
 另外实现了 `set_tid_address`、`set_robust_list`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。`prlimit64` 按 ID 查找任务（否则返回 `ESRCH`），检查资源（16 及以上返回 `EINVAL`），再复制旧限制：`RLIMIT_STACK` 是固定且不会增长的 `stack_size` 映射，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他资源和所有写入限制的请求都会停止。`getrandom` 按 Linux 的方式校验标志，把长度限制在传输上限内，并在复制前检查整个范围；已复制部分之后的故障返回该前缀。其字节来自确定性的模型流：第 N 块是对输入的 SHA-256 加上以 64 位小端整数表示的 N 计算出的 SHA-256。与 `AT_RANDOM` 一样，这是明确可复现的模型熵，不是加密随机数，请求也从不阻塞。参见 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 和[鲁棒链表](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)实现。
 
-静态 `PT_TLS` 模板作为 loader 提供的事实进行验证：仅一个模板，文件／内存范围有界、对齐一致且初始字节可读。来宾启动时分配并初始化 TLS 块，安装 thread pointer；Linux 模型不会虚构 libc 专用 TCB/DTV。这样支持 freestanding 程序中的编译器生成 local-exec TLS。Dynamic TLS 和 OS 线程仍属独立工作。
+静态 `PT_TLS` 模板作为 loader 提供的事实进行验证：仅一个模板，文件／内存范围有界、对齐一致且初始字节可读。来宾启动时分配并初始化 TLS 块，安装 thread pointer；Linux 模型不会虚构 libc 专用 TCB/DTV。这样支持 freestanding 程序中的编译器生成 local-exec TLS。Dynamic TLS 由加载的 interpreter 自行设置；OS 线程仍属独立工作。
 
 x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `ARCH_GET_GS`。Set 可接受尚未映射的 user-range 基址，后续解引用仍检查权限。kernel-range 基址返回来宾 `EPERM`；无效 Get 目标返回来宾 `EFAULT`，不会触发 CPU fault。其他操作明确失败。ARM64 启动用 `MSR` 安装 `TPIDR_EL0`；`MRS`、FS/GS 内存访问和上下文恢复会跨执行量与后端入口保留 thread pointer。这本身不实现线程调度器。
 
 文件描述符 1 和 2 是虚拟字节 sink。`write` 验证可读 user pages；后续页不可读时返回已读前缀，没有任何字节可读时返回来宾 `EFAULT`。无效描述符返回 `EBADF`；零字节写入仍检查用户地址范围，但不要求页面已映射，也不读取数据。这不模拟 Linux pipe 原子性或文件对象。若输出超过限制，会在发布写入前停止。
 
-匿名内存服务与映像、栈共用进程地址空间和物理内存预算。`mmap` 仅接受 `MAP_PRIVATE | MAP_ANONYMOUS`，权限为普通 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可读的 RWX。空闲且页对齐的提示地址会被采用；否则从 `0x100000000` 起、再从最低用户地址起查找空隙，并保留栈保护区。这是确定性布局，不模拟 Linux ASLR。新页独立分配并清零；部分解除映射能回收未被固定的页。CPU 投影或仍持有的 backing view 可以将已退役分配的生命周期延长到自身释放时。
+匿名内存服务与映像、栈共用进程地址空间和物理内存预算。`mmap` 接受 `MAP_PRIVATE | MAP_ANONYMOUS`，可附加 `MAP_FIXED` 以及 Linux 对私有映射忽略的 `MAP_DENYWRITE`、`MAP_NORESERVE`，权限为普通 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可读的 RWX。空闲且页对齐的提示地址会被采用；否则从 `0x100000000` 起、再从最低用户地址起查找空隙，并保留栈保护区。这是确定性布局，不模拟 Linux ASLR。新页独立分配并清零；部分解除映射能回收未被固定的页。CPU 投影或仍持有的 backing view 可以将已退役分配的生命周期延长到自身释放时。
 
 长度向上取整到页。`munmap` 允许空洞和重复移除；`mprotect` 遇到空洞前会修改已映射前缀，然后返回 `ENOMEM`。`PROT_NONE` 保留分配和字节，但禁止来宾访问。原始 `brk` 成功时返回请求的字节边界，失败时返回旧边界，不采用 libc 包装器的零／负一约定。初始 break 是页对齐的映像末尾。增长受其他映射与内存预算限制；收缩保留剩余部分页中的字节。受支持子集的规则与错误优先级遵循 Linux 的[映射](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)和[保护](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)服务。
 
-文件、共享、固定映射，向下增长、大页、内存锁定、保护键、仅执行／仅写策略及其他标志都属于明确不支持的服务：在发布效果或构造返回值前停止。已支持子集内的一般范围、长度和对齐错误会返回来宾错误，并允许继续执行。任何内存服务都不会向宿主 OS 转发来宾指针或映射请求。
+`MAP_FIXED` 先对超出用户范围的区间返回 `ENOMEM`，再对未对齐地址返回 `EINVAL`、对低于 `0x10000` 的地址返回 `EPERM`，所有其他检查通过后才替换该处原有映射。被替换的页在内存预算中按已释放计算；替换后仍超出预算时返回 `ENOMEM` 并保留这些页，与 Linux 地址空间限额拒绝时一样。若随后分配新页失败，该范围将保持未映射。替换栈、栈保护区、设备或 GPU 对象会停止。`linux_files` 中文件的私有映射在建立时复制其字节：文件末尾之前是文件内容，最后一页其余部分为零，完全越过文件末尾的页不可访问，之后无论设置何种保护都保持不可访问（Linux 在访问时发出 SIGBUS）；`MAP_FIXED` 和 `munmap` 会替换这些页，dynamic linker 先映射库的整个范围再逐段覆盖时正是如此。未对齐的偏移在查找描述符之前就返回 `EINVAL`。放置之后，最后一页越过最大文件偏移时返回 `EOVERFLOW`；随后文件必须可读，因此声明为管道的输出流返回 `EACCES`，声明为管道的输入流、目录、epoll 和进程描述符没有映射操作（`ENODEV`）。映射可写的内存文件、设备、proc 文件、套接字或未声明的标准流会停止，对文件页执行 `madvise(MADV_DONTNEED)` 也会停止。`pread64` 按偏移读取而不移动游标：负偏移返回 `EINVAL`，管道返回 `ESPIPE`，目录返回 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父进程成为该任务的跟踪者，只成功一次，之后返回 `EPERM`，与未在调试器下启动的程序相同；被跟踪任务之后的信号停止要等待跟踪者，而跟踪者未建模，因此向它投递 SIGKILL 以外的信号会停止。其他 ptrace 请求会停止。参见 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 和 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 实现。
+
+普通文件与匿名内存的共享映射，向下增长、大页、内存锁定、保护键、仅执行／仅写策略及其他标志都属于明确不支持的服务：在发布效果或构造返回值前停止。已支持子集内的一般范围、长度和对齐错误会返回来宾错误，并允许继续执行。任何内存服务都不会向宿主 OS 转发来宾指针或映射请求。
 
 可选的 `linux_kernel` 输入记录明确观测到的内核接口缺失。例如，没有 `pidfd_open` 实现的夹具使用：
 

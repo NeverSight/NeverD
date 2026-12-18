@@ -23,6 +23,7 @@ NEVERD_LINUX_VALUE(MaxIOVectors, 1024)
 NEVERD_LINUX_VALUE(IOVectorSize, 16)
 NEVERD_LINUX_VALUE(IOVectorLengthOffset, 8)
 NEVERD_LINUX_VALUE(MaxSignedIOSize, 0x7fffffffffffffffULL)
+NEVERD_LINUX_VALUE(LargestFileOffset, 0x7fffffffffffffffULL)
 NEVERD_LINUX_VALUE(MaxReadWriteSize, 0x7fffffff)
 NEVERD_LINUX_VALUE(PriorityProcess, 0)
 NEVERD_LINUX_VALUE(PriorityUser, 2)
@@ -110,6 +111,12 @@ NEVERD_LINUX_VALUE(MmapBase, 0x100000000ULL)
 NEVERD_LINUX_VALUE(MapPrivate, 0x02)
 NEVERD_LINUX_VALUE(MapShared, 0x01)
 NEVERD_LINUX_VALUE(MapAnonymous, 0x20)
+NEVERD_LINUX_VALUE(MapFixed, 0x10)
+// Accepted and ignored by Linux for private mappings.
+NEVERD_LINUX_VALUE(MapDenyWrite, 0x800)
+NEVERD_LINUX_VALUE(MapNoReserve, 0x4000)
+NEVERD_LINUX_VALUE(NoDevice, 19)
+NEVERD_LINUX_VALUE(PtraceTraceMe, 0)
 NEVERD_LINUX_VALUE(ProtRead, 0x01)
 NEVERD_LINUX_VALUE(ProtWrite, 0x02)
 NEVERD_LINUX_VALUE(ProtExecute, 0x04)
@@ -185,7 +192,7 @@ NEVERD_LINUX_AUX(PHDR, 3, Layout.ProgramHeaderAddress)
 NEVERD_LINUX_AUX(PHENT, 4, Image.ELFMetadata->ProgramHeaderEntrySize)
 NEVERD_LINUX_AUX(PHNUM, 5, Image.ELFMetadata->ProgramHeaders.size())
 NEVERD_LINUX_AUX(PAGESZ, 6, Layout.Memory.PageSize)
-NEVERD_LINUX_AUX(BASE, 7, 0)
+NEVERD_LINUX_AUX(BASE, 7, InterpreterBase)
 NEVERD_LINUX_AUX(FLAGS, 8, 0)
 NEVERD_LINUX_AUX(ENTRY, 9, Image.Entry + Layout.LoadBias)
 NEVERD_LINUX_AUX(UID, 11, UserID)
@@ -224,6 +231,7 @@ NEVERD_LINUX_SERVICE(FaccessAt, 269, 48, 3)
 NEVERD_LINUX_SERVICE(MkdirAt, 258, 34, 3)
 NEVERD_LINUX_SERVICE(ReadlinkAt, 267, 78, 4)
 NEVERD_LINUX_SERVICE(Read, 0, 63, 3)
+NEVERD_LINUX_SERVICE(PRead, 17, 67, 4)
 NEVERD_LINUX_SERVICE(Getdents64, 217, 61, 3)
 NEVERD_LINUX_SERVICE(Ioctl, 16, 29, 3)
 NEVERD_LINUX_SERVICE(Close, 3, 57, 1)
@@ -267,6 +275,7 @@ NEVERD_LINUX_SERVICE(SetTidAddress, 218, 96, 1)
 NEVERD_LINUX_SERVICE(SetRobustList, 273, 99, 2)
 NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
 NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
+NEVERD_LINUX_SERVICE(Ptrace, 101, 117, 4)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -394,6 +403,21 @@ NEVERD_LINUX_DIAGNOSTIC(FileInputStream,
 NEVERD_LINUX_DIAGNOSTIC(FileInputPartialOutput,
                         "partial Linux standard input output fault is "
                         "unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(PtraceRequest, "Linux ptrace request {0} is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(TracedSignal,
+                        "a traced task's signal stop waits for its tracer, "
+                        "which is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(MemoryFixedOverlap,
+                        "Linux MAP_FIXED over the stack, a device or a GPU "
+                        "object is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FileMappingKind,
+                        "Linux private mapping of this descriptor is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(InterpreterMissing,
+                        "the ELF interpreter is not a linux_files catalogue "
+                        "file")
+NEVERD_LINUX_DIAGNOSTIC(InterpreterImage,
+                        "the ELF interpreter is not a loadable ELF64 image of "
+                        "the program's architecture")
 NEVERD_LINUX_DIAGNOSTIC(StreamOptions,
                         "linux_files stream metadata must describe a pipe")
 NEVERD_LINUX_DIAGNOSTIC(StreamIoctl,

@@ -105,6 +105,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return directoryEntries(A0, A1, A2, Result);
   case ServiceKind::Ioctl:
     return tracedIoctl(Event, Result);
+  case ServiceKind::PRead:
+    return readAt(A0, A1, A2, A3, Result);
   case ServiceKind::Readlink:
     return readLink(AtCurrentDirectory, A0, A1, A2, Result);
   case ServiceKind::ReadlinkAt:

@@ -64,7 +64,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 OS 政策重用既有 ELF 載入器解碼的 program headers。它驗證 ABI 標籤、區段對齊、已對映的 program-header tables 和使用者位址範圍。通用對映計畫會在配置前檢查範圍、權限、重疊和預算，且只公開完全準備好的私有位址空間。保留檔案頁面前／尾位元組、將 BSS 清零、遵循區段權限並為堆疊保留 guard gaps。頁面重疊版面與矛盾 header 會被拒絕，不會猜測。
 
-靜態 PIE 使用至少 `0x40000000` 的確定性 load bias，並依較大的 `PT_LOAD` 對齊需求提高。所有對映區段、入口 PC、`AT_PHDR`/`AT_ENTRY` 使用相同 bias；原始 program header 值不變，且無 interpreter 時 `AT_BASE` 為 0。對映來源明確採用原始檔案位元組，不包含分析階段 pointer fixup；客體啟動必須自行執行 relocation 與初始化。Loader 從有界的原始檔案記錄解碼 `PT_DYNAMIC`，不依賴 section header。若存在，table 必須可讀、正確終止且最多 4096 筆。拒絕 `PT_INTERP` 與外部 dependency/filter/audit 標籤；不提供 dynamic linker、symbol resolver 或 constructor runner。
+靜態 PIE 使用至少 `0x40000000` 的確定性 load bias，並依較大的 `PT_LOAD` 對齊需求提高。所有對映區段、入口 PC、`AT_PHDR`/`AT_ENTRY` 使用相同 bias；原始 program header 值不變，且無 interpreter 時 `AT_BASE` 為 0。對映來源明確採用原始檔案位元組，不包含分析階段 pointer fixup；客體啟動必須自行執行 relocation 與初始化。Loader 從有界的原始檔案記錄解碼 `PT_DYNAMIC`，不依賴 section header。若存在，table 必須可讀、正確終止且最多 4096 筆。帶 `PT_INTERP` 的程式經由該 interpreter 進入：它必須是 `linux_files` 中路徑完全一致的檔案，模型從不讀取主機路徑，也不自帶 dynamic linker。interpreter 必須是同一架構、自身不帶 `PT_INTERP` 的 `ET_DYN` 映像；它依其段對齊對映在首個 mmap 位址 `0x100000000`，並像 Linux [`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) 那樣以該 bias 作為 `AT_BASE` 進入。程式自己的 `AT_PHDR`、`AT_ENTRY` 保留在輔助向量中，program break 跟隨程式。相依項由 interpreter 從 `linux_files` 載入；沒有 `PT_INTERP` 時仍拒絕外部 dependency/filter/audit 標籤，因為沒有人會載入它們。
 
 初始堆疊包含對齊的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、頁面大小與 identity 值。模型 PID/TID/UID/GID 均為 1000。為了可重現，`AT_RANDOM` 使用輸入 SHA-256 的前 16 個位元組；這是確定性模型政策，不是密碼學熵。x64 上 `AT_HWCAP` 是受檢使用者處理器的 CPUID 葉 1 EDX，與 Linux 的回報方式一致；`AT_HWCAP2` 及 AArch64 的值為 0。沒有 vDSO。
 
@@ -72,17 +72,19 @@ OS 政策重用既有 ELF 載入器解碼的 program headers。它驗證 ABI 標
 
 另外實作了 `set_tid_address`、`set_robust_list`、`prlimit64` 與 `getrandom`。`set_tid_address` 記錄該字並回傳呼叫者的 TID；`set_robust_list` 只接受 24 位元組的 LP64 串列頭，否則回傳 `EINVAL`。多執行緒工作負載中某個任務結束時，其 `clear_child_tid` 字會被清零，並像 Linux 一樣忽略故障；若穩健串列仍持有 futex 或待處理的鎖，工作負載會停止，因為 owner-died 走訪尚未建模。`prlimit64` 依 ID 尋找任務（否則回傳 `ESRCH`），檢查資源（16 以上回傳 `EINVAL`），再複製舊限制：`RLIMIT_STACK` 是固定且不會成長的 `stack_size` 對映，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他資源與所有寫入限制的請求都會停止。`getrandom` 依 Linux 的方式驗證旗標，將長度限制在傳輸上限內，並在複製前檢查整個範圍；已複製部分之後的故障回傳該前綴。其位元組來自確定性的模型串流：第 N 區塊是對輸入的 SHA-256 加上以 64 位元小端整數表示的 N 計算出的 SHA-256。與 `AT_RANDOM` 一樣，這是明確可重現的模型熵，不是密碼學隨機數，請求也從不阻塞。參見 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 與[穩健串列](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)實作。
 
-靜態 `PT_TLS` 樣板會視為 loader 提供的事實加以驗證：單一樣板、有限的檔案／記憶體範圍、相符對齊及可讀的初始化位元組。客體啟動會配置並初始化 TLS 區塊、安裝 thread pointer；Linux 模型不會虛構 libc 專用 TCB/DTV。這讓 freestanding 程式支援 compiler-generated local-exec TLS。Dynamic TLS 與 OS 執行緒仍是獨立工作。
+靜態 `PT_TLS` 樣板會視為 loader 提供的事實加以驗證：單一樣板、有限的檔案／記憶體範圍、相符對齊及可讀的初始化位元組。客體啟動會配置並初始化 TLS 區塊、安裝 thread pointer；Linux 模型不會虛構 libc 專用 TCB/DTV。這讓 freestanding 程式支援 compiler-generated local-exec TLS。Dynamic TLS 由載入的 interpreter 自行設定；OS 執行緒仍是獨立工作。
 
 x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARCH_GET_GS`。Set 可接受尚未對映的 user-range 基底，後續解參照仍會檢查權限。kernel-range 基底回傳客體 `EPERM`；無效 Get 目標回傳 `EFAULT`，不觸發 CPU fault。其他操作明確失敗。ARM64 啟動以 `MSR` 安裝 `TPIDR_EL0`；`MRS`、FS/GS 記憶體存取與內容還原會跨執行量和 backend 入口保留 thread pointer。這本身不實作 thread scheduler。
 
 描述元 1、2 是虛擬位元組 sink。`write` 會驗證可讀的 user pages；若後續頁面無法存取，回傳可讀前綴；若沒有任何位元組可讀，回傳客體 `EFAULT`。錯誤描述元回傳 `EBADF`；零位元組寫入仍檢查使用者位址範圍，但不要求頁面已映射，也不讀取資料。此處不模擬 Linux pipe 原子性或檔案物件。輸出超過限制時，會在發布寫入前停止。
 
-匿名記憶體服務與映像、堆疊共用行程位址空間及實體記憶體預算。`mmap` 僅接受 `MAP_PRIVATE | MAP_ANONYMOUS`，權限為一般 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可讀的 RWX。空閒且頁對齊的提示位址會被採用；否則先從 `0x100000000`、再從最低使用者位址搜尋空隙，並保留堆疊保護區。此確定性配置不模擬 Linux ASLR。新頁各自配置並清零；部分解除映射能回收未被固定的頁。CPU 投影或仍持有的 backing view 可將退役配置的生命週期延長至自身釋放時。
+匿名記憶體服務與映像、堆疊共用行程位址空間及實體記憶體預算。`mmap` 接受 `MAP_PRIVATE | MAP_ANONYMOUS`，可附加 `MAP_FIXED` 以及 Linux 對私有對映忽略的 `MAP_DENYWRITE`、`MAP_NORESERVE`，權限為一般 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可讀的 RWX。空閒且頁對齊的提示位址會被採用；否則先從 `0x100000000`、再從最低使用者位址搜尋空隙，並保留堆疊保護區。此確定性配置不模擬 Linux ASLR。新頁各自配置並清零；部分解除映射能回收未被固定的頁。CPU 投影或仍持有的 backing view 可將退役配置的生命週期延長至自身釋放時。
 
 長度向上取整至頁。`munmap` 允許空洞及重複移除；`mprotect` 遇到空洞前會修改已映射前綴，再回傳 `ENOMEM`。`PROT_NONE` 保留配置與位元組，但禁止客體存取。原始 `brk` 成功時回傳請求的位元組邊界，失敗時回傳舊邊界，不採用 libc 包裝器的零／負一慣例。初始 break 為頁對齊的映像結尾。成長受其他映射及預算限制；縮減保留剩餘部分頁的位元組。支援子集的規則與錯誤優先序遵循 Linux [映射](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)及[保護](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)服務。
 
-檔案、共享、固定映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
+`MAP_FIXED` 先對超出使用者範圍的區間回傳 `ENOMEM`，再對未對齊位址回傳 `EINVAL`、對低於 `0x10000` 的位址回傳 `EPERM`，所有其他檢查通過後才取代該處原有對映。被取代的頁在記憶體預算中按已釋放計算；取代後仍超出預算時回傳 `ENOMEM` 並保留這些頁，與 Linux 位址空間限額拒絕時一樣。若隨後配置新頁失敗，該範圍將保持未對映。取代堆疊、堆疊保護區、裝置或 GPU 物件會停止。`linux_files` 中檔案的私有對映在建立時複製其位元組：檔案結尾之前是檔案內容，最後一頁其餘部分為零，完全超過檔案結尾的頁不可存取，之後無論設定何種保護都保持不可存取（Linux 在存取時發出 SIGBUS）；`MAP_FIXED` 與 `munmap` 會取代這些頁，dynamic linker 先對映程式庫的整個範圍再逐段覆蓋時正是如此。未對齊的偏移在查找描述元之前就回傳 `EINVAL`。放置之後，最後一頁超過最大檔案偏移時回傳 `EOVERFLOW`；接著檔案必須可讀，因此宣告為管道的輸出串流回傳 `EACCES`，宣告為管道的輸入串流、目錄、epoll 與行程描述元沒有對映操作（`ENODEV`）。對映可寫的記憶體檔案、裝置、proc 檔案、通訊端或未宣告的標準串流會停止，對檔案頁執行 `madvise(MADV_DONTNEED)` 也會停止。`pread64` 依偏移讀取而不移動游標：負偏移回傳 `EINVAL`，管道回傳 `ESPIPE`，目錄回傳 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父行程成為該任務的追蹤者，只成功一次，之後回傳 `EPERM`，與未在除錯器下啟動的程式相同；受追蹤任務之後的信號停止要等待追蹤者，而追蹤者未建模，因此向它遞送 SIGKILL 以外的信號會停止。其他 ptrace 請求會停止。參見 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 與 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 實作。
+
+一般檔案與匿名記憶體的共享映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
 
 選用的 `linux_kernel` 輸入記錄明確觀測到的核心介面缺失。例如，沒有 `pidfd_open` 實作的測試夾具使用：
 

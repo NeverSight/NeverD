@@ -1010,12 +1010,14 @@ TEST_P(LinuxProcess,
     EXPECT_TRUE(Result.StandardOutput.empty());
   }
 }
-TEST_P(LinuxProcess, FixedReplacementIsRejectedWithoutInventingAMappingResult) {
+TEST_P(LinuxProcess, FixedReplacementOfTheStackStopsWithoutAMappingResult) {
   Path.replace_filename(Path.stem().string() + memory_fixture::Suffix);
   Options.Arguments = {memory_fixture::ExecutableName,
                        memory_fixture::Unsupported};
   const auto Result = run();
   EXPECT_EQ(Result.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Result.Diagnostic.find("MAP_FIXED"), std::string::npos)
+      << Result.Diagnostic;
   EXPECT_FALSE(Result.ExitStatus);
   ASSERT_EQ(Result.Services.size(), 1u);
   EXPECT_FALSE(Result.Services.front().Result);

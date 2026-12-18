@@ -72,6 +72,19 @@ public:
           const std::optional<LinuxNetworkOptions> &Network,
           ProcessResult &Result, ThreadContext *Thread = nullptr);
   bool isRegularFile(uint32_t FD) const;
+  /// The bytes a private mapping of FD copies, and the errno do_mmap returns
+  /// after placement: EACCES for a file not open for reading, ENODEV for a
+  /// description without an mmap operation. EBADF without the descriptor;
+  /// none once Result records that the mapping is unmodeled.
+  struct MappedFile {
+    llvm::ArrayRef<uint8_t> Bytes;
+    std::optional<uint64_t> AccessError;
+    /// file_mmap_size_max: regular files end at the largest file offset;
+    /// pipes, directories and anonymous inodes at the largest address.
+    uint64_t SizeLimit = UINT64_MAX;
+  };
+  std::variant<MappedFile, uint64_t, std::monostate>
+  mappingFile(uint32_t FD, ProcessResult &Result) const;
   /// Missing descriptor returns EBADF; another descriptor kind returns null.
   /// The borrowed catalogue identity outlives every mapping in this process.
   std::variant<std::shared_ptr<LinuxDeviceState>, uint64_t>
@@ -324,6 +337,10 @@ private:
   renameFile(uint64_t OldAddress, uint64_t NewAddress, ProcessResult &Result);
   llvm::Expected<uint64_t> read(OpenFile &File, uint64_t Address,
                                 uint64_t Size);
+  /// pread64: a read at Offset that leaves the description's cursor alone.
+  llvm::Expected<std::optional<uint64_t>> readAt(uint32_t FD, uint64_t Address,
+                                                 uint64_t Size, uint64_t Offset,
+                                                 ProcessResult &Result);
   /// Reads the declared standard input pipe, then end of file.
   llvm::Expected<std::optional<uint64_t>>
   readInput(uint64_t Address, uint64_t Size, ProcessResult &Result);

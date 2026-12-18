@@ -96,6 +96,18 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
         Result);
   case ServiceKind::GetRandom:
     return Random.getRandom(CPU, Layout, Event, Result);
+  case ServiceKind::Ptrace:
+    // ptrace_traceme: a task with no tracer gains its parent as one; a
+    // traced task gets EPERM. Other requests need a tracee or a tracer.
+    if (int64_t(Event.Arguments[0]) != PtraceTraceMe) {
+      Result.Stop = ProcessStopReason::UnsupportedService;
+      Result.Diagnostic =
+          llvm::formatv(PtraceRequest, int64_t(Event.Arguments[0])).str();
+      return std::optional<uint64_t>();
+    }
+    return std::optional<uint64_t>(Signals.trace(Thread ? Thread->ID : ThreadID)
+                                       ? 0
+                                       : uint64_t(0) - PermissionDenied);
   case ServiceKind::PidFDOpen:
     if (Options.LinuxKernel && Options.LinuxKernel->GKI) {
       return Files.openProcessDescriptor(Event.Arguments[0], Event.Arguments[1],
@@ -153,6 +165,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Mkdir:
   case ServiceKind::MkdirAt:
   case ServiceKind::Read:
+  case ServiceKind::PRead:
   case ServiceKind::Readlink:
   case ServiceKind::ReadlinkAt:
   case ServiceKind::Close:
@@ -210,6 +223,20 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
       auto Owner = std::get<std::shared_ptr<LinuxDeviceState>>(Device);
       return Memory.mapDevice(Event, Owner ? Owner->Options : nullptr, Result,
                               Owner);
+    }
+    if (!(Event.Arguments[3] & MapAnonymous)) {
+      // The architecture's mmap entry refuses an unaligned offset before
+      // looking up the descriptor.
+      if (Event.Arguments[5] % Layout.PageSize)
+        return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+      auto File = Files.mappingFile(uint32_t(Event.Arguments[4]), Result);
+      if (std::holds_alternative<std::monostate>(File))
+        return std::optional<uint64_t>();
+      if (const auto *Error = std::get_if<uint64_t>(&File))
+        return std::optional<uint64_t>(*Error);
+      const auto &Mapped = std::get<LinuxFiles::MappedFile>(File);
+      return Memory.mapFile(Event, Mapped.Bytes, Mapped.SizeLimit,
+                            Mapped.AccessError, Result);
     }
     return Memory.handle(Kind, Event, Result);
   case ServiceKind::Mprotect:

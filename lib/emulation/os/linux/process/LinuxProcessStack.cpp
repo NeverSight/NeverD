@@ -20,11 +20,10 @@ uint64_t hardwareCapabilities(GuestArchitecture Architecture) {
 }
 } // namespace
 
-llvm::Expected<uint64_t> prepareStack(GuestMemory &Memory,
-                                      const BinaryImage &Image,
-                                      const ProcessLayout &Layout,
-                                      const ProcessOptions &Options,
-                                      llvm::StringRef ExecutableName) {
+llvm::Expected<uint64_t>
+prepareStack(GuestMemory &Memory, const BinaryImage &Image,
+             const ProcessLayout &Layout, const ProcessOptions &Options,
+             llvm::StringRef ExecutableName, uint64_t InterpreterBase) {
   if (!Image.InputFileSHA256 || Options.StackSize > StackTop)
     return failure(ProgramHeaders);
   const uint64_t Base = StackTop - Options.StackSize;

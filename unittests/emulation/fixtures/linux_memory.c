@@ -40,7 +40,8 @@ static void writeByte(volatile unsigned char *Address, unsigned char Value) {
 void process_main(U64 *Stack) {
   char Mode = Stack[0] > 1 ? ((const char *)Stack[2])[0] : Normal[0];
   if (Mode == Unsupported[0]) {
-    map(0, PageSize, PrivateAnonymous | MapFixed, 0);
+    // Replacing the stack with MAP_FIXED has no modeled owner.
+    map((U64)Stack & ~(PageSize - 1), PageSize, PrivateAnonymous | MapFixed, 0);
     finish(FailureStatus);
   }
   const U64 Length = RegionPages * PageSize;

@@ -203,6 +203,79 @@ LinuxFiles::readInput(uint64_t Address, uint64_t Size, ProcessResult &Result) {
   llvm_unreachable("unknown Linux user-copy outcome");
 }
 
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::readAt(uint32_t FD, uint64_t Address, uint64_t Size,
+                   uint64_t Offset, ProcessResult &Result) {
+  // ksys_pread64 refuses a negative position, then the descriptor, then a
+  // description without positioned reads; vfs_read then checks the range.
+  if (Offset > MaxSignedIOSize)
+    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+  auto I = Descriptors.find(FD);
+  if (I == Descriptors.end())
+    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  if (std::holds_alternative<OpenDirectory>(*I->second))
+    return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
+  if (std::holds_alternative<OpenDevice>(*I->second) ||
+      std::holds_alternative<OpenProcFile>(*I->second))
+    return unsupported(Result, DeviceOperation);
+  auto *File = std::get_if<OpenFile>(I->second.get());
+  if (!File)
+    return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
+  if ((File->Flags & 3) == 1)
+    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  OpenFile At = *File;
+  At.Offset = Offset;
+  auto Value = read(At, Address, Size);
+  if (!Value)
+    return Value.takeError();
+  return std::optional<uint64_t>(*Value);
+}
+
+std::variant<LinuxFiles::MappedFile, uint64_t, std::monostate>
+LinuxFiles::mappingFile(uint32_t FD, ProcessResult &Result) const {
+  // Like every other file service, a file mapping needs declared inputs.
+  if (!Options) {
+    unsupported(Result, FileInputsMissing);
+    return std::monostate{};
+  }
+  auto I = Descriptors.find(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  if (const auto *File = std::get_if<OpenFile>(I->second.get())) {
+    // A writable memory file shows its later writes through every page a
+    // private mapping has not yet copied, which is unmodeled.
+    if (MutableFiles.contains(File->Path) ||
+        Options->WriteLimits.contains(File->Path) ||
+        CreatedFileLimits.contains(File->Path)) {
+      unsupported(Result, FileMappingKind);
+      return std::monostate{};
+    }
+    if ((File->Flags & 3) == 1)
+      return MappedFile{{}, uint64_t(0) - AccessDenied, LargestFileOffset};
+    return MappedFile{fileBytes(*File), std::nullopt, LargestFileOffset};
+  }
+  // A socket's mapping belongs to its protocol, which may accept it.
+  if (std::holds_alternative<OpenDevice>(*I->second) ||
+      std::holds_alternative<OpenProcFile>(*I->second) ||
+      std::holds_alternative<OpenSocket>(*I->second)) {
+    unsupported(Result, FileMappingKind);
+    return std::monostate{};
+  }
+  if (const auto *S = std::get_if<Stream>(I->second.get())) {
+    // Only a declared pipe has a known kind. Its write ends are not
+    // readable, and pipes have no mmap operation.
+    if (!streamMetadata(*S)) {
+      unsupported(Result, FileMappingKind);
+      return std::monostate{};
+    }
+    return MappedFile{
+        {}, uint64_t(0) - (*S == Stream::Input ? NoDevice : AccessDenied)};
+  }
+  // Directories, epoll and process descriptors are readable and have no mmap
+  // operation.
+  return MappedFile{{}, uint64_t(0) - NoDevice};
+}
+
 const LinuxFileMetadata *LinuxFiles::streamMetadata(Stream S) const {
   const uint32_t FD = S == Stream::Input    ? 0
                       : S == Stream::Output ? uint32_t(StandardOutput)

@@ -16113,6 +16113,29 @@ Unicorn, KVM and WHP separately at supported privileges, with explicit unavailab
 backend skips. The public Python wrapper also participates in
 the ordinary Python SDK tests and declaration audit.
 
+`LinuxStartupTests.cpp` runs C library startup from compiled x64/AArch64
+fixtures on every configured transport: declared stdin pipes and their status,
+resource limits, random bytes, the robust list, rseq declared absent and a CPUID
+vendor that follows the measured branch model. Its file mapping case reads a
+catalogue file with `pread64`, maps it privately with a tail past the end of the
+file, replaces a page with `MAP_FIXED` and checks the errors for a pipe, an
+output stream, a bad descriptor, an unaligned offset, fixed addresses below the
+minimum and past the user range and an offset past the largest file offset; a
+touch past the end of the file must fault. Where the host has an x86-64 glibc, a
+lazily bound program built against it runs through the host's own `ld.so` and
+`libc.so.6`, supplied as catalogue files with their status; it reads stdin and
+sees `ptrace(PTRACE_TRACEME)` answer as for an untraced program.
+`LinuxMemory.Fixed*` checks the fixed-address error order and that a replacement
+counts the pages it replaces against the budget and keeps them when refused. The
+interpreter fixtures pair a freestanding `ET_DYN` interpreter with a program
+that names it, linked both position-independent and fixed: the interpreter
+checks that `AT_BASE` is its own base and that `AT_PHDR` and `AT_ENTRY` describe
+the program, reports its base and enters the program, which checks its auxiliary
+vector again; a missing interpreter, another architecture's, one with its own
+`PT_INTERP` and a fixed executable are refused. Raw `ptrace` modes check that
+`PTRACE_TRACEME` succeeds once, that another request stops, that a traced task's
+signal stops and that SIGKILL still terminates it.
+
 Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` and `MAX` in `SS`, `SD`, `PS` and `PD` forms. `X64SSEInstructions.def` owns operand widths, alignment and admission. `MaskedSSEArithmeticMatchesIndependentHostExecution` compares register and RAM forms against an independent host CPU oracle, including all four rounding modes, FTZ, signed zero, subnormal inputs and NaNs; `SSEMemoryObserverStopsBeforeResultAndStatusChanges` verifies cancellation before effects. This does not admit unmasked exceptions, x87 or AVX.
 
 `X64PackedIntegerTests.cpp` uses original encodings and 180 literal vectors in `X64PackedIntegerCases.def`, checked independently against native x64 compiler intrinsics. Register and aliased page-end RAM cases preserve other XMM registers, integer sentinels, FLAGS, MXCSR and source bytes. Observer stops/failures and recoverable read faults preserve state; repair permits a single retry. Misalignment raises `#GP(0)`; MMX, LOCK and MMIO reject before callbacks. Both WHP privileges are mandatory in native CI.

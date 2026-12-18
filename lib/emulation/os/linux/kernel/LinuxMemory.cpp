@@ -24,13 +24,14 @@ bool freeRange(llvm::ArrayRef<AddressMapping> Ranges, uint64_t Address,
       return false;
   return true;
 }
-bool supportedProtection(uint64_t Protection) {
+} // namespace
+
+bool LinuxMemory::supportedProtection(uint64_t Protection) {
   // Write-only and execute-only differ across hardware/personality/pkey
   // policies. Admit only the explicit common readable combinations or NONE.
   return !(Protection & ~(ProtRead | ProtWrite | ProtExecute)) &&
          (!Protection || (Protection & ProtRead));
 }
-} // namespace
 
 unsigned LinuxMemory::permissions(uint64_t Protection) {
   return UserAccessible | (Protection & ProtRead ? Read : 0u) |
@@ -161,6 +162,8 @@ llvm::Expected<bool> LinuxMemory::unmapPages(uint64_t Address, uint64_t Size) {
       return failure(MemoryState);
     if (auto E = Space.unmap(Begin, End - Begin))
       return std::move(E);
+    BeyondFilePages.erase(BeyondFilePages.lower_bound(Begin),
+                          BeyondFilePages.lower_bound(End));
     setAllocationOwnership(Begin, End - Begin, false);
     setMergeable(Begin, End - Begin, false);
     retireDeviceRanges(Begin, End - Begin);
@@ -289,26 +292,6 @@ llvm::Expected<uint64_t> LinuxMemory::advise(const ProcessServiceEvent &Event) {
   return Covered == *Size ? 0 : errorValue(NoMemory);
 }
 
-llvm::Expected<uint64_t> LinuxMemory::map(const ProcessServiceEvent &Event) {
-  const auto [Hint, Length, Protection, Flags, FD, Offset] = Event.Arguments;
-  if (!Length || Offset % PageSize)
-    return errorValue(InvalidArgument);
-  auto Size = roundSize(Length);
-  if (!Size || *Size > Limit)
-    return errorValue(NoMemory);
-  auto Address = placement(Hint, *Size);
-  if (!Address)
-    return Address.takeError();
-  if (!*Address)
-    return errorValue(NoMemory);
-  auto Mapped = mapPages(**Address, *Size, permissions(Protection));
-  if (!Mapped)
-    return Mapped.takeError();
-  if (*Mapped)
-    setMergeable(**Address, *Size, false);
-  return *Mapped ? **Address : errorValue(NoMemory);
-}
-
 llvm::Expected<std::optional<uint64_t>>
 LinuxMemory::placement(uint64_t Hint, uint64_t Size) const {
   auto Ranges = reservedRanges();
@@ -359,6 +342,10 @@ LinuxMemory::protect(const ProcessServiceEvent &Event) {
       Count = *Restricted - Cursor;
     if (auto E = Space.protect(Cursor, Count, permissions(Event.Arguments[2])))
       return std::move(E);
+    for (auto Page = BeyondFilePages.lower_bound(Cursor);
+         Page != BeyondFilePages.end() && *Page < Cursor + Count; ++Page)
+      if (auto E = Space.protect(*Page, PageSize, UserAccessible))
+        return std::move(E);
     Cursor += Count;
     if (Denied)
       return errorValue(AccessDenied);
@@ -451,9 +438,11 @@ LinuxMemory::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return prctl(Event, Result);
   case ServiceKind::Mmap:
     if (!supportedProtection(Event.Arguments[2]) ||
-        Event.Arguments[3] != (MapPrivate | MapAnonymous))
+        (Event.Arguments[3] &
+         ~uint64_t(MapFixed | MapDenyWrite | MapNoReserve)) !=
+            (MapPrivate | MapAnonymous))
       return UnsupportedProtection();
-    return Reply(map(Event));
+    return mapAnonymous(Event, Result);
   case ServiceKind::Mprotect:
     if (!supportedProtection(Event.Arguments[2]))
       return UnsupportedProtection();

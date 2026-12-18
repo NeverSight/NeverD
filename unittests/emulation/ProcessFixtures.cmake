@@ -55,6 +55,40 @@ foreach(_process_arch X64 AArch64)
       fixtures/LinuxPIECases.def fixtures/LinuxProcessCases.def
     VERBATIM)
   list(APPEND _process_outputs "${_process_base}-pie.elf")
+  # A freestanding interpreter, and a program naming it as PT_INTERP, linked
+  # both position-independent and fixed. The path is the one
+  # LinuxInterpreterCases.def names.
+  add_custom_command(OUTPUT "${_process_base}-interpreter.elf"
+      "${_process_base}-interpreter.o" "${_process_base}-dynamic.elf"
+      "${_process_base}-dynamic-exec.elf" "${_process_base}-dynamic.o"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"
+      -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
+      -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
+      -fno-asynchronous-unwind-tables -fPIE -O1 -c
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_interpreter.c"
+      -o "${_process_base}-interpreter.o"
+    COMMAND "${NEVERD_PROCESS_LLD}" -static -pie --no-dynamic-linker -e _start
+      -z max-page-size=4096 --build-id=none "${_process_base}-interpreter.o"
+      "${_process_base}-entry.o" -o "${_process_base}-interpreter.elf"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"
+      -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
+      -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
+      -fno-asynchronous-unwind-tables -fPIE -O1 -c
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_dynamic.c"
+      -o "${_process_base}-dynamic.o"
+    COMMAND "${NEVERD_PROCESS_LLD}" -pie --dynamic-linker=/fixture/interpreter
+      -e _start -z max-page-size=4096 --build-id=none
+      "${_process_base}-dynamic.o" "${_process_base}-entry.o"
+      -o "${_process_base}-dynamic.elf"
+    COMMAND "${NEVERD_PROCESS_LLD}" --dynamic-linker=/fixture/interpreter
+      -e _start -z max-page-size=4096 --build-id=none
+      "${_process_base}-dynamic.o" "${_process_base}-entry.o"
+      -o "${_process_base}-dynamic-exec.elf"
+    DEPENDS "${_process_base}.elf" fixtures/linux_interpreter.c
+      fixtures/linux_dynamic.c fixtures/LinuxInterpreterCases.def
+    VERBATIM)
+  list(APPEND _process_outputs "${_process_base}-interpreter.elf"
+    "${_process_base}-dynamic.elf" "${_process_base}-dynamic-exec.elf")
   add_custom_command(OUTPUT "${_process_base}-memory.elf" "${_process_base}-memory.o"
       "${_process_base}-memory-call.o"
     COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"
@@ -100,10 +134,39 @@ foreach(_process_arch X64 AArch64)
     endforeach()
   endforeach()
 endforeach()
+# A hosted C library program that the host's own interpreter and C library
+# load inside the guest, built only where both exist: x86-64 Linux with a
+# Clang that links hosted programs.
+set(_process_hosted_interpreter /lib64/ld-linux-x86-64.so.2)
+set(_process_hosted OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" AND
+   EXISTS "${_process_hosted_interpreter}")
+  set(_process_hosted_probe "${_process_fixture_dir}/hosted-probe")
+  file(WRITE "${_process_hosted_probe}.c" "int main(void) { return 0; }\n")
+  execute_process(COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}"
+      --target=x86_64-unknown-linux-gnu "${_process_hosted_probe}.c"
+      -o "${_process_hosted_probe}"
+    RESULT_VARIABLE _process_hosted_result OUTPUT_QUIET ERROR_QUIET)
+  if(_process_hosted_result EQUAL 0)
+    set(_process_hosted ON)
+    add_custom_command(OUTPUT "${_process_fixture_dir}/X64-hosted.elf"
+      COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}"
+        --target=x86_64-unknown-linux-gnu -O1 -Wl,-z,lazy
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_hosted.c"
+        -o "${_process_fixture_dir}/X64-hosted.elf"
+      DEPENDS fixtures/linux_hosted.c VERBATIM)
+    list(APPEND _process_outputs "${_process_fixture_dir}/X64-hosted.elf")
+  endif()
+endif()
 add_custom_target(NeverDProcessFixtures DEPENDS ${_process_outputs})
 add_dependencies(NeverDLinuxProcessTests NeverDProcessFixtures)
 target_compile_definitions(NeverDLinuxProcessTests PRIVATE
   NEVERD_PROCESS_FIXTURE_DIR="${_process_fixture_dir}")
+if(_process_hosted)
+  target_compile_definitions(NeverDLinuxProcessTests PRIVATE
+    NEVERD_PROCESS_HOSTED_FIXTURE=1)
+endif()
 if(TARGET NeverDProcessPublicTests)
   add_dependencies(NeverDProcessPublicTests NeverDProcessFixtures)
   target_compile_definitions(NeverDProcessPublicTests PRIVATE

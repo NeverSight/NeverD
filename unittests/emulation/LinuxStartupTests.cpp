@@ -25,8 +25,10 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SHA256.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace neverd::emulation {
 namespace {
@@ -35,6 +37,11 @@ namespace {
 #include "fixtures/LinuxStartupCases.def"
 #undef NEVERD_STARTUP_TEXT
 #undef NEVERD_STARTUP_VALUE
+#define NEVERD_INTERPRETER_VALUE(Name, Value) constexpr uint64_t Name = Value;
+#define NEVERD_INTERPRETER_TEXT(Name, Text) constexpr char Name[] = Text;
+#include "fixtures/LinuxInterpreterCases.def"
+#undef NEVERD_INTERPRETER_TEXT
+#undef NEVERD_INTERPRETER_VALUE
 
 struct Stop {
   char Mode;
@@ -58,6 +65,14 @@ constexpr Profile Profiles[] = {
 #undef NEVERD_USER_PROFILE
 };
 void PrintTo(const Profile &P, std::ostream *OS) { *OS << P.Name; }
+
+std::vector<uint8_t> fileBytes(const std::filesystem::path &Path) {
+  auto Buffer = llvm::MemoryBuffer::getFile(Path.string());
+  if (!Buffer)
+    return {};
+  const auto Text = (*Buffer)->getBuffer();
+  return {Text.begin(), Text.end()};
+}
 
 LinuxFileMetadata pipeMetadata(uint64_t Inode) {
   return {PipeDevice, Inode,         PipeMode, 1,      1000,   1000,
@@ -119,6 +134,10 @@ protected:
         LinuxUnavailableSyscall::Rseq);
 #endif
   }
+  std::string isa(bool Other = false) const {
+    return (GetParam().ISA == GuestArchitecture::X64) != Other ? "X64"
+                                                               : "AArch64";
+  }
   std::filesystem::path fixture(const char *Optimization) const {
     return Directory /
            (std::string(GetParam().ISA == GuestArchitecture::X64 ? "X64"
@@ -157,6 +176,139 @@ TEST_P(LinuxStartup, LibraryStartupCallsInputAndProcessorAgree) {
   }
 }
 
+TEST_P(LinuxStartup, PrivateFileMappingsCopyBytesAndKeepTheTailUnmapped) {
+  std::vector<uint8_t> Bytes(MapPage, MapHead);
+  Bytes.resize(MapPage + MapTail, MapRest);
+  Options.LinuxFiles->Files[MapPath] = Bytes;
+  for (const char *Optimization : {"O0", "O2"}) {
+    SCOPED_TRACE(Optimization);
+    auto R = run(fixture(Optimization), 'm');
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+    // A page wholly past the end of the file faults where Linux raises
+    // SIGBUS.
+    R = run(fixture(Optimization), 'b');
+    EXPECT_EQ(R.Stop, ProcessStopReason::CPUFailure) << R.Diagnostic;
+  }
+}
+
+TEST_P(LinuxStartup, HostedProgramRunsThroughTheHostInterpreter) {
+#ifndef NEVERD_PROCESS_HOSTED_FIXTURE
+  GTEST_SKIP() << "no hosted x86-64 Linux C library to build against";
+#else
+  if (GetParam().ISA != GuestArchitecture::X64)
+    GTEST_SKIP() << "the hosted program is x86-64";
+  for (const char *Library : {
+#define NEVERD_STARTUP_HOSTED_LIBRARY(Path) Path,
+#include "fixtures/LinuxStartupCases.def"
+#undef NEVERD_STARTUP_HOSTED_LIBRARY
+       }) {
+    auto Buffer = llvm::MemoryBuffer::getFile(Library);
+    if (!Buffer)
+      GTEST_SKIP() << Library << " is not on this host";
+    const auto Text = (*Buffer)->getBuffer();
+    Options.LinuxFiles->Files[Library].assign(Text.begin(), Text.end());
+    // The interpreter identifies each library it opens by its status.
+    Options.LinuxFiles->Metadata[Library] = {
+        LibraryDevice,
+        LibraryInode + Options.LinuxFiles->Metadata.size(),
+        LibraryMode,
+        1,
+        0,
+        0,
+        Text.size(),
+        PipeBlockSize,
+        (Text.size() + 511) / 512,
+        {1, 2},
+        {1, 2},
+        {1, 2}};
+  }
+  Options.Limits.Instructions = HostedInstructions;
+  Options.Limits.TimeoutMicroseconds = HostedMicroseconds;
+  Options.LinuxFiles->StandardInput.emplace(
+      HostedInput, HostedInput + sizeof(HostedInput) - 1);
+  Options.Arguments = {Name, HostedArgument};
+  auto R = emulateProcess(Directory / "X64-hosted.elf",
+                          ProcessProfile::LinuxELF64, Options);
+  ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+  ASSERT_EQ(R->Stop, ProcessStopReason::Exited) << R->Diagnostic;
+  EXPECT_EQ(R->ExitStatus, 0u);
+  // The program hashes its line the same way.
+  const std::string Line(HostedInput, sizeof(HostedInput) - 2);
+  unsigned Sum = 0;
+  for (unsigned char C : Line)
+    Sum = Sum * 31 + C;
+  char Expected[128];
+  std::snprintf(Expected, sizeof Expected, "%s %zu %08x %s\n", Name,
+                Line.size(), Sum, HostedArgument);
+  EXPECT_EQ(R->StandardOutput, Expected);
+#endif
+}
+
+TEST_P(LinuxStartup, InterpreterEntersTheProgramFromItsOwnBase) {
+  Options.LinuxFiles->Files[InterpreterPath] =
+      fileBytes(Directory / (isa() + "-interpreter.elf"));
+  // The interpreter reports its base and enters the program, which checks
+  // that its auxiliary vector still describes it.
+  char Expected[64];
+  std::snprintf(Expected, sizeof Expected, "%s%016llx\n%s", InterpreterPrefix,
+                static_cast<unsigned long long>(InterpreterBase), ProgramLine);
+  for (const char *Kind : {"dynamic", "dynamic-exec"}) {
+    SCOPED_TRACE(Kind);
+    Options.Arguments = {Kind};
+    auto R = emulateProcess(Directory / (isa() + "-" + Kind + ".elf"),
+                            ProcessProfile::LinuxELF64, Options);
+    ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
+    ASSERT_EQ(R->Stop, ProcessStopReason::Exited) << R->Diagnostic;
+    EXPECT_EQ(R->ExitStatus, 0u);
+    EXPECT_EQ(R->StandardOutput, Expected);
+  }
+}
+
+TEST_P(LinuxStartup, InterpretersOutsideTheContractAreRefused) {
+  struct Case {
+    std::string File;
+    const char *Diagnostic;
+  };
+  // No catalogue file, another architecture's interpreter, one that names
+  // an interpreter of its own, and a fixed executable.
+  const Case Cases[] = {
+      {"", "is not a linux_files catalogue file"},
+      {isa(true) + "-interpreter.elf", "is not a loadable ELF64 image"},
+      {isa() + "-dynamic.elf", "is not a loadable ELF64 image"},
+      {isa() + "-startup-O0.elf", "is not a loadable ELF64 image"}};
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.File);
+    Options.LinuxFiles->Files.erase(InterpreterPath);
+    if (!C.File.empty())
+      Options.LinuxFiles->Files[InterpreterPath] =
+          fileBytes(Directory / C.File);
+    auto R = emulateProcess(Directory / (isa() + "-dynamic.elf"),
+                            ProcessProfile::LinuxELF64, Options);
+    ASSERT_FALSE(bool(R));
+    const auto Message = llvm::toString(R.takeError());
+    EXPECT_NE(Message.find(C.Diagnostic), std::string::npos) << Message;
+  }
+}
+
+TEST_P(LinuxStartup, TracedTasksStopWhereTheirTracerWouldWait) {
+  Options.LinuxSignals.emplace();
+  Options.LinuxSignals->InitialMask = 0;
+  Options.LinuxSignals->AlternateStackDisabled = true;
+  Options.LinuxSignals->Actions[KillSignal] = {};
+  for (const char *Optimization : {"O0", "O2"}) {
+    SCOPED_TRACE(Optimization);
+    // Linux would stop the traced task for its tracer, which is unmodeled.
+    auto R = run(fixture(Optimization), 'K');
+    EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
+    EXPECT_NE(R.Diagnostic.find(TracedStop), std::string::npos) << R.Diagnostic;
+    // SIGKILL never waits for a tracer.
+    R = run(fixture(Optimization), 'X');
+    EXPECT_EQ(R.Stop, ProcessStopReason::Signaled) << R.Diagnostic;
+    EXPECT_EQ(R.TerminationSignal, uint32_t(KillSignal));
+  }
+}
+
 TEST_P(LinuxStartup, UndeclaredInputsAndUnmodeledRequestsStop) {
   const auto Path = fixture("O2");
   for (const auto &S : Stops) {
@@ -168,6 +320,8 @@ TEST_P(LinuxStartup, UndeclaredInputsAndUnmodeledRequestsStop) {
       Options.LinuxFiles->StreamMetadata.erase(2);
     if (S.Mode == 'r')
       Options.LinuxKernel.reset();
+    if (S.Mode == 'M')
+      Options.LinuxFiles.reset();
     const auto R = run(Path, S.Mode);
     EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
     EXPECT_NE(R.Diagnostic.find(S.Diagnostic), std::string::npos)

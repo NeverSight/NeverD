@@ -26,6 +26,12 @@ enum {
   Rseq = 293,
   Mmap = 222,
   Munmap = 215,
+  Protect = 226,
+  OpenAt = 56,
+  PRead = 67,
+  Ptrace = 117,
+  Kill = 129,
+  GetPid = 172,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -45,12 +51,24 @@ enum {
   Rseq = 334,
   Mmap = 9,
   Munmap = 11,
+  Protect = 10,
+  OpenAt = 257,
+  PRead = 17,
+  Ptrace = 101,
+  Kill = 62,
+  GetPid = 39,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
 };
 #endif
 enum {
+  NoDevice = 19,
+  AccessDenied = 13,
+  NoMemory = 12,
+  ValueOverflow = 75,
+  PermissionDenied = 1,
+  BadDescriptor = 9,
   BadAddress = 14,
   InvalidArgument = 22,
   NoSuchProcess = 3,
@@ -59,7 +77,11 @@ enum {
   IllegalSeek = 29,
   StackLimit = 3,
   FileLimit = 7,
-  HardwareCapabilities = 16
+  HardwareCapabilities = 16,
+  TraceMe = 0,
+  Attach = 16,
+  UserSignal = 10,
+  KillSignal = 9
 };
 
 static U64 raw(U64 Number, U64 A, U64 B, U64 C, U64 D) {
@@ -201,12 +223,63 @@ static void startup(U64 *Stack) {
   finish(0);
 }
 
+// A private mapping of /fixture/map, one page and 100 bytes long: file
+// bytes, zeros to the end of the last page, and a page past the end.
+static const char MapPath[] = "/fixture/map";
+static unsigned char Bytes[8];
+
+static void mappings(char Mode) {
+  const U64 Page = 4096, CurrentDirectory = (U64)-100;
+  const U64 FD = raw(OpenAt, CurrentDirectory, (U64)MapPath, 0, 0);
+  CHECK(FD, 3);
+  // pread64 reads at its offset and leaves the cursor alone.
+  CHECK(raw(PRead, FD, (U64)Bytes, 4, Page), 4);
+  CHECK(Bytes[0], 0x5a);
+  CHECK(raw(PRead, FD, (U64)Bytes, 4, ~0UL), -InvalidArgument);
+  CHECK(raw(Seek, FD, 0, 1, 0), 0);
+  CHECK(raw(PRead, 0, (U64)Bytes, 1, 0), -IllegalSeek);
+  const U64 Base = raw6(Mmap, 0, 3 * Page, 1, 2, FD, 0);
+  CHECK(Base % Page, 0);
+  const unsigned char *P = (const unsigned char *)Base;
+  CHECK(P[0], 0xa5);
+  CHECK(P[Page], 0x5a);
+  CHECK(P[Page + 99], 0x5a);
+  CHECK(P[Page + 100], 0);
+  CHECK(P[2 * Page - 1], 0);
+  if (Mode == 'b')
+    CHECK(P[2 * Page], 0); // Past the end of the file: Linux raises SIGBUS.
+  // MAP_FIXED replaces the second page with the file's first page, privately.
+  const U64 Fixed = raw6(Mmap, Base + Page, Page, 3, 0x12, FD, 0);
+  CHECK(Fixed, Base + Page);
+  CHECK(P[Page], 0xa5);
+  ((unsigned char *)Fixed)[0] = 0x11;
+  CHECK(raw(PRead, FD, (U64)Bytes, 1, 0), 1);
+  CHECK(Bytes[0], 0xa5);
+  // Protection changes keep the page past the end inaccessible.
+  CHECK(raw(Protect, Base + 2 * Page, Page, 1, 0), 0);
+  // Pipes have no mmap operation, and a write end is not readable first.
+  CHECK(raw6(Mmap, 0, Page, 1, 2, 0, 0), -NoDevice);
+  CHECK(raw6(Mmap, 0, Page, 1, 2, 1, 0), -AccessDenied);
+  CHECK(raw6(Mmap, 0, Page, 1, 2, 99, 0), -BadDescriptor);
+  CHECK(raw6(Mmap, 0, Page, 1, 2, FD, 1), -InvalidArgument);
+  CHECK(raw6(Mmap, Page, Page, 1, 0x12, FD, 0), -PermissionDenied);
+  // A fixed range past the user limit is refused before its alignment, and
+  // a last page past the largest file offset after placement.
+  CHECK(raw6(Mmap, 0x1000000000001UL, Page, 1, 0x12, FD, 0), -NoMemory);
+  CHECK(raw6(Mmap, 0, 2 * Page, 1, 2, FD, 0x7ffffffffffff000UL),
+        -ValueOverflow);
+  CHECK(raw(Munmap, Base, 3 * Page, 0, 0), 0);
+  finish(0);
+}
+
 void process_main(U64 *Stack) {
   if (Stack[0] != 2)
     finish(201);
   char Mode = ((const char **)(Stack + 1))[1][0];
   if (Mode == 's')
     startup(Stack);
+  if (Mode == 'm' || Mode == 'b')
+    mappings(Mode);
   if (Mode == 'i')
     raw(Read, 0, (U64)Input, 1, 0);
   if (Mode == 'f')
@@ -217,6 +290,19 @@ void process_main(U64 *Stack) {
     raw(Rseq, (U64)RobustHead, 32, 0, 0x53053053);
   if (Mode == 't')
     raw(Ioctl, 0, 0x541b, (U64)Terminal, 0);
+  if (Mode == 'T' || Mode == 'K' || Mode == 'X') {
+    // PTRACE_TRACEME makes the parent the tracer once, as for a program no
+    // debugger started.
+    CHECK(raw(Ptrace, TraceMe, 0, 0, 0), 0);
+    CHECK(raw(Ptrace, TraceMe, 0, 0, 0), -PermissionDenied);
+    if (Mode == 'T')
+      raw(Ptrace, Attach, 1, 0, 0);
+    else
+      raw(Kill, raw(GetPid, 0, 0, 0, 0), Mode == 'K' ? UserSignal : KillSignal,
+          0, 0);
+  }
+  if (Mode == 'M')
+    raw6(Mmap, 0, 4096, 1, 2, 0, 0);
   if (Mode == 'p') {
     // A buffer whose second page is unmapped: Linux counts such a copy per
     // pipe buffer, which the declared input does not fix.

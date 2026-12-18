@@ -8,6 +8,7 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxSleep.cpp
   LinuxSignals.cpp
   LinuxSignalFrame.cpp
+  LinuxFileMappings.cpp
   LinuxPriority.cpp
   LinuxRandom.cpp
   LinuxResourceLimits.cpp

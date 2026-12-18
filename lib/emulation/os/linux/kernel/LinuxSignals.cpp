@@ -282,6 +282,12 @@ LinuxSignals::prepare(uint64_t TID, ProcessResult &Result) {
     auto &Queue = ThreadDirected ? I->second.Pending : Pending;
     const uint64_t Ready = Queue & ~*I->second.Mask;
     const int32_t Signal = llvm::countr_zero(Ready) + 1;
+    // A traced task stops on every dequeued signal but SIGKILL, before its
+    // disposition, and waits for its tracer's answer.
+    if (TracedTasks.contains(TID) && Signal != SignalKill) {
+      unsupported(Result, TracedSignal);
+      return std::nullopt;
+    }
     auto A = State.Actions.find(Signal);
     if (A == State.Actions.end()) {
       unsupported(Result, llvm::formatv(SignalActionMissing, Signal).str());
