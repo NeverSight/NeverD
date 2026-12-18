@@ -2170,6 +2170,102 @@ def continuation_join():
                     assert (c.side_rows if side else c.rows)[-1]["text"] == expected
 
 
+def small_output_windows():
+    prompt = (
+        "Print the integers 1 through 100 in order, separated by spaces, then END. Nothing else."
+    )
+    numbers = " ".join(map(str, range(1, 101))) + " END"
+    head = numbers[: numbers.index(" 39 ")]
+    tail = numbers[numbers.index(" 95 ") :]
+    anchor = "31 32 33 34 35 36 37 38"
+    middle = numbers[numbers.index(anchor) : -len(tail)]
+    last_anchor = "87 88 89 90 91 92 93 94"
+
+    def cutoff(p, text):
+        # A provider can exhaust the entire allowance without a message.
+        details = dict(reasoning_tokens=52 if text == head else 0 if text else 128)
+        if p == "responses":
+            response = dict(
+                status="incomplete",
+                incomplete_details=dict(reason="max_output_tokens"),
+                output=[response_item(text)] if text else [],
+                usage=dict(input_tokens=112, output_tokens=128, output_tokens_details=details),
+            )
+            return packet(type="response.incomplete", response=response)
+        if p == "messages":
+            return dict(
+                stop_reason="max_tokens",
+                content=[dict(type="text", text=text)] if text else [],
+                usage=dict(input_tokens=112, output_tokens=128),
+            )
+        result = length_stop(p, text)
+        result["usage"].update(completion_tokens=128, completion_tokens_details=details)
+        return result
+
+    for p in PROTOCOLS:
+        # A loopback alias must not inherit an official service's wire fields.
+        model = MORPH_FLASH if p == "responses" else "deepseek-flash"
+        for side in (False, True):
+            for kind in ("reasoning", "partial", "stalled", "empty"):
+                visible = kind in ("partial", "stalled")
+                complete = kind in ("reasoning", "partial")
+                plan = [cutoff(p, head if visible else "")]
+                if kind == "reasoning":
+                    plan.append(cutoff(p, head))
+                if complete:
+                    plan.append(cutoff(p, middle))
+                    plan.append(protocol_reply(p, last_anchor + tail))
+                else:
+                    plan.append(cutoff(p, ""))
+                n = len(plan)
+                if complete:
+                    plan.append(protocol_reply(p, "Next"))
+                with case(
+                    f"small_window_{p}_{side}_{kind}",
+                    plan,
+                    protocol=p,
+                    model=model,
+                    outputTokens=128,
+                    reasoningEffort="high",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(prompt, side, "succeeded" if complete else "interrupted")
+                    assert len(c.requests) == n
+                    totals = c.context(side)["sessionTotals"]
+                    assert totals["requests"] == n and totals["unknown"] == 0
+                    assert (
+                        row["turnUsage"]["output"]
+                        == totals["output"]
+                        == ((n - 1) * 128 + (30 if complete else 128))
+                    )
+                    if complete:
+                        assert anchor in str(c.requests[-2]) and last_anchor in str(c.requests[-1])
+                        assert row["text"] == numbers and c.export(side).count(numbers) == 1
+                    elif visible:
+                        assert row["text"].startswith(head)
+                    c.reopen()
+                    assert len(c.requests) == n
+                    if complete:
+                        c.ask("Next?", side)
+                        history = str(c.requests[-1])
+                        assert history.count(numbers) == 1 and "Continue exactly" not in history
+                    elif not visible:
+                        assert (c.side if side else c.state)["draft"] == prompt
+                    for i, req in enumerate(c.requests):
+                        assert req.get("max_output_tokens", req.get("max_tokens")) == 128
+                        assert "thinking" not in req
+                        effort = (
+                            req.get("reasoning_effort")
+                            or req.get("reasoning", req.get("output_config"))["effort"]
+                        )
+                        if 0 < i < n:
+                            assert effort == "low" and not req.get("tools")
+                            assert "fixture-private" not in str(req)
+                        else:
+                            assert effort == "high"
+
+
 def correction_routes():
     routes = [(p, MORPH_FLASH) for p in PROTOCOLS]
     routes += [
@@ -2412,6 +2508,7 @@ if __name__ == "__main__":
     }
     continuity = {
         continuation_join: 24,
+        small_output_windows: 24,
         correction_routes: 24,
         smaller_window: 24,
         session_totals: 24,

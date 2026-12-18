@@ -145,6 +145,24 @@ void ModelProfile::useShortReplyEffort(bool plainChat) {
     ReasoningEffort = "low";
 }
 
+void ModelProfile::useTextContinuationEffort() {
+  // Low effort still competes with public text for the same output window.
+  // Only opt into a native switch on routes with a known wire contract.
+  if (officialDeepSeek()) {
+    ReasoningEffort = "off";
+    return;
+  }
+  const auto url = endpoint();
+  if (Protocol == ModelProtocol::Responses &&
+      sameServer(BaseUrl, "https://api.morphllm.com") &&
+      url.path() == "/v1/responses" &&
+      modelDefaults(Model, url).DeepSeekFamily) {
+    ReasoningEffort = "none";
+    return;
+  }
+  useShortReplyEffort(true);
+}
+
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
   // Preserve the profile's analysis allowance and leave room for the
   // retained exchanges. Only a truncated summary may use the extra space.

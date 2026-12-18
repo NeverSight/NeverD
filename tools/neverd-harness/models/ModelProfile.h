@@ -39,6 +39,8 @@ struct ModelProfile {
   QString chatTokenField() const;
   int chatOutputLimit() const;
   void useShortReplyEffort(bool plainChat);
+  // For a request-local copy only, after a plain text output cutoff.
+  void useTextContinuationEffort();
   // Store the last resolved limit as well as the choice to follow the server.
   static constexpr int kDefaultContextTokens = 128000;
   static constexpr int kDefaultOutputTokens = 8192;

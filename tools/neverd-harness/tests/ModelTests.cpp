@@ -8972,6 +8972,83 @@ private slots:
     QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek());
     QCOMPARE(p.validate(error), effort != "off");
   }
+  void textCutoffEffort_data() {
+    QTest::addColumn<QString>("url");
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<ModelProtocol>("protocol");
+    QTest::addColumn<QString>("expected");
+    using P = ModelProtocol;
+    const QString flash = "morph-dsv41flash-1214";
+    const QString morph = "https://api.morphllm.com/v1";
+    const QString native = "https://api.deepseek.com";
+    QTest::newRow("native-responses") << native << QString("deepseek-flash")
+                                      << P::Responses << QString("none");
+    QTest::newRow("native-messages")
+        << (native + "/anthropic") << QString("deepseek-v4-pro") << P::Messages
+        << QString("disabled");
+    QTest::newRow("native-chat") << native << QString("deepseek-flash")
+                                 << P::ChatCompletions << QString("disabled");
+    QTest::newRow("morph-responses")
+        << morph << flash << P::Responses << QString("none");
+    QTest::newRow("full-url")
+        << (morph + "/responses/") << flash << P::Responses << QString("none");
+    QTest::newRow("other-model")
+        << morph << QString("morph-kimik31") << P::Responses << QString("low");
+    QTest::newRow("lookalike-model")
+        << morph << (flash + "-other") << P::Responses << QString("low");
+    QTest::newRow("lookalike-host")
+        << QString("https://api.morphllm.com.example.org/v1") << flash
+        << P::Responses << QString("low");
+    QTest::newRow("other-port") << QString("https://api.morphllm.com:8443/v1")
+                                << flash << P::Responses << QString("low");
+    QTest::newRow("other-path")
+        << (morph + "/proxy") << flash << P::Responses << QString("low");
+    QTest::newRow("morph-chat")
+        << morph << flash << P::ChatCompletions << QString("low");
+    QTest::newRow("morph-messages")
+        << morph << flash << P::Messages << QString("low");
+  }
+  void textCutoffEffort() {
+    QFETCH(QString, url);
+    QFETCH(QString, model);
+    QFETCH(ModelProtocol, protocol);
+    QFETCH(QString, expected);
+    ModelProfile original;
+    original.BaseUrl = url;
+    original.Model = model;
+    original.Protocol = protocol;
+    original.OutputTokens = 128;
+    original.Capabilities = {{"owned_by", "deepseek"}};
+    for (const auto *effort : {"", "high"}) {
+      original.ReasoningEffort = effort;
+      auto recovery = original;
+      recovery.useTextContinuationEffort();
+      const auto wire = ProviderCodec::request(recovery, {}, {}, {});
+      const bool responses = protocol == ModelProtocol::Responses;
+      const auto value = protocol == ModelProtocol::ChatCompletions
+                             ? wire["reasoning_effort"].toString()
+                             : wire[responses ? "reasoning" : "output_config"]
+                                   .toObject()["effort"]
+                                   .toString();
+      QCOMPARE(wire.contains("thinking"), expected == "disabled");
+      if (expected == "disabled") {
+        QCOMPARE(wire["thinking"].toObject()["type"].toString(), expected);
+        QVERIFY(value.isEmpty());
+      } else {
+        QCOMPARE(value, expected == "low" && !*effort ? QString{} : expected);
+      }
+      const auto limit = responses ? "max_output_tokens"
+                         : protocol == ModelProtocol::Messages
+                             ? "max_tokens"
+                             : original.chatTokenField();
+      QCOMPARE(wire[limit].toInt(), 128);
+      QCOMPARE(original.ReasoningEffort, QString(effort));
+      auto summary = original;
+      summary.useShortReplyEffort(true);
+      QCOMPARE(summary.ReasoningEffort,
+               original.officialDeepSeek() || *effort ? "low" : "");
+    }
+  }
   void gatewayQueueAliasDoesNotChangeWireDefaults() {
     ModelProfile p;
     p.Protocol = ModelProtocol::ChatCompletions;

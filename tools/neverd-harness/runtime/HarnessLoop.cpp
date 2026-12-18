@@ -734,7 +734,8 @@ bool HarnessLoop::needsTextOnlyHistory(const QJsonArray &groups) const {
   return false;
 }
 
-QJsonArray HarnessLoop::continuationInput(const QString &instructions) {
+QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
+                                          const QString &instructions) {
   RequestedOverlap = 0;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
   if (RetryingEmpty) {
@@ -778,7 +779,7 @@ QJsonArray HarnessLoop::continuationInput(const QString &instructions) {
   // expose reasoning, an attached file, or a partial tool exchange.
   auto available = (Profile.ContextTokens - Profile.OutputTokens -
                     ContextUsage::estimate(ProviderCodec::request(
-                        Profile, instructions, input, {}))) *
+                        profile, instructions, input, {}))) *
                    model_limits::kEstimatedBytesPerToken;
   QJsonArray recent;
   for (qsizetype i = PastGroups.size(); i > 0; --i) {
@@ -2109,13 +2110,20 @@ void HarnessLoop::next() {
   if (!applySteering())
     return;
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
+  auto requestProfile = Profile;
+  // Only a plain text length stop spends a follow-up. Empty-answer retries,
+  // summaries and tool turns keep their own effort policy.
+  if (TextFollowups)
+    requestProfile.useTextContinuationEffort();
+  else if (RequestedShorterReply)
+    requestProfile.useShortReplyEffort(PlainChat);
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     const auto input = RecoveringOverflow
                            ? history(Checkpoint, PastGroups, Current)
-                           : continuationInput(instructions);
+                           : continuationInput(requestProfile, instructions);
     const auto request =
-        ProviderCodec::request(Profile, instructions, input, {});
+        ProviderCodec::request(requestProfile, instructions, input, {});
     const auto estimate = ContextUsage::estimate(request);
     if (estimate > Profile.ContextTokens - Profile.OutputTokens ||
         (RetryingEmpty && Budget->TokenLimit > 0 &&
@@ -2127,7 +2135,7 @@ void HarnessLoop::next() {
       return;
     }
     MatchingLength = ContinuationPrefix.size();
-    sendTurn(instructions, input, {}, request);
+    sendTurn(requestProfile, instructions, input, {}, request);
     return;
   }
   QString error;
@@ -2143,8 +2151,8 @@ void HarnessLoop::next() {
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
   const QString instructions = requestInstructions();
-  const auto request =
-      ProviderCodec::request(Profile, instructions, History, VisibleTools);
+  const auto request = ProviderCodec::request(requestProfile, instructions,
+                                              History, VisibleTools);
   Usage.prepare(request, BeforeHandoff.has_value());
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (AllowTextContinuation && CheckpointDeclined) {
@@ -2158,7 +2166,7 @@ void HarnessLoop::next() {
           "was retained; increase the context window or narrow the request."));
       return;
     }
-    sendTurn(instructions, History, VisibleTools, request);
+    sendTurn(requestProfile, instructions, History, VisibleTools, request);
     return;
   }
   const bool repair = std::exchange(PendingSubmissionRepair, false);
@@ -2213,17 +2221,13 @@ void HarnessLoop::next() {
       return;
     }
   }
-  sendTurn(instructions, History, VisibleTools, request);
+  sendTurn(requestProfile, instructions, History, VisibleTools, request);
 }
 
-void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
+void HarnessLoop::sendTurn(ModelProfile requestProfile,
+                           const QString &instructions, const QJsonArray &input,
                            const QJsonArray &tools,
                            const QJsonObject &estimate) {
-  auto requestProfile = Profile;
-  // The turn after a cut-off reply has to fit. A configured reasoning effort
-  // drops to low for that one request, as it does for a checkpoint.
-  if (RequestedShorterReply || !ContinuationPrefix.isEmpty())
-    requestProfile.useShortReplyEffort(PlainChat);
   if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;

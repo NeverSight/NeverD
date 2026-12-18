@@ -203,8 +203,19 @@ def posts(events, model, prices):
             cap = body.get(
                 "max_output_tokens", body.get("max_tokens", body.get("max_completion_tokens"))
             )
+            direct = (
+                body.get("reasoning", {}).get("effort") == "none"
+                or body.get("thinking", {}).get("type") == "disabled"
+            )
             result.append(
-                dict(fingerprint=fingerprint, kind=tag, cap=cap, cost=None, receipt=False)
+                dict(
+                    fingerprint=fingerprint,
+                    kind=tag,
+                    cap=cap,
+                    thinkingOff=direct,
+                    cost=None,
+                    receipt=False,
+                )
             )
         if kind not in ("model_response", "context_summary_response"):
             continue
@@ -307,7 +318,9 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             and attempts
             and len(attempts) == totals.get("requests")
             and totals.get("unknown") == 0
-            and all(p["receipt"] for p in attempts)
+            and all(
+                p["receipt"] and type(p["cap"]) is int and p["output"] <= p["cap"] for p in attempts
+            )
             and all(p["cap"] == cap for p in attempts if p["kind"] != "summary")
         )
         answer = row["text"].strip()
@@ -409,6 +422,15 @@ def self_test(cli, version):
                             False,
                         ),
                     ]
+                if protocol == "chat-completions":
+                    # Even an exact answer doesn't count if the server exceeded
+                    # the requested budget on a continuation.
+                    for name, (cap, last) in LIMITS.items():
+                        numbers = sequence(last)
+                        split = numbers.index(" 51")
+                        over = replay.chat(numbers[split:])
+                        over["usage"]["completion_tokens"] = cap + 1
+                        cases.append((name, [ok(numbers[:split], True), over], False))
                 for name, plan, expected in cases:
                     label = f"quality_{service}_{protocol}_{name}_{count}"
                     print("RUN", label, flush=True)
@@ -426,7 +448,7 @@ def self_test(cli, version):
                     count += 1
         finally:
             server.shutdown()
-    assert count == 40
+    assert count == 42
     print("Passed", count, "quality replays")
 
 

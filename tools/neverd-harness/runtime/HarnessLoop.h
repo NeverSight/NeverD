@@ -146,12 +146,14 @@ private:
   void expirePreflight();
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
-  QJsonArray continuationInput(const QString &instructions);
+  QJsonArray continuationInput(const ModelProfile &profile,
+                               const QString &instructions);
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
-  void sendTurn(const QString &instructions, const QJsonArray &input,
-                const QJsonArray &tools, const QJsonObject &estimate);
+  void sendTurn(ModelProfile requestProfile, const QString &instructions,
+                const QJsonArray &input, const QJsonArray &tools,
+                const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
                      const QJsonArray &current) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);

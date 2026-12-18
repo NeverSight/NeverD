@@ -1509,15 +1509,18 @@ Responses instead uses `reasoning.effort=none`. Otherwise Harness follows
 the [protocol-specific thinking settings](https://api-docs.deepseek.com/guides/thinking_mode/)
 and either leaves the main answer at the server default (high) or sends
 low, high or max. Saved medium maps to high.
-Independent chat summaries, short text recovery and generated titles prefer
-low, even with no effort metadata, unless thinking is off. These requests
-do not change the main answer setting.
+Independent chat summaries, empty-answer retries and generated titles prefer
+low, even with no effort metadata, unless thinking is off. After an output
+cutoff, plain-text follow-ups instead use **Off** on the official DeepSeek
+route. These requests do not change the main answer setting.
 
-An alias or a model name containing “DeepSeek” does not opt a gateway into
-that wire format. On other routes, an empty effort leaves normal replies
-at the server default. Text recovery and independent chat summaries request
-low effort only if the service lists it or, without a list, an effort was
-configured. The provider-specific thinking switch is not sent to proxies.
+On Morph's HTTPS `api.morphllm.com/v1/responses` endpoint, the same text
+follow-ups request `reasoning.effort=none` for catalogued DeepSeek models.
+An alias or owner string alone does not opt a gateway into this behavior.
+On other routes, an empty effort leaves normal replies at the server default.
+Text recovery and independent chat summaries request low effort only if the
+service lists it or, without a list, an effort was configured. The native
+`thinking` switch is not sent to proxies.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -2043,7 +2046,10 @@ If thinking consumes the output allowance before any answer is visible,
 the first follow-up asks for a shorter text answer instead. It uses
 the same public history, without a partial assistant message. Neither
 the short-answer instruction nor the continuation instruction becomes a
-user turn in the conversation. If thinking exhausts that request too,
+user turn in the conversation. On supported DeepSeek routes, this attempt
+and subsequent continuations request no thinking so that even a small
+window can carry public text. The first request, output cap, number of
+follow-ups and next user turn are unchanged. If thinking exhausts that request too,
 Harness returns the question to the composer instead of retrying indefinitely.
 
 If the allowance runs out, a cutoff makes no progress or the service is
@@ -2078,7 +2084,7 @@ history. Choose **New conversation** there to start with clean history; the
 original chat remains available.
 
 For other requests that reach the output limit, Harness asks
-once for a shorter reply instead. Both recovery paths use the short-reply
+once for a shorter reply instead. That path uses the short-reply
 policy without switching thinking back on. If the limit is reached again, the chat
 marks the reply **interrupted**, not failed or complete. Public text stays
 visible, but unfinished replies and calls are not used as completed model
@@ -2396,8 +2402,8 @@ clicks both buttons with isolated client homes.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).
-They cover 413 prior fault and control scenarios and 96 checks for retained
-corrections, downshifts, continuation joins and session totals.
+They cover 413 prior fault and control scenarios and 120 checks for retained
+corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 They check request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
@@ -2413,6 +2419,7 @@ python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-har
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group session_totals
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group correction_routes
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group continuation_join
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group small_output_windows
 ```
 
 ### Reproducible chat comparisons
@@ -2460,8 +2467,8 @@ answers, timings and prices are not evidence of live quality, cost or rank.
 
 ### Opt-in text quality trials
 
-`NeverDHarness.ChatQuality` runs 40 loopback checks, including incomplete
-streams, missing usage and answers that are correct but never hit the limit.
+`NeverDHarness.ChatQuality` runs 42 loopback checks, including incomplete
+streams, missing usage and correct answers that miss or exceed the limit.
 CTest never reads a live profile for these trials. To make **billable**
 requests on a POSIX host with a saved Harness credential, select the exact
 profile in the app first. Run only a trusted local build:
@@ -2485,6 +2492,8 @@ The suite uses a 12,288-token window, 45-second request timeout and 1,024
 output tokens except for two cutoff tests (128 for 100 numbers, 512 for
 300). Each is scored separately and requires a real length stop, a public
 continuation and the entire sequence in order, with no manual assistance.
+Every request records whether it explicitly disabled thinking. The configured
+limit must match the test budget and reported output must not exceed it.
 Reasoning-only exhaustion is a failed trial even if the draft is recovered.
 The other tests check a short marker first,
 recall after restart, and automatic compaction of synthetic public history.
