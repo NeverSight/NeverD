@@ -1857,6 +1857,58 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
     if (PlaceAtRunOn(Func.Body))
       Present.insert(Target);
   }
+  // An SEH `__except` handler the runtime enters after its filter, whose
+  // block folded to a lone jump, keeps its label where that jump leads: an
+  // empty arm resumes there, as the handler's jump did.
+  if (!CurMed->ExceptionMetadata || !CurMed->ExceptionMetadata->SEH)
+    return;
+  std::set<va_t> Handlers;
+  for (const SEHScopeRecord &Scope : CurMed->ExceptionMetadata->SEH->Scopes)
+    if (Scope.Kind != SEHScopeKind::Finally && Scope.HandlerVA)
+      Handlers.insert(Scope.HandlerVA);
+  for (const MedBlock &Block : CurMed->Blocks) {
+    if (!Handlers.count(Block.StartAddr) || Present.count(Block.StartAddr) ||
+        Block.EndAddr <= Block.StartAddr || Block.Succs.size() != 1 ||
+        Place(Block) != Outcome::Missing)
+      continue;
+    const int Next = Block.Succs.front();
+    if (Next < 0 || static_cast<size_t>(Next) >= CurMed->Blocks.size())
+      continue;
+    const MedBlock &Successor = CurMed->Blocks[static_cast<size_t>(Next)];
+    // Ahead of the successor's first statement in printed order, unless work
+    // folding moved ahead of it would be skipped.
+    std::function<Outcome(std::vector<HighStmt> &)> Ahead =
+        [&](std::vector<HighStmt> &Stmts) {
+          for (size_t I = 0; I < Stmts.size(); ++I) {
+            HighStmt &S = Stmts[I];
+            if (S.Addr >= Successor.StartAddr && S.Addr < Successor.EndAddr) {
+              if (!Boundary(Stmts, I, Successor.StartAddr))
+                return Outcome::Refused;
+              HighStmt Anchor;
+              Anchor.Kind = StmtKind::Block;
+              Anchor.Addr = Block.StartAddr;
+              Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
+                           std::move(Anchor));
+              return Outcome::Placed;
+            }
+            for (std::vector<HighStmt> *List :
+                 {&S.Body, &S.ElseBody, &S.DefaultBody})
+              if (const Outcome Found = Ahead(*List); Found != Outcome::Missing)
+                return Found;
+            for (SwitchCase &Case : S.Cases)
+              if (const Outcome Found = Ahead(Case.Body);
+                  Found != Outcome::Missing)
+                return Found;
+            for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
+              if (const Outcome Found = Ahead(Clause);
+                  Found != Outcome::Missing)
+                return Found;
+          }
+          return Outcome::Missing;
+        };
+    if (Ahead(Func.Body) == Outcome::Placed)
+      Present.insert(Block.StartAddr);
+  }
 }
 
 void MedToHighConverter::reduceLateGotos(HighFunc &Func,

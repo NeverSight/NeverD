@@ -347,6 +347,33 @@ TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
   }
 }
 
+// MSVC ARM at /Od makes an empty `__except` a lone branch to the code after
+// the try, as the try's normal exit is: folding leaves the handler's block no
+// statement of its own.  Its arm resumes there, through the handler's label
+// where it jumps at all, which the code it branches to then carries.
+TEST(WindowsEHModesCorpus, ARMEmptyExceptHandlersKeepTheirLabels) {
+  for (const char *Program :
+       {"corpus/windows-eh/msvc/arm/native/gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-gs-o0.exe",
+        "corpus/windows-eh/msvc/arm/native/no-gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-no-gs-o0.exe",
+        "corpus/windows-eh/msvc/vs2019/arm/native/gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-gs-o0.exe",
+        "corpus/windows-eh/msvc/vs2019/arm/native/no-gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-no-gs-o0.exe"}) {
+    SCOPED_TRACE(Program);
+    auto Source = decompileToSource(
+        std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / Program,
+        /*TimeoutSeconds=*/240);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const std::regex Goto("goto (L_[0-9A-F]+);");
+    for (auto It = std::sregex_iterator(Source->begin(), Source->end(), Goto);
+         It != std::sregex_iterator(); ++It)
+      EXPECT_NE(Source->find("\n" + (*It)[1].str() + ":"), std::string::npos)
+          << (*It)[1].str();
+  }
+}
+
 // The inner termination handler stores zero and returns to its invoker.
 // Leaving the outer scope still stores ten and returns the parent's result.
 TEST(WindowsEHModesCorpus, NestedFinallyReturnsToItsInvoker) {
