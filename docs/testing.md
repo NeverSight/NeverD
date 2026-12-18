@@ -1077,6 +1077,11 @@ are observed through integer registers, including raw x87-converted NaN bits;
 an unused floating temporary must not determine the source return type.
 The x64 test also executes F16C stores and reads when the host supports AVX
 and F16C; hosts without those features still check both source projections.
+`Win64CallContract.AMemberWithAnUndeclaredInputBindsItsResultPointer` gives a
+method declared to return a record one more recovered parameter than its
+declaration, a vector register read before its stack argument: in both
+routes the result pointer, the declared parameters and the stack argument
+keep their names, and the method returns `result`.
 `Win64CallContract.ADeclaredRecordResultIsNoFloatTheBodyLeaves` gives a method
 that leaves a float in XMM0 a declaration returning a record, an integer or a
 float, and checks both routes: the record and the integer make its result

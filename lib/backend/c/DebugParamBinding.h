@@ -82,6 +82,19 @@ bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
                 const DebugContext *Dbg,
                 InstructionMode EntryMode = InstructionMode::Default);
 
+/// Binds the parameters of a function whose declaration returns a record
+/// through MSVC's hidden result pointer where each arrives: under
+/// \p Signature with that pointer in its place, after `this` in an instance
+/// method and first otherwise, its binding marked Result and the others
+/// numbered as \p Signature numbers them.  A register and the home slot it
+/// is spilled to bind once, the first.  None unless the convention
+/// certainly passes the pointer (an instance method, or a record of other
+/// than one, two, four or eight bytes; a free function may return a small
+/// one in RAX) and a recovered parameter arrives where the pointer does.
+std::optional<DebugParamBindings> bindMsvcIndirectResultParams(
+    Arch A, BinaryFormat F, const FunctionSym &Signature,
+    llvm::ArrayRef<RecoveredParamSite> Sites, const DebugContext *Dbg);
+
 /// The member of a record parameter that the piece \p Binding holds, where
 /// one member is exactly the piece's bytes: its path as a name spells it
 /// (`len`, `hdr_size`) and its type, through \p Dbg.
