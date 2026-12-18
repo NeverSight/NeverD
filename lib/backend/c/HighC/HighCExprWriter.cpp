@@ -10858,8 +10858,17 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   // code.
   const ARMCodeRegion *Pool = armLiteralPoolAt(*Opts.Image, Addr);
   const bool AmongCode = isCodeSectionData(Opts.Image, Addr) || Pool;
+  // A Mach-O section holds code only where it says it holds instructions:
+  // the __cstring and __const of an executable __TEXT are its data, as
+  // hasObjectDataProvenance takes them.  Data among instructions stays
+  // among code.
+  const bool SectionCode =
+      Sec && (Opts.Image->isMachO()
+                  ? (Sec->Type & (llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+                                  llvm::MachO::S_ATTR_SOME_INSTRUCTIONS)) != 0
+                  : Sec->isExecutable());
   if ((!Sec && (!Seg || Opts.Image->layoutAddressOwner(Addr) != Seg->VA)) ||
-      (Sec ? !Sec->isReadable() || (Sec->isExecutable() && !AmongCode)
+      (Sec ? !Sec->isReadable() || (SectionCode && !AmongCode)
            : !Seg->isReadable() || Seg->isExecutable()))
     return std::nullopt;
   va_t Begin = Sec ? Sec->VA : Seg->VA;

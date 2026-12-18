@@ -636,6 +636,66 @@ int main(void) {
   }
 }
 
+TEST(CImageObjects, MachOTextDataIsTheDataOfItsSection) {
+  // Go and Rust on macOS keep constants in __TEXT's __rodata and __const,
+  // whose segment is executable but whose sections hold no instructions.
+  // An address the code keeps into one, as a Go string's, which runs into
+  // the next with no terminator, is an object of the section's, declared
+  // whole.  The unit declared only the bytes an access read, two of a
+  // thirty-byte string the code passed on, and a relocated image's escape
+  // with no extent fails the function.
+  constexpr va_t Text = 0x100000000, Constants = 0x100001000;
+  constexpr unsigned Bytes = 48;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::MachO;
+  Img.IsRelocatable = true;
+  std::vector<uint8_t> Data(0x2000, 0);
+  for (unsigned I = 0; I < Bytes; ++I)
+    Data[Constants - Text + I] = static_cast<uint8_t>(0x80 + I);
+  Img.Segments = {segment("__TEXT", Text, std::move(Data),
+                          SegmentFlags::Readable | SegmentFlags::Executable)};
+  Section Code;
+  Code.Name = "__text";
+  Code.SegmentName = "__TEXT";
+  Code.VA = Text;
+  Code.Size = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Type = llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+              llvm::MachO::S_ATTR_SOME_INSTRUCTIONS;
+  Section Constant;
+  Constant.Name = "__rodata";
+  Constant.SegmentName = "__TEXT";
+  Constant.VA = Constants;
+  Constant.Size = Bytes;
+  // A linked image's section takes its segment's protection.
+  Constant.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Constant.Type = llvm::MachO::S_REGULAR;
+  Img.Sections = {Code, Constant};
+  HighFunc Keeps = function("keeps", NdType::makeInt(8, false), Text + 0x100);
+  Keeps.Body = {returnStatement(HighExpr::makeConst(
+      Constants + 6, 8, ConstantAddressProvenance::DataAddress))};
+  DataAccessWidths Widths;
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  Options.AccessWidths = &Widths;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Keeps}, OS, Options));
+  OS.flush();
+  EXPECT_TRUE(Refused.empty())
+      << (Refused.empty() ? "" : Refused.front().Reason) << Source;
+  EXPECT_NE(Source.find("keeps(void) {"), NotFound) << Source;
+  EXPECT_NE(Source.find("[" + std::to_string(Bytes) + "] = {"), NotFound)
+      << Source;
+  EXPECT_NE(Source.find("[6]"), NotFound) << Source;
+}
+
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
   for (BinaryFormat Format :
        {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
