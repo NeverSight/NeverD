@@ -115,17 +115,22 @@ class Handler(BaseHTTPRequestHandler):
             pass  # terminal event, timeout or deliberate process interruption
 
     def chunked(self, mode):
+        self.protocol_version = "HTTP/1.1"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
         self.end_headers()
 
         def emit(data):
             self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
 
         if mode == "hold_text":
+            # The client may finish writing its request while still reading
+            # the reply. Only the test controls when this stream can end.
+            release = self.server.release_stream
             emit(frame(TAIL))
-            self.rfile.read(1)  # Keep streaming until the test closes the CLI.
+            release.wait()
             return
         if mode == "timed":
             emit(b": keep-alive\n\n")
@@ -336,6 +341,7 @@ def case(name, plan, **settings):
     print("RUN", name, flush=True)
     assert name not in passed, name
     server.plan, server.requests, server.times = plan, [], []
+    server.release_stream = threading.Event()
     with tempfile.TemporaryDirectory() as root:
         c = Workspace(args.cli, server, Path(root))
         try:
@@ -343,6 +349,7 @@ def case(name, plan, **settings):
             yield c
             assert len(c.requests) == len(plan), (name, len(c.requests), len(plan))
         finally:
+            server.release_stream.set()
             c.close()
     passed.add(name)
 
@@ -1128,6 +1135,23 @@ def optional_envelopes():
         assert c.state["draft"] == QUESTION and not c.state["queuePaused"]
 
 
+def saved_reply(book, variant, side):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        for path in book.rglob("conversation.json"):
+            # The reply and its recovery receipt must come from the same write.
+            saved = json.loads(path.read_bytes())
+            messages = saved.get("messages")
+            if not messages or TAIL not in messages[-1]["text"]:
+                continue
+            status = messages[-1]["status"]
+            assert status == "running", (variant, side, status)
+            if saved.get("chatReceipt") and (variant != "saved" or saved.get("draft") == RULE):
+                return path, saved
+        time.sleep(0.05)
+    raise AssertionError((variant, side, "no resumable autosave"))
+
+
 def saved_replies():
     for side in (False, True):
         for variant in (
@@ -1168,20 +1192,7 @@ def saved_replies():
                     c.read()
                 if variant == "saved":
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
-                deadline = time.monotonic() + 8
-                while True:
-                    files = [
-                        p for p in c.book.rglob("conversation.json")
-                        if TAIL in p.read_text(encoding="utf-8")
-                    ]
-                    if files and (
-                        variant != "saved" or RULE in files[0].read_text(encoding="utf-8")
-                    ):
-                        break
-                    assert time.monotonic() < deadline, "reply was not autosaved"
-                    time.sleep(0.05)
-                path = files[0]
-                saved = json.loads(path.read_bytes())
+                path, saved = saved_reply(c.book, variant, side)
                 if variant == "cancel":
                     c.invoke("side.cancel" if side else "cancelRun")
                     c.idle(side)
