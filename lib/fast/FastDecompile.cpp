@@ -230,6 +230,34 @@ template <class Fn> void eachCallerRange(size_t Count, Fn Work) {
   });
 }
 
+/// Give each worker its own cursor within the current batch. Keep this
+/// loop outside the generic scheduling lambda. MSVC 19.52 crashes while
+/// instantiating the third nested closure there.
+template <class Fn>
+void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
+  const size_t Count = Order.size();
+  constexpr size_t WalkBatchSize = fast::limits::kShortWalkBatch;
+  const size_t Short = Count - SingleWalkCount;
+  const size_t WalkClaims =
+      SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
+  parallelForEach(WalkClaims, [&](auto Claim, size_t Total) {
+    size_t WalkCursor = 0, End = 0;
+    auto Next = [&] {
+      if (WalkCursor == End) {
+        const size_t I = Claim();
+        if (I >= Total)
+          return Count;
+        if (I < SingleWalkCount)
+          return Order[I];
+        WalkCursor = SingleWalkCount + (I - SingleWalkCount) * WalkBatchSize;
+        End = std::min(WalkCursor + WalkBatchSize, Count);
+      }
+      return Order[WalkCursor++];
+    };
+    Work(Next, Count);
+  });
+}
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -3290,26 +3318,7 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t I = 0; I < Count; ++I)
         Order[Starts[llvm::countl_zero(Weight[I])]++] = I;
     }
-    constexpr size_t WalkBatchSize = fast::limits::kShortWalkBatch;
-    const size_t Short = Count - SingleWalkCount;
-    const size_t WalkClaims =
-        SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
-    parallelForEach(WalkClaims, [&](auto Claim, size_t Total) {
-      size_t WalkCursor = 0, End = 0;
-      auto Next = [&] {
-        if (WalkCursor == End) {
-          const size_t I = Claim();
-          if (I >= Total)
-            return Count;
-          if (I < SingleWalkCount)
-            return Order[I];
-          WalkCursor = SingleWalkCount + (I - SingleWalkCount) * WalkBatchSize;
-          End = std::min(WalkCursor + WalkBatchSize, Count);
-        }
-        return Order[WalkCursor++];
-      };
-      Work(Next, Count);
-    });
+    eachWalk(Order, SingleWalkCount, Work);
   };
   // Both passes start the longest walks first. Keep one outlier's
   // arrays for its own listing, even if a different worker claims it.
