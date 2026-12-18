@@ -51,6 +51,15 @@ QJsonObject ConversationInput::toJson() const {
           {"createdAt", CreatedAt},
           {"context", Context}};
 }
+void ConversationInput::enqueue(QJsonObject &conversation) const {
+  auto pending = conversation["pendingInputs"].toArray();
+  // Adding another follow-up must not release an existing paused queue.
+  // A stop with nothing waiting does not block the next fresh question.
+  if (pending.isEmpty())
+    conversation["queuePaused"] = false;
+  pending.append(toJson());
+  conversation["pendingInputs"] = pending;
+}
 QJsonObject ConversationInput::message(const QString &status) const {
   auto result = toJson();
   result["role"] = "user";

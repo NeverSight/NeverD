@@ -165,6 +165,8 @@ Surface {
             onLinkRequested: link => conversation.backend.openTextLink(link)
         }
         InputQueue {
+            id: inputQueue
+            backend: conversation.backend
             Layout.fillWidth: true
             inputs: conversation.backend.pendingInputs
             active: conversation.backend.running
@@ -352,8 +354,8 @@ ContextMeter {
                         onClicked: conversation.backend.cancelRun()
                     }
                     ActionButton {
-                        glyph: conversation.backend.running ? "clock" : "send"
-                        hint: conversation.backend.running ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
+                        glyph: inputQueue.queueing ? "clock" : "send"
+                        hint: inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
                         primary: true
                         round: true
                         enabled: composer.canSubmit
@@ -401,7 +403,9 @@ ContextMeter {
             Label {
                 textFormat: Text.PlainText
                 visible: !composer.localCommand && composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
-                text: qsTr("Enter to send · Shift+Enter for a new line"); color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                text: inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
+                                          : qsTr("Enter to send · Shift+Enter for a new line")
+                color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }
         }
     }

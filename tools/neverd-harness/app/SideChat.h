@@ -62,6 +62,8 @@ public:
   void resumeQueue();
   bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
+  bool updateQueuedInput(const QString &id, const QString &action,
+                         const QString &text);
   QString answer(const QString &messageId) const;
 signals:
   void messagesChanged();

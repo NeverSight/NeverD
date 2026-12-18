@@ -181,6 +181,8 @@ public:
   void setEagerHeadlessTools(bool enabled) { EagerTools = enabled; }
   void setHeadlessReviewAllGaps(bool enabled) { ReviewAllGaps = enabled; }
   void discardQueuedInput(const QString &id);
+  bool updateQueuedInput(const QString &id, const QString &action,
+                         const QString &text, bool side);
   bool resumeInputQueue();
   QVariantList execution(const QString &runId);
   bool openEvidence(const QString &id, qint64 offset = 0);
@@ -343,7 +345,7 @@ private:
                     const QJsonObject &input = {});
   bool commitConversation(const SessionKey &session, const QJsonObject &value);
   bool dispatchQueuedInput(const SessionKey &session);
-  void setQueuePaused(const SessionKey &session, bool paused);
+  bool setQueuePaused(const SessionKey &session, bool paused);
   bool appendContext(const QJsonObject &reference, bool side);
   bool runGoalRound(const SessionKey &session);
   void goalRunChanged(const SessionKey &session, const QString &goalId);

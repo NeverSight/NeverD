@@ -187,6 +187,12 @@ int run(const QString &home, const QCommandLineParser &parser) {
     qCritical().noquote() << error;
     return 1;
   }
+  // A one-shot run cannot wait for a user to resume a saved queue.
+  if (controller.queuePaused() && !controller.pendingInputs().isEmpty()) {
+    qCritical() << "Resume or remove the paused requests in Harness before "
+                   "running a new prompt.";
+    return 1;
+  }
   QObject::connect(
       &controller, &HarnessController::operationError, &controller,
       [](const auto &message) { qCritical().noquote() << message; });

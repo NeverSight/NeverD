@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.55"
+  version: "1.56"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Test pointer selection and copy in both composers. Distinguish a temporarily hidden slash picker from an explicit dismissal."
+  changelog: "Check queued follow-ups in both panes. Move and edit by identity, keeping the draft and captured references separate."
 ---
 # Qt UI Design
 
@@ -48,6 +48,9 @@ and a menu borrowing focus. Check the selected command, visible rows, input
 focus and draft, not only whether the menu opens.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
+Queue two follow-ups, move the second up and edit it as the reply ends.
+Check the saved order, unchanged references and separate composer draft.
+Only an explicit resume should dispatch a paused queue.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

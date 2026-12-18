@@ -2128,6 +2128,110 @@ private slots:
     usage.reset({{"input", "small checkpoint"}});
     QVERIFY(usage.toJson(profile)["remainingToCompaction"].toInteger() > 6000);
   }
+  void manageQueuedFollowUps_data() {
+    QTest::addColumn<bool>("side");
+    QTest::newRow("main") << false;
+    QTest::newRow("side") << true;
+  }
+  void manageQueuedFollowUps() {
+    QFETCH(bool, side);
+    ModelServer server;
+    QTemporaryDir directory;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto setDraft = [&](const QString &text) {
+      if (chat)
+        chat->setDraft(text);
+      else
+        workspace.setDraft(text);
+    };
+    const auto send = [&](const QString &text) {
+      setDraft(text);
+      return chat ? workspace.sendSideRequest() : workspace.sendRequest("");
+    };
+    const auto pending = [&] {
+      return chat ? chat->pendingInputs() : workspace.pendingInputs();
+    };
+    const auto paused = [&] {
+      return chat ? chat->queuePaused() : workspace.queuePaused();
+    };
+    const auto running = [&] {
+      return chat ? chat->running() : workspace.running();
+    };
+    const auto resume = [&] {
+      if (chat)
+        chat->resumeQueue();
+      else
+        QVERIFY(workspace.resumeInputQueue());
+    };
+    const auto update = [&](const QString &id, const QString &action,
+                            const QString &text = {}) {
+      return workspace.updateQueuedInput(id, action, text, side);
+    };
+
+    QVERIFY(send("current"));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(send("later question"));
+    workspace.attachSelection("frozen excerpt", "Chapter", side);
+    QVERIFY(send("typo"));
+    QCOMPARE(pending().size(), 2);
+    const auto first = pending().first().toMap()["id"].toString();
+    auto captured = pending().last().toMap();
+    QVERIFY(!captured["context"].toList().isEmpty());
+    const auto id = captured["id"].toString();
+    QVERIFY(!update(first, "up"));
+    QVERIFY(!update(id, "down"));
+    QVERIFY(!update("stale", "pause"));
+    QVERIFY(!workspace.updateQueuedInput(id, "pause", "", !side));
+    QVERIFY(!update(id, "edit", "without pausing"));
+    QVERIFY(update(id, "up"));
+    QCOMPARE(pending().first().toMap(), captured);
+    QVERIFY(update(id, "down"));
+    QVERIFY(update(first, "down"));
+    QVERIFY(update(id, "pause"));
+    QVERIFY(paused());
+    QVERIFY(running());
+    QVERIFY(!update(id, "edit", "  \n "));
+    QVERIFY(update(id, "edit", "revised\nquestion"));
+    captured["text"] = "revised\nquestion";
+    QCOMPARE(pending().first().toMap(), captured);
+    server.respond(0, ModelProtocol::Responses, "first result");
+    QTRY_VERIFY(!running());
+    QVERIFY(send("last question"));
+    QVERIFY(paused());
+    QCOMPARE(pending().size(), 3);
+    QCOMPARE(server.Requests.size(), 1);
+    setDraft("unsent draft");
+    resume();
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto request = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY(request.contains("revised"));
+    QVERIFY(request.contains("frozen excerpt"));
+    QVERIFY(!request.contains("later question"));
+    QVERIFY(!update(id, "pause"));
+    QVERIFY(update(first, "pause"));
+    resume();
+    QVERIFY(!paused());
+    QCOMPARE(server.Requests.size(), 2);
+    server.respond(1, ModelProtocol::Responses, "second result");
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QVERIFY(
+        QJsonDocument(server.Requests[2]).toJson().contains("later question"));
+    server.respond(2, ModelProtocol::Responses, "third result");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    server.respond(3, ModelProtocol::Responses, "done");
+    QTRY_VERIFY(!running());
+    QVERIFY(pending().isEmpty());
+    QCOMPARE(chat ? chat->draft() : workspace.draft(), "unsent draft");
+  }
   void queuedInputsKeepOrderAndDraft() {
     ModelServer server;
     QTemporaryDir directory;

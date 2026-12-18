@@ -11,6 +11,37 @@
 
 namespace neverd::harness {
 namespace {
+// Resolve the captured ID again: the previous answer may have finished
+// between painting a row and clicking it. Never edit the next row instead.
+bool reviseQueue(QJsonObject &conversation, const QString &id,
+                 const QString &action, const QString &text) {
+  auto pending = conversation["pendingInputs"].toArray();
+  for (qsizetype i = 0; i < pending.size(); ++i) {
+    auto entry = pending.at(i).toObject();
+    if (entry["id"] != id)
+      continue;
+    if (action == "pause") {
+      conversation["queuePaused"] = true;
+      return true;
+    }
+    if (action == "edit") {
+      if (!conversation["queuePaused"].toBool() || text.trimmed().isEmpty())
+        return false;
+      entry["text"] = text;
+      pending[i] = entry;
+    } else if (action == "up" && i > 0) {
+      pending.insert(i - 1, pending.takeAt(i));
+    } else if (action == "down" && i + 1 < pending.size()) {
+      pending.insert(i + 1, pending.takeAt(i));
+    } else {
+      return false;
+    }
+    conversation["pendingInputs"] = pending;
+    return true;
+  }
+  return false;
+}
+
 QString messagePrompt(const QJsonObject &message) {
   ConversationInput input;
   input.Text = message["text"].toString();
@@ -334,10 +365,7 @@ bool HarnessController::submitRequest(const QString &objectId,
     }
     return true;
   }
-  auto pending = value["pendingInputs"].toArray();
-  pending.append(input.toJson());
-  value["pendingInputs"] = pending;
-  value["queuePaused"] = false;
+  input.enqueue(value);
   if (!commitConversation(activeSession(), value))
     return false;
   // Explicit queued work takes precedence over an automatically scheduled goal
@@ -345,7 +373,8 @@ bool HarnessController::submitRequest(const QString &objectId,
   pauseSessionGoal(activeSession());
   if (running())
     Runtimes[activeSession()]->discardCompaction();
-  return running() || dispatchQueuedInput(activeSession());
+  return running() || value["queuePaused"].toBool() ||
+         dispatchQueuedInput(activeSession());
 }
 bool HarnessController::dispatchQueuedInput(const SessionKey &session) {
   const auto *runtime = Runtimes.value(session);
@@ -372,10 +401,37 @@ bool HarnessController::dispatchQueuedInput(const SessionKey &session) {
   }
   return true;
 }
-void HarnessController::setQueuePaused(const SessionKey &session, bool paused) {
+bool HarnessController::setQueuePaused(const SessionKey &session, bool paused) {
   auto value = Conversations.value(session);
   value["queuePaused"] = paused;
-  commitConversation(session, value);
+  return commitConversation(session, value);
+}
+bool HarnessController::updateQueuedInput(const QString &id,
+                                          const QString &action,
+                                          const QString &text, bool side) {
+  if (side) {
+    auto *chat = sideChat();
+    return chat && chat->updateQueuedInput(id, action, text);
+  }
+  auto value = activeConversation();
+  return reviseQueue(value, id, action, text) &&
+         commitConversation(activeSession(), value);
+}
+
+bool SideChat::updateQueuedInput(const QString &id, const QString &action,
+                                 const QString &text) {
+  const auto previous = Conversation;
+  if (!reviseQueue(Conversation, id, action, text))
+    return false;
+  Dirty = true;
+  QString error;
+  if (!flush(error)) {
+    Conversation = previous;
+    emit operationError(error);
+    return false;
+  }
+  emit draftChanged();
+  return true;
 }
 void HarnessController::discardQueuedInput(const QString &id) {
   auto value = activeConversation();
@@ -389,11 +445,12 @@ void HarnessController::discardQueuedInput(const QString &id) {
     }
 }
 bool HarnessController::resumeInputQueue() {
-  if (!findProject(ActiveId) || running())
+  if (!findProject(ActiveId) ||
+      activeConversation()["pendingInputs"].toArray().isEmpty() ||
+      !setQueuePaused(activeSession(), false))
     return false;
-  setQueuePaused(activeSession(), false);
   pauseSessionGoal(activeSession());
-  return dispatchQueuedInput(activeSession());
+  return running() || dispatchQueuedInput(activeSession());
 }
 QVariantList HarnessController::execution(const QString &runId) {
   const auto *project = findProject(ActiveId);

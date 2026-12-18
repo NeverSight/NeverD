@@ -171,3 +171,8 @@ are local Harness decisions. No external code or assets were imported.
 The 1.55 selection and picker checks come from NeverD's own Qt Quick
 regressions for the main and side composers. No external code or assets
 were added.
+
+The 1.56 follow-up checks use [Codex's queuing guidance](https://learn.chatgpt.com/docs/prompting)
+as a reference for editing and rearranging pending messages. The pause,
+resume and captured-context behavior belongs to Harness. No external code
+or assets were used.

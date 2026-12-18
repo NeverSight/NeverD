@@ -1004,6 +1004,30 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>إزالة من قائمة الانتظار</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>تعديل الرسالة في قائمة الانتظار</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا والتعديل</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>نقل لأعلى</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>نقل لأسفل</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>قائمة الانتظار متوقفة مؤقتًا. استأنفها عندما تكون جاهزًا.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
