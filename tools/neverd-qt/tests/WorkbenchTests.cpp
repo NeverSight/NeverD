@@ -10253,7 +10253,9 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // Index completion can invalidate the page before the edit names it.
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.indexReady(),
+                             OpenTimeoutMs);
     QObject reader;
     const auto read = [&](const QJsonObject &function) {
       QJsonObject payload;
@@ -10282,7 +10284,9 @@ private slots:
     // A comment the page shows: the owner names the page it gave, so the
     // comment carries the read of what changed of it, which answers the view's
     // read after it.
-    const auto followed = metadata().value("following_reads").toInteger();
+    const auto before = metadata().value("following_reads");
+    QVERIFY(before.isDouble());
+    const auto followed = before.toInteger();
     const auto revision = session.revision();
     session.setComment(Base + 32, QStringLiteral("seen from the owner"));
     QTRY_VERIFY_WITH_TIMEOUT(session.revision() != revision, OpenTimeoutMs);
@@ -10310,7 +10314,9 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // Index completion can invalidate the page before the edit names it.
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.indexReady(),
+                             OpenTimeoutMs);
     QObject reader;
     const QJsonObject kept{{"address", hexAddress(Base + 32)},
                            {"representation", "source"},
