@@ -36,6 +36,9 @@
 #include <QtTest>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
+#ifdef Q_OS_LINUX
+#include <sched.h>
+#endif
 #endif
 
 using namespace neverd::harness;
@@ -132,6 +135,18 @@ public:
     }
     return Requests.size() == index + 1;
   }
+  // Like waitForRequest, in an event loop as an application waits, and also
+  // false when the request takes Ms or longer to arrive.
+  bool waitForRequestWithin(qsizetype index, int ms) {
+    QElapsedTimer clock;
+    clock.start();
+    if (Requests.size() == index) {
+      QSignalSpy ready(this, &Server::requestReceived);
+      if (!ready.wait(3 * ms))
+        return false;
+    }
+    return Requests.size() == index + 1 && clock.elapsed() < ms;
+  }
   void respond(int i, QJsonObject object, int status = 200,
                const QByteArray &extraHeaders = {}) {
     auto *socket = Sockets[i].data();
@@ -150,6 +165,22 @@ signals:
 class ModelTests : public QObject {
   Q_OBJECT
 private slots:
+  void initTestCase() {
+#ifdef Q_OS_LINUX
+    // NEVERD_HARNESS_TEST_ONE_CPU runs every thread on the CPU the tests
+    // start on, and the threads Qt creates later inherit it, so threads that
+    // wait for each other interleave as on a saturated host.
+    if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_TEST_ONE_CPU"))
+      return;
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(sched_getcpu(), &one);
+    const auto tasks =
+        QDir("/proc/self/task").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const auto &task : tasks)
+      QCOMPARE(sched_setaffinity(task.toInt(), sizeof one, &one), 0);
+#endif
+  }
   void modelListWorksBeforeChoosingOrSavingAModel() {
     QTemporaryDir home;
     HarnessController controller(home.path());
@@ -9262,6 +9293,88 @@ private slots:
     QCOMPARE(settled.size(), 2);
     for (int i = 0; i < 2; ++i)
       QCOMPARE(posted[i][0], settled[i][0]);
+  }
+
+  void closingStreamsHandOffWithoutWaiting() {
+    // A server closes the connection after each complete answer, and after
+    // each stream the client ends at its completion event. Every follow-up
+    // goes out once, on a fresh connection, without a wait for Qt's HTTP
+    // thread: run on one CPU, as NeverDHarness.ModelsOnOneCPU does, a client
+    // that waited there would stall for Qt's five-second limit.
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ModelClient client;
+    constexpr int Rounds = 6;
+    QList<ModelTurn> turns;
+    connect(&client, &ModelClient::finished, this, [&](const ModelTurn &turn) {
+      turns.append(turn);
+      if (turns.size() < Rounds)
+        client.start(profile, {}, "Continue", {}, {});
+    });
+    client.start(profile, {}, "Start", {}, {});
+    for (int round = 0; round < Rounds; ++round) {
+      QVERIFY2(server.waitForRequestWithin(round, 2000),
+               qPrintable(QString::number(round)));
+      if (round % 2 == 0) {
+        server.respond(round, response(answer("Two")));
+        continue;
+      }
+      auto *socket = server.Sockets[round].data();
+      QVERIFY(socket != server.Sockets[round - 1].data());
+      socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    "Connection: close\r\n\r\n");
+      socket->write(
+          sseEvent({{"type", "response.output_text.delta"}, {"delta", "One"}}));
+      socket->write(sseEvent({{"type", "response.completed"},
+                              {"response", response(answer("One"))}}));
+      socket->disconnectFromHost();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(turns.size(), Rounds, 3000);
+    for (int round = 0; round < Rounds; ++round) {
+      QVERIFY2(turns[round].Error.isEmpty(), qPrintable(turns[round].Error));
+      QCOMPARE(turns[round].Text.trimmed(), round % 2 ? "One" : "Two");
+    }
+    QCOMPARE(server.Requests.size(), Rounds);
+  }
+
+  void closingStreamDoesNotDelayTheNextTurn() {
+    // A turn's stream ends at its completion event as the server closes the
+    // connection, and the tool call in it leads to the next request. On one
+    // CPU, as NeverDHarness.ModelsOnOneCPU runs it, Qt's HTTP thread nearly
+    // always waits for this thread at that moment; a client that then waited
+    // for the HTTP thread would delay the next request by five seconds.
+    Server server;
+    QTemporaryDir directory;
+    HarnessController controller(directory.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("Handoff", directory.filePath("project")));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    controller.setDraft("Summarize my project");
+    QVERIFY(controller.sendRequest(""));
+    QVERIFY(server.waitForRequest(0));
+    server.respond(0, response({toolCall("list_objects", "one")}));
+    QVERIFY(server.waitForRequest(1));
+    auto output = answer("A result.");
+    output.append(toolCall("list_objects", "two"));
+    auto *socket = server.Sockets[1].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n");
+    socket->write(
+        sseEvent({{"type", "response.output_text.delta"}, {"delta", "A "}}));
+    socket->write(sseEvent(
+        {{"type", "response.completed"}, {"response", response(output)}}));
+    socket->disconnectFromHost();
+    QVERIFY(server.waitForRequestWithin(2, 2000));
+    QVERIFY(server.Sockets[2] != server.Sockets[1]);
+    server.respond(2, response(answer("Final answer.")));
+    QTRY_VERIFY(!controller.running());
   }
 
   void modelStreamUsesProgressTimeout_data() {
