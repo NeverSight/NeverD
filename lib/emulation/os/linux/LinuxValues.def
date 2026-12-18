@@ -132,6 +132,9 @@ NEVERD_LINUX_VALUE(FutexClockRealtime, 256)
 NEVERD_LINUX_VALUE(FutexBitsetAny, 0xffffffff)
 NEVERD_LINUX_VALUE(FutexWordBytes, 4)
 NEVERD_LINUX_VALUE(FutexTimeoutBytes, 16)
+// struct new_utsname: six NUL-padded fields of __NEW_UTS_LEN + 1 bytes.
+NEVERD_LINUX_VALUE(UtsFieldBytes, 65)
+NEVERD_LINUX_VALUE(UtsFieldCount, 6)
 NEVERD_LINUX_VALUE(ProtRead, 0x01)
 NEVERD_LINUX_VALUE(ProtWrite, 0x02)
 NEVERD_LINUX_VALUE(ProtExecute, 0x04)
@@ -292,6 +295,7 @@ NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
 NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
 NEVERD_LINUX_SERVICE(Ptrace, 101, 117, 4)
 NEVERD_LINUX_SERVICE(Futex, 202, 98, 6)
+NEVERD_LINUX_SERVICE(Uname, 63, 160, 1)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -299,6 +303,12 @@ NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
 NEVERD_LINUX_ABI(AArch64, AArch64SVC, AArch64X8, AArch64X0, AArch64SP,
                  AArch64PC, AArch64X0, AArch64X1, AArch64X2, AArch64X3,
                  AArch64X4, AArch64X5)
+#endif
+// The system name uname reports for this profile, and the machine for each
+// guest architecture, as the kernel's utsname and UTS_MACHINE give them.
+#ifdef NEVERD_LINUX_UTS
+NEVERD_LINUX_UTS(X64, "Linux", "x86_64")
+NEVERD_LINUX_UTS(AArch64, "Linux", "aarch64")
 #endif
 #ifdef NEVERD_LINUX_DYNAMIC_DEPENDENCY
 NEVERD_LINUX_DYNAMIC_DEPENDENCY(Needed, llvm::ELF::DT_NEEDED)
@@ -428,6 +438,12 @@ NEVERD_LINUX_DIAGNOSTIC(FutexSleep, "a Linux futex wait would sleep with no "
                                     "other task to wake it")
 NEVERD_LINUX_DIAGNOSTIC(FutexTimedSleep,
                         "a timed Linux futex wait is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(UnameIdentity, "Linux uname requires a declared "
+                                       "linux_kernel.uname identity")
+NEVERD_LINUX_DIAGNOSTIC(UnameMixedAccess,
+                        "a partly writable Linux uname buffer is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(UnameMachine,
+                        "no Linux utsname machine for this architecture")
 NEVERD_LINUX_DIAGNOSTIC(TracedSignal,
                         "a traced task's signal stop waits for its tracer, "
                         "which is unmodeled")

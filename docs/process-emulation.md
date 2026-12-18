@@ -111,7 +111,7 @@ invalid types, embedded NULs in strings and nonpositive limits are rejected.
 | `linux_files` | Absent | Explicit guest file catalogue, bounded write grants and optional live FD links |
 | `linux_signals` | Absent | Explicit dispositions, initial thread mask and disabled alternate-stack state; bounded AArch64 handlers |
 | `linux_priority` | Absent | Explicit per-task nice values and caller authority for raw Linux priority services |
-| `linux_kernel` | Absent | Explicit released GKI branch, fixed guest task catalogue or observed absent guest kernel interfaces |
+| `linux_kernel` | Absent | Explicit released GKI branch, fixed guest task catalogue, declared uname identity or observed absent guest kernel interfaces |
 
 `schema_version` is 1. Results include profile, architecture, selected backend
 and its selection reason, `stop_reason`, nullable `exit_status`, diagnostic,
@@ -222,6 +222,16 @@ registers rseq during startup and continues without it after ENOSYS, as on a
 kernel built without `CONFIG_RSEQ`. This
 input does not infer a kernel version, host availability or a working pidfd
 implementation. See the [kernel missing-call implementation](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
+
+An optional `linux_kernel.uname` object declares the identity `uname` reports:
+exactly `nodename`, `release`, `version` and `domainname`, each at most 64 bytes
+without NUL, the kernel's `__NEW_UTS_LEN`. The system name is `Linux` and the
+machine follows the guest architecture, `x86_64` or `aarch64`. `uname` copies
+the whole NUL-padded utsname; an unwritable buffer returns `EFAULT` and a partly
+writable one stops. Without the declaration the call stops, since no host
+identity is ever read. A C library compares the release with the oldest kernel
+it supports. See
+[newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c).
 
 An explicit `linux_kernel.gki` selects a released Android common kernel branch
 from 5.10 through 6.18. Its current implemented subset includes `pidfd_open`

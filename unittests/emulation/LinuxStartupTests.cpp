@@ -309,6 +309,29 @@ TEST_P(LinuxStartup, TracedTasksStopWhereTheirTracerWouldWait) {
   }
 }
 
+TEST_P(LinuxStartup, UnameCopiesTheDeclaredIdentity) {
+  Options.LinuxKernel->Identity =
+      LinuxKernelIdentity{NodeName, Release, KernelVersion, DomainName};
+  // The profile's system name and the architecture's machine complete it,
+  // each field NUL padded to 65 bytes.
+  std::string Expected;
+  for (const char *Field :
+       {"Linux", NodeName, Release, KernelVersion,
+        GetParam().ISA == GuestArchitecture::X64 ? "x86_64" : "aarch64",
+        DomainName}) {
+    std::string Padded(Field);
+    Padded.resize(65, '\0');
+    Expected += Padded;
+  }
+  for (const char *Optimization : {"O0", "O2"}) {
+    SCOPED_TRACE(Optimization);
+    const auto R = run(fixture(Optimization), 'U');
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+    EXPECT_EQ(R.StandardOutput, Expected);
+  }
+}
+
 TEST_P(LinuxStartup, UndeclaredInputsAndUnmodeledRequestsStop) {
   const auto Path = fixture("O2");
   for (const auto &S : Stops) {
@@ -387,6 +410,34 @@ TEST(LinuxStartupOptions, StreamInputsParseAndPipesAreValidated) {
   auto E = linux_model::validateFileOptions(Fourth);
   EXPECT_TRUE(bool(E));
   llvm::consumeError(std::move(E));
+}
+
+TEST(LinuxStartupOptions, KernelIdentityNeedsFourFieldsThatFitUtsname) {
+  const std::string Prefix = R"j({"linux_kernel":{"uname":{)j";
+  const std::string Fields =
+      R"j("nodename":"guest","release":"6.12.0","version":"#1",)j";
+  auto O =
+      processOptionsFromJSON(Prefix + Fields + R"j("domainname":"(none)"}}})j");
+  ASSERT_TRUE(bool(O)) << llvm::toString(O.takeError());
+  ASSERT_TRUE(O->LinuxKernel && O->LinuxKernel->Identity);
+  EXPECT_EQ(O->LinuxKernel->Identity->Release, "6.12.0");
+  EXPECT_EQ(O->LinuxKernel->Identity->DomainName, "(none)");
+  // A missing or extra field, a field the kernel's 65-byte field cannot
+  // terminate, and an embedded NUL are refused.
+  const std::string Long(65, 'x');
+  for (const std::string &Rest :
+       {std::string("}}}"), std::string(R"j("domainname":"x","extra":"y"}}})j"),
+        R"j("domainname":")j" + Long + R"j("}}})j",
+        std::string(R"j("domainname":"a\u0000b"}}})j")}) {
+    SCOPED_TRACE(Rest);
+    auto Bad = processOptionsFromJSON(Prefix + Fields + Rest);
+    EXPECT_FALSE(bool(Bad));
+    if (!Bad)
+      llvm::consumeError(Bad.takeError());
+  }
+  auto Fit = processOptionsFromJSON(Prefix + Fields + R"j("domainname":")j" +
+                                    std::string(64, 'x') + R"j("}}})j");
+  EXPECT_TRUE(bool(Fit)) << (Fit ? "" : llvm::toString(Fit.takeError()));
 }
 } // namespace
 } // namespace neverd::emulation

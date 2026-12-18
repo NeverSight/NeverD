@@ -33,6 +33,7 @@ enum {
   Kill = 129,
   GetPid = 172,
   Futex = 98,
+  Uname = 160,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -59,6 +60,7 @@ enum {
   Kill = 62,
   GetPid = 39,
   Futex = 202,
+  Uname = 63,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
@@ -162,6 +164,7 @@ static unsigned char Input[64];
 static unsigned char Status[StatusSize];
 static unsigned char Terminal[64];
 static U32 FutexWord = 5;
+static unsigned char Uts[6 * 65];
 static U64 BadTimeout[2] = {0, 1000000000};
 
 // The value of an auxiliary vector entry, past argv and envp.
@@ -342,6 +345,13 @@ void process_main(U64 *Stack) {
     CHECK(raw6(Futex, Word, 99, 5, 0, 0, 0), -NotImplemented);
     // The word holds the value: nothing can wake the wait.
     raw6(Futex, Word, FutexWait | FutexPrivate, 5, 0, 0, 0);
+  }
+  if (Mode == 'U') {
+    // The whole utsname is copied, or nothing for an unmapped buffer.
+    CHECK(raw(Uname, 0x1000, 0, 0, 0), -BadAddress);
+    CHECK(raw(Uname, (U64)Uts, 0, 0, 0), 0);
+    raw(Write, 1, (U64)Uts, sizeof Uts, 0);
+    finish(0);
   }
   if (Mode == 'M')
     raw6(Mmap, 0, 4096, 1, 2, 0, 0);

@@ -53,7 +53,7 @@ output = bytes.fromhex(report["stdout_hex"])
 | `stack_size` | 1048576 | 預算內按頁對齊的堆疊 |
 | `output_limit` | 1048576 | 擷取的 stdout/stderr 總位元組數 |
 | `instruction_quantum` | 1024 | 交還 runtime 前的准入間隔 |
-| `linux_kernel` | 未提供 | 明確的 GKI 分支、固定客體工作清單或核心介面缺失觀察值 |
+| `linux_kernel` | 未提供 | 明確的 GKI 分支、固定客體工作清單、已宣告的 uname 身分或核心介面缺失觀察值 |
 | `linux_priority` | 未提供 | 明確的逐任務 nice 值與原始 Linux 優先權服務所需的呼叫者權限 |
 
 `schema_version` 為 1。結果包含 profile、架構、所選後端與原因、`stop_reason`、可為 null 的 `exit_status`、診斷、進入／目前 PC、計數器、服務記錄與最後的型別化 CPU exit。位址、syscall 編號、參數暫存器及原始回傳位元均為**不含** `0x` 的十六進位字串；`stdout_hex`／`stderr_hex` 保留 NUL 與無效 UTF-8。syscall 結果為 null 表示沒有建模回傳值（例如 exit 或不支援要求），不代表成功回傳 0。
@@ -97,6 +97,8 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 ```
 
 選定的原始呼叫在引數檢查前回傳 -ENOSYS，與核心入口缺失一致，不建立描述符，也不修改客體記憶體。Bionic 的 `syscall` 包裝器保留通常的 -1/errno 轉換。省略輸入或使用空清單時，此介面仍停在原有的未支援邊界；其他未知呼叫不會變成 ENOSYS。接受 `pidfd_open` 與 `rseq`，未知名稱、重複項目和錯誤型別皆被拒絕。C 函式庫在啟動時註冊 rseq，收到 ENOSYS 後不使用它繼續執行，與未啟用 `CONFIG_RSEQ` 的核心上一樣。輸入不推導核心版本、主機可用性或可運作的 pidfd 實作。參見[核心缺失呼叫實作](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+
+選用的 `linux_kernel.uname` 物件宣告 `uname` 回報的身分：恰好包含 `nodename`、`release`、`version` 與 `domainname`，每項最多 64 位元組（核心的 `__NEW_UTS_LEN`）且不含 NUL。系統名稱為 `Linux`，機器名稱取決於客體架構（`x86_64` 或 `aarch64`）。`uname` 複製整個以 NUL 填充的 utsname；不可寫的緩衝區回傳 `EFAULT`，部分可寫的會停止。沒有該宣告時呼叫會停止，因為從不讀取主機身分。C 函式庫會將 release 與其支援的最舊核心比較。參見 [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)。
 
 明確的 `linux_kernel.gki` 選擇 5.10 至 6.18 的已發布 Android common 核心分支。實作子集包含存活模型行程及明確目錄內客體任務的 `pidfd_open`，以及依版本選取的向量匯入；它與 `linux_files` 共用描述元表，Bionic 與原始陷阱共用所有權及錯誤順序。GKI 不得與 `pidfd_open` 缺失觀測同時選擇。選用的 `linux_kernel.tasks` 陣列宣告其他存活任務的封閉固定目錄，例如 `{ "id": 2000, "group_leader": true }`。省略陣列時，其他目標查詢仍不支援；空陣列只確認目前執行的群組首領。PID 不在已宣告目錄時回傳 ESRCH。目錄與優先權觀測必須一致，且不能搭配協作式 Android 客體執行緒。Android API 等級不選擇核心。請參閱[已發布 GKI 契約](android-gki-kernels.md)，包含八個固定原始碼版本、描述元行為、測試及剩餘範圍。
 

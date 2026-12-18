@@ -53,7 +53,7 @@ output = bytes.fromhex(report["stdout_hex"])
 | `stack_size` | 1048576 | 예산 내 페이지 정렬 스택 |
 | `output_limit` | 1048576 | stdout/stderr 합산 캡처 바이트 |
 | `instruction_quantum` | 1024 | runtime으로 양보하기 전 admission 간격 |
-| `linux_kernel` | 없음 | 명시적 GKI 분기, 고정 게스트 태스크 목록 또는 커널 인터페이스 부재 관측 |
+| `linux_kernel` | 없음 | 명시적 GKI 분기, 고정 게스트 태스크 목록, 선언된 uname 식별 정보 또는 커널 인터페이스 부재 관측 |
 | `linux_priority` | 없음 | 명시적인 작업별 nice 값과 원시 Linux 우선순위 서비스의 호출자 권한 |
 
 `schema_version`은 1입니다. 보고서에는 프로필, 아키텍처, 선택 백엔드와 이유, `stop_reason`, nullable `exit_status`, 진단, 진입/현재 PC, 카운터, 서비스 기록, 마지막 typed CPU exit가 포함됩니다. 주소, syscall 번호, 인자 레지스터, raw 반환 비트는 `0x` 없는 16진수 문자열입니다. `stdout_hex`/`stderr_hex`는 NUL과 잘못된 UTF-8을 보존합니다. syscall 결과 null은 모델링된 반환이 없다는 뜻(exit 또는 미지원 요청 등)이지 성공한 0이 아닙니다.
@@ -97,6 +97,8 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
 ```
 
 선택한 raw 호출은 커널 진입점이 없는 경우처럼 인자 검증 전에 -ENOSYS를 반환하며, descriptor를 생성하거나 게스트 메모리를 변경하지 않습니다. Bionic `syscall` wrapper는 일반적인 -1/errno 변환을 유지합니다. 입력을 생략하거나 빈 목록을 주면 이 인터페이스의 기존 미지원 경계가 유지되며, 다른 알 수 없는 호출을 ENOSYS로 변환하지 않습니다. `pidfd_open`과 `rseq`를 허용하며 알 수 없는 이름, 중복, 잘못된 타입은 거부합니다. C 라이브러리는 시작 시 rseq를 등록하고 ENOSYS 이후에는 그것 없이 계속 실행하며, 이는 `CONFIG_RSEQ` 없이 빌드된 커널과 같습니다. 입력으로 커널 버전, 호스트 가용성 또는 작동하는 pidfd 구현을 추정하지 않습니다. [커널의 누락 호출 구현](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)을 참조하십시오.
+
+선택적인 `linux_kernel.uname` 객체는 `uname`이 보고하는 식별 정보를 선언합니다. 정확히 `nodename`, `release`, `version`, `domainname`이며, 각각 NUL 없이 최대 64바이트(커널의 `__NEW_UTS_LEN`)입니다. 시스템 이름은 `Linux`이고 머신 이름은 게스트 아키텍처(`x86_64` 또는 `aarch64`)를 따릅니다. `uname`은 NUL로 채운 utsname 전체를 복사하며, 쓸 수 없는 버퍼는 `EFAULT`, 일부만 쓸 수 있는 버퍼는 중지합니다. 호스트 식별 정보는 절대 읽지 않으므로 선언이 없으면 호출이 중지됩니다. C 라이브러리는 release를 지원하는 가장 오래된 커널과 비교합니다. [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)을 참고하십시오.
 
 명시적인 `linux_kernel.gki`는 5.10~6.18의 출시된 Android common 커널 계열을 선택합니다. 구현 범위는 살아 있는 모델 프로세스와 명시한 게스트 작업의 `pidfd_open`, 버전별 벡터 가져오기입니다. `linux_files`와 설명자 표를 공유하며 Bionic과 원시 트랩의 소유권과 오류 순서가 같습니다. GKI와 `pidfd_open` 부재 관측은 함께 지정할 수 없습니다. 선택적인 `linux_kernel.tasks` 배열은 다른 살아 있는 작업의 고정된 닫힌 목록을 선언합니다. 항목 예는 `{ "id": 2000, "group_leader": true }`입니다. 배열을 생략하면 다른 대상 조회는 미지원이며, 빈 배열은 실행 중인 그룹 리더만 알고 있습니다. 선언한 목록 밖 PID는 ESRCH를 반환합니다. 목록과 우선순위 관측은 일치해야 하며 협력형 Android 게스트 스레드와 함께 사용할 수 없습니다. Android API 수준은 커널을 선택하지 않습니다. 여덟 소스 버전, 설명자 동작, 테스트와 남은 범위는[출시된 GKI 계약](android-gki-kernels.md)을 참조하세요.
 

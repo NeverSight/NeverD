@@ -36,11 +36,17 @@ NEVERD_STARTUP_TEXT(MapPath, "/fixture/map")
 NEVERD_STARTUP_TEXT(HostedInput, "guest input\n")
 NEVERD_STARTUP_TEXT(HostedArgument, "argument")
 NEVERD_STARTUP_TEXT(TracedStop, "a traced task's signal stop waits for its tracer")
+// The kernel identity a test declares for uname.
+NEVERD_STARTUP_TEXT(NodeName, "guest")
+NEVERD_STARTUP_TEXT(Release, "6.12.0")
+NEVERD_STARTUP_TEXT(KernelVersion, "#1 SMP PREEMPT_DYNAMIC")
+NEVERD_STARTUP_TEXT(DomainName, "(none)")
 #endif
 // Modes that stop: undeclared input, an undeclared stream status, a limit
 // write, an undeclared rseq, a non-terminal pipe ioctl, a partly mapped
 // input buffer, a ptrace request other than PTRACE_TRACEME, a file mapping
-// with no linux_files declared and a futex wait nothing can wake.
+// with no linux_files declared, a futex wait nothing can wake and uname with
+// no declared identity.
 // The host's interpreter and C library, each at the path its own search
 // uses.
 #ifdef NEVERD_STARTUP_HOSTED_LIBRARY
@@ -57,4 +63,5 @@ NEVERD_STARTUP_STOP('p', "partial Linux standard input output fault is unmodeled
 NEVERD_STARTUP_STOP('T', "Linux ptrace request 16 is unmodeled")
 NEVERD_STARTUP_STOP('M', "Linux file services require explicit linux_files input")
 NEVERD_STARTUP_STOP('F', "a Linux futex wait would sleep with no other task to wake it")
+NEVERD_STARTUP_STOP('U', "Linux uname requires a declared linux_kernel.uname identity")
 #endif

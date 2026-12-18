@@ -53,7 +53,7 @@ options は最大 64 KiB の JSON object です。未知/null field、不正な�
 | `stack_size` | 1048576 | 予算内の page-aligned stack |
 | `output_limit` | 1048576 | stdout/stderr 合計の捕捉 byte 数 |
 | `instruction_quantum` | 1024 | runtime に戻るまでの admission 間隔 |
-| `linux_kernel` | 未指定 | 明示的な GKI ブランチ、固定ゲストタスク一覧、またはカーネルインターフェイス不在の観測 |
+| `linux_kernel` | 未指定 | 明示的な GKI ブランチ、固定ゲストタスク一覧、宣言済みの uname 識別情報、またはカーネルインターフェイス不在の観測 |
 | `linux_priority` | 未指定 | タスクごとの明示的な nice 値と、生の Linux 優先度サービスに必要な呼び出し元権限 |
 
 `schema_version` は 1 です。report には profile、architecture、選択 backend と理由、`stop_reason`、nullable `exit_status`、診断、入口/現在 PC、counter、service record、最後の型付き CPU exit が含まれます。address、syscall number、引数 register、raw return bit は `0x` なしの hex string です。`stdout_hex`/`stderr_hex` は NUL と不正 UTF-8 を保持します。syscall 結果 null は model が戻り値を定義しないこと（exit や未対応 request など）を示し、成功値 0 とは異なります。
@@ -97,6 +97,8 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 ```
 
 選択した生の呼出しは、カーネル入口がない場合と同様に引数検査前に -ENOSYS を返し、記述子を作らずゲストメモリも変更しません。Bionic の `syscall` wrapper は通常の -1/errno 変換を保ちます。入力の省略と空リストでは、このインターフェースは従来の未対応境界に留まり、他の未知の呼出しを ENOSYS に変換しません。`pidfd_open` と `rseq` を受理し、未知の名前、重複、誤った型を拒否します。C ライブラリは起動時に rseq を登録し、ENOSYS の後はそれなしで続行します。`CONFIG_RSEQ` なしでビルドされたカーネルと同じです。入力からカーネル版、ホストの可用性、動作する pidfd 実装を推定しません。[カーネルの欠落呼出し実装](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)を参照してください。
+
+任意の `linux_kernel.uname` オブジェクトは `uname` が報告する識別情報を宣言します。`nodename`、`release`、`version`、`domainname` のちょうど 4 つで、それぞれ NUL を含まず最大 64 バイト（カーネルの `__NEW_UTS_LEN`）です。システム名は `Linux`、マシン名はゲストのアーキテクチャ（`x86_64` または `aarch64`）に従います。`uname` は NUL で埋めた utsname 全体をコピーし、書き込めないバッファは `EFAULT`、一部だけ書き込めるバッファは停止します。ホストの識別情報は決して読まないため、宣言がなければ呼び出しは停止します。C ライブラリは release をサポートする最古のカーネルと比べます。[newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) を参照してください。
 
 明示した `linux_kernel.gki` は、5.10～6.18 の公開済み Android common カーネル系列を選びます。実装範囲は、生存するモデルプロセスと明示したゲストタスクに対する `pidfd_open`、および版別のベクトル取り込みです。`linux_files` と記述子表を共有し、Bionic と生のトラップは所有権とエラー順序を共有します。GKI と `pidfd_open` 不在観測は同時に指定できません。任意の `linux_kernel.tasks` 配列は、他の生存タスクの固定された閉じた一覧を宣言します。項目例は `{ "id": 2000, "group_leader": true }` です。配列省略時は他の対象の検索が未対応、空配列では現在のグループリーダーだけが既知です。宣言した一覧外の PID は ESRCH になります。一覧と優先度観測は整合が必要で、協調型 Android ゲストスレッドとは併用できません。Android API レベルはカーネルを選びません。8 個のソース版、記述子動作、テストと残る範囲は[公開済み GKI 契約](android-gki-kernels.md)を参照してください。
 

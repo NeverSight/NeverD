@@ -98,6 +98,8 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return Random.getRandom(CPU, Layout, Event, Result);
   case ServiceKind::Futex:
     return futex(Event, Result);
+  case ServiceKind::Uname:
+    return uname(Event, Result);
   case ServiceKind::Ptrace:
     // ptrace_traceme: a task with no tracer gains its parent as one; a
     // traced task gets EPERM. Other requests need a tracee or a tracer.

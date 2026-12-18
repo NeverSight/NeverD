@@ -16135,7 +16135,9 @@ vector again; a missing interpreter, another architecture's, one with its own
 `PT_INTERP` and a fixed executable are refused. Raw `ptrace` modes check that
 `PTRACE_TRACEME` succeeds once, that another request stops, that a traced task's
 signal stops and that SIGKILL still terminates it. A raw `futex` mode checks the
-wake and wait errors a host kernel gives before a wait nothing can wake stops.
+wake and wait errors a host kernel gives before a wait nothing can wake stops. A
+raw `uname` mode reads a declared identity completed with the system name and
+machine, and stops without one.
 
 Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` and `MAX` in `SS`, `SD`, `PS` and `PD` forms. `X64SSEInstructions.def` owns operand widths, alignment and admission. `MaskedSSEArithmeticMatchesIndependentHostExecution` compares register and RAM forms against an independent host CPU oracle, including all four rounding modes, FTZ, signed zero, subnormal inputs and NaNs; `SSEMemoryObserverStopsBeforeResultAndStatusChanges` verifies cancellation before effects. This does not admit unmasked exceptions, x87 or AVX.
 
