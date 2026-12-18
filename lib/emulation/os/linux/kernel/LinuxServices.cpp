@@ -6,6 +6,7 @@
 #include "LinuxServices.h"
 
 #include "LinuxKernelAvailability.h"
+#include "LinuxResourceLimits.h"
 #include "LinuxTime.h"
 
 #include "neverd/emulation/CPU.h"
@@ -70,6 +71,31 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::SendTo:
   case ServiceKind::ReceiveFrom:
     return Files.network(Kind, Event, Options.LinuxNetwork, Result, Thread);
+  case ServiceKind::Rseq:
+    // Reached only when rseq is not declared absent: registration and the
+    // critical-section aborts of a real implementation are unmodeled.
+    Result.Stop = ProcessStopReason::UnsupportedService;
+    Result.Diagnostic = llvm::formatv(Service, Event.Number).str();
+    return std::optional<uint64_t>();
+  case ServiceKind::SetTidAddress:
+    return std::optional<uint64_t>(TaskState.setTidAddress(
+        Thread ? Thread->ID : ThreadID, Event.Arguments[0]));
+  case ServiceKind::SetRobustList:
+    return std::optional<uint64_t>(
+        TaskState.setRobustList(Thread ? Thread->ID : ThreadID,
+                                Event.Arguments[0], Event.Arguments[1]));
+  case ServiceKind::ResourceLimit:
+    return resourceLimit(
+        CPU, Layout, Options, Event,
+        [&](int32_t ID) {
+          if (!Tasks)
+            return ID == int32_t(ThreadID);
+          return llvm::any_of(
+              Tasks(), [&](const ProcTask &T) { return int64_t(T.ID) == ID; });
+        },
+        Result);
+  case ServiceKind::GetRandom:
+    return Random.getRandom(CPU, Layout, Event, Result);
   case ServiceKind::PidFDOpen:
     if (Options.LinuxKernel && Options.LinuxKernel->GKI) {
       return Files.openProcessDescriptor(Event.Arguments[0], Event.Arguments[1],
@@ -149,7 +175,11 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return sleepService(CPU, Event, Layout, Clock, Thread, Result);
   case ServiceKind::Exit:
     if (Thread) {
-      Thread->Exit = Event.Arguments[0] & ExitMask;
+      auto Released = TaskState.exit(CPU, Layout, Thread->ID, Result);
+      if (!Released)
+        return Released.takeError();
+      if (*Released)
+        Thread->Exit = Event.Arguments[0] & ExitMask;
       return std::optional<uint64_t>();
     }
     [[fallthrough]];

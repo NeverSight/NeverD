@@ -9,7 +9,9 @@
 #include "LinuxFiles.h"
 #include "LinuxMemory.h"
 #include "LinuxPriority.h"
+#include "LinuxRandom.h"
 #include "LinuxSignals.h"
+#include "LinuxTaskState.h"
 #include "LinuxTime.h"
 
 namespace neverd::emulation::linux_model {
@@ -18,14 +20,18 @@ namespace neverd::emulation::linux_model {
 /// Thread identity is supplied separately at each service boundary.
 class LinuxServices {
 public:
+  /// RandomSeed is the model entropy for getrandom; without one getrandom
+  /// stops as unsupported.
   LinuxServices(ExecutionBackend &CPU, const MemoryLayout &Layout,
                 uint64_t InitialBreak, const ProcessOptions &Options,
-                ProcessResult &Result)
+                ProcessResult &Result,
+                std::optional<LinuxRandom::Seed> RandomSeed = std::nullopt)
       : CPU(CPU), Layout(Layout), Options(Options), Result(Result),
         Memory(*CPU.addressSpace(), Layout, InitialBreak, Options),
         Clock(Options.LinuxTime),
         Files(CPU, Layout, Options.LinuxFiles, &Memory, &Clock),
-        Signals(Options.LinuxSignals), Priority(Options.LinuxPriority) {
+        Signals(Options.LinuxSignals), Priority(Options.LinuxPriority),
+        Random(RandomSeed) {
     Result.IoctlTraceEnabled =
         Options.LinuxFiles && Options.LinuxFiles->IoctlTrace;
   }
@@ -42,6 +48,7 @@ public:
                ThreadContext *Thread = nullptr);
   llvm::Error initializeProc() { return Memory.initializeProc(); }
   void setTaskProvider(std::function<std::vector<ProcTask>()> Provider) {
+    Tasks = Provider;
     Signals.setTaskProvider(Provider);
     Files.setTaskProvider(std::move(Provider));
   }
@@ -98,6 +105,10 @@ private:
   LinuxFiles Files;
   LinuxSignals Signals;
   LinuxPriority Priority;
+  LinuxTaskState TaskState;
+  LinuxRandom Random;
+  // The workload's live tasks; without a provider, only the leader exists.
+  std::function<std::vector<ProcTask>()> Tasks;
   bool SignalRestored = false;
 };
 

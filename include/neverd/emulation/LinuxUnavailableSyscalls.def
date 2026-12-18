@@ -7,4 +7,5 @@
 // These entries declare known interfaces, not an implementation or availability.
 #ifdef NEVERD_LINUX_UNAVAILABLE_SYSCALL
 NEVERD_LINUX_UNAVAILABLE_SYSCALL(PidFDOpen, "pidfd_open", 434, 434, 2)
+NEVERD_LINUX_UNAVAILABLE_SYSCALL(Rseq, "rseq", 334, 293, 4)
 #endif

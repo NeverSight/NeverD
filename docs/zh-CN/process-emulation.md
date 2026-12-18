@@ -23,6 +23,8 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
 
 匹配的 Linux 主机选择 KVM，匹配的 Windows 主机选择 WHP；其他主机／来宾 ISA 组合使用 Unicorn。使用 `auto` 时优先使用主机的硬件虚拟化；主机无法提供时（无设备访问权限、API 版本过旧、缺少能力或构建未包含），同一请求改由 Unicorn 执行，`backend_selection_reason` 写明哪个虚拟化后端不可用及原因。显式指定的后端不会被替换：它不可用时即报错。即使在 Windows 上运行，ELF 仍使用 Linux 进程模型。CPU 指令范围与限制见[CPU 执行](cpu-execution.md)。
 
+Linux 配置运行与映像指令集对应的受检用户契约；`execution_contract` 指定其他契约时，会在任何客体代码运行前被拒绝。客体的 `CPUID`、`RDTSC` 和 `RDSSP` 读取[受检用户处理器](cpu-execution.md)，因此 C 库在每个后端上都选择基线 SSE2 路径。
+
 CLI 输出一份 JSON 报告。来宾退出状态为 0 时 CLI 返回 0，其他来宾状态返回 2，执行不完整（包括故障和资源限制）返回 3，设置/API 错误返回 1。实际来宾状态位于 `exit_status`。新增 C 入口 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 接收 session、非空输入路径、明确配置和可选 options JSON。使用 `neverd_free_string` 释放结果；NULL 表示设置失败，可通过 `neverd_last_error` 查询。来宾故障或资源停止会返回报告。session 中已加载的分析映像既非必需，也不会被修改。
 
 ```python
@@ -66,9 +68,11 @@ OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 
 
 静态 PIE 使用不低于 `0x40000000` 的确定性 load bias，并按较大的 `PT_LOAD` 对齐要求递增。所有映射段、入口 PC、`AT_PHDR`/`AT_ENTRY` 共用该 bias；原始 program header 值不变，没有 interpreter 时 `AT_BASE` 为零。映射来源明确为原始文件字节，不使用分析阶段的 pointer fixup；来宾启动代码必须自行完成 relocation 和初始化。Loader 从有界的原始文件记录中解码 `PT_DYNAMIC`，不依赖 section header。若存在，该表必须可读、正确终止且最多 4096 项。拒绝 `PT_INTERP` 和外部 dependency/filter/audit 标签；不会提供 dynamic linker、符号解析器或 constructor runner。
 
-初始栈含对齐的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、页大小和身份值。模型 PID/TID/UID/GID 均为 1000。为保证可复现，`AT_RANDOM` 是输入 SHA-256 的前 16 字节；这是确定性的模型策略，不是加密熵。HWCAP/HWCAP2 均为 0，没有 vDSO。
+初始栈含对齐的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、页大小和身份值。模型 PID/TID/UID/GID 均为 1000。为保证可复现，`AT_RANDOM` 是输入 SHA-256 的前 16 字节；这是确定性的模型策略，不是加密熵。x64 上 `AT_HWCAP` 是受检用户处理器的 CPUID 叶 1 EDX，与 Linux 的报告方式一致；`AT_HWCAP2` 及 AArch64 的值为 0。没有 vDSO。
 
 已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
+
+另外实现了 `set_tid_address`、`set_robust_list`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。`prlimit64` 按 ID 查找任务（否则返回 `ESRCH`），检查资源（16 及以上返回 `EINVAL`），再复制旧限制：`RLIMIT_STACK` 是固定且不会增长的 `stack_size` 映射，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他资源和所有写入限制的请求都会停止。`getrandom` 按 Linux 的方式校验标志，把长度限制在传输上限内，并在复制前检查整个范围；已复制部分之后的故障返回该前缀。其字节来自确定性的模型流：第 N 块是对输入的 SHA-256 加上以 64 位小端整数表示的 N 计算出的 SHA-256。与 `AT_RANDOM` 一样，这是明确可复现的模型熵，不是加密随机数，请求也从不阻塞。参见 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 和[鲁棒链表](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)实现。
 
 静态 `PT_TLS` 模板作为 loader 提供的事实进行验证：仅一个模板，文件／内存范围有界、对齐一致且初始字节可读。来宾启动时分配并初始化 TLS 块，安装 thread pointer；Linux 模型不会虚构 libc 专用 TCB/DTV。这样支持 freestanding 程序中的编译器生成 local-exec TLS。Dynamic TLS 和 OS 线程仍属独立工作。
 
@@ -88,7 +92,7 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略输入或使用空列表时，这个接口仍停在原有的未支持边界；其他未知调用不会变成 ENOSYS。目前仅接受 `pidfd_open`，未知名称、重复项和错误类型均被拒绝。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略输入或使用空列表时，这个接口仍停在原有的未支持边界；其他未知调用不会变成 ENOSYS。接受 `pidfd_open` 和 `rseq`，未知名称、重复项和错误类型均被拒绝。C 库在启动时注册 rseq，收到 ENOSYS 后不使用它继续运行，与未启用 `CONFIG_RSEQ` 的内核上一样。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
 
 显式的 `linux_kernel.gki` 选择 5.10 至 6.18 的已发布 Android common 内核分支。实现的子集包含存活模型进程和显式目录中客户任务的 `pidfd_open`，以及随版本选择的向量导入；它与 `linux_files` 共用描述符表，Bionic 与原始陷阱共用所有权和错误顺序。GKI 不能与 `pidfd_open` 缺失观测同时选择。可选的 `linux_kernel.tasks` 数组为其他存活任务声明封闭的固定目录，例如 `{ "id": 2000, "group_leader": true }`。省略数组时，其他目标的查询仍不支持；空数组只确认正在运行的组首领。目标 PID 不在已声明目录中时返回 ESRCH。目录与优先级观测必须一致，且不能与协作式 Android 客户线程同时使用。Android API 级别不选择内核。参见[已发布 GKI 契约](android-gki-kernels.md)，其中列出八个固定源码版本、描述符行为、测试和剩余范围。
 
@@ -150,6 +154,17 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 {"linux_files":{"files":[
   {"path":"/fixture/data","bytes_hex":"00ff410a805a"}],
   "descriptor_limit":256}}
+```
+
+`stdin_hex` 声明描述符 0 上的管道所含的字节；读完后管道报告文件结束。读取先检查整个用户范围，空请求返回 0，每次最多传输 64 KiB 的默认管道容量。缓冲区完全不可访问时返回 `EFAULT`；只有部分可访问时会停止，因为 Linux 按管道缓冲区计算这类复制，而声明的输入并不确定管道缓冲区的划分。描述符 0 随后与输出流一样，`lseek` 返回 `ESPIPE`。没有 `stdin_hex` 时，读取描述符 0 会停止，而不是编造数据或文件结束。可选的 `stream_metadata` 为 `stdin`、`stdout` 和 `stderr` 提供观测值，格式与 `metadata` 对象相同，且必须描述 pipefs 的 FIFO：模式为带权限位的 `S_IFIFO`，大小和块数为 0，块大小为 4096 字节。`fstat` 和空路径的 `newfstatat` 报告这些值；未声明的流仍会停止。已声明的管道对 `TCGETS`、`TIOCGPGRP` 和 `TIOCGWINSZ` 返回 `ENOTTY`，与 Linux 管道的 ioctl 一致；其他流 ioctl 会停止。输入字节计入目录的字节预算。参见 [Linux 管道实现](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)。
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
 每次打开建立独立游标，所有 guest 线程、Bionic、`syscall` 与原始陷阱共用描述符表；关闭释放最低可用编号。0–2 初始保留 stdin/stdout/stderr，stdin 没有默认内容。支持只读 `open/openat`、`read/close` 和普通 `lseek`，可选 `O_CLOEXEC` 及架构对应的 `O_LARGEFILE`。Bionic 单独处理 errno。读取故障保留已复制前缀，EOF 不探测目标映射；相对路径、目录、写入、链接和未知形式仍不支持。

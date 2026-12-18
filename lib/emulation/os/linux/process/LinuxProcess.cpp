@@ -36,6 +36,11 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   auto Layout = processLayout(*Image);
   if (!Layout)
     return Layout.takeError();
+  const auto Contract = Layout->Architecture == GuestArchitecture::X64
+                            ? ExecutionContract::CheckedUserX64
+                            : ExecutionContract::CheckedUserAArch64;
+  if (Options.Contract && *Options.Contract != Contract)
+    return failure(ProcessContract);
   if (Options.StackSize % Layout->Memory.PageSize ||
       Options.Arguments.size() >
           Options.StackSize / Layout->Calls.info().WordSize ||
@@ -87,9 +92,6 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
       prepareStack(**Space, *Image, *Layout, Options, Path.filename().string());
   if (!SP)
     return SP.takeError();
-  const auto Contract = Layout->Architecture == GuestArchitecture::X64
-                            ? ExecutionContract::CheckedUserX64
-                            : ExecutionContract::CheckedUserAArch64;
   auto Backend = createExecutionBackend(Options.Backend, Contract, *Space,
                                         Layout->Architecture);
   if (!Backend)
@@ -109,7 +111,8 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   auto &CPU = (*Session)->cpu();
   ProcessResult Result{ProcessProfile::LinuxELF64, Layout->Architecture,
                        Backend->Kind, Backend->Reason};
-  LinuxServices Kernel(CPU, Layout->Memory, InitialBreak, Options, Result);
+  LinuxServices Kernel(CPU, Layout->Memory, InitialBreak, Options, Result,
+                       Image->InputFileSHA256);
   if (auto E = Kernel.initializeProc())
     return std::move(E);
   Result.Entry = Result.PC = Plan->Entry;

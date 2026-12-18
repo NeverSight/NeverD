@@ -118,6 +118,15 @@ LinuxFiles::deviceIoctl(uint32_t FD, uint32_t Request, uint64_t Argument,
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  if (const auto *S = std::get_if<Stream>(I->second.get())) {
+    // pipe_ioctl knows no terminal request, so the VFS answers ENOTTY.
+    // Other requests, the generic VFS ones included, remain unmodeled.
+    if (streamMetadata(*S) && (Request == TerminalGetAttributes ||
+                               Request == TerminalGetProcessGroup ||
+                               Request == TerminalGetWindowSize))
+      return std::optional<uint64_t>(uint64_t(0) - NotTerminal);
+    return unsupported(Result, StreamIoctl);
+  }
   auto *Description = std::get_if<OpenDevice>(I->second.get());
   if (!Description)
     return unsupported(Result, DeviceIoctlMissing);

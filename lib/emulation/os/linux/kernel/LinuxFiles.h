@@ -222,6 +222,8 @@ private:
   std::function<std::vector<ProcTask>()> TaskProvider;
   uint32_t CurrentTask = ThreadID;
   uint64_t IoctlTraceBytes = 0;
+  // A pipe's bytes are consumed once for every description that reads it.
+  uint64_t InputConsumed = 0;
   llvm::Expected<std::optional<uint64_t>>
   tracedIoctl(const ProcessServiceEvent &Event, ProcessResult &Result);
   std::vector<std::weak_ptr<LinuxDeviceState>> DeviceDescriptions;
@@ -322,6 +324,11 @@ private:
   renameFile(uint64_t OldAddress, uint64_t NewAddress, ProcessResult &Result);
   llvm::Expected<uint64_t> read(OpenFile &File, uint64_t Address,
                                 uint64_t Size);
+  /// Reads the declared standard input pipe, then end of file.
+  llvm::Expected<std::optional<uint64_t>>
+  readInput(uint64_t Address, uint64_t Size, ProcessResult &Result);
+  /// The declared pipe observation for a standard stream, if any.
+  const LinuxFileMetadata *streamMetadata(Stream S) const;
   uint64_t seek(OpenFile &File, uint64_t Offset, uint32_t Whence);
   llvm::Expected<std::optional<uint64_t>> close(uint32_t FD,
                                                 ProcessResult &Result);

@@ -1,0 +1,32 @@
+//===- LinuxStartupCases.def - C library startup and stdin cases ---------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+// Values linux_startup.c checks: the default stack, the declared descriptor
+// ceiling, the eight input bytes it reads and the random bytes it requests.
+#ifdef NEVERD_STARTUP_VALUE
+NEVERD_STARTUP_VALUE(StackBytes, 1024 * 1024)
+NEVERD_STARTUP_VALUE(DescriptorLimit, 64)
+NEVERD_STARTUP_VALUE(RandomBytes, 64)
+NEVERD_STARTUP_VALUE(PipeMode, 010600)
+NEVERD_STARTUP_VALUE(PipeDevice, 13)
+NEVERD_STARTUP_VALUE(PipeBlockSize, 4096)
+NEVERD_STARTUP_VALUE(PipeInode, 41)
+#endif
+#ifdef NEVERD_STARTUP_TEXT
+NEVERD_STARTUP_TEXT(Input, "abcdefgh")
+NEVERD_STARTUP_TEXT(Vendor, "NeverD Guest")
+NEVERD_STARTUP_TEXT(Name, "startup")
+#endif
+// Modes that stop: undeclared input, an undeclared stream status, a limit
+// write, an undeclared rseq, a non-terminal pipe ioctl and a partly mapped
+// input buffer.
+#ifdef NEVERD_STARTUP_STOP
+NEVERD_STARTUP_STOP('i', "Linux standard input has no explicit input model")
+NEVERD_STARTUP_STOP('f', "Linux file status requires explicit file metadata")
+NEVERD_STARTUP_STOP('w', "setting a Linux resource limit is unmodeled")
+NEVERD_STARTUP_STOP('r', "unsupported Linux system call")
+NEVERD_STARTUP_STOP('t', "Linux standard stream ioctl is unmodeled")
+NEVERD_STARTUP_STOP('p', "partial Linux standard input output fault is unmodeled")
+#endif

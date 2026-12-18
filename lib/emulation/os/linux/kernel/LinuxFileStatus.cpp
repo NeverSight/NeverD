@@ -22,6 +22,12 @@ LinuxFiles::statusDescriptor(uint32_t FD, uint64_t Address,
              : llvm::Expected<std::optional<uint64_t>>(
                    unsupported(Result, FileStatusDirectory));
   }
+  if (const auto *S = std::get_if<Stream>(I->second.get())) {
+    const auto *M = streamMetadata(*S);
+    return M ? status(*M, Address, Result)
+             : llvm::Expected<std::optional<uint64_t>>(
+                   unsupported(Result, FileStatusMissing));
+  }
   const auto *File = std::get_if<OpenFile>(I->second.get());
   if (!File || !File->Metadata)
     return unsupported(Result, FileStatusMissing);

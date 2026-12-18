@@ -106,6 +106,12 @@ struct LinuxProcOptions {
 /// its own cursor; all guest threads share the workload's descriptor table.
 struct LinuxFileOptions {
   std::map<std::string, std::vector<uint8_t>> Files;
+  /// Bytes a pipe on descriptor 0 holds, followed by end of file. Absent input
+  /// is unknown: reading it stops instead of inventing data or end of file.
+  std::optional<std::vector<uint8_t>> StandardInput;
+  /// Optional status observations for the pipes on descriptors 0, 1 and 2.
+  /// Absent metadata is unknown. A declared pipe answers terminal queries.
+  std::map<uint32_t, LinuxFileMetadata> StreamMetadata;
   /// Exclusive descriptor ceiling, including initially reserved 0, 1 and 2.
   /// Also supplies the guest RLIMIT_NOFILE bound for admitted ppoll requests.
   uint32_t DescriptorLimit = 256;

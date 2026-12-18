@@ -125,6 +125,28 @@ NEVERD_LINUX_VALUE(SignalKill, 9)
 NEVERD_LINUX_VALUE(SignalStop, 19)
 NEVERD_LINUX_VALUE(SignalActionSize, 32)
 NEVERD_LINUX_VALUE(SignalMaskSize, 8)
+// struct robust_list_head: next, futex_offset and list_op_pending.
+NEVERD_LINUX_VALUE(RobustListHeadSize, 24)
+// RLIM_NLIMITS, RLIMIT_STACK, RLIMIT_NOFILE and struct rlimit64.
+NEVERD_LINUX_VALUE(ResourceLimitCount, 16)
+NEVERD_LINUX_VALUE(ResourceLimitStack, 3)
+NEVERD_LINUX_VALUE(ResourceLimitFiles, 7)
+NEVERD_LINUX_VALUE(ResourceLimitSize, 16)
+// GRND_NONBLOCK, GRND_RANDOM and GRND_INSECURE.
+NEVERD_LINUX_VALUE(RandomNonBlock, 0x1)
+NEVERD_LINUX_VALUE(RandomBlockingPool, 0x2)
+NEVERD_LINUX_VALUE(RandomInsecure, 0x4)
+// One block of the deterministic getrandom stream: SHA-256 output.
+NEVERD_LINUX_VALUE(RandomBlockSize, 32)
+// PIPE_DEF_BUFFERS pages, and the block size pipefs reports.
+NEVERD_LINUX_VALUE(PipeCapacity, 65536)
+NEVERD_LINUX_VALUE(PipeBlockSize, 4096)
+NEVERD_LINUX_VALUE(FileFIFOMode, 0010000)
+NEVERD_LINUX_VALUE(NotTerminal, 25)
+// TCGETS, TIOCGPGRP and TIOCGWINSZ, shared by x64 and asm-generic ARM64.
+NEVERD_LINUX_VALUE(TerminalGetAttributes, 0x5401)
+NEVERD_LINUX_VALUE(TerminalGetProcessGroup, 0x540f)
+NEVERD_LINUX_VALUE(TerminalGetWindowSize, 0x5413)
 #endif
 #ifdef NEVERD_LINUX_X64_SERVICE
 NEVERD_LINUX_X64_SERVICE(Poll, 7, 3)
@@ -170,7 +192,7 @@ NEVERD_LINUX_AUX(UID, 11, UserID)
 NEVERD_LINUX_AUX(EUID, 12, UserID)
 NEVERD_LINUX_AUX(GID, 13, GroupID)
 NEVERD_LINUX_AUX(EGID, 14, GroupID)
-NEVERD_LINUX_AUX(HWCAP, 16, 0)
+NEVERD_LINUX_AUX(HWCAP, 16, hardwareCapabilities(Layout.Architecture))
 NEVERD_LINUX_AUX(CLKTCK, 17, ClockTicks)
 NEVERD_LINUX_AUX(SECURE, 23, 0)
 NEVERD_LINUX_AUX(RANDOM, 25, RandomAddress)
@@ -241,6 +263,10 @@ NEVERD_LINUX_SERVICE(Munmap, 11, 215, 2)
 NEVERD_LINUX_SERVICE(Madvise, 28, 233, 3)
 NEVERD_LINUX_SERVICE(Brk, 12, 214, 1)
 NEVERD_LINUX_SERVICE(Prctl, 157, 167, 5)
+NEVERD_LINUX_SERVICE(SetTidAddress, 218, 96, 1)
+NEVERD_LINUX_SERVICE(SetRobustList, 273, 99, 2)
+NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
+NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -365,6 +391,24 @@ NEVERD_LINUX_DIAGNOSTIC(FileDirectoryCreation,
                         "Linux memory-file directory creation is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(FileInputStream,
                         "Linux standard input has no explicit input model")
+NEVERD_LINUX_DIAGNOSTIC(FileInputPartialOutput,
+                        "partial Linux standard input output fault is "
+                        "unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(StreamOptions,
+                        "linux_files stream metadata must describe a pipe")
+NEVERD_LINUX_DIAGNOSTIC(StreamIoctl,
+                        "Linux standard stream ioctl is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitWrite,
+                        "setting a Linux resource limit is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitValue,
+                        "Linux resource limit {0} has no modeled value")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitPartialOutput,
+                        "partial Linux resource-limit output fault is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(RandomSource,
+                        "getrandom has no deterministic model entropy source")
+NEVERD_LINUX_DIAGNOSTIC(RobustListExit,
+                        "Linux robust futex list cleanup at task exit is "
+                        "unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(
     FileMetadataOption,
     "linux_files metadata requires bounded regular-file observations")
@@ -426,6 +470,9 @@ NEVERD_LINUX_DIAGNOSTIC(
 NEVERD_LINUX_DIAGNOSTIC(
     String, "process argument or environment string contains a NUL byte")
 NEVERD_LINUX_DIAGNOSTIC(Service, "unsupported Linux system call {0}")
+NEVERD_LINUX_DIAGNOSTIC(ProcessContract,
+                        "the Linux ELF64 process profile runs only the checked "
+                        "user contract of the image's instruction set")
 NEVERD_LINUX_DIAGNOSTIC(
     Trap, "service request does not match the process system-call ABI")
 NEVERD_LINUX_DIAGNOSTIC(Output,

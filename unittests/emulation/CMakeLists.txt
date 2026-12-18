@@ -230,6 +230,7 @@ add_neverd_unittest(NeverDLinuxProcessTests
   LinuxPollTests.cpp
   LinuxReceiveTests.cpp
   LinuxKernelAvailabilityTests.cpp
+  LinuxStartupTests.cpp
   LinuxPIDFDTests.cpp
   LinuxProcessLayoutTests.cpp
   LinuxMemoryTests.cpp
