@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.61"
+  version: "1.62"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show completion review separately from work rounds, expose pauses for repeated evidence and keep goal limits explicit."
+  changelog: "Explain why a goal stopped, keep multiline objectives compact and make the original review selectable."
 ---
 # Qt UI Design
 
@@ -68,6 +68,9 @@ Check a new 256-round goal with the token cap blank and reopen a saved
 requirement, a pause during review and a stalled run. Confirm that the
 review is charged to this round without entering the transcript. Test
 explicit restart at the review limit as well as ordinary edit and resume.
+Renumber identical evidence and check that it still stalls. Distinguish
+a blocked worker from a failed review, and a missing check from a bad
+citation or truncated response. Select and copy the exact note in Details.
 Compare the workbench's main, dialog and floating controls with Harness.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the

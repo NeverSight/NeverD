@@ -962,6 +962,10 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>The budget includes estimates. Check actual usage with the provider.</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>Reviewing completion</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>Unable to start a goal round. Check the model settings.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>The model did not report progress. Check the result before resuming.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>The final submission still has unresolved work. The goal was not completed.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>A review citation does not match the recorded evidence.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>The review did not cover every goal requirement.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>The review did not return a valid verdict.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>The review reached its output limit before returning a verdict.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>The completion review request failed.</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>Review limit reached. Start a new goal to continue.</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>The model tried to report progress twice in one round. The first report was kept.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>This conversation is too short to compact. No model request was sent.</translation>

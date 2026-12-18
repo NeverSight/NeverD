@@ -962,6 +962,10 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>El presupuesto incluye estimaciones. Consulta el uso real con el proveedor.</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>Verificando el resultado</translation>
     </message>
@@ -2276,6 +2280,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>No se puede iniciar la ronda. Revisa la configuración del modelo.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>El modelo no informó del progreso. Revisa el resultado antes de reanudar.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>La entrega final tiene asuntos pendientes. El objetivo no se ha cumplido.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>Una cita de la revisión no coincide con las pruebas registradas.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>La revisión no abarcó todos los requisitos del objetivo.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>La revisión no devolvió un veredicto válido.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>La revisión alcanzó el límite de salida antes de emitir un veredicto.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>Falló la solicitud de revisión de finalización.</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>Se alcanzó el límite de verificaciones. Inicia otro objetivo para continuar.</translation>
     </message>
@@ -2632,6 +2668,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>El modelo intentó informar del progreso dos veces en una ronda. Se conservó el primer informe.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>La conversación es demasiado corta para compactarla. No se envió ninguna solicitud al modelo.</translation>

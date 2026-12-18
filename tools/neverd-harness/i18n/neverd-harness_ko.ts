@@ -962,6 +962,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>예산에는 추정치가 포함됩니다. 실제 사용량은 제공업체에서 확인하세요.</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>완료 여부 검토 중</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>목표 라운드를 시작할 수 없습니다. 모델 설정을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>모델이 진행 상황을 보고하지 않았습니다. 결과를 확인한 후 재개하세요.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>최종 제출에 미해결 항목이 있어 목표가 완료되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>검토에서 인용한 내용이 기록된 근거와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>검토에서 목표의 일부 요건이 누락되었습니다.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>검토에서 유효한 판정이 반환되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>판정을 내리기 전에 검토 출력 한도에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>완료 검토 요청에 실패했습니다.</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>검토 횟수 한도에 도달했습니다. 계속하려면 새 목표를 시작하세요.</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>같은 라운드에서 진행 상황을 두 번 보고하여 중지했습니다. 첫 번째 보고를 유지했습니다.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>

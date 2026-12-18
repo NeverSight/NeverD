@@ -173,8 +173,7 @@ bool HarnessController::runGoalRound(const SessionKey &session) {
                              .arg(goal.Objective, goal.Summary, goal.NextStep);
   if (!beginRequest(session, prompt, {}, true)) {
     goal.Status = "failed";
-    goal.Error =
-        "Unable to start goal round. Check model settings and the run error.";
+    goal.Error = tr("Unable to start a goal round. Check the model settings.");
     QString error;
     if (!goal.save(*project, error, session.Id))
       emit operationError(error);
@@ -227,15 +226,37 @@ void HarnessController::goalRunChanged(const SessionKey &session,
   if (session == activeSession())
     emit goalChanged();
 }
+static QString reviewFailure(const QJsonObject &report) {
+  if (report.contains("reviewError"))
+    return report["reviewError"].toString();
+  const auto issue = report["reviewIssue"].toString();
+  if (issue == "unmatched_quote")
+    return HarnessController::tr(
+        "A review citation does not match the recorded evidence.");
+  if (issue == "missing_item")
+    return HarnessController::tr(
+        "The review did not cover every goal requirement.");
+  if (issue == "invalid_verdict")
+    return HarnessController::tr("The review did not return a valid verdict.");
+  if (issue == "output_limit")
+    return HarnessController::tr(
+        "The review reached its output limit before returning a verdict.");
+  if (issue == "request_failed")
+    return HarnessController::tr("The completion review request failed.");
+  return HarnessController::tr("Completion could not be verified. Check the "
+                               "evidence before resuming.");
+}
 // Only a successful work round reaches this decision. A completion claim
 // never bypasses an unresolved submission or a failed independent review.
 static void applyProgress(GoalState &goal, const QJsonObject &report,
                           bool partial) {
   if (report.isEmpty() || report["status"] == "blocked") {
     goal.Status = "blocked";
+    // A fresh blocker belongs to the worker, not an earlier review.
+    goal.ReviewNote.clear();
     if (report.isEmpty())
-      goal.Error = "The model finished without reporting goal progress. Review "
-                   "before resuming.";
+      goal.Error = HarnessController::tr("The model did not report progress. "
+                                         "Check the result before resuming.");
     return;
   }
 
@@ -247,8 +268,9 @@ static void applyProgress(GoalState &goal, const QJsonObject &report,
     goal.ReviewNote = report["reviewNote"].toString();
     if (partial) {
       goal.Status = "blocked";
-      goal.Error = "The goal was marked complete but its final submission "
-                   "still has unresolved work.";
+      goal.Error =
+          HarnessController::tr("The final submission still has unresolved "
+                                "work. The goal was not completed.");
       return;
     }
     if (verdict == "pass") {
@@ -259,9 +281,7 @@ static void applyProgress(GoalState &goal, const QJsonObject &report,
     if (verdict != "continue") {
       goal.Status = "blocked";
       if (verdict != "blocked")
-        goal.Error = report["reviewError"].toString(
-            HarnessController::tr("Completion could not be verified. Check the "
-                                  "evidence before resuming."));
+        goal.Error = reviewFailure(report);
       return;
     }
     goal.NextStep = goal.ReviewNote;

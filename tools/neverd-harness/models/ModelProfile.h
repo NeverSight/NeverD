@@ -39,6 +39,8 @@ struct ModelProfile {
   QString chatTokenField() const;
   int chatOutputLimit() const;
   void useShortReplyEffort(bool plainChat);
+  // For the tool-free review request, not the worker's conversation.
+  void useGoalReviewEffort();
   // For a request-local copy only, after a plain text output cutoff.
   void useTextContinuationEffort();
   // Store the last resolved limit as well as the choice to follow the server.

@@ -577,6 +577,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                    !ContinuationPrefix.isEmpty()) &&
                   turn.TextOnly && turn.Calls.isEmpty() && turn.Error.isEmpty();
     if (!turn.Error.isEmpty()) {
+      // An unmetered failure can consume the last reservation. Retrying
+      // then only masks the provider failure with a local budget error.
+      if (Budget->LimitReached) {
+        finishModelFailure(turn.Text, turn.Error, turn.OutputLimited);
+        return;
+      }
       if (turn.Transient && TransientRetries < transientRetryLimit()) {
         // The request got no answer and nothing was added to the history,
         // so the same request goes out again. One dropped connection or a
@@ -1285,15 +1291,25 @@ void HarnessLoop::finishText(const QString &text) {
 }
 QString HarnessLoop::submitResult(const plugin::Json &result,
                                   QJsonObject &response) {
-  // Both tools are serial. A final notes update can be consumed immediately
-  // once it has succeeded. New reads still require a model turn to inspect.
+  // A saved note or accepted progress report only acknowledges the model's
+  // own data. New reads still require a model turn to inspect.
   if (NextCall != Calls.size())
     return "Call submit_result last, after the other tools have finished.";
-  for (qsizetype i = 0; i + 1 < Calls.size(); ++i)
+  for (qsizetype i = 0; i + 1 < Calls.size(); ++i) {
+    if (CanReportGoal && Calls[i].Name == "report_goal_progress" &&
+        Results[i].value("accepted").toBool())
+      continue;
     if (Calls[i].Name != "update_evidence_notes" ||
-        !Results[i].value("saved").toBool())
+        !Results[i].value("saved").toBool()) {
+      if (CanReportGoal)
+        return "Review tool results before submitting. Only successful "
+               "evidence "
+               "note updates or an accepted goal report may precede "
+               "submit_result.";
       return "Review tool results before submitting. Only successful evidence "
              "note updates can precede submit_result in the same turn.";
+    }
+  }
 
   auto receipt = NphTools::object(result);
   const auto answer = receipt["answer"].toString().trimmed();
@@ -3617,6 +3633,12 @@ void HarnessLoop::invokeNext() {
     const bool concurrent = !object.isEmpty() || Tools.concurrent(call.Name);
     if (!InFlightCalls.isEmpty() && !concurrent)
       return;
+    if (call.Name == "report_goal_progress" && CanReportGoal &&
+        !CanReportGoal()) {
+      complete({}, tr("The model tried to report progress twice in one round. "
+                      "The first report was kept."));
+      return;
+    }
     if (!audit({{"kind", "tool_request"},
                 {"callId", call.Id},
                 {"tool", call.Name},

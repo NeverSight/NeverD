@@ -23,7 +23,13 @@ Surface {
         RowLayout {
             Layout.fillWidth: true
             Icon { name: strip.goal.reviewing ? "review" : strip.goal.status === "completed" ? "check" : "bookmark"; Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize }
-            Label { textFormat: Text.PlainText; text: strip.goal.objective || ""; color: Theme.text; elide: Text.ElideRight; Layout.fillWidth: true }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText; elide: Text.ElideRight
+                // Keep the work area stable. Details retains the original lines.
+                text: (strip.goal.objective || "").replace(/\s+/g, " ").trim()
+                color: Theme.text
+            }
             ActionButton {
                 objectName: "toggleGoal"
                 text: strip.goal.status === "active" ? qsTr("Pause") : qsTr("Resume")
@@ -54,10 +60,18 @@ Surface {
             elide: Text.ElideRight; Layout.fillWidth: true
         }
         Label {
+            objectName: "goalStopReason"
             Layout.fillWidth: true
-            visible: strip.goal.status === "blocked" && text.length > 0
+            visible: text.length > 0
             textFormat: Text.PlainText; elide: Text.ElideRight
-            text: strip.goal.error || strip.goal.reviewNote || ""
+            text: {
+                const g = strip.goal
+                if (g.status === "budget_exhausted" && g.estimated)
+                    return qsTr("The budget includes estimates. Check actual usage with the provider.")
+                const reason = g.status === "blocked" ? g.error || g.reviewNote || g.summary
+                             : g.status === "failed" ? g.error : ""
+                return (reason || "").replace(/\s+/g, " ").trim()
+            }
             color: Theme.secondary; font.pointSize: Theme.smallPointSize
         }
     }

@@ -962,6 +962,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>تشمل الميزانية قيمًا تقديرية. تحقق من الاستخدام الفعلي لدى المزوّد.</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>جارٍ التحقق من الاكتمال</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>تعذر بدء جولة للهدف. تحقق من إعدادات النموذج.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>لم يبلّغ النموذج عن التقدم. تحقق من النتيجة قبل الاستئناف.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>ما زالت هناك مسائل عالقة في التسليم النهائي. لم يتحقق الهدف.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>أحد اقتباسات المراجعة لا يطابق الأدلة المسجلة.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>لم تشمل المراجعة جميع متطلبات الهدف.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>لم تُرجع المراجعة قرارًا صالحًا.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>بلغت المراجعة حد الإخراج قبل إصدار القرار.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>تعذر إجراء طلب مراجعة الاكتمال.</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>بلغت الحد الأقصى للمراجعات. ابدأ هدفًا جديدًا للمتابعة.</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>حاول النموذج الإبلاغ عن التقدم مرتين في جولة واحدة. تم الاحتفاظ بالتقرير الأول.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>

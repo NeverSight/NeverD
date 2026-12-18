@@ -595,13 +595,32 @@ GoalEditor {
     done["reviewLimitReached"] = true;
     done["reviewCount"] = 3;
     done["reviewLimit"] = 3;
-    done["reviewNote"] = "Need report B";
+    done["reviewNote"] = "<b>Need report B</b>";
     backend->setProperty("goal", done);
     QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
     QTRY_VERIFY(editor->property("opened").toBool());
     const auto *heading = editor->findChild<QQuickItem *>("goalReviewHeading");
     QVERIFY(heading && heading->isVisible());
     QCOMPARE(heading->property("text").toString(), "Completion review · 3/3");
+    auto *note = editor->findChild<QQuickItem *>("goalReviewNote");
+    QVERIFY(note && note->isVisible());
+    QVERIFY(note->property("readOnly").toBool());
+    QVERIFY(note->property("selectByMouse").toBool());
+    QVERIFY(QMetaObject::invokeMethod(note, "selectAll"));
+    QCOMPARE(note->property("selectedText").toString(),
+             done["reviewNote"].toString());
+    // Reaching the review limit must not hide the actual final failure
+    // or repeat the introductory limit message.
+    auto *reason = editor->findChild<QQuickItem *>("goalError");
+    QVERIFY(reason);
+    done["reviewNote"] = "";
+    done["error"] = "Review truncated.";
+    backend->setProperty("goal", done);
+    QVERIFY(reason->isVisible());
+    QCOMPARE(reason->property("text").toString(), "Review truncated.");
+    done["error"] = "Review limit reached. Start a new goal to continue.";
+    backend->setProperty("goal", done);
+    QVERIFY(!reason->isVisible());
     QCOMPARE(submit->property("text").toString(), "Start new goal");
     QVERIFY(!editor->property("editing").toBool());
   }
@@ -654,6 +673,39 @@ GoalStrip {
                                              {"roundLimit", 256}});
     QCOMPARE(strip->property("stateText").toString(), "Reviewing completion");
     QVERIFY(toggle->isEnabled());
+
+    // A worker can stop without invoking a reviewer. Show its reason, even
+    // for a multi-line objective, without growing the strip over the chat.
+    auto goal = backend->property("goal").toMap();
+    goal["reviewing"] = false;
+    goal["status"] = "blocked";
+    goal["summary"] = "Missing quantity.\nSupply the green card.";
+    goal["objective"] = "Check quantities";
+    backend->setProperty("goal", goal);
+    auto *reason = strip->findChild<QQuickItem *>("goalStopReason");
+    QVERIFY(reason && reason->isVisible());
+    QCOMPARE(reason->property("text").toString(),
+             "Missing quantity. Supply the green card.");
+    const auto height = strip->property("implicitHeight").toReal();
+    goal["objective"] = "Check quantities\nCheck dates\nCheck totals";
+    goal["reviewNote"] = "Need more\ncontext.";
+    backend->setProperty("goal", goal);
+    QCOMPARE(reason->property("text").toString(), "Need more context.");
+    QCOMPARE(strip->property("implicitHeight").toReal(), height);
+    goal["error"] = "No new evidence.";
+    backend->setProperty("goal", goal);
+    QCOMPARE(reason->property("text").toString(), "No new evidence.");
+    goal["status"] = "failed";
+    goal["error"] = "Duplicate report.";
+    backend->setProperty("goal", goal);
+    QCOMPARE(reason->property("text").toString(), "Duplicate report.");
+    goal["status"] = "budget_exhausted";
+    goal["estimated"] = true;
+    backend->setProperty("goal", goal);
+    QVERIFY(reason->property("text").toString().contains("estimates"));
+    goal["estimated"] = false;
+    backend->setProperty("goal", goal);
+    QVERIFY(!reason->isVisible());
   }
 
   void contextReviewIsOnDemand() {

@@ -962,6 +962,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>预算统计含估算值，实际用量请以服务商记录为准。</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>正在复核完成情况</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>无法开始这一轮。请检查模型设置。</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>模型未汇报进度。请先核对结果，再继续。</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>最终提交仍有未解决的事项，目标尚未完成。</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>复核引用的内容与已记录的证据不符。</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>复核未覆盖目标的全部要求。</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>复核未返回有效结论。</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>复核在给出结论前已达到输出上限。</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>完成复核请求失败。</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>复核次数已用完。如需继续，请开始新目标。</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>模型在同一轮重复汇报，已停止并保留首次报告。</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>当前对话太短，压缩无法节省空间。未发送模型请求。</translation>

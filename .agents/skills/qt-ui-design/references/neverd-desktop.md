@@ -2092,9 +2092,24 @@ the workbench.
   glyph and **Reviewing completion** until a verdict arrives; use the check
   only after acceptance. Keep **Pause** reachable, including on the last
   round. Meter the review without incrementing the work round.
-- Keep review notes plain and separate from the answer. Do not repeat a
-  missing requirement as both a review note and a next step. Show the
-  no-evidence streak and a reason for stopping. Only offer resume when
+- Keep the objective and stop reason to one line each on the strip. Fold
+  whitespace there only. In Details preserve line breaks, plain text and
+  mouse/keyboard selection for review notes. Test literal angle brackets,
+  right-click Copy and selection contrast on all four surfaces. When several
+  requirements cite the same evidence line, show its exact text once with
+  the corresponding numbers. Do not repeat a missing requirement as both a
+  review note and a next step.
+- Name the actual stop: a request failure, output cutoff, invalid verdict,
+  missing coverage or unmatched citation is not a negative model judgment.
+  For a worker blocker without a review, surface its summary rather than
+  the previous review. Put the explanation before long evidence. Renumber a
+  list without changing its facts and check the no-evidence streak, then
+  change a measured value and check that it clears. A second progress call
+  cannot increment the work round or replace its first valid report. Test
+  two calls in one response as well as separate requests. If a failed
+  request consumes its reservation without a usage receipt, label the
+  estimate and keep the original failure in Details, even on the last review.
+  Do not repeat the review limit message as a separate error. Offer resume when
   possible; distinguish a new goal from extending a budget. Check the third
   missed round, repeated gap, invalid review, review cap and a saved goal
   without review fields. Inspect narrow and mirrored forms with long notes,

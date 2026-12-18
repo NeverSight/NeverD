@@ -2490,11 +2490,20 @@ Before the final answer, the model reports progress through `report_goal_progres
 evidence, and `blocked` records why progress needs attention. A final answer
 by itself does not establish completion.
 
+Only the controller advances the round. A malformed report can be corrected.
+After the first valid report, the tool disappears until the next round.
+Another report in the same round, even in the same response, stops that run
+and preserves the first report. An accepted report may immediately precede
+`submit_result` in one response. This does not waive the final submission
+checks or the independent review.
+
 - **Continuing:** A successful `continue` schedules another round without an
   extra model check. Three consecutive rounds without a new, nonblank evidence
-  line stop automatic continuation. Case, whitespace, line order and changes
-  to the summary or next step do not count. The first new line establishes
-  progress. This is a repetition check, not semantic comparison: rephrased or
+  line stop automatic continuation. Case, whitespace, line order, a leading
+  Markdown list marker and changes to the summary or next step do not count.
+  For example, changing "1. Total: 12" to "2. Total: 12" is not progress.
+  A change to 13 is. The original evidence stays intact for review.
+  This is a repetition check, not semantic comparison: rephrased or
   fabricated evidence can still look new. Explicit resume opens a fresh
   progress window seeded with the most recent report.
 - **Reviewing completion:** Only a successful, non-partial completion candidate
@@ -2502,17 +2511,30 @@ by itself does not establish completion.
   write access are supplied to the reviewer. It receives the objective, the
   report, the preceding evidence, evidence IDs, submitted result and final
   answer. A pass must map every nonblank objective line to quotations from
-  the current evidence or exact observed IDs. Put distinct criteria on
-  separate lines. The host checks coverage and quotations, not the truth of
-  the claims. This is a second inference, not a test run or another provider.
+  the current evidence or exact observed IDs. When the reviewer cites a
+  line number, Harness takes the text directly from that round's evidence.
+  Blank and missing lines are rejected, as are altered quotations. A shared
+  line is shown once with the numbers of all requirements it supports.
+  Put distinct criteria on separate lines. The host checks coverage and
+  quotations, not the truth of the claims. This is a second inference, not
+  a test run or another provider.
+  Each review allows up to 2,048 output tokens including reasoning, subject
+  to the model output limit, remaining context and goal budget. With default
+  effort on the recognized Morph DeepSeek Responses route, the reviewer
+  requests `reasoning.effort: none` to leave room for the verdict. This
+  changes neither the worker's requests nor the saved settings. Other routes
+  and explicit settings keep the existing short-reply policy. Truncation
+  stops the review; it does not cause a retry.
 - **Resolving gaps:** If the reviewer identifies a fixable gap it becomes the
   next step, subject to the same budget and round limit. The same gap twice
   without new evidence stops the loop. A blocker, failed review, malformed
   verdict, unverifiable citation or missing coverage cannot grant completion.
-  Open **Details** to inspect the reason or the evidence cited. Review text
-  is separate from the conversation. A goal allows at most **three review
-  requests** across edits, resumes and restarts. After that, start a new goal
-  explicitly rather than silently resetting the allowance.
+  The goal strip shows the stop reason, including a blocker reported directly
+  by the worker. Open **Details** to inspect the original objective and copy
+  the review note. Review text is separate from the conversation.
+  A goal allows at most **three review requests** across edits, resumes
+  and restarts. After that, start a new goal explicitly rather than silently
+  resetting the allowance.
 
 **Pause** cancels the current task tree and prevents another round. Manual main
 requests also stop automatic continuation. Completion, a blocked/missing progress
@@ -2526,8 +2548,10 @@ tasks, compaction and completion checks. A review is billed to the work round
 that requested it, not another round. This differs from the ring's current-context size.
 Before a request, the runtime reserves estimated input plus permitted output
 and checks the remaining budget if capped. It settles with provider usage when available.
-Missing usage is labelled estimated; interrupted requests conservatively retain
-their reservations rather than resetting the allowance. Actual tokenizer counts
+Missing usage is labelled estimated; failed and interrupted requests without
+metering conservatively retain their reservations rather than resetting the
+allowance. If this exhausts the budget, the strip marks the estimate and
+Details preserves the failure instead of retrying. Actual tokenizer counts
 can differ from the admission estimate, so this is not an exact billing cap.
 Persisted pending reservations are also charged conservatively after interruption.
 Recorded findings and tool receipts remain available for manual review.

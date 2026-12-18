@@ -113,6 +113,9 @@ public:
   /// research step's (model_limits).
   int transientRetryLimit() const;
   int ChatTurnLimitMs = model_limits::kMaxChatTurnMs;
+  // A root goal round accepts one report. Check at dispatch as well as
+  // when advertising tools: one response may contain multiple calls.
+  NphTools::Availability CanReportGoal;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
   // Canonical object ID for an independent read. Empty means a barrier.

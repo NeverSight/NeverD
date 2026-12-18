@@ -962,6 +962,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>Бюджет включает оценки. Проверьте фактический расход у поставщика.</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>Проверка результата</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>Не удалось начать раунд. Проверьте настройки модели.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>Модель не сообщила о ходе работы. Перед продолжением проверьте результат.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>В итоговой работе остались нерешённые вопросы. Цель не достигнута.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>Цитата из проверки не совпадает с зафиксированными данными.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>Проверка охватила не все требования цели.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>Проверка не дала корректного заключения.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>До вынесения решения был исчерпан лимит вывода проверки.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>Не удалось выполнить запрос на проверку завершения.</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>Лимит проверок исчерпан. Задайте новую цель, чтобы продолжить.</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>Модель попыталась дважды сообщить о ходе работы за один раунд. Сохранён первый отчёт.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>

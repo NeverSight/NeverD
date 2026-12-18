@@ -31,6 +31,14 @@ bool deepSeekId(const QString &model) {
   return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
          model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
 }
+bool morphDeepSeekResponses(const ModelProfile &profile) {
+  const auto url = profile.endpoint();
+  return profile.Protocol == ModelProtocol::Responses &&
+         ModelProfile::sameServer(profile.BaseUrl,
+                                  "https://api.morphllm.com") &&
+         url.path() == "/v1/responses" &&
+         modelDefaults(profile.Model, url).DeepSeekFamily;
+}
 } // namespace
 
 QString ModelProfile::protocolName() const {
@@ -145,6 +153,15 @@ void ModelProfile::useShortReplyEffort(bool plainChat) {
     ReasoningEffort = "low";
 }
 
+void ModelProfile::useGoalReviewEffort() {
+  // On this route implicit reasoning can exhaust the entire verdict window.
+  // Use the existing short-reply policy for explicit settings and other routes.
+  if (ReasoningEffort.isEmpty() && morphDeepSeekResponses(*this))
+    ReasoningEffort = "none";
+  else
+    useShortReplyEffort(true);
+}
+
 void ModelProfile::useTextContinuationEffort() {
   // Low effort still competes with public text for the same output window.
   // Only opt into a native switch on routes with a known wire contract.
@@ -152,11 +169,7 @@ void ModelProfile::useTextContinuationEffort() {
     ReasoningEffort = "off";
     return;
   }
-  const auto url = endpoint();
-  if (Protocol == ModelProtocol::Responses &&
-      sameServer(BaseUrl, "https://api.morphllm.com") &&
-      url.path() == "/v1/responses" &&
-      modelDefaults(Model, url).DeepSeekFamily) {
+  if (morphDeepSeekResponses(*this)) {
     ReasoningEffort = "none";
     return;
   }

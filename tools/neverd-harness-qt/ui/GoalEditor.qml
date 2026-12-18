@@ -48,6 +48,7 @@ Dialog {
         ColumnLayout {
             width: parent.width; spacing: 12
             Label {
+                id: goalIntro
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 color: Theme.secondary
@@ -150,6 +151,14 @@ Dialog {
                     text: qsTr("The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server's metering is authoritative. Resuming a goal keeps the budget already used.")
                 }
             }
+            Label {
+                objectName: "goalError"
+                Layout.fillWidth: true
+                visible: text.length > 0 && text !== goalIntro.text
+                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                text: editor.goal.error || ""
+                color: editor.goal.status === "blocked" ? Theme.secondary : Theme.error
+            }
             Rectangle {
                 visible: editor.goal.reviewCount > 0
                 Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine
@@ -170,11 +179,16 @@ Dialog {
                               .arg(editor.goal.reviewLimit || 0)
                 }
             }
-            Label {
+            TextEdit {
+                id: reviewNote
+                objectName: "goalReviewNote"
                 visible: !!editor.goal.reviewNote
                 Layout.fillWidth: true
                 Layout.topMargin: -Theme.spaceTiny
-                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
+                readOnly: true; selectByMouse: true; persistentSelection: true
+                selectionColor: Theme.passageSelection; selectedTextColor: Theme.passageSelectionText
+                ContextMenu.menu: EditMenu { editor: reviewNote }
                 text: editor.goal.reviewNote || ""; color: Theme.secondary
             }
             Label { textFormat: Text.PlainText; visible: !!editor.goal.summary; text: qsTr("Current progress"); color: Theme.text; font.weight: Font.Medium }
@@ -182,13 +196,6 @@ Dialog {
             Label { textFormat: Text.PlainText; visible: !!editor.goal.evidence; text: qsTr("Recorded evidence"); color: Theme.text; font.weight: Font.Medium }
             MarkdownView { visible: !!editor.goal.evidence; source: editor.goal.evidence || ""; Layout.fillWidth: true; onLinkRequested: link => editor.backend.openTextLink(link) }
             Label { textFormat: Text.PlainText; visible: !!editor.goal.nextStep && editor.goal.nextStep !== editor.goal.reviewNote; text: qsTr("Next step: %1").arg(editor.goal.nextStep); color: Theme.secondary; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label {
-                Layout.fillWidth: true
-                visible: !!editor.goal.error && !editor.goal.reviewLimitReached
-                textFormat: Text.PlainText; wrapMode: Text.Wrap
-                text: editor.goal.error || ""
-                color: editor.goal.status === "blocked" ? Theme.secondary : Theme.error
-            }
         }
     }
     footer: RowLayout {

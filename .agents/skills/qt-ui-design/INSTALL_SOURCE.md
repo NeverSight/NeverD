@@ -207,3 +207,8 @@ Harness runs with scripted model replies. The 256-round default, three
 automatic review attempts, evidence quotations and stall indicators describe
 NeverD's own policy, not a reproduction of another client's design. No
 external code or assets were imported.
+
+The 1.62 review uses isolated NeverD goal runs with the configured Morph
+model and reproducible local fixtures. Compact stop reasons, selectable
+review text and the checks for renumbered evidence are NeverD additions.
+No external code or assets were imported.

@@ -962,6 +962,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalStrip</name>
     <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>予算には推定値が含まれます。実際の使用量はプロバイダーで確認してください。</translation>
+    </message>
+    <message>
         <source>Reviewing completion</source>
         <translation>完了を検証中</translation>
     </message>
@@ -2276,6 +2280,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>ラウンドを開始できません。モデル設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>モデルから進捗報告がありません。結果を確認してから再開してください。</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>最終提出には未解決の項目があります。目標は未達成です。</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>確認時の引用が記録済みの根拠と一致しません。</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>目標の要件の一部が確認されていません。</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>有効な判定結果が返されませんでした。</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>判定結果が返される前に確認の出力上限に達しました。</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>完了確認のリクエストに失敗しました。</translation>
+    </message>
+    <message>
         <source>Review limit reached. Start a new goal to continue.</source>
         <translation>検証回数の上限に達しました。続けるには新しい目標を開始してください。</translation>
     </message>
@@ -2632,6 +2668,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>同じラウンドで進捗が再報告されたため、最初の報告を残して停止しました。</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>

@@ -14,6 +14,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QUuid>
 #include <climits>
 #include <cmath>
@@ -26,6 +27,10 @@ bool GoalState::recordEvidence() {
   const auto before = SeenEvidence.size();
   for (const auto &line : QStringView(Evidence).tokenize(u'\n')) {
     auto text = line.toString().simplified().toCaseFolded();
+    // "1. Fact" and "2) Fact" differ only in list formatting. Require a
+    // space after the marker so signs, decimals and versions stay intact.
+    static const QRegularExpression marker(R"(^(?:[-+*]|[0-9]+[.)]) )");
+    text.remove(marker);
     if (!text.isEmpty())
       SeenEvidence.insert(
           QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256));
