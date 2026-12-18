@@ -24,5 +24,7 @@ MenuItem {
     background: Rectangle {
         radius: Theme.toolRadius
         color: item.lit || item.down ? Theme.menuSelection : "transparent"
+        border.width: Theme.highContrast && (item.lit || item.down) ? 1 : 0
+        border.color: Theme.menuSelectionBorder
     }
 }

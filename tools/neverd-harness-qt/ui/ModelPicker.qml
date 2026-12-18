@@ -5,6 +5,8 @@ import NeverD.Harness
 
 Popup {
     id: picker
+    required property bool fetching
+    required property string currentId
     property var models: []
     readonly property var matches: {
         const query = filter.text.trim().toLowerCase()
@@ -13,11 +15,15 @@ Popup {
     }
     signal selected(string modelId, int contextTokens, var capabilities)
 
-    function show(current) {
+    function show() {
         filter.clear()
-        const index = models.findIndex(model => model.id === current)
-        list.currentIndex = Math.max(0, index)
+        highlightCurrent()
         open()
+    }
+    function highlightCurrent() {
+        const index = filter.text.trim() ? 0 : matches.findIndex(model => model.id === currentId)
+        list.currentIndex = Math.max(0, index)
+        if (opened) list.positionViewAtIndex(list.currentIndex, ListView.Contain)
     }
     function choose(index) {
         if (index < 0 || index >= matches.length) return
@@ -44,17 +50,20 @@ Popup {
             Layout.fillWidth: true
             placeholderText: qsTr("Search models")
             Accessible.name: placeholderText
-            onTextChanged: list.currentIndex = 0
             Keys.onDownPressed: list.incrementCurrentIndex()
             Keys.onUpPressed: list.decrementCurrentIndex()
             onAccepted: picker.choose(list.currentIndex)
         }
         ListView {
             id: list
+            objectName: "modelChoices"
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.rowHeight * Math.min(7, Math.max(1, count))
             clip: true
             model: picker.matches
+            // ListView resets its index when it takes the new rows. Select
+            // here, not when the asynchronous result first reaches the popup.
+            onModelChanged: if (picker.visible) picker.highlightCurrent()
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ThemedScrollBar {}
             delegate: ItemDelegate {
@@ -65,6 +74,7 @@ Popup {
                 height: Theme.rowHeight
                 text: modelData.id
                 highlighted: ListView.isCurrentItem
+                Accessible.selected: text === picker.currentId
                 onClicked: picker.choose(index)
                 Accessible.description: family.text
                 contentItem: RowLayout {
@@ -88,6 +98,14 @@ Popup {
                         color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.secondary
                         elide: Text.ElideRight
                     }
+                    Icon {
+                        name: "check"
+                        Layout.preferredWidth: Theme.iconSize
+                        Layout.preferredHeight: Theme.iconSize
+                        opacity: row.text === picker.currentId ? 1 : 0
+                        layer.enabled: opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
+                        color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.menuText
+                    }
                 }
                 ThemedToolTip {
                     visible: row.hovered && (name.truncated || family.truncated)
@@ -96,13 +114,15 @@ Popup {
                 background: Rectangle {
                     radius: Theme.toolRadius
                     color: parent.highlighted || parent.hovered ? Theme.menuSelection : "transparent"
+                    border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
+                    border.color: Theme.menuSelectionBorder
                 }
             }
             Label {
                 anchors.centerIn: parent
                 visible: !list.count
                 textFormat: Text.PlainText
-                text: qsTr("No matching models")
+                text: picker.fetching ? qsTranslate("ModelSettings", "Fetching…") : qsTr("No matching models")
                 color: Theme.secondary
             }
         }

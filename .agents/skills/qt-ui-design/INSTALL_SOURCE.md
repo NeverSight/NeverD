@@ -185,3 +185,12 @@ The 1.58 caption review uses the user's screenshots and local Qt renders
 of the one-line and two-line alternatives. [Codex keyboard shortcuts](https://learn.chatgpt.com/docs/reference/commands)
 informed the previous/next chat gesture. Project scope, draft handling and
 the shared caption geometry are local decisions. No code or assets were imported.
+
+The 1.59 review uses the user's saved-model and goal screenshots and local
+Qt renders. Compare [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/goal/README.md),
+[Claude Code](https://code.claude.com/docs/en/goal),
+[Codex](https://learn.chatgpt.com/docs/config-file/config-reference) and
+[Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/04-slash-commands.md#goal)
+for the distinction between goal continuation and token budgets. The 20-round
+default is NeverD's own, not a shared standard. No external code or assets
+were imported.

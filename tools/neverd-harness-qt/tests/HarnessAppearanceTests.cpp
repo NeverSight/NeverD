@@ -467,7 +467,7 @@ private slots:
   void ordinaryUsageHasNoCeilingAndGoalsShowTheirOwnBudget() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    QCOMPARE(useEnglish(appearance), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/RunBudgetLabel.qml");
@@ -485,8 +485,152 @@ private slots:
     QTRY_VERIFY(item->isVisible());
     QVERIFY(!label->property("text").toString().isEmpty());
     QVERIFY(!label->property("text").toString().contains('/'));
+    label->setProperty(
+        "run", QVariantMap{{"tokens", 100}, {"limit", 0}, {"goal", true}});
+    QVERIFY(label->property("text").toString().startsWith("Goal"));
+    QVERIFY(!label->property("text").toString().contains('/'));
     label->setProperty("run", QVariantMap{{"tokens", 100}, {"limit", 500}});
     QVERIFY(label->property("text").toString().contains('/'));
+  }
+
+  void goalEditorKeepsRoundsIndependentOfTheBudget() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQuickWindow window;
+    window.resize(800, 560);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto path = QFINDTESTDATA("../ui/GoalEditor.qml");
+    QQmlComponent component(&engine);
+    component.setData(R"(
+import QtQuick
+GoalEditor {
+    property int submitted: -1
+    backend: QtObject {
+        property bool running: false
+        property var goal: ({defaultTokenBudget:0, defaultRoundLimit:20})
+        function startGoal(text, tokens, rounds) {
+            submitted = tokens
+            return rounds === 20
+        }
+        function updateGoal(text, tokens, rounds) {
+            submitted = tokens
+            return rounds === 5
+        }
+        function resumeGoal() { return true }
+    }
+}
+)",
+                      QUrl::fromLocalFile(path).resolved(QUrl("GoalTest.qml")));
+    std::unique_ptr<QObject> editor(component.createWithInitialProperties(
+        {{"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(editor, qPrintable(component.errorString()));
+    auto *tokens = editor->findChild<QQuickItem *>("goalTokens");
+    auto *rounds = editor->findChild<QQuickItem *>("goalRounds");
+    auto *submit = editor->findChild<QQuickItem *>("submitGoal");
+    QVERIFY(tokens && rounds && submit);
+    editor->setProperty("initialObjective", "Check the result");
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
+    QTRY_VERIFY(editor->property("opened").toBool());
+    QCOMPARE(tokens->property("text").toString(), "");
+    QCOMPARE(tokens->property("placeholderText").toString(), "Unlimited");
+    QCOMPARE(rounds->property("text").toString(), "20");
+    for (const auto &bad : {"0", "-1", "1.5", "9007199254740992"}) {
+      tokens->setProperty("text", bad);
+      QVERIFY(!submit->isEnabled());
+    }
+    tokens->setProperty("text", "");
+    rounds->setProperty("text", "0");
+    QVERIFY(!submit->isEnabled());
+    rounds->setProperty("text", "20");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QTRY_VERIFY(!editor->property("visible").toBool());
+    QCOMPARE(editor->property("submitted").toInt(), 0);
+
+    auto *backend = editor->property("backend").value<QObject *>();
+    QVERIFY(backend);
+    backend->setProperty("goal", QVariantMap{{"id", "saved"},
+                                             {"objective", "Review"},
+                                             {"status", "paused"},
+                                             {"tokenBudget", 200},
+                                             {"usedTokens", 100},
+                                             {"roundLimit", 5},
+                                             {"rounds", 2}});
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
+    QTRY_VERIFY(editor->property("opened").toBool());
+    QCOMPARE(tokens->property("text").toString(), "200");
+    QCOMPARE(rounds->property("text").toString(), "5");
+    tokens->setProperty("text", "100");
+    QVERIFY(!submit->isEnabled());
+    auto *clear = editor->findChild<QQuickItem *>("clearGoalTokenLimit");
+    QVERIFY(clear && clear->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(clear, "click"));
+    QCOMPARE(tokens->property("text").toString(), "");
+    rounds->setProperty("text", "2");
+    QVERIFY(!submit->isEnabled());
+    rounds->setProperty("text", "5");
+    editor->setProperty("submitted", -1);
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QTRY_VERIFY(!editor->property("visible").toBool());
+    QCOMPARE(editor->property("submitted").toInt(), 0);
+
+    auto done = backend->property("goal").toMap();
+    done["status"] = "completed";
+    done["defaultTokenBudget"] = 0;
+    done["defaultRoundLimit"] = 20;
+    backend->setProperty("goal", done);
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "open"));
+    QTRY_VERIFY(editor->property("opened").toBool());
+    QCOMPARE(tokens->property("text").toString(), "");
+    QCOMPARE(rounds->property("text").toString(), "20");
+  }
+
+  void pausedGoalResumesWithoutACumulativeLimit() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/GoalStrip.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+GoalStrip {
+    property bool resumed: false
+    backend: QtObject {
+        property bool running: false
+        property var goal: ({status:"paused", tokenBudget:0, usedTokens:300,
+                             rounds:1, roundLimit:5})
+        function resumeGoal() { resumed = true }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("GoalStripTest.qml")));
+    std::unique_ptr<QObject> strip(component.create());
+    QVERIFY2(strip, qPrintable(component.errorString()));
+    auto *toggle = strip->findChild<QQuickItem *>("toggleGoal");
+    QVERIFY(toggle);
+    QSignalSpy edit(strip.get(), SIGNAL(editRequested()));
+    QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+    QVERIFY(strip->property("resumed").toBool());
+    QCOMPARE(edit.count(), 0);
+    // A reservation can exhaust a finite budget before the counter reaches it.
+    auto *backend = strip->property("backend").value<QObject *>();
+    QVERIFY(backend);
+    backend->setProperty("goal", QVariantMap{{"status", "budget_exhausted"},
+                                             {"tokenBudget", 400},
+                                             {"usedTokens", 300},
+                                             {"rounds", 1},
+                                             {"roundLimit", 5}});
+    QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+    QCOMPARE(edit.count(), 1);
   }
 
   void contextReviewIsOnDemand() {
@@ -3455,19 +3599,56 @@ ApplicationWindow {
           &window, Qt::LeftButton, {},
           fetch->mapToScene(fetch->boundingRect().center()).toPoint());
     };
-    clickFetch();
+    // A saved model is editable before a list has been fetched. Open from
+    // the field itself; the separate refresh command is not a prerequisite.
+    auto *arrow = page->findChild<QQuickItem *>("chooseModel");
+    QVERIFY(arrow && arrow->isVisible() && arrow->isEnabled());
+    QCOMPARE(backend->property("listTicket").toInt(), 0);
+    const auto clickArrow = [&] {
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          arrow->mapToScene(arrow->boundingRect().center()).toPoint());
+    };
+    clickArrow();
     QTRY_VERIFY(backend->property("listTicket").toInt() > 0);
+    auto *filter = page->findChild<QQuickItem *>("modelFilter");
+    QVERIFY(filter);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_F);
     value("backend.modelListResolved(backend.listTicket, "
           "[{id:'sample'}, {id:'family/second', contextTokens:200000, "
           "capabilities:{max_output_tokens:4096,effort:{supported_levels:"
           "['low','high'],default_level:'high'}}}], '')");
-    auto *filter = page->findChild<QQuickItem *>("modelFilter");
-    QVERIFY(filter);
-    QTRY_VERIFY(filter->hasActiveFocus());
+    QCOMPARE(filter->property("text").toString(), "f");
     QCOMPARE(value("values().model").toString(), "sample");
-    QTest::keyClick(&window, Qt::Key_F);
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_COMPARE(value("values().model").toString(), "family/second");
+    const int ticket = backend->property("listTicket").toInt();
+    QTest::keyClick(&window, Qt::Key_Down, Qt::AltModifier);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QCOMPARE(backend->property("listTicket").toInt(), ticket);
+    auto *choices = page->findChild<QQuickItem *>("modelChoices");
+    QVERIFY(choices);
+    QTRY_COMPARE(choices->property("currentIndex").toInt(), 1);
+    QTest::keyClick(&window, Qt::Key_Up);
+    QTRY_COMPARE(choices->property("currentIndex").toInt(), 0);
+    QCOMPARE(value("values().model").toString(), "family/second");
+    // The dark contrast theme has a transparent menu highlight. Its
+    // outline must follow the keyboard, not the checked (saved) ID.
+    QQmlExpression border(qmlContext(choices), choices,
+                          "currentItem.background.border.width");
+    auto preferences = appearance.preferences();
+    for (const auto *theme : {"light", "hc-light", "hc-dark", "dark"}) {
+      preferences["theme"] = theme;
+      QVERIFY(appearance.save(preferences).isEmpty());
+      QTRY_COMPARE(border.evaluate().toInt(),
+                   appearance.highContrast() ? 1 : 0);
+      QVERIFY(!border.hasError());
+    }
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!filter->hasActiveFocus());
+    QCOMPARE(value("values().model").toString(), "family/second");
     QCOMPARE(value("values().contextTokens").toInt(), 200000);
     QCOMPARE(value("values().capabilities.max_output_tokens").toInt(), 4096);
     QCOMPARE(value("efforts.join(',')").toString(), ",low,high");
@@ -3486,6 +3667,7 @@ ApplicationWindow {
     value("backend.modelListResolved(backend.listTicket, [], 'HTTP 403')");
     QCOMPARE(page->property("listError").toString(), "HTTP 403");
     QCOMPARE(value("values().model").toString(), "family/second");
+    QVERIFY(arrow->isVisible() && arrow->isEnabled());
     QVERIFY(fetch->isEnabled());
     clickFetch();
     QVERIFY(backend->property("listTicket").toInt() > 0);
@@ -3518,11 +3700,14 @@ ApplicationWindow {
     QCOMPARE(value("values().outputTokens").toInt(), 32000);
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     clickFetch();
-    value("backend.modelListResolved(backend.listTicket, "
-          "[{id:'morph-dsv41flash-1214'}], '')");
     QTRY_VERIFY(filter->hasActiveFocus());
+    value("backend.modelListResolved(backend.listTicket, "
+          "[{id:'other'}, {id:'morph-dsv41flash-1214'}], '')");
+    // Refresh must not put Enter on a different ID when the response arrives.
+    QTRY_COMPARE(choices->property("currentIndex").toInt(), 1);
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_VERIFY(!filter->hasActiveFocus());
+    QCOMPARE(value("values().model").toString(), "morph-dsv41flash-1214");
     QCOMPARE(value("values().outputTokens").toInt(), 32000);
     auto *defaults = page->findChild<QQuickItem *>("useModelDefaults");
     QVERIFY(defaults);
@@ -3543,6 +3728,21 @@ ApplicationWindow {
     QVERIFY(backend->property("listTicket").toInt() > 0);
     QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
     QTRY_COMPARE(backend->property("listTicket").toInt(), 0);
+
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "open"));
+    QTRY_VERIFY(arrow->isVisible() && arrow->isEnabled());
+    QCOMPARE(value("values().model").toString(), "sample");
+    clickArrow();
+    QTRY_VERIFY(backend->property("listTicket").toInt() > 0);
+    const int cancelled = backend->property("listTicket").toInt();
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_COMPARE(backend->property("listTicket").toInt(), 0);
+    value(QString("backend.modelListResolved(%1, [{id:'late'}], '')")
+              .arg(cancelled));
+    QVERIFY(!filter->hasActiveFocus());
+    QCOMPARE(value("values().model").toString(), "sample");
+    QVERIFY(QMetaObject::invokeMethod(page.get(), "close"));
 
     // Selection is by wire value, not the index of a provider-specific row.
     value("backend.modelSettings = {protocol:'chat-completions', "

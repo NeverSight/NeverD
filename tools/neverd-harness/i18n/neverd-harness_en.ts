@@ -887,6 +887,10 @@ Analysis revision %3 · %4</translation>
         <translation>Persistent goal</translation>
     </message>
     <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Usage so far: %1 tokens · Rounds: %2</translation>
+    </message>
+    <message>
         <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
         <translation>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</translation>
     </message>
@@ -901,6 +905,18 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Maximum rounds</source>
         <translation>Maximum rounds</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Unlimited</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>Remove token limit</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -988,6 +1004,10 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</translation>
+    </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  Round %2 of %3  ·  %4%5 tokens</translation>
     </message>
 </context>
 <context>
@@ -1941,6 +1961,10 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <translation>Goal budget · %1 / %2 tokens, including cached input</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>Goal usage · %1 tokens, including cached input</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>Question usage · %1 tokens, including cached input</translation>
     </message>
@@ -2380,10 +2404,6 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>Cannot find the NeverD worker or the configured external MCP server.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>Enter a goal and set a positive token budget and round limit.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>

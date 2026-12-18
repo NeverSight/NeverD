@@ -6612,7 +6612,13 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 1);
     QCOMPARE(server.Requests.size(), 2);
   }
+  void persistentGoalContinuesAndCompletes_data() {
+    QTest::addColumn<qint64>("budget");
+    QTest::newRow("finite") << qint64(100000);
+    QTest::newRow("unlimited") << qint64(0);
+  }
   void persistentGoalContinuesAndCompletes() {
+    QFETCH(qint64, budget);
     // Goal rounds have no user message to follow, so their English
     // instructions name the interface language for the reply.
     installTranslations("ja");
@@ -6629,7 +6635,7 @@ private slots:
     QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
                                            false, ""));
     controller.setDraft("unrelated draft");
-    QVERIFY(controller.startGoal("Verify both steps", 100000, 4));
+    QVERIFY(controller.startGoal("Verify both steps", budget, 4));
     QTRY_VERIFY(!server.Requests.isEmpty() || !controller.running());
     QVERIFY2(controller.running(),
              qPrintable(controller.goal()["error"].toString()));
@@ -6651,21 +6657,27 @@ private slots:
                QString::fromUtf8(QJsonDocument(parameters)
                                      .toJson(QJsonDocument::Compact))}}}));
       QTRY_COMPARE(server.Requests.size(), request + 2);
-      server.respond(request + 1,
-                     response(answer(round ? "Completed with evidence"
-                                           : "First step done")));
+      auto result = response(
+          answer(round ? "Completed with evidence" : "First step done"));
+      // Across both rounds the uncapped goal exceeds the old 100k default.
+      if (!budget)
+        result["usage"] =
+            QJsonObject{{"input_tokens", 51000}, {"output_tokens", 7}};
+      server.respond(request + 1, result);
     }
     QTRY_COMPARE(controller.goal()["status"].toString(), "completed");
     for (const int request : {0, 2})
       QVERIFY(server.Requests[request]["instructions"].toString().contains(
           "Japanese"));
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
-    QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 76);
+    const qint64 inputPerRound = budget ? 24 : 51012;
+    QCOMPARE(controller.goal()["usedTokens"].toLongLong(),
+             2 * (inputPerRound + 14));
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     for (int round : {1, 2}) {
       const auto usage =
           controller.messages().at(round).toMap()["turnUsage"].toMap();
-      QCOMPARE(usage["input"].toLongLong(), 24);
+      QCOMPARE(usage["input"].toLongLong(), inputPerRound);
       QCOMPARE(usage["output"].toLongLong(), 14);
     }
     QCOMPARE(controller.draft(), "unrelated draft");
@@ -6707,6 +6719,10 @@ private slots:
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     QCOMPARE(server.Requests.size(), 1);
     QVERIFY(controller.updateGoal("Test pause", 120000, 6));
+    QCOMPARE(controller.goal()["tokenBudget"].toLongLong(), 120000);
+    QVERIFY(!controller.updateGoal("Test pause", -1, 6));
+    QVERIFY(!controller.updateGoal("Test pause", 0, 0));
+    QVERIFY(controller.updateGoal("Test pause", 0, 6));
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), spent);
     QVERIFY(controller.resumeGoal());
     QTRY_COMPARE(server.Requests.size(), 2);
@@ -6738,36 +6754,59 @@ private slots:
     QCOMPARE(server.Requests.size(), 0);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 0);
   }
+  void goalRoundLimitStopsAutomaticContinuation_data() {
+    persistentGoalContinuesAndCompletes_data();
+  }
   void goalRoundLimitStopsAutomaticContinuation() {
+    QFETCH(qint64, budget);
     Server server;
     QTemporaryDir directory;
-    HarnessController controller(directory.filePath("global"));
     QString error;
-    QVERIFY(controller.initialize(error));
-    QVERIFY(controller.createProject("project", directory.filePath("project")));
-    ModelProfile profile;
-    profile.Model = "mock";
-    profile.BaseUrl = server.url();
-    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
-                                           false, ""));
-    QVERIFY(controller.startGoal("Bounded exploration", 100000, 1));
-    QTRY_COMPARE(server.Requests.size(), 1);
-    server.respond(
-        0,
-        response({QJsonObject{
-            {"type", "function_call"},
-            {"call_id", "progress"},
-            {"name", "report_goal_progress"},
-            {"arguments",
-             R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
-    QTRY_COMPARE(server.Requests.size(), 2);
-    server.respond(1, response(answer("More work remains")));
-    QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
-    QVERIFY(!controller.running());
-    QVERIFY(!controller.resumeGoal());
-    QCoreApplication::processEvents();
-    QCOMPARE(server.Requests.size(), 2);
-    QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+    {
+      HarnessController controller(directory.filePath("global"));
+      QVERIFY(controller.initialize(error));
+      QVERIFY(
+          controller.createProject("project", directory.filePath("project")));
+      ModelProfile profile;
+      profile.Model = "mock";
+      profile.BaseUrl = server.url();
+      QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
+                                             "", false, ""));
+      QCOMPARE(controller.goal()["defaultTokenBudget"].toLongLong(), 0);
+      QCOMPARE(controller.goal()["defaultRoundLimit"].toInt(), 20);
+      QVERIFY(!controller.startGoal("Invalid budget", -1, 1));
+      QVERIFY(!controller.startGoal("Overflow", qint64{1} << 53, 1));
+      QVERIFY(!controller.startGoal("Invalid rounds", budget, 0));
+      QVERIFY(controller.startGoal("Bounded exploration", budget, 1));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto usage = controller.contextUsage()["run"].toMap();
+      QVERIFY(usage["goal"].toBool());
+      QCOMPARE(usage["limit"].toLongLong(), budget);
+      server.respond(
+          0,
+          response({QJsonObject{
+              {"type", "function_call"},
+              {"call_id", "progress"},
+              {"name", "report_goal_progress"},
+              {"arguments",
+               R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, response(answer("More work remains")));
+      QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
+      QVERIFY(!controller.running());
+      QVERIFY(!controller.resumeGoal());
+      QCoreApplication::processEvents();
+      QCOMPARE(server.Requests.size(), 2);
+      QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 38);
+      QVERIFY(controller.flush(error));
+    }
+    HarnessController reopened(directory.filePath("global"));
+    QVERIFY(reopened.initialize(error));
+    QCOMPARE(reopened.goal()["status"].toString(), "round_limit");
+    QCOMPARE(reopened.goal()["tokenBudget"].toLongLong(), budget);
+    QCOMPARE(reopened.goal()["usedTokens"].toLongLong(), 38);
+    QVERIFY(!reopened.resumeGoal());
   }
   void interruptedGoalNeedsExplicitResume() {
     QTemporaryDir directory;
@@ -6794,9 +6833,12 @@ private slots:
     QCOMPARE(resumed.PendingTokens, 0);
     QVERIFY(resumed.Estimated);
     QJsonObject malformed = resumed.toJson();
-    malformed["tokenBudget"] = -1;
     const auto path =
         directory.filePath("project/.nd-harness/router/goal.json");
+    malformed.remove("tokenBudget");
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(!GoalState::load(*project, resumed, error));
+    malformed["tokenBudget"] = -1;
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
     QJsonObject untouched;
@@ -9383,6 +9425,137 @@ private slots:
       QVERIFY(!turn.OutputLimited && turn.Calls.isEmpty() &&
               !codec.completed());
     }
+  }
+  void responsesPartBoundaries() {
+    const auto frame = [](int index, const char *value, bool done) {
+      return sseEvent({{"type", done ? "response.output_text.done"
+                                     : "response.output_text.delta"},
+                       {"item_id", "m"},
+                       {"output_index", 0},
+                       {"content_index", index},
+                       {done ? "text" : "delta", value}});
+    };
+    auto item = answer("A").first().toObject();
+    item["id"] = "m";
+    auto parts = item["content"].toArray();
+    parts.append(QJsonObject{{"type", "output_text"}, {"text", "B"}});
+    item["content"] = parts;
+    const auto prefix = frame(0, "A", false) + frame(0, "A", true) +
+                        frame(1, "B", false) + frame(1, "B", true);
+    const auto sealed = sseEvent({{"type", "response.output_item.done"},
+                                  {"output_index", 0},
+                                  {"item", item}});
+    const auto end = sseEvent(
+        {{"type", "response.completed"}, {"response", response({item})}});
+    ProviderCodec valid(ModelProtocol::Responses);
+    QString shown;
+    QVERIFY(valid.feed(prefix + sealed + end + "data: [DONE]\n\n",
+                       [&](auto text) { shown += text; }));
+    QCOMPARE(shown, "AB");
+    QCOMPARE(valid.finish(true, {}).Text, shown);
+    QCOMPARE(valid.streamedBytes(), 2);
+
+    // Equal flattened text does not establish item identity. Neither a
+    // completed tool call nor a second terminal can rescue a contradiction.
+    const QJsonObject call{{"type", "function_call"},
+                           {"call_id", "id"},
+                           {"name", "inspect"},
+                           {"arguments", "{}"}};
+    const auto joined =
+        sseEvent({{"type", "response.completed"},
+                  {"response", response({answer("AB").first(), call})}});
+    item["status"] = "incomplete";
+    const auto unfinished = sseEvent({{"type", "response.output_item.done"},
+                                      {"output_index", 0},
+                                      {"item", item}});
+    for (const auto &tail :
+         {joined, unfinished + end, end + end, frame(1, "B", false) + end}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QVERIFY(!codec.feed(prefix + tail, [](auto) {}));
+      const auto result = codec.finish(true, {});
+      QVERIFY(result.MalformedResponse && !result.OutputLimited &&
+              result.Calls.isEmpty());
+    }
+    for (const auto &role : {"user", "assistant"}) {
+      item["role"] = role;
+      const auto bytes = QJsonDocument(response({call, item})).toJson();
+      ProviderCodec codec(ModelProtocol::Responses);
+      const auto result = codec.finish(false, bytes);
+      QVERIFY(result.MalformedResponse && result.Calls.isEmpty() &&
+              result.Text.isEmpty());
+    }
+  }
+  void responsesPartialMessageRole() {
+    for (const auto &role :
+         {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null),
+          QJsonValue("user")}) {
+      auto item = answer("draft").first().toObject();
+      item["role"] = role;
+      auto final = response({item});
+      ProviderCodec complete(ModelProtocol::Responses);
+      QVERIFY(complete.finish(false, QJsonDocument(final).toJson())
+                  .MalformedResponse);
+      final["status"] = "incomplete";
+      final["incomplete_details"] =
+          QJsonObject{{"reason", "max_output_tokens"}};
+      ProviderCodec partial(ModelProtocol::Responses);
+      QVERIFY(!partial.feed(
+          sseEvent({{"type", "response.incomplete"}, {"response", final}}),
+          [](auto) {}));
+      const auto stopped = partial.finish(true, {});
+      QCOMPARE(stopped.OutputLimited, role.isUndefined());
+      QCOMPARE(stopped.MalformedResponse, !role.isUndefined());
+      QCOMPARE(stopped.Text, role.isUndefined() ? QString("draft") : QString{});
+      QVERIFY(stopped.Calls.isEmpty());
+    }
+  }
+  void responsesStreamByteLimits() {
+    const auto ignore = [](auto) {};
+    ProviderCodec event(ModelProtocol::Responses);
+    const auto half =
+        "data: " + QByteArray(model_limits::kMaxEventBytes / 2, 'x') + "\n";
+    QVERIFY(event.feed(half, ignore));
+    QVERIFY(!event.feed(half, ignore));
+    QCOMPARE(event.exceededLimit(), model_limits::kMaxEventBytes);
+
+    const auto frame = [](const QString &type, const QString &value) {
+      return sseEvent({{"type", type}, {"delta", value}});
+    };
+    const auto block =
+        frame("response.reasoning_text.delta", QString(1024 * 1024, 'x'));
+    for (const auto &last :
+         {frame("response.output_text.delta", "x"),
+          frame("response.function_call_arguments.delta", "{"),
+          sseEvent({{"type", "response.completed"},
+                    {"response", response(answer("x"))}})}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      for (int i = 0; i < model_limits::kMaxResponseBytes / (1024 * 1024); ++i)
+        QVERIFY(codec.feed(block, ignore));
+      QCOMPARE(codec.streamedBytes(), model_limits::kMaxResponseBytes);
+      QString visible;
+      QVERIFY(!codec.feed(last, [&](auto text) { visible += text; }));
+      QCOMPARE(codec.exceededLimit(), model_limits::kMaxResponseBytes);
+      QVERIFY(visible.isEmpty() && !codec.completed());
+    }
+
+    // Idle traffic cannot impersonate output or consume the long-stream
+    // allowance. Genuine output resets the stall counter, never the wire cap.
+    const QByteArray comment = ":" + QByteArray(1024 * 1024 - 2, ' ') + "\n";
+    ProviderCodec idle(ModelProtocol::Responses);
+    for (qint64 n = 0; n < model_limits::kMaxResponseBytes; n += comment.size())
+      QVERIFY(idle.feed(comment, ignore));
+    QVERIFY(!idle.feed(frame("response.output_text.delta", ""), ignore));
+    QCOMPARE(idle.exceededLimit(), model_limits::kMaxResponseBytes);
+    QCOMPARE(idle.progressEvents(), 0);
+    ProviderCodec wire(ModelProtocol::Responses);
+    const auto pulse = frame("response.reasoning_text.delta", "x");
+    const auto padding =
+        comment.left(comment.size() - pulse.size() - 1) + "\n" + pulse;
+    for (qint64 n = 0; n < model_limits::kMaxChatStreamBytes;
+         n += padding.size())
+      QVERIFY(wire.feed(padding, ignore));
+    QVERIFY(!wire.feed("\n", ignore));
+    QCOMPARE(wire.exceededLimit(), model_limits::kMaxChatStreamBytes);
   }
   void chatStreamByteLimits() {
     const auto ignore = [](auto) {};

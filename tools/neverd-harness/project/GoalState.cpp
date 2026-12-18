@@ -8,6 +8,8 @@
 //===----------------------------------------------------------------------===//
 #include "GoalState.h"
 
+#include "Config.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -79,7 +81,7 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
     const auto raw = value[key];
     const double n = raw.toDouble(-1);
     if (!raw.isDouble() || !std::isfinite(n) || n < 0 || std::floor(n) != n ||
-        n > 9007199254740991.0)
+        n > kMaxGoalCounter)
       return false;
     out = qint64(n);
     return true;
@@ -89,8 +91,8 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
       !number("usedTokens", candidate.UsedTokens) ||
       !number("pendingTokens", candidate.PendingTokens) ||
       !number("rounds", rounds) || !number("roundLimit", limit) ||
-      rounds > INT_MAX || limit > INT_MAX || candidate.TokenBudget == 0 ||
-      limit == 0 || !value["estimated"].isBool())
+      rounds > INT_MAX || limit > INT_MAX || limit == 0 ||
+      !value["estimated"].isBool())
     return invalid();
   candidate.Rounds = int(rounds);
   candidate.RoundLimit = int(limit);

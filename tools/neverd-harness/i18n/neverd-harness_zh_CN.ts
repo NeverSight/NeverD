@@ -887,6 +887,10 @@ Analysis revision %3 · %4</source>
         <translation>持续目标</translation>
     </message>
     <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>已用 %1 tokens · 已推进 %2 轮</translation>
+    </message>
+    <message>
         <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
         <translation>让 Harness 围绕一个目标持续推进，直到完成、暂停或达到上限。</translation>
     </message>
@@ -901,6 +905,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>最多推进轮数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>取消 token 上限</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>预算留空时不限累计用量。每轮可能发起多次请求，仍适用服务商的用量限制和计费规则。</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -988,6 +1004,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  第 %2 / %3 轮  ·  %4%5 / %6 tokens</translation>
+    </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  第 %2 / %3 轮  ·  %4%5 tokens</translation>
     </message>
 </context>
 <context>
@@ -1941,6 +1961,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>目标累计用量 · %1 / %2 tokens（含缓存输入）</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>目标累计用量 · %1 tokens（含缓存输入）</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>本次提问累计用量 · %1 tokens（含缓存输入）</translation>
     </message>
@@ -2380,10 +2404,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>找不到 NeverD 工作进程或配置的外部 MCP 服务程序。</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>请填写目标，并设置正数的 token 预算与轮次上限。</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>

@@ -79,7 +79,12 @@ Dialog {
     function fetchModels() {
         invalidateModels()
         fetchingModels = true
+        picker.show()
         backend.requestModelList(listId, serverSettings(), secret.text, removeKey.checked)
+    }
+    function chooseModel() {
+        if (picker.models.length) picker.show()
+        else fetchModels()
     }
     function useDefaults() {
         usingDefaults = defaults.known
@@ -172,10 +177,8 @@ Dialog {
             if (requestId !== dialog.listId || !dialog.fetchingModels || !dialog.visible) return
             dialog.fetchingModels = false
             dialog.listError = error
-            if (models.length) {
-                picker.models = models
-                picker.show(modelName.text.trim())
-            }
+            if (error && !models.length) picker.close()
+            else picker.models = models
         }
         function onModelContextResolved(requestId, tokens, error, caps) {
             if (requestId !== dialog.lookupId || !dialog.checkingLimit || !dialog.visible) return
@@ -274,9 +277,13 @@ Dialog {
                     Accessible.name: modelLabel.text
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    rightPadding: openPicker.visible && !mirrored ? openPicker.width + 4 : 10
-                    leftPadding: openPicker.visible && mirrored ? openPicker.width + 4 : 10
+                    rightPadding: !mirrored ? openPicker.width + 4 : 10
+                    leftPadding: mirrored ? openPicker.width + 4 : 10
                     placeholderText: qsTr("Model ID used by the server")
+                    Keys.onDownPressed: event => {
+                        event.accepted = openPicker.enabled
+                        if (event.accepted) dialog.chooseModel()
+                    }
                     onTextEdited: {
                         if (dialog.fetchingModels) dialog.invalidateModels()
                         dialog.listError = ""
@@ -286,24 +293,30 @@ Dialog {
                     onEditingFinished: dialog.checkLimit()
                     ActionButton {
                         id: openPicker
-                        visible: picker.models.length > 0
+                        objectName: "chooseModel"
+                        enabled: refreshModels.enabled
+                        checked: picker.visible
                         x: mirrored ? 1 : parent.width - width - 1
                         anchors.verticalCenter: parent.verticalCenter
                         glyph: "chevron_down"
                         hint: qsTr("Choose a model")
-                        onClicked: picker.show(modelName.text.trim())
+                        onClicked: dialog.chooseModel()
                     }
                 }
                 ActionButton {
+                    id: refreshModels
                     objectName: "fetchModels"
                     glyph: "refresh"
-                    text: dialog.fetchingModels ? qsTr("Fetching…") : qsTr("Fetch models")
+                    text: qsTr("Fetch models")
                     enabled: !dialog.fetchingModels && !dialog.backend.credentialBusy && !!endpoint.text.trim()
                     onClicked: dialog.fetchModels()
                 }
                 ModelPicker {
                     id: picker
                     parent: modelRow
+                    fetching: dialog.fetchingModels
+                    currentId: modelName.text.trim()
+                    onClosed: if (dialog.fetchingModels) dialog.invalidateModels()
                     onSelected: (modelId, tokens, caps) => {
                         // An ID-only list must not forget a lower limit already
                         // reported for this model on this server.

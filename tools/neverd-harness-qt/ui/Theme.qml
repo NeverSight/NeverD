@@ -147,6 +147,7 @@ QtObject {
     readonly property color menu: chrome("Menu")
     readonly property color menuText: chrome("MenuText")
     readonly property color menuSelection: chrome("MenuSelection")
+    readonly property color menuSelectionBorder: chrome("MenuSelectionBorder")
     readonly property color menuSelectionText: chrome("MenuSelectionText")
     readonly property color menuSeparator: chrome("MenuSeparator")
     readonly property color scrollbar: chrome("ScrollbarSlider")

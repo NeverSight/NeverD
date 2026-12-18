@@ -95,8 +95,9 @@ public:
 
 private:
   bool exceed(qint64 limit);
-  bool inconsistentStream();
-  bool matchesPublicText(const QJsonObject &response) const;
+  bool inconsistentStream(const char *reason = "event order");
+  bool publicPart(const QJsonObject &event, const QJsonValue &text, bool done);
+  bool matchesPublicText(const QJsonObject &response);
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
@@ -104,6 +105,15 @@ private:
   QString Error, StopReason;
   QJsonObject Final, Usage;
   QString Text, Reasoning;
+  // Only public text, in display order. Never allocate by a wire index.
+  struct ResponsePart {
+    int Output, Content;
+    QString Item, Value;
+    bool Done;
+  };
+  QList<ResponsePart> Parts;
+  bool IncompleteItem = false;
+  qint64 IdleBytes = 0;
   qint64 LastSequence = -1;
   QMap<int, QJsonObject> Blocks;
   QMap<int, QString> Arguments;
@@ -113,7 +123,7 @@ private:
   bool MalformedResponse = false;
   bool ProviderFailed = false;
   quint64 ProgressEvents = 0, KeepAlives = 0;
-  qint64 WireBytes = 0, StreamedBytes = 0, ChatBytes = 0, ExceededLimit = 0;
+  qint64 WireBytes = 0, StreamedBytes = 0, DecodedBytes = 0, ExceededLimit = 0;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_MODELS_PROVIDERCODEC_H

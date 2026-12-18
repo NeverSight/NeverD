@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.58"
+  version: "1.59"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Match caption controls across Widgets and Quick, simplify the Harness heading and check keyboard switching between project chats."
+  changelog: "Keep the model picker discoverable on reopen and distinguish unlimited goal usage from the round limit."
 ---
 # Qt UI Design
 
@@ -57,6 +57,9 @@ projects with a draft focused, the other pane open and a long title.
 Check the one-line brand and compare the bookmark with the folder at
 ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
 project conversations with the sidebar hidden and verify each draft.
+Reopen model settings with a saved ID but no fetched list. Check the
+arrow, Down, type-ahead and Escape during loading. Start a goal without
+a token cap, then edit a capped goal and verify metering, rounds and resume.
 Compare the workbench's main, dialog and floating controls with Harness.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the

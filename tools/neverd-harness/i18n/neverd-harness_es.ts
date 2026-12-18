@@ -887,6 +887,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Objetivo persistente</translation>
     </message>
     <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Consumo hasta ahora: %1 tokens · Rondas: %2</translation>
+    </message>
+    <message>
         <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
         <translation>NeverD Harness sigue trabajando en un objetivo hasta que se completa, se pausa o alcanza un límite.</translation>
     </message>
@@ -901,6 +905,18 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Maximum rounds</source>
         <translation>Número máximo de rondas</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Sin límite</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>Quitar el límite de tokens</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Deja el presupuesto en blanco para no limitar los tokens. Cada ronda puede incluir varias solicitudes. Se siguen aplicando los límites y las tarifas del proveedor.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -988,6 +1004,10 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  Ronda %2 de %3  ·  %4%5 / %6 tokens</translation>
+    </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  Ronda %2 de %3  ·  %4%5 tokens</translation>
     </message>
 </context>
 <context>
@@ -1941,6 +1961,10 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
         <translation>Presupuesto del objetivo · %1 / %2 tokens, incluidas las entradas en caché</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>Consumo del objetivo · %1 tokens, incluidas las entradas en caché</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>Consumo de la pregunta · %1 tokens, incluidas las entradas en caché</translation>
     </message>
@@ -2380,10 +2404,6 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>No se encuentra el proceso de trabajo de NeverD o el servidor MCP externo configurado.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>Introduzca un objetivo y establezca un presupuesto de tokens y un límite de rondas positivos.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>

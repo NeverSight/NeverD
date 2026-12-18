@@ -42,6 +42,25 @@ bool serviceInterruption(ModelProtocol protocol, const QJsonObject &error) {
          (type.isUndefined() || type == "server_error" ||
           (protocol == ModelProtocol::Responses && type == "error"));
 }
+// A terminal message is never a user instruction. Some compatible routes
+// omit the item status; an explicit status must agree with the envelope.
+bool validMessage(const QJsonObject &item, bool incomplete) {
+  const auto status = item["status"];
+  const auto role = item["role"];
+  // A cut-off item can end before the gateway supplies a role. Keep
+  // its draft, but never accept a different role or promote it to success.
+  if ((role != "assistant" && !(incomplete && role.isUndefined())) ||
+      !item["content"].isArray() ||
+      !(status.isUndefined() || status == "completed" ||
+        (incomplete && status == "incomplete")))
+    return false;
+  for (const auto &part : item["content"].toArray()) {
+    const auto block = part.toObject();
+    if (block["type"] == "output_text" && !block["text"].isString())
+      return false;
+  }
+  return true;
+}
 bool textResponseItem(const QJsonObject &item) {
   if (item["type"] == "reasoning")
     return true;
@@ -217,9 +236,10 @@ bool ProviderCodec::feed(const QByteArray &bytes,
                          const std::function<void(QString)> &delta) {
   if (Completed || !Error.isEmpty())
     return Error.isEmpty();
-  const auto limit = Protocol == ModelProtocol::ChatCompletions
-                         ? model_limits::kMaxChatStreamBytes
-                         : model_limits::kMaxResponseBytes;
+  const bool responses = Protocol == ModelProtocol::Responses;
+  const auto limit = Protocol == ModelProtocol::Messages
+                         ? model_limits::kMaxResponseBytes
+                         : model_limits::kMaxChatStreamBytes;
   if (bytes.size() > limit - WireBytes)
     return exceed(limit);
   WireBytes += bytes.size();
@@ -230,6 +250,10 @@ bool ProviderCodec::feed(const QByteArray &bytes,
       return exceed(model_limits::kMaxEventBytes);
     if (end < 0)
       break;
+    // Bound stalls independently of framing around useful deltas. Neither
+    // comments nor empty events count as inference progress.
+    if (responses && (IdleBytes += end + 1) > model_limits::kMaxResponseBytes)
+      return exceed(model_limits::kMaxResponseBytes);
     QByteArray line = Buffer.left(end);
     Buffer.remove(0, end + 1);
     if (line.endsWith('\r'))
@@ -237,16 +261,16 @@ bool ProviderCodec::feed(const QByteArray &bytes,
     if (line.isEmpty()) {
       if (!EventData.isEmpty()) {
         EventData.chop(1);
-        if (LastSequence >= 0 && (Completed || !StopReason.isEmpty())) {
+        if (responses && (Completed || !StopReason.isEmpty())) {
           // Reject contradictory terminal frames already in this read, but
           // tolerate a gateway's trailing compatibility marker.
           if (EventData != "[DONE]")
             return inconsistentStream();
         } else if (!event(EventData, delta) &&
-                   (LastSequence < 0 || StopReason.isEmpty()))
+                   (!responses || StopReason.isEmpty()))
           return false;
         EventData.clear();
-        if (Completed && LastSequence < 0)
+        if (Completed && !responses)
           return true;
       }
     } else if (line == ": keep-alive") {
@@ -264,8 +288,12 @@ bool ProviderCodec::feed(const QByteArray &bytes,
   return Error.isEmpty();
 }
 
-bool ProviderCodec::inconsistentStream() {
-  Error = "Inconsistent response stream; no tool calls were executed.";
+bool ProviderCodec::inconsistentStream(const char *reason) {
+  if (ExceededLimit)
+    return false;
+  Error =
+      QString("Inconsistent response stream (%1); no tool calls were executed.")
+          .arg(reason);
   MalformedResponse = true;
   Completed = false;
   StopReason.clear();
@@ -273,32 +301,118 @@ bool ProviderCodec::inconsistentStream() {
   return false;
 }
 
-bool ProviderCodec::matchesPublicText(const QJsonObject &response) const {
-  // Terminal-only replies are legal. Some gateways also omit unfinished
-  // public items from a length stop. Never replace a visible draft by a
-  // different final message, or reinterpret a conflict as a length stop.
-  if (Text.isEmpty() || NonTextOutput)
-    return true;
-  qsizetype matched = 0;
-  for (const auto &item : response["output"].toArray()) {
-    const auto block = item.toObject();
-    if (block["type"] != "message")
-      continue;
-    for (const auto &part : block["content"].toArray()) {
-      const auto content = part.toObject();
-      if (content["type"] != "output_text")
-        continue;
-      const auto text = content["text"].toString();
-      // A gateway can deliver the suffix only in the terminal snapshot.
-      const auto overlap = std::min(Text.size() - matched, text.size());
-      if (QStringView(Text).sliced(matched, overlap) !=
-          QStringView(text).first(overlap))
+bool ProviderCodec::publicPart(const QJsonObject &event, const QJsonValue &text,
+                               bool done) {
+  const auto index = [](const QJsonValue &v) {
+    if (v.isUndefined())
+      return -1;
+    const auto n = v.toInt(-1);
+    return n >= 0 ? n : -2;
+  };
+  const int output = index(event["output_index"]);
+  const int content = index(event["content_index"]);
+  const auto id = event["item_id"];
+  if (!text.isString() || output < -1 || content < -1 ||
+      (!id.isUndefined() && !id.isString()))
+    return false;
+  const auto item = id.toString();
+  // Anonymous gateways send a single stream of text. Bind coordinates as
+  // soon as they appear, without inferring missing sequence numbers.
+  if (Parts.isEmpty() ||
+      (Parts.last().Output >= 0 && output > Parts.last().Output) ||
+      (Parts.last().Content >= 0 && content > Parts.last().Content))
+    Parts.append({output, content, item, {}, false});
+  // output_item.done repeats all parts, not just the last one. Revisit
+  // only sealed parts of this item; deltas cannot move the cursor back.
+  auto at = Parts.size() - 1;
+  if (done && content >= 0 && content < Parts.last().Content &&
+      output == Parts.last().Output) {
+    at -= Parts.last().Content - content;
+    if (at < 0 || !Parts.at(at).Done)
+      return false;
+  }
+  auto &part = Parts[at];
+  if (part.Output < 0)
+    part.Output = output;
+  if (part.Content < 0)
+    part.Content = content;
+  if (part.Item.isEmpty())
+    part.Item = item;
+  if ((output >= 0 && part.Output != output) ||
+      (content >= 0 && part.Content != content) ||
+      (!item.isEmpty() && part.Item != item))
+    return false;
+  const auto value = text.toString();
+  if (part.Done)
+    return done && value == part.Value;
+  if (done) {
+    if (!value.startsWith(part.Value))
+      return false;
+    DecodedBytes += value.mid(part.Value.size()).toUtf8().size();
+    if (DecodedBytes > model_limits::kMaxResponseBytes)
+      return exceed(model_limits::kMaxResponseBytes);
+    part.Value = value;
+    part.Done = true;
+  } else {
+    part.Value += value;
+  }
+  return true;
+}
+
+bool ProviderCodec::matchesPublicText(const QJsonObject &response) {
+  const bool incomplete = response["status"] == "incomplete";
+  if (!incomplete && IncompleteItem)
+    return false;
+  auto decoded = DecodedBytes;
+  qsizetype next = 0;
+  bool call = false;
+  const auto output = response["output"].toArray();
+  for (qsizetype i = 0; i < output.size(); ++i) {
+    const auto item = output.at(i).toObject();
+    if (item["type"] == "function_call") {
+      if (!incomplete && item.contains("status") &&
+          item["status"] != "completed")
         return false;
-      matched += overlap;
+      call = true;
+    }
+    if (item["type"] != "message")
+      continue;
+    if (!validMessage(item, incomplete))
+      return false;
+    const auto content = item["content"].toArray();
+    for (qsizetype j = 0; j < content.size(); ++j) {
+      const auto block = content.at(j).toObject();
+      if (block["type"] != "output_text")
+        continue;
+      const auto text = block["text"].toString();
+      const auto seen = next < Parts.size() ? Parts.at(next).Value.size() : 0;
+      if (text.size() > seen) {
+        decoded += text.mid(seen).toUtf8().size();
+        if (decoded > model_limits::kMaxResponseBytes)
+          return exceed(model_limits::kMaxResponseBytes);
+      }
+      if (next == Parts.size())
+        continue;
+      const auto &part = Parts.at(next++);
+      // A gateway may deliver the last suffix only in the terminal copy.
+      // Once a part is sealed its entire value must agree, not just a prefix.
+      if ((part.Output >= 0 && i != part.Output) ||
+          (part.Content >= 0 && j != part.Content) ||
+          (!part.Item.isEmpty() && item.contains("id") &&
+           item["id"] != part.Item) ||
+          (part.Done || next < Parts.size() ? text != part.Value
+                                            : !text.startsWith(part.Value)))
+        return false;
     }
   }
-  return matched == Text.size() ||
-         (!matched && response["status"] == "incomplete");
+  // A length stop may omit the unfinished draft. A native tool turn can
+  // have unnumbered progress prose but no final message at all.
+  if (next == Parts.size())
+    return true;
+  const bool progress = call && LastSequence < 0 && Parts.size() == 1 &&
+                        Parts.first().Output < 0 && Parts.first().Content < 0 &&
+                        Parts.first().Item.isEmpty() && !Parts.first().Done;
+  return !next && (incomplete || progress);
 }
 
 bool ProviderCodec::event(const QByteArray &data,
@@ -332,6 +446,8 @@ bool ProviderCodec::event(const QByteArray &data,
         (LastSequence >= 0 && (n <= LastSequence || n - LastSequence != 1)))
       return inconsistentStream();
     LastSequence = n;
+  }
+  if (Protocol == ModelProtocol::Responses) {
     if (type == "response.completed" || type == "response.incomplete" ||
         type == "response.failed") {
       const auto response = obj["response"].toObject();
@@ -339,9 +455,11 @@ bool ProviderCodec::event(const QByteArray &data,
       if (type != "response." + response["status"].toString() ||
           (type == "response.completed" &&
            response["incomplete_details"].isObject()) ||
-          (type != "response.failed" &&
-           (response["error"].isObject() || !matchesPublicText(response))))
-        return inconsistentStream();
+          (type != "response.failed" && response.contains("error") &&
+           !response["error"].isNull()))
+        return inconsistentStream("terminal status");
+      if (type != "response.failed" && !matchesPublicText(response))
+        return inconsistentStream("terminal status, role or text");
     }
   }
   if (obj.contains("error")) {
@@ -361,21 +479,48 @@ bool ProviderCodec::event(const QByteArray &data,
           type == "response.output_item.done") &&
          !textResponseItem(obj["item"].toObject())))
       NonTextOutput = true;
-    if (type.endsWith(".delta") && !obj["delta"].toString().isEmpty())
-      ++ProgressEvents;
-    // Count decoded model output, excluding SSE framing, signatures and the
-    // final copy of the answer. A stream event can contain many tokens.
-    if (type == "response.output_text.delta" ||
-        type == "response.function_call_arguments.delta" ||
-        type == "response.reasoning_summary_text.delta" ||
-        type == "response.reasoning_text.delta" ||
-        type == "response.custom_tool_call_input.delta")
-      StreamedBytes += obj["delta"].toString().toUtf8().size();
+    // Count each decoded delta once, never the repeated done/terminal
+    // snapshots. Check before retaining or publishing any public bytes.
+    if (type.endsWith(".delta")) {
+      const auto bytes = obj["delta"].toString().toUtf8().size();
+      DecodedBytes += bytes;
+      if (DecodedBytes > model_limits::kMaxResponseBytes)
+        return exceed(model_limits::kMaxResponseBytes);
+      if (bytes) {
+        StreamedBytes += bytes;
+        IdleBytes = 0;
+        ++ProgressEvents;
+      }
+    }
     if (type == "response.output_text.delta") {
-      const auto part = obj["delta"].toString();
-      if (LastSequence >= 0)
-        Text += part;
-      delta(part);
+      if (!publicPart(obj, obj["delta"], false))
+        return inconsistentStream("text delta");
+      delta(obj["delta"].toString());
+    } else if (type == "response.output_text.done" ||
+               (type == "response.content_part.done" &&
+                obj["part"].toObject()["type"] == "output_text")) {
+      const auto text = type == "response.output_text.done"
+                            ? obj["text"]
+                            : obj["part"].toObject()["text"];
+      if (!publicPart(obj, text, true))
+        return inconsistentStream("text completion");
+    } else if (type == "response.output_item.done" &&
+               obj["item"].toObject()["type"] == "message") {
+      const auto item = obj["item"].toObject();
+      if (!validMessage(item, true))
+        return inconsistentStream("message completion");
+      IncompleteItem |= item["status"] == "incomplete";
+      const auto content = item["content"].toArray();
+      for (qsizetype j = 0; j < content.size(); ++j) {
+        const auto part = content.at(j).toObject();
+        if (part["type"] != "output_text")
+          continue;
+        const QJsonObject coordinates{{"item_id", item["id"]},
+                                      {"output_index", obj["output_index"]},
+                                      {"content_index", j}};
+        if (!publicPart(coordinates, part["text"], true))
+          return inconsistentStream("message text");
+      }
     } else if (type == "response.completed") {
       Final = obj["response"].toObject();
       Completed = true;
@@ -400,6 +545,13 @@ bool ProviderCodec::event(const QByteArray &data,
       InterruptedChat = serviceInterruption(Protocol, obj);
       ProviderFailed = true;
     }
+    // Legitimate repeated snapshots can be several MiB each. They are
+    // not empty traffic and never refresh the client's inference timer.
+    if (type.endsWith(".done") &&
+        (!obj["text"].toString().isEmpty() ||
+         !obj["part"].toObject()["text"].toString().isEmpty() ||
+         !obj["item"].toObject()["content"].toArray().isEmpty()))
+      IdleBytes = 0;
   } else if (Protocol == ModelProtocol::ChatCompletions) {
     if (obj["usage"].isObject())
       Usage = obj["usage"].toObject();
@@ -419,10 +571,11 @@ bool ProviderCodec::event(const QByteArray &data,
     const auto bytes = text.toUtf8().size() + reasoning.toUtf8().size();
     // Charge the complete call records (including IDs and indices) but not
     // the repeated outer envelope. Check before retaining or emitting text.
-    ChatBytes += bytes;
+    DecodedBytes += bytes;
     if (!calls.isEmpty())
-      ChatBytes += QJsonDocument(calls).toJson(QJsonDocument::Compact).size();
-    if (ChatBytes > model_limits::kMaxResponseBytes)
+      DecodedBytes +=
+          QJsonDocument(calls).toJson(QJsonDocument::Compact).size();
+    if (DecodedBytes > model_limits::kMaxResponseBytes)
       return exceed(model_limits::kMaxResponseBytes);
     StreamedBytes += bytes;
     if (bytes || !calls.isEmpty())
@@ -616,6 +769,16 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   result.TextOnly = !NonTextOutput;
   if (Protocol == ModelProtocol::Responses) {
     stop = object["status"].toString();
+    // Validate the entire envelope before decoding any call, including
+    // when the provider answered with a single JSON body instead of SSE.
+    if ((stop == "completed" && object["incomplete_details"].isObject()) ||
+        (!Completed && (stop == "completed" || stop == "incomplete") &&
+         !matchesPublicText(object))) {
+      result.Error = "Inconsistent response status or message; no tool calls "
+                     "were executed.";
+      result.MalformedResponse = true;
+      return result;
+    }
     result.OutputLimited = stop == "incomplete" &&
                            object["incomplete_details"].toObject()["reason"] ==
                                "max_output_tokens";
@@ -685,14 +848,9 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.Text += block["text"].toString();
     }
     if (Protocol == ModelProtocol::Responses && type == "message") {
-      answerEnvelope &=
-          block["content"].isArray() && block["role"] == "assistant" &&
-          (!block.contains("status") || block["status"] == "completed");
       for (const auto &part : block["content"].toArray()) {
-        if (part.toObject()["type"] == "output_text") {
-          answerEnvelope &= part.toObject()["text"].isString();
+        if (part.toObject()["type"] == "output_text")
           result.Text += part.toObject()["text"].toString();
-        }
         if (part.toObject()["type"] == "refusal")
           result.Text += part.toObject()["refusal"].toString();
       }

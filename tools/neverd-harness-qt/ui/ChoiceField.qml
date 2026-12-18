@@ -58,7 +58,12 @@ ComboBox {
         text: control.textRole ? modelData[control.textRole] : modelData
         highlighted: control.highlightedIndex === index
         contentItem: Text { text: parent.text; textFormat: Text.PlainText; color: parent.highlighted || parent.hovered ? Theme.menuSelectionText : Theme.menuText; font: control.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
-        background: Rectangle { radius: Theme.toolRadius; color: parent.highlighted || parent.hovered ? Theme.menuSelection : "transparent" }
+        background: Rectangle {
+            radius: Theme.toolRadius
+            color: parent.highlighted || parent.hovered ? Theme.menuSelection : "transparent"
+            border.width: Theme.highContrast && (parent.highlighted || parent.hovered) ? 1 : 0
+            border.color: Theme.menuSelectionBorder
+        }
     }
     popup: Popup {
         y: control.height + 4

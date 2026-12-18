@@ -14,6 +14,12 @@
 #include <QUuid>
 
 namespace neverd::harness {
+static bool validGoal(const QString &objective, qint64 tokenBudget,
+                      int roundLimit) {
+  return !objective.trimmed().isEmpty() && tokenBudget >= 0 &&
+         tokenBudget <= kMaxGoalCounter && roundLimit > 0;
+}
+
 QVariantMap HarnessController::goal() const {
   auto result = Goals.value(activeSession()).toJson().toVariantMap();
   result["defaultTokenBudget"] = kDefaultGoalTokens;
@@ -25,9 +31,9 @@ bool HarnessController::startGoal(const QString &objective, qint64 tokenBudget,
   const auto *project = findProject(ActiveId);
   if (!project || running())
     return false;
-  if (objective.trimmed().isEmpty() || tokenBudget <= 0 || roundLimit <= 0) {
-    emit operationError(tr("Enter a goal and set a positive token budget and "
-                           "round limit."));
+  if (!validGoal(objective, tokenBudget, roundLimit)) {
+    emit operationError(
+        tr("The goal, token budget or round limit is invalid."));
     return false;
   }
   const auto old = Goals.value(activeSession());
@@ -63,7 +69,7 @@ bool HarnessController::updateGoal(const QString &objective, qint64 tokenBudget,
   auto next = Goals.value(activeSession());
   if (!project || next.Id.isEmpty() || running() || next.Status == "active")
     return false;
-  if (objective.trimmed().isEmpty() || tokenBudget <= 0 || roundLimit <= 0) {
+  if (!validGoal(objective, tokenBudget, roundLimit)) {
     emit operationError(
         tr("The goal, token budget or round limit is invalid."));
     return false;
@@ -88,7 +94,7 @@ bool HarnessController::resumeGoal() {
   if (!project || goal.Id.isEmpty() || running() || goal.Status == "active" ||
       goal.Status == "completed")
     return false;
-  if (goal.UsedTokens >= goal.TokenBudget || goal.Rounds >= goal.RoundLimit) {
+  if (goal.tokenBudgetReached() || goal.Rounds >= goal.RoundLimit) {
     emit operationError(tr("The goal has reached its budget or round limit. "
                            "Adjust the goal settings first."));
     return false;
@@ -117,9 +123,9 @@ bool HarnessController::runGoalRound(const SessionKey &session) {
   const auto *runtime = Runtimes.value(session);
   if (runtime && runtime->running())
     return false;
-  if (goal.UsedTokens >= goal.TokenBudget || goal.Rounds >= goal.RoundLimit) {
-    goal.Status = goal.UsedTokens >= goal.TokenBudget ? "budget_exhausted"
-                                                      : "round_limit";
+  if (goal.tokenBudgetReached() || goal.Rounds >= goal.RoundLimit) {
+    goal.Status =
+        goal.tokenBudgetReached() ? "budget_exhausted" : "round_limit";
     QString error;
     if (!goal.save(*project, error, session.Id))
       emit operationError(error);

@@ -2050,6 +2050,24 @@ the workbench.
   family with Enter and confirm that the wire ID and protocol do not change.
   Scope ambiguous aliases to the provider. Never strip a speed or version
   suffix to guess a window, or claim a fixed budget for an automatic router.
+- A saved ID is not a cached list. Reserve the trailing chevron even before
+  the first fetch, including mirrored fields. Keep typing independent of
+  opening the picker. Down or a click opens the search immediately; load
+  candidates on demand and leave refresh explicit. Keep a query typed during
+  loading. Escape must cancel a pending list, not reopen it on a late reply.
+  Recheck the selection, manual limits and arrow after a failed request.
+  Mark the chosen ID separately from the moving keyboard highlight. Pair
+  `MenuSelection` with `MenuSelectionBorder` in contrast themes: the dark
+  contrast fill is transparent.
+  On a cold fetch with the saved ID second, press Enter without moving.
+  The ID must not change. Set the index when the view accepts its rows,
+  not before the model reset.
+- In the goal form, size the dialog to its contents, leave long progress
+  scrollable and keep the actions visible. Name the empty budget **Unlimited**;
+  invalid text must never mean unlimited. Keep the round limit positive and
+  explain that a round can make several requests. An uncapped goal is still
+  a goal: show measured or estimated usage without a zero denominator. Check
+  pause, resume, a spent cap and a completed goal followed by a new one.
 - Let the editor receive the **initial press** of a selection. A passive
   tap handler covering a scroll view can block that press even with
   `selectByMouse` set. Cover an empty prompt for click-to-focus, then put
