@@ -122,6 +122,14 @@ add_neverd_tool(neverd
 )
 neverd_stage_json_notice(neverd)
 
+if(APPLE)
+  # The SDK does not request NECode.cpp, but the CLI needs its code listing.
+  # Extract the missing loader members without linking a second LLVM registry
+  # through the loader target's transitive dependencies.
+  target_link_libraries(neverd PRIVATE "$<TARGET_FILE:NeverDLoader>")
+  add_dependencies(neverd NeverDLoader)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # The CLI and SDK ship together in bin. A relocated CLI should load its
   # sibling before searching CMake's original build directories.
