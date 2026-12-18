@@ -14,6 +14,7 @@
 #include "platform/WorkbenchSettings.h"
 
 #include <QClipboard>
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
@@ -1224,9 +1225,8 @@ private:
     auto *context = engine.rootContext();
     context->setContextProperty("appearance", &appearance);
     context->setContextProperty("controller", &workspace);
-    context->setContextProperty("windowFrame",
-                                QVariantMap{{"shadowMargin", 0},
-                                            {"maximized", false}});
+    context->setContextProperty(
+        "windowFrame", QVariantMap{{"shadowMargin", 0}, {"maximized", false}});
     context->setContextProperty("startupError", QString{});
     context->setContextProperty("initialSidePanel",
                                 check == WindowCheck::SideChat ? "" : "chat");
@@ -3073,6 +3073,21 @@ ApplicationWindow {
     };
     const auto copied = dialog->property("gateway").toString();
     QVERIFY(!copied.isEmpty());
+    // The row still shows opencode.json. A new .jsonc file must not
+    // silently become the destination of this click.
+    QVERIFY(QDir(directory.path()).mkdir("opencode"));
+    QFile alternate(directory.filePath("opencode/opencode.jsonc"));
+    QVERIFY(alternate.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    QCOMPARE(alternate.write("{}"), 2);
+    alternate.close();
+    click("connectopencode");
+    QVERIFY(!dialog->property("problem").toString().isEmpty());
+    QVERIFY(!QFileInfo::exists(directory.filePath("opencode/opencode.json")));
+    QVERIFY(alternate.open(QIODevice::ReadOnly));
+    QCOMPARE(alternate.readAll(), QByteArray("{}"));
+    alternate.close();
+    QVERIFY(alternate.remove());
+    click("refreshClients");
     click("connectCodex");
     QVERIFY2(dialog->property("problem").toString().isEmpty(),
              qPrintable(dialog->property("problem").toString()));

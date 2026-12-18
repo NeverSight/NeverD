@@ -1023,7 +1023,7 @@ neverd-harness tools grant docs external
 neverd-harness tools doctor
 ```
 
-Open **Connect external clients** to check both registrations, or choose
+Open **Connect external clients** to check all registrations, or choose
 **Refresh** after editing settings elsewhere. Each row shows the client’s
 user configuration file and whether it contains this gateway. This is not
 a health check: it does not start the CLI, launch providers or test approvals.
@@ -1042,9 +1042,12 @@ Cursor, [Gemini CLI](https://geminicli.com/docs/cli/tutorials/mcp-setup/),
 [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/),
 [Kiro](https://kiro.dev/docs/mcp/configuration/), VS Code, Windsurf and Claude
 Desktop. Check the [client paths](../../docs/harness-tools.md#connect-an-external-client)
-before writing. Registration uses strict JSON or TOML; files with JSON comments
-are never silently converted. An existing OpenCode `opencode.jsonc` takes
-precedence over creating another file.
+before writing. Registration uses strict JSON or TOML. An absent JSON file
+can be created; existing JSON files that are empty, contain comments or
+include a literal NUL are left alone. For OpenCode, Harness uses a lone
+`opencode.jsonc` without creating a second file. If both `opencode.json` and
+`opencode.jsonc` exist, explicitly select the intended absolute path via
+`OPENCODE_CONFIG`. Check for a conflicting server in the other file first.
 
 Click **Connect** beside the client to register one user-level
 `neverd` server. **Disconnect** removes only that client's managed entry.
@@ -1052,12 +1055,16 @@ Restart the affected client. Other servers, Harness sources, grants and
 client approvals are unchanged; running sessions are not terminated.
 
 Tool Center uses the same `manageTools` workspace request for `clients`, `status`,
-`connect` and `disconnect`. Only a new registration gets the non-secret
+`connect` and `disconnect`. The window sends the displayed path with each
+action. Harness resolves the target itself and refuses a mismatch. Refresh
+the list before retrying. Only a new registration gets the non-secret
 `NEVERD_HARNESS_REGISTRATION` environment marker, bound to the client file,
 executable and arguments (including the data directory). The gateway clears it
 before starting tools. Disconnect rereads the file under the registration lock,
 checks the marker and entry, then removes just that entry from the current
-file, not by restoring an old backup. It refuses to replace a changed file.
+file, not by restoring an old backup. Just before committing, Harness rechecks
+the selected path, file existence and contents. It rejects linked directories
+and hard-linked files rather than writing through a link or breaking it.
 
 A matching entry without a marker (including an older registration or
 **Copy configuration**) is reported as unmanaged, not adopted. Customized
@@ -1065,7 +1072,7 @@ or disabled entries, name conflicts, invalid files and symlinks are left
 alone. To remove a manual entry, verify its command and data directory first;
 only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
-**Test connection** sends `manageTools(["test", id])`. The asynchronous
+**Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
 `cancel-test`. The CLI rechecks the endpoint before and after discovery.
 Only verified registrations can be tested; an unmarked exact match may be
@@ -1102,6 +1109,8 @@ the result.
   runtimes. It never installs them on a user's behalf.
 - **VS Code** (`client`): an ephemeral [extension test host](https://code.visualstudio.com/api/working-with-extensions/testing-extension)
   opens a separate window with its own data and extensions directories.
+  The test process sets `VSCODE_PORTABLE` to the temporary root so portable
+  mode and `--user-data-dir` select the same disposable profile.
   A compatible `code` on `PATH` or the standard macOS app is required.
   The version-dependent [start command](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/mcp/browser/mcpCommands.ts)
   targets only `neverd`, without a trust prompt. Only names published by

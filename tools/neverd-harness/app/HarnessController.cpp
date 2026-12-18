@@ -73,31 +73,36 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
                               DataDirectory};
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
-  if (args.size() == 2 &&
-      (args.first() == "connect" || args.first() == "status" ||
-       args.first() == "disconnect"))
-    return manageGatewayClient(args.first(), args.last(), command, arguments);
+  // Older windows send just the id. New ones also bind the operation to
+  // the displayed file, which can change between listing and clicking.
+  const bool clientRequest =
+      args.size() == 2 || (args.size() == 3 && QDir::isAbsolutePath(args[2]));
+  const auto path = args.size() == 3 ? args[2] : QString{};
+  if (clientRequest && (args.first() == "connect" || args.first() == "status" ||
+                        args.first() == "disconnect"))
+    return manageGatewayClient(args.first(), args[1], command, arguments,
+                               nullptr, path);
   if (args == QStringList{"cancel-test"}) {
     delete Probe.data();
     return {{"cancelled", true}};
   }
-  if (args.size() == 2 && args.first() == "test") {
-    const auto client = args.last();
+  if (clientRequest && args.first() == "test") {
+    const auto client = args[1];
     QByteArray profile;
-    const auto status =
-        manageGatewayClient("status", client, command, arguments, &profile);
+    const auto status = manageGatewayClient("status", client, command,
+                                            arguments, &profile, path);
     if (profile.isEmpty())
       return status;
     delete Probe.data();
     Probe = new GatewayProbe(this);
     const auto request = ++ProbeId;
     Probe->start(client, command, arguments, profile,
-                 [this, request, client, command, arguments,
-                  profile](QJsonObject result) {
+                 [this, request, client, command, arguments, profile,
+                  path = status.value("path").toString()](QJsonObject result) {
                    Probe = nullptr;
                    QByteArray current;
                    manageGatewayClient("status", client, command, arguments,
-                                       &current);
+                                       &current, path);
                    if (profile != current)
                      result = {{"scope", "changed"}};
                    emit gatewayTested(request, result);

@@ -65,7 +65,7 @@ Dialog {
     function testClient(info) {
         changePage("probe")
         testing = info
-        const reply = backend.manageTools(["test", info.id])
+        const reply = backend.manageTools(["test", info.id, info.path])
         probeId = reply.requestId || 0
         if (!probeId)
             probe = { scope: "changed" }
@@ -81,8 +81,9 @@ Dialog {
         }
     }
 
-    function changeClient(client, title, disconnect) {
-        const result = backend.manageTools([disconnect ? "disconnect" : "connect", client])
+    function changeClient(info, disconnect) {
+        const title = info.title
+        const result = backend.manageTools([disconnect ? "disconnect" : "connect", info.id, info.path])
         refreshClients()
         switch (result.registration) {
         case "added":
@@ -228,7 +229,7 @@ Dialog {
                 text: row.registered ? qsTr("Disconnect") : qsTr("Connect")
                 hint: row.registered ? qsTr("Disconnect %1").arg(row.info.title)
                     : qsTr("Connect %1").arg(row.info.title)
-                onClicked: dialog.changeClient(row.info.id, row.info.title, row.registered)
+                onClicked: dialog.changeClient(row.info, row.registered)
             }
         }
     }

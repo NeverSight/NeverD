@@ -46,9 +46,9 @@ Other user configuration files (defaults):
 - VS Code: `Code/User/mcp.json`
 - Claude Desktop: `Claude/claude_desktop_config.json`
 
-JSON with comments and malformed files are left untouched. Check the path shown in each row.
+Connect, test and disconnect use the path shown in the row. If the path changes, refresh and check it again. For OpenCode, if both `opencode.json` and `opencode.jsonc` exist, set `OPENCODE_CONFIG` to the intended absolute path instead of letting Tool Center guess.
 
-Use the same environment for Qt and the client. Repeating a registration leaves the file unchanged, including disabled tools and approval rules. If `neverd` points elsewhere, the file is invalid or the target is a symbolic link, registration stops without replacing it. For a name conflict, add the gateway manually under a different name.
+Use the same environment for Qt and the client. Tool Center leaves invalid files (including empty JSON or JSON with comments), symbolic links, linked directories and files with multiple hard links untouched. Reconnecting preserves disabled tools and approval rules. If `neverd` points elsewhere, add the gateway manually under another name.
 
 **Disconnect** appears only for an unchanged gateway created by Tool Center. Before removing it, Harness rereads the file and checks the `NEVERD_HARNESS_REGISTRATION` marker, command and data directory. It leaves the other client, other servers and tool grants alone. Restart the affected client.
 
@@ -64,7 +64,7 @@ The results distinguish names confirmed by a client or its MCP module from those
 - **OpenCode** passes its tool declarations to a temporary local provider that returns only names. If no names are available, Harness checks connectivity with `mcp list`.
 - **OMP (Oh My Pi)** uses the official MCP module. Both `bun` and `omp` must be on `PATH`, with `omp` pointing to the installed `@oh-my-pi/pi-coding-agent` package. A standalone binary without the module only gets gateway results.
 - **Gemini CLI** uses Node.js and `@google/gemini-cli-core` installed alongside the CLI. Without that module, `mcp list` checks the connection, not the names.
-- **VS Code** opens a temporary window with a separate profile and extensions directory. Harness starts only `neverd` and reads the names published by `vscode.lm.tools`. The check needs a compatible desktop build (`code` on `PATH` or the standard macOS app).
+- **VS Code** opens a temporary window with a separate profile and extensions directory. Harness starts only `neverd` and reads the names published by `vscode.lm.tools`. The check needs a compatible desktop build (`code` on `PATH` or the standard macOS app). This isolation also applies to portable installations.
 - **Kiro, Windsurf (Cascade) and Claude Desktop**: in the client you already use, refresh `neverd` or restart the client. Keep it connected and test again. For a Tool Center registration, Harness checks whether a live connection requested the same `tools/list`. This also works as a fallback for VS Code. No sign-in data is read or copied. This confirms the list sent by the gateway, **not** which tools the client kept or approved. Without a match, only gateway results are shown.
 
 **Check the names in the desktop client.** Sign in there if prompted. Expand `neverd` in Kiro’s MCP servers panel, in Windsurf’s Cascade MCP settings, or in Claude Desktop’s connector menu. Compare the names and enabled states with Tool Center. For example, if Harness lists `lab__stamp` and `math__square` but the client disables the latter, count only `lab__stamp`. If the client shows just a connection or a count, the names remain unverified. Do not change permissions to make the lists match.
