@@ -15,9 +15,8 @@
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
-#include "neverd/ir/med/MedIR.h"
-#include "neverd/loader/ExceptionInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
@@ -36,38 +35,15 @@ void discardSourceFilterResults(llvm::Function &Parent) {
       }
 }
 
-bool isSourceFilterReturn(const MedFunc &Function, const MedOp &Return) {
-  if (Return.NumInputs != 1 || Return.Inputs[0].Size != 4 ||
-      !Function.ExceptionMetadata ||
-      !Function.ExceptionMetadata->Registration ||
-      !Function.RegistrationStates || !Function.RegistrationStates->Display)
-    return false;
-  const auto &Facts = *Function.RegistrationStates->Display;
-  const auto After = llvm::upper_bound(
-      Facts.Stretches, Return.Addr,
-      [](va_t Address, const RegistrationDisplayFacts::Stretch &Stretch) {
-        return Address < Stretch.Range.Begin;
-      });
-  if (After == Facts.Stretches.begin())
-    return false;
-  const auto &Stretch = *std::prev(After);
-  if (!Stretch.Owner || !Stretch.Range.contains(Return.Addr))
-    return false;
-  return llvm::any_of(Function.ExceptionMetadata->Registration->Scopes,
-                      [&](const RegistrationScopeRecord &Scope) {
-                        return !Scope.IsFinally &&
-                               Scope.FilterVA == Stretch.Owner;
-                      });
-}
-
 llvm::Expected<SourceFilterPlan>
 prepareSourceFilter(llvm::Function &Parent,
                     const X86RegistrationCallbackRequest &Request,
-                    size_t &WorkUsed) {
+                    SourceFilterWork &Work) {
+  size_t &WorkUsed = Work.Used;
   auto Prepared = prepareCallback(Parent, Request, WorkUsed, true);
   if (!Prepared)
     return Prepared.takeError();
-  SourceFilterPlan Plan{std::move(*Prepared), {}, {}};
+  SourceFilterPlan Plan{std::move(*Prepared), {}, {}, {}, {}};
   auto &Callback = Plan.Callback;
   const std::set<const llvm::BasicBlock *> Body(Request.Blocks.begin(),
                                                 Request.Blocks.end());
@@ -100,18 +76,40 @@ prepareSourceFilter(llvm::Function &Parent,
   for (auto &Argument : Parent.args())
     if (Callback.Arguments.count(&Argument))
       Plan.Captures.push_back(&Argument);
-  for (auto &Instruction : Parent.getEntryBlock()) {
-    if (++WorkUsed > limits::kMaxRegistrationEHStateWork)
-      return reject("source filter entry scan exceeds the work budget");
-    if (auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(&Instruction);
-        Slot && Callback.Needed.count(Slot) &&
-        !Callback.PrivateSlots.count(Slot))
+  // The complete entry can contain thousands of unrelated SSA homes.
+  // All needed slots are static entry allocas. Walk just their uses and
+  // recover entry order, including multiple writes to the same slot.
+  auto &Entry = Parent.getEntryBlock();
+  if (!Work.EntrySize)
+    for (const auto &Instruction : Entry) {
+      (void)Instruction;
+      if (++Work.EntrySize > limits::kMaxRegistrationEHStateWork - WorkUsed)
+        return reject("source filter entry scan exceeds the work budget");
+    }
+  if (Work.EntrySize > limits::kMaxRegistrationEHStateWork - WorkUsed)
+    return reject("source filter entry scan exceeds the work budget");
+  WorkUsed += Work.EntrySize;
+  const size_t Arguments = Plan.Captures.size();
+  for (auto *Slot : Callback.Needed)
+    if (!Callback.PrivateSlots.count(Slot))
       Plan.Captures.push_back(Slot);
-    if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction);
-        Store && Callback.PrivateSlots.count(llvm::dyn_cast<llvm::AllocaInst>(
-                     Store->getPointerOperand())))
-      Plan.Initializers.push_back(Store);
-  }
+  Callback.Needed.clear();
+  Plan.PrivateSlots.assign(Callback.PrivateSlots.begin(),
+                           Callback.PrivateSlots.end());
+  Callback.PrivateSlots.clear();
+  for (auto *Slot : Plan.PrivateSlots)
+    for (auto &Use : Slot->uses())
+      if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Use.getUser());
+          Store && Store->getParent() == &Entry &&
+          Use.getOperandNo() == llvm::StoreInst::getPointerOperandIndex())
+        Plan.Initializers.push_back(Store);
+  const auto Earlier = [](const llvm::Value *A, const llvm::Value *B) {
+    return llvm::cast<llvm::Instruction>(A)->comesBefore(
+        llvm::cast<llvm::Instruction>(B));
+  };
+  llvm::sort(Plan.Captures.begin() + Arguments, Plan.Captures.end(), Earlier);
+  llvm::sort(Plan.PrivateSlots, Earlier);
+  llvm::sort(Plan.Initializers, Earlier);
   return Plan;
 }
 
@@ -161,14 +159,12 @@ SourceFilter commitSourceFilter(llvm::Function &Parent,
       Values[Capture] = Argument;
     }
   }
-  for (auto &Instruction : Parent.getEntryBlock())
-    if (auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(&Instruction);
-        Slot && Callback.PrivateSlots.count(Slot)) {
-      auto *Copy = Builder.CreateAlloca(Slot->getAllocatedType(),
-                                        Slot->getArraySize(), Slot->getName());
-      Copy->setAlignment(Slot->getAlign());
-      Values[Slot] = Copy;
-    }
+  for (auto *Slot : Plan.PrivateSlots) {
+    auto *Copy = Builder.CreateAlloca(Slot->getAllocatedType(),
+                                      Slot->getArraySize(), Slot->getName());
+    Copy->setAlignment(Slot->getAlign());
+    Values[Slot] = Copy;
+  }
   for (auto *Store : Plan.Initializers) {
     auto *Value = Store->getValueOperand();
     if (llvm_source_unknown::isValue(Value)) {
