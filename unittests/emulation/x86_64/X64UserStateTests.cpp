@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "X64DAZTestSupport.h"
 #include "gtest/gtest.h"
 
 #include "neverd/emulation/CPU.h"
@@ -147,9 +148,20 @@ protected:
       S.Xmm[N] = llvm::cantFail(CPU->xmm(N));
     return S;
   }
-  uint32_t mask() {
-    return uint32_t(
-        llvm::cantFail(CPU->supportedControlBits(CPURegister::X64MXCSR))[0]);
+  uint32_t savedMask() {
+    const auto Supported =
+        llvm::cantFail(CPU->supportedControlBits(CPURegister::X64MXCSR))[0];
+    if (GetParam().Backend == ExecutionBackendKind::Unicorn)
+      return uint32_t(Supported);
+
+    // Native FXSAVE stores the host's raw mask, including any bits outside
+    // the checked contract. Check the writable controls separately, including
+    // the architectural fallback for a zero mask.
+    const auto Raw = daz_test::hostFXSaveMask();
+    constexpr auto Controls =
+        daz_test::BaselineMXCSRMask | daz_test::DenormalsAreZero;
+    EXPECT_EQ(Supported, Raw ? Raw & Controls : daz_test::BaselineMXCSRMask);
+    return Raw;
   }
   // Runs Bytes with RDI at Address and stops before the trailing NOP.
   ExecutionExit run(llvm::ArrayRef<uint8_t> Bytes, uint64_t Address) {
@@ -182,7 +194,7 @@ TEST_P(X64UserState, SaveStoresTheLegacyAreaAndKeepsItsTail) {
   const Image Before = area(Data);
   const auto Exit = run(Save, Data);
   ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
-  EXPECT_EQ(area(Data), encoded(S, mask(), Before));
+  EXPECT_EQ(area(Data), encoded(S, savedMask(), Before));
   EXPECT_EQ(current(), S);
 }
 
@@ -193,7 +205,7 @@ TEST_P(X64UserState, RestoreLoadsTheAreaThatSaveReproduces) {
   S.Status = 0;
   S.Tags = 0x0f;
   S.MXCSR = 0x7f80;
-  const Image Loaded = encoded(S, mask(), area(Data));
+  const Image Loaded = encoded(S, savedMask(), area(Data));
   llvm::cantFail(CPU->write(Data, Loaded));
   auto Exit = run(Restore, Data);
   ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
@@ -201,7 +213,7 @@ TEST_P(X64UserState, RestoreLoadsTheAreaThatSaveReproduces) {
   const Image Before = area(Data + Area);
   Exit = run(Save, Data + Area);
   ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
-  EXPECT_EQ(area(Data + Area), encoded(S, mask(), Before));
+  EXPECT_EQ(area(Data + Area), encoded(S, savedMask(), Before));
 }
 
 TEST_P(X64UserState, MisalignedAreaRaisesGeneralProtectionBeforeEffects) {
@@ -229,7 +241,7 @@ TEST_P(X64UserState, AreaCrossingIntoAnUnmappedPageFaultsBeforeEffects) {
 TEST_P(X64UserState, RestoreRefusesStateTheContractCannotCarry) {
   using namespace llvm::support::endian;
   const State S = seeded(3);
-  const auto Base = encoded(S, mask(), area(Data));
+  const auto Base = encoded(S, savedMask(), area(Data));
   struct Case {
     unsigned Offset, Width;
     uint64_t Value;
