@@ -17,8 +17,8 @@ namespace neverd::harness {
 inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
-// Claude's status RPC can return pending while the stdio server starts.
-inline constexpr int kClaudeStatusPollMs = 250;
+// Claude and Copilot report pending while a stdio server starts.
+inline constexpr int kClientStatusPollMs = 250;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;

@@ -317,10 +317,119 @@ sys.exit(1)
 """)
     assert manage("test", "cursor") == {"scope": "client-failed", "tools": tools}
     executable("opencode", """
+assert sys.argv[1:3] == ["--pure", "run"]
+config = Path.home() / ".config/opencode/opencode.json"
+assert list(json.loads(config.read_bytes())["mcp"]) == ["neverd"]
+provider = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+assert provider["enabled_providers"] == ["toolcenter"]
+assert provider["provider"]["toolcenter"]["npm"].startswith("file:")
+assert provider["model"] == provider["small_model"] == "toolcenter/probe"
+emit(type="text", part={"text": json.dumps(["neverd_docs__search"])})
+""")
+    assert manage("test", "opencode") == {"scope": "client", "tools": tools[1:2]}
+    # Older clients can still report a connection. Don't mislabel that as
+    # an inventory when the local provider wasn't loaded.
+    executable("opencode", """
+if "run" in sys.argv:
+    sys.exit(1)
 assert sys.argv[1:] == ["--pure", "mcp", "list"]
 print("✓ neverd connected")
 """)
     assert manage("test", "opencode") == {"scope": "health", "tools": tools}
+
+    executable("qwen", """
+assert sys.argv[sys.argv.index("-p")+1] == "/about"
+assert os.environ["OPENAI_API_KEY"] == "local-only"
+assert json.loads((Path.home()/".qwen/settings.json").read_bytes()).keys() == {"mcpServers"}
+emit(type="system", subtype="init", mcp_servers=[{"name":"neverd","status":"connected"}],
+     tools=["read", "mcp__other__docs__find", "mcp__neverd__math__square"])
+""")
+    assert manage("test", "qwen") == {"scope": "client", "tools": tools[-1:]}
+    executable("qwen", """
+emit(type="system", subtype="init", mcp_servers=[{"name":"neverd","status":"disconnected"}],
+     tools=["mcp__neverd__math__square"])
+""")
+    assert manage("test", "qwen") == {"scope": "client-failed", "tools": tools}
+
+    # npm global bin links point into the matching installed package. Do
+    # not load packages from the working directory or use a package runner.
+    def package(name, package, entry):
+        dest = root / "node_modules" / package / entry
+        dest.parent.mkdir(parents=True)
+        (folder / name).rename(dest)
+        (folder / name).symlink_to(dest)
+        return dest.parents[1]
+
+    executable("omp", "raise AssertionError('do not start an interactive session')")
+    omp = package("omp", "@oh-my-pi/pi-coding-agent", "dist/cli.js")
+    assert manage("test", "omp") == {"scope": "omp-missing", "tools": tools}
+    (omp / "src/mcp").mkdir(parents=True)
+    for name in ("config.ts", "client.ts"):
+        (omp / "src/mcp" / name).touch()
+    executable("bun", """
+assert sys.argv[1] == "--no-install"
+assert Path(sys.argv[2]).is_file() and Path(sys.argv[3]).name == "mcp"
+path = Path(os.environ["PI_CODING_AGENT_DIR"]) / "mcp.json"
+assert path == Path.home()/".omp/agent/mcp.json"
+assert list(json.loads(path.read_bytes())["mcpServers"]) == ["neverd"]
+emit(neverd=["math__square"])
+""")
+    assert manage("test", "omp") == {"scope": "module", "tools": tools[-1:]}
+    executable("bun", 'emit(neverd=["unknown"])')
+    assert manage("test", "omp") == {"scope": "changed", "tools": []}
+    executable("bun", 'emit(neverd=[None])')
+    assert manage("test", "omp") == {"scope": "client-failed", "tools": tools}
+
+    executable("gemini", """
+assert sys.argv[1:] == ["mcp", "list"]
+print("✓ neverd: gateway (stdio) - Connected", file=sys.stderr)
+""")
+    gemini = package("gemini", "@google/gemini-cli", "bundle/gemini.js")
+    assert manage("test", "gemini") == {"scope": "health", "tools": tools}
+    core = gemini.parent / "gemini-cli-core/dist/index.js"
+    core.parent.mkdir(parents=True)
+    core.touch()
+    executable("node", """
+assert Path(sys.argv[1]).is_file() and Path(sys.argv[2]).name == "index.js"
+assert Path(sys.argv[3]) == Path.home()/".gemini/settings.json"
+print("Registering notification handlers")
+emit(neverd=["docs__find"])
+""")
+    assert manage("test", "gemini") == {"scope": "module", "tools": tools[:1]}
+
+    executable("copilot", r"""
+assert os.environ["COPILOT_OFFLINE"] == "true" and "--no-auto-login" in sys.argv
+assert os.environ["COPILOT_MODEL"] == "local"
+assert "--disable-builtin-mcps" in sys.argv and "--stdio" in sys.argv
+assert list(json.loads((Path.home()/".copilot/mcp-config.json").read_bytes())["mcpServers"]) == ["neverd"]
+def receive(method):
+    incoming = sys.stdin.buffer
+    size = int(incoming.readline().split(b":")[1])
+    assert incoming.readline() == b"\r\n"
+    frame = json.loads(incoming.read(size))
+    assert frame["method"] == method and frame["jsonrpc"] == "2.0"
+    if method != "session.create":
+        assert frame["params"]["sessionId"] == "local"
+    return frame
+def write(**message):
+    data = json.dumps(dict(jsonrpc="2.0", **message)).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+    sys.stdout.buffer.flush()
+query = receive("session.create")
+assert not query["params"]["enableFileHooks"]
+write(id=query["id"], result={"sessionId":"local"})
+for state in ("pending", "connected"):
+    query = receive("session.mcp.list")
+    write(method="session.event", params={})
+    write(id=query["id"], result={"servers":[{"name":"neverd","status":state}]})
+query = receive("session.mcp.listTools")
+assert query["params"]["serverName"] == "neverd"
+write(id=query["id"], result={"tools":[{"name":"docs__search"}]})
+write(id=receive("session.destroy")["id"], result={"success":True})
+""")
+    assert manage("test", "copilot") == {"scope": "client", "tools": tools[1:2]}
+    executable("copilot", r'print("Content-Length: -1\r\n\r\n")')
+    assert manage("test", "copilot") == {"scope": "client-failed", "tools": tools}
 
 
 def check_clients(cli, root):
@@ -383,7 +492,9 @@ def check_clients(cli, root):
         pending = manage("test", "omp", wait=False)
         assert pending["requestId"] > 0
         assert manage("cancel-test") == {"cancelled": True}
-        assert manage("test", "omp") == {"scope": "gateway", "tools": []}
+        for name in ("omp", "opencode", "gemini", "copilot", "qwen"):
+            assert manage("test", name) == {"scope": "not-installed", "tools": []}, name
+        assert manage("test", "vscode") == {"scope": "gateway", "tools": []}
         assert manage("test", "codex") == {"scope": "not-installed", "tools": []}
 
         def add(*args):
@@ -401,13 +512,13 @@ def check_clients(cli, root):
                    {"type": "mcp", "name": "docs__search"},
                    {"type": "process-plugin", "name": "math__square"}]
         # The destructive MCP tool and ungranted plugin action are not listed.
-        assert manage("test", "omp") == {"scope": "gateway", "tools": visible}
+        assert manage("test", "omp") == {"scope": "not-installed", "tools": visible}
         assert manage("test", "claude-code") == {"scope": "not-installed", "tools": visible}
         if os.name != "nt":
             check_native_listing(manage, root, visible)
         assert grants == (home / "tools.json").read_bytes()
         add("disable", "docs")
-        assert manage("test", "omp")["tools"] == visible[-1:]
+        assert manage("test", "kiro")["tools"] == visible[-1:]
         add("add-mcp", "bad", "--", sys.executable, "-B", tool_hub.SCRIPT, "--mcp", "invalid", root / "bad")
         add("grant", "bad", "external")
         assert manage("test", "omp") == {"scope": "failed", "tools": []}

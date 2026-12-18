@@ -56,11 +56,17 @@ Manual and older entries without a marker remain unmanaged, even if they match. 
 
 ### Test connection
 
-For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No prompt or `tools/call` is sent.
+For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.
 
-If installed on `PATH`, Codex CLI, Claude Code, Grok Build and Cursor also list tools in an isolated profile containing only this gateway. The window shows the names confirmed by that client. OpenCode confirms connectivity; its tool list comes from the gateway.
+The results distinguish names confirmed by a client or its MCP module from those reported only by the gateway. Harness looks for the client on `PATH` and uses a temporary profile containing just this gateway. It does not install packages or copy your credentials.
 
-OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf and Claude Desktop use gateway discovery only. If a CLI is missing or fails, the window labels the fallback. A successful but empty list is different from a failed connection. Check external access, then retest. Project policies and tool approvals still apply in your real session.
+- **Codex CLI, Claude Code, Grok Build, Cursor, GitHub Copilot CLI and Qwen Code** report tool names directly. Copilot uses an offline session; Qwen reads the initialization event for the local `/about` command.
+- **OpenCode** passes its tool declarations to a temporary local provider that returns only names. If no names are available, Harness checks connectivity with `mcp list`.
+- **OMP (Oh My Pi)** uses the official MCP module. Both `bun` and `omp` must be on `PATH`, with `omp` pointing to the installed `@oh-my-pi/pi-coding-agent` package. A standalone binary without the module only gets gateway results.
+- **Gemini CLI** uses Node.js and `@google/gemini-cli-core` installed alongside the CLI. Without that module, `mcp list` checks the connection, not the names.
+- **Kiro, VS Code, Windsurf and Claude Desktop** use gateway discovery only.
+
+If client discovery is unavailable or fails, the window labels the gateway results. If a successful test lists no tools, check external access and retest. Project policies and approvals still apply in real sessions.
 
 ### Manual configuration
 

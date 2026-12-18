@@ -2762,6 +2762,9 @@ ApplicationWindow {
       QTRY_VERIFY(visibleItem(window->contentItem(), name));
       auto *button = visibleItem(window->contentItem(), name);
       QTRY_VERIFY(button->width() > 0);
+      // Switching between Cancel and Back + Test again changes the footer
+      // layout before the next rendered frame. Use the new hit target.
+      button->parentItem()->ensurePolished();
       auto center = [&] {
         return button->mapToScene(button->boundingRect().center());
       };
@@ -2798,6 +2801,13 @@ ApplicationWindow {
       QCOMPARE(dialog->property("page").toString(), "gateway");
     };
     test("testCodex");
+    for (const auto &client : QStringList{"opencode", "omp"}) {
+      click("connect" + client);
+      QCOMPARE(status(client), "connected");
+      test("test" + client);
+      click("disconnect" + client);
+      QCOMPARE(status(client), "missing");
+    }
     window->resize(460, 640);
     click("connectClaude");
     QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));

@@ -1061,19 +1061,39 @@ Only verified registrations can be tested; an unmarked exact match may be
 tested but is not adopted. The existing stdio MCP client opens a fresh
 gateway, negotiates MCP and calls `tools/list`. Source types come from the
 gateway, not guesses about a tool name. Discovery can start externally
-granted sources, but it sends no model prompt and no `tools/call`.
+granted sources, but it sends no request to a model and no `tools/call`.
+Harness looks for the selected client on `PATH`. Only the verified server
+is copied to a temporary profile, not user credentials, hooks or other
+registrations. The window shows the names confirmed by that client or
+module, not the union with the gateway. An unexpected name invalidates
+the result.
 
-- **Client list:** if the executable is on `PATH`, Codex CLI
-  (`mcpServerStatus/list`), Claude Code (`mcp_status`), Grok Build and Cursor
-  (`mcp list-tools`) also query the gateway from a fresh temporary profile.
-  Only the verified server is copied, not client secrets, hooks or other
-  registrations. The UI lists the names also confirmed by the client.
-- **Connection only:** OpenCode (`mcp list`) reports connectivity. The tool
-  names are those advertised by the gateway.
-- **Gateway only:** other clients use the live MCP catalog. Missing or failed
-  client probes are marked separately; gateway failure is not an empty list.
-  Check external grants and retest. A project may override the server, and
-  discovery is not approval to call a tool in the user's session.
+- **Client list** (`client`): Codex CLI uses `mcpServerStatus/list`, Claude
+  Code uses `mcp_status` and Grok Build and Cursor use `mcp list-tools`.
+  GitHub Copilot CLI uses an offline stdio [SDK](https://github.com/github/copilot-sdk)
+  session: wait for `neverd` to connect, request `session.mcp.listTools`
+  and destroy the session. Qwen Code reports its tool names in the JSON
+  initialization event of the local `/about` command. No account is used.
+- **OpenCode** (`client`): an isolated `--pure` run uses a temporary
+  [local provider](https://opencode.ai/docs/providers/) as its only model
+  implementation. It simply returns the names OpenCode includes in the
+  tool declarations. Nothing goes to an inference service. If names are
+  unavailable, `mcp list` can verify connectivity only (`health`).
+- **Official MCP modules** (`module`): OMP uses its installed
+  [MCP client](https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/mcp/client.ts)
+  via `bun --no-install`. Put `bun` and the `omp` executable from
+  `@oh-my-pi/pi-coding-agent` on `PATH`; a standalone binary without the
+  module is not sufficient. Gemini CLI uses Node.js and
+  [Gemini CLI Core](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/tools/mcp-client.ts)
+  (`@google/gemini-cli-core` installed beside or within `@google/gemini-cli`).
+  With only the bundled CLI, `gemini mcp list` checks connectivity
+  (`health`). Harness ships its adapters as Qt resources, not the third-party
+  runtimes. It never installs them on a user's behalf.
+- **Gateway only** (`gateway`): Kiro, VS Code, Windsurf and Claude Desktop.
+  The window also labels gateway results when only connectivity was
+  verified or a client probe is unavailable or fails. Gateway failure is
+  not an empty list. Check external grants and retest. Project policies
+  and client approvals still apply in real sessions.
 
 All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running
@@ -2431,9 +2451,10 @@ refused and must be registered explicitly as another object/version.
 `NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
 gateway, provider lifecycle and grants with local fixtures.
 `NeverDHarness.Interactions` also exercises Tool Center through the workspace
-protocol. `NeverDHarness.client_registration` covers both user files, including
-conflicting names, invalid input and repeat clicks. `NeverDHarness.Appearance`
-clicks both buttons with isolated client homes.
+protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
+filtering, pending connections, missing modules and malformed replies with
+isolated homes and fixture executables. `NeverDHarness.Appearance` clicks
+through registration and connection tests for Codex, Claude, OpenCode and OMP.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).

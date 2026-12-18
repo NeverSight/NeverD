@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Test only a verified gateway, without sending a prompt or calling a tool.
+/// Test a verified gateway without contacting a model or calling a tool.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_TOOLS_HARNESS_GATEWAY_GATEWAYPROBE_H
@@ -13,6 +13,7 @@
 #include "runtime/StdioMcpClient.h"
 
 #include <QJsonArray>
+#include <QJsonValue>
 #include <QProcess>
 #include <QSet>
 #include <QTemporaryDir>
@@ -34,16 +35,25 @@ private:
   void readOutput();
   void receive(const QJsonObject &frame);
   void send(const QJsonObject &frame);
-  void claudeStatus();
+  void requestStatus();
+  void statusReceived(const QJsonArray &servers);
+  void parseToolObjects(const QJsonValue &tools);
+  void receiveCopilot(const QJsonObject &frame);
+  void completed(bool success);
+  void parseNames(const QJsonValue &tools, const QString &prefix = {});
   void listed(const QSet<QString> &names);
   void finish(const QString &scope);
+
+  enum class Mode { Native, Module, Health };
+  Mode Check = Mode::Native;
   StdioMcpClient Gateway;
   std::unique_ptr<QTemporaryDir> Home;
   QProcess Process;
   QTimer Deadline;
   QByteArray Profile, Output;
-  QString Client;
+  QString Client, Session;
   QJsonArray Tools;
+  QJsonValue PendingTools;
   std::function<void(QJsonObject)> Done;
   int Request = 0;
 };

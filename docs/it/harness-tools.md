@@ -60,9 +60,15 @@ Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se co
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.
 
-Se disponibili in `PATH`, Codex CLI, Claude Code, Grok Build e Cursor elencano gli strumenti anche in un profilo isolato contenente solo questo gateway. La finestra mostra i nomi confermati dal client. OpenCode verifica la connessione; l’elenco proviene dal gateway.
+Il risultato indica se i nomi sono stati confermati dal client, dal suo modulo MCP o solo dal gateway. Harness cerca il client in `PATH` e utilizza un profilo temporaneo con il solo gateway in esame. Non installa pacchetti e non copia le credenziali.
 
-Per OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf e Claude Desktop viene controllato solo il gateway. La finestra indica questa modalità anche se manca la CLI o se la verifica del client non riesce. Se la connessione riesce ma l’elenco è vuoto, controlla l’accesso esterno e riprova. Restano valide le regole del progetto e le approvazioni del client.
+- **Codex CLI, Claude Code, Grok Build, Cursor, GitHub Copilot CLI e Qwen Code** restituiscono direttamente i nomi degli strumenti. Copilot usa una sessione offline; Qwen legge l’evento di inizializzazione del comando locale `/about`.
+- **OpenCode** passa le definizioni degli strumenti a un provider locale temporaneo che restituisce solo i nomi. Se non sono disponibili nomi, Harness verifica la connessione con `mcp list`.
+- **OMP (Oh My Pi)** usa il modulo MCP ufficiale. Sia `bun` che `omp` devono essere in `PATH` e `omp` deve puntare al pacchetto installato `@oh-my-pi/pi-coding-agent`. Con il solo eseguibile autonomo senza modulo si vedono i risultati del gateway.
+- **Gemini CLI** usa Node.js e `@google/gemini-cli-core` installato accanto alla CLI. Senza il modulo, `mcp list` verifica solo la connessione.
+- **Kiro, VS Code, Windsurf e Claude Desktop** consentono di verificare solo il gateway.
+
+Se non è possibile verificare il client o il test non riesce, la finestra indica che i risultati provengono dal gateway. Se la connessione riesce ma l’elenco è vuoto, controlla l’accesso esterno e ripeti il test. Nella sessione effettiva restano valide le regole del progetto e le approvazioni.
 
 ### Configurazione manuale
 

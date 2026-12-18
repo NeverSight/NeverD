@@ -3435,6 +3435,18 @@ Notes, scripts and reports appear here.</source>
         <translation>正在测试连接…</translation>
     </message>
     <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>客户端的 MCP 模块已在隔离配置中确认以下工具。</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>仅显示网关工具。OMP 需要 Bun 和 @oh-my-pi/pi-coding-agent 软件包。</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI 已连接，工具名来自网关。若要由客户端列出工具，请在 Gemini CLI 旁安装 @google/gemini-cli-core。</translation>
+    </message>
+    <message>
         <source>The client confirmed these tools in an isolated profile.</source>
         <translation>客户端已在隔离配置中确认以下工具。</translation>
     </message>

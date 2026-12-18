@@ -498,7 +498,11 @@ Dialog {
                 text: {
                     switch (dialog.probe.scope) {
                     case "client": return qsTr("The client confirmed these tools in an isolated profile.")
-                    case "health": return qsTr("The client connected. Tool names are from the gateway.")
+                    case "module": return qsTr("The client’s MCP module confirmed these tools in an isolated profile.")
+                    case "omp-missing": return qsTr("Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.")
+                    case "health": return dialog.testing.id === "gemini"
+                        ? qsTr("Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.")
+                        : qsTr("The client connected. Tool names are from the gateway.")
                     case "gateway": return qsTr("Gateway only. This client has no integrated tool listing.")
                     case "not-installed": return qsTr("Client not found on PATH. Showing gateway tools only.")
                     case "client-failed": return qsTr("Client verification failed. Showing gateway tools only.")

@@ -60,9 +60,15 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 
 在与当前网关匹配的客户端旁点击**测试连接**。Harness 会启动新的网关，完成 MCP 握手并读取 `tools/list`，逐项显示公开工具名及其来源类型（MCP 服务器或进程插件）。仅加载已启用且允许外部访问的来源，不发送模型提示词，也不发起 `tools/call`。
 
-若能从 `PATH` 找到对应命令，Codex CLI、Claude Code、Grok Build 和 Cursor 还会在只包含该网关的隔离配置中列出工具。界面只显示客户端确认的工具名。OpenCode 验证连接，工具列表来自网关。
+结果会注明工具名是由客户端、客户端的 MCP 模块还是仅由网关确认。Harness 从 `PATH` 查找客户端，在只包含这个网关的临时配置中测试，不安装软件包，也不复制你的凭据。
 
-OMP（Oh My Pi）、Gemini CLI、GitHub Copilot CLI、Qwen Code、Kiro、VS Code、Windsurf 和 Claude Desktop 仅验证网关。找不到 CLI 或客户端验证失败时，界面会注明只显示网关结果。连接成功但列表为空时，请检查外部访问权限后重新测试。实际会话仍受项目策略和客户端审批限制。
+- **Codex CLI、Claude Code、Grok Build、Cursor、GitHub Copilot CLI 和 Qwen Code** 直接返回工具名。Copilot 使用离线会话，Qwen 读取本地 `/about` 命令的初始化事件。
+- **OpenCode** 把准备好的工具清单交给临时的本地适配器，适配器只返回工具名。未取得名称时，改用 `mcp list` 确认连接。
+- **OMP（Oh My Pi）** 使用官方 MCP 模块。请确保 `PATH` 中有 `bun` 和 `omp`，且 `omp` 指向已安装的 `@oh-my-pi/pi-coding-agent` 包。只有独立可执行文件而没有模块时，仅显示网关结果。
+- **Gemini CLI** 使用 Node.js 和与 CLI 安装在一起的 `@google/gemini-cli-core`。缺少模块时，`mcp list` 只验证连接，不确认工具名。
+- **Kiro、VS Code、Windsurf 和 Claude Desktop** 仅验证网关。
+
+客户端验证不可用或失败时，界面会标明工具名来自网关。如果连接成功但列表为空，请检查外部访问授权后重测。实际会话仍受项目策略和客户端审批限制。
 
 ### 手动配置
 
