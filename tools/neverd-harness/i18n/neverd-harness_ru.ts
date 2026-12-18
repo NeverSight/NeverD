@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>Для выбранных клиентов уже задан этот лимит.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Обновлено клиентов: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Остановлено после обновлений: %1. Проверьте оставшиеся файлы копий.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Копий к удалению: %1 · Освободится примерно %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Копий: %1 · %2 · Выбрано: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Выбрать все</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Задать лимит…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>Недоступно · не учтено в итоге</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Без изменений</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Оставить: %1 · Удалить: %2 · Лимит: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Копий: %1 · %2 · Лимит: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Последняя копия: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>Обзор копий</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Проверка изменений резервных копий</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Применить</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>История обновлена, но не все файлы резервных копий удалось удалить.</translation>

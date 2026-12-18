@@ -43,6 +43,7 @@ Dialog {
             : dialog.page === "plugin" ? qsTr("Add process plugin")
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
             : dialog.page === "history" ? qsTr("Backup history") + " · " + (dialog.historyClient.title || "")
+            : dialog.page === "backups" ? (overview.previewing ? qsTr("Review backup changes") : qsTr("Backup overview"))
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
         color: Theme.text
@@ -179,6 +180,7 @@ Dialog {
         catalog.clear()
         argumentsList.clear()
         if (page === "gateway") refreshClients()
+        if (page === "backups") overview.refresh()
         if (adding) sourceId.forceActiveFocus()
     }
     function addSource() {
@@ -522,10 +524,18 @@ Dialog {
                 color: Theme.secondary
                 wrapMode: Text.Wrap
             }
-            ActionButton {
-                objectName: "refreshClients"
-                text: qsTr("Refresh"); glyph: "refresh"
-                onClicked: dialog.refreshClients()
+            ColumnLayout {
+                spacing: Theme.spaceTiny
+                ActionButton {
+                    objectName: "refreshClients"
+                    text: qsTr("Refresh"); glyph: "refresh"
+                    onClicked: dialog.refreshClients()
+                }
+                ActionButton {
+                    objectName: "backupOverview"
+                    text: qsTr("Backup overview")
+                    onClicked: dialog.changePage("backups")
+                }
             }
         }
         Label {
@@ -558,6 +568,12 @@ Dialog {
                     Accessible.name: qsTr("MCP configuration")
                 }
             }
+        }
+        BackupOverview {
+            id: overview
+            backend: dialog.backend
+            visible: dialog.page === "backups"
+            Layout.fillWidth: true; Layout.fillHeight: true
         }
         ColumnLayout {
             visible: dialog.page === "history"
@@ -787,15 +803,31 @@ Dialog {
                 text: qsTr("Refresh"); glyph: "refresh"
                 onClicked: dialog.showHistory(dialog.historyClient)
             }
+            ActionButton {
+                objectName: "previewCleanup"
+                visible: dialog.page === "backups" && !overview.previewing
+                enabled: overview.canClean
+                text: qsTr("Clear old backups…")
+                onClicked: overview.review("clear-old")
+            }
             Item { Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
-                text: dialog.adding || dialog.probeId || dialog.historyAction ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
+                text: dialog.adding || dialog.probeId || dialog.historyAction || (dialog.page === "backups" && overview.previewing)
+                    ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
                 onClicked: {
                     if (dialog.historyAction) dialog.historyAction = ""
+                    else if (dialog.page === "backups" && overview.previewing) overview.cancel()
                     else if (dialog.page === "list") dialog.close()
-                    else dialog.changePage(["probe", "history"].includes(dialog.page) ? "gateway" : "list")
+                    else dialog.changePage(["probe", "history", "backups"].includes(dialog.page) ? "gateway" : "list")
                 }
+            }
+            ActionButton {
+                objectName: "confirmBackupBatch"
+                visible: dialog.page === "backups" && overview.previewing
+                primary: true
+                text: qsTr("Apply changes")
+                onClicked: overview.apply()
             }
             ActionButton {
                 objectName: "confirmHistoryDelete"

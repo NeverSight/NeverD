@@ -68,6 +68,12 @@ Wählen Sie im **Sicherungsverlauf** unter **Sicherungen behalten** einen Wert v
 
 **Halten Sie Sicherungen privat.** Die Datei kann Zugangsdaten enthalten. Base64 ist keine Verschlüsselung. Laden Sie die Sicherung nicht hoch und überschreiben Sie damit nicht Ihre aktuellen Einstellungen.
 
+### Sicherungsübersicht
+
+Öffnen Sie **Externe Clients verbinden → Sicherungsübersicht**. Pro aktueller Registrierung sehen Sie Anzahl, letzte Sicherung in Ortszeit, Grenze und Speicherbedarf. Die Summe umfasst den Index und die darin aufgeführten Archive, nicht fremde Dateien oder nicht verfügbare Registrierungen. Auch ohne Sicherungen kann die Richtlinie etwas Platz belegen.
+
+Wählen Sie Clients oder **Alle auswählen**. Mit **Grenze setzen…** legen Sie schon vor der ersten Sicherung 1–50 Versionen fest. **Alte Sicherungen löschen…** behält je Client nur die neueste, ohne die Grenze zu ändern. Prüfen Sie die verbleibenden und zu löschenden Mengen sowie den geschätzten Speichergewinn. Abbrechen schreibt nichts. **Änderungen anwenden** prüft die Auswahl erneut. Bei geändertem Verlauf aktualisieren Sie die Vorschau. Löschungen sind endgültig. Client-Einstellungen bleiben unverändert.
+
 ### Verbindung testen
 
 Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.

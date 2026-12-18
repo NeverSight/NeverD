@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>선택한 클라이언트가 이미 이 한도를 사용하고 있습니다.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>클라이언트 %1개의 백업을 업데이트했습니다.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>%1개 업데이트 후 중단되었습니다. 남은 백업 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>삭제할 백업: %1개 · 예상 확보 공간: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>백업: %1개 · %2 · 선택: %3개</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>한도 설정…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>사용 불가 · 합계에서 제외</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>변경 없음</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>보관: %1개 · 삭제: %2개 · 한도: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>백업: %1개 · %2 · 한도: %3개</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>최근 백업: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>백업 개요</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>백업 변경 사항 검토</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>변경 사항 적용</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>기록은 업데이트했지만 일부 백업 파일을 삭제하지 못했습니다.</translation>

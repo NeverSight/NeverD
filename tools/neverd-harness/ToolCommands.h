@@ -23,6 +23,9 @@ inline constexpr auto kGatewayRegistrationVar = "NEVERD_HARNESS_REGISTRATION";
 QVariantMap toolCommand(const QString &home, const QStringList &arguments);
 QVariantList gatewayClients(const QString &command,
                             const QStringList &arguments);
+/// Summarize or preview and apply changes to the selected backup indexes.
+QVariantMap gatewayBackups(const QStringList &request, const QString &command,
+                           const QStringList &arguments);
 /// Inspect, add or withdraw this workspace's own gateway registration.
 /// A displayed path is a precondition, never a caller-selected write target.
 /// Never expose client settings on the wire. An optional local-only probe

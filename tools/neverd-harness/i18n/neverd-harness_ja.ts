@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>選択したクライアントには既にこの上限が設定されています。</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>更新したクライアント：%1 件。</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>%1 件の更新後に停止しました。残りのバックアップファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>削除するバックアップ：%1 件 · 解放見込み：%2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>バックアップ：%1 件 · %2 · 選択中：%3 件</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>すべて選択</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>上限を設定…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>利用不可 · 集計対象外</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>変更なし</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>保持：%1 件 · 削除：%2 件 · 上限：%3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>バックアップ：%1 件 · %2 · 上限：%3 件</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>最終バックアップ：%1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>バックアップ一覧</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>バックアップの変更を確認</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>変更を適用</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>履歴を更新しましたが、一部のバックアップファイルを削除できませんでした。</translation>

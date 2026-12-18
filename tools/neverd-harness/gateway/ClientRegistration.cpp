@@ -23,6 +23,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QMap>
 #include <QSaveFile>
 #include <QUuid>
 #include <algorithm>
@@ -376,6 +377,19 @@ bool linkedDirectory(const QString &path) {
   }
 }
 
+bool validClientPath(const QString &path) {
+  return QDir::isAbsolutePath(path) && !isRemotePath(path) &&
+         !linkedDirectory(path);
+}
+
+bool singleRegularFile(const QFileInfo &info) {
+  // An atomic replacement would silently sever a shared dotfile.
+  std::error_code error;
+  return info.isFile() && !info.isSymLink() && !info.isJunction() &&
+         std::filesystem::hard_link_count(info.filesystemFilePath(), error) ==
+             1;
+}
+
 std::optional<ConfigFile> readConfig(const QString &path,
                                      qint64 limit = kMaxStateBytes) {
   const QFileInfo info(path);
@@ -383,12 +397,8 @@ std::optional<ConfigFile> readConfig(const QString &path,
     return std::nullopt;
   if (!info.exists())
     return ConfigFile{};
-  // An atomic replacement would silently sever a shared dotfile.
-  std::error_code error;
   QFile file(path);
-  if (!info.isFile() ||
-      std::filesystem::hard_link_count(info.filesystemFilePath(), error) != 1 ||
-      !file.open(QIODevice::ReadOnly))
+  if (!singleRegularFile(info) || !file.open(QIODevice::ReadOnly))
     return std::nullopt;
   auto bytes = file.read(limit + 1);
   // A literal NUL can make a JSON reader accept only a valid prefix.
@@ -432,6 +442,12 @@ struct BackupVersion {
             {"restore", Restore},
             {"sha256", Digest}};
   }
+};
+
+struct HistoryEdit {
+  ConfigFile Next;
+  QList<BackupVersion> Expired;
+  qint64 ExpiredBytes = 0;
 };
 
 struct ClientBackup {
@@ -528,6 +544,22 @@ struct ClientBackup {
 
   QString archivePath(const BackupVersion &version) const {
     return Path + ".history/" + version.Id + ".json";
+  }
+
+  // Count the actual serialized index and just the archives it names.
+  // Listing all clients needs only metadata for the older snapshots.
+  std::optional<qint64> storageBytes() const {
+    qint64 bytes = static_cast<qint64>(Previous.Text.size());
+    for (qsizetype i = HasSnapshot ? 1 : 0; i < Versions.size(); ++i) {
+      const auto path = archivePath(Versions[i]);
+      const QFileInfo file(path);
+      if (linkedDirectory(path) || !singleRegularFile(file) ||
+          !file.isReadable() || file.size() <= 0 ||
+          file.size() > kMaxClientBackupBytes)
+        return std::nullopt;
+      bytes += file.size();
+    }
+    return bytes;
   }
 
   std::optional<ClientBackup> archive(const QString &id) const {
@@ -629,9 +661,10 @@ struct ClientBackup {
   // Mutate only this registration's index. Deleting its newest snapshot
   // leaves a metadata-only head: the retention policy survives even when
   // empty, and older versions never acquire whole-file restore rights.
-  QString editHistory(const QString &action, const QString &selection) const {
+  std::optional<HistoryEdit> planHistory(const QString &action,
+                                         const QString &selection) const {
     auto archives = Versions.mid(HasSnapshot ? 1 : 0);
-    QList<BackupVersion> expired;
+    HistoryEdit edit;
     bool keepHead = HasSnapshot;
     int limit = Retention;
     if (action == "delete-backup") {
@@ -642,8 +675,8 @@ struct ClientBackup {
             std::find_if(archives.begin(), archives.end(),
                          [&](const auto &v) { return v.Id == selection; });
         if (it == archives.end())
-          return "history-blocked";
-        expired.append(*it);
+          return std::nullopt;
+        edit.Expired.append(*it);
         archives.erase(it);
       }
     } else {
@@ -651,17 +684,17 @@ struct ClientBackup {
         limit = selection.toInt();
         if (limit < 1 || limit > kMaxClientBackupVersions ||
             selection != QString::number(limit))
-          return "history-blocked";
+          return std::nullopt;
         if (limit == Retention)
-          return "history-updated";
+          return edit;
       } else if (action != "clear-old" || Versions.size() < 2 ||
                  selection != Versions.first().Id) {
-        return "history-blocked";
+        return std::nullopt;
       }
       const int keep =
           (action == "clear-old" ? 1 : limit) - (HasSnapshot ? 1 : 0);
       if (keep < archives.size()) {
-        expired = archives.sliced(keep);
+        edit.Expired = archives.sliced(keep);
         archives.resize(keep);
       }
     }
@@ -669,13 +702,21 @@ struct ClientBackup {
     // Check deletion permissions before dropping references from the
     // index. On Unix an archive can be readable in a read-only directory.
     // Never enumerate the directory or delete unknown siblings.
-    for (const auto &version : expired) {
+    if (Previous.Exists &&
+        (!QFileInfo(Path).isWritable() ||
+         !QFileInfo(QFileInfo(Path).absolutePath()).isWritable()))
+      return std::nullopt;
+    if (!HasSnapshot && !archives.isEmpty() && !edit.Expired.isEmpty() &&
+        !archive(archives.first().Id))
+      return std::nullopt;
+    for (const auto &version : edit.Expired) {
       const auto saved = archive(version.Id);
       if (!saved)
-        return "history-blocked";
+        return std::nullopt;
       const QFileInfo file(saved->Path);
       if (!file.isWritable() || !QFileInfo(file.absolutePath()).isWritable())
-        return "history-blocked";
+        return std::nullopt;
+      edit.ExpiredBytes += static_cast<qint64>(saved->Previous.Text.size());
     }
     Json record;
     if (keepHead) {
@@ -688,11 +729,17 @@ struct ClientBackup {
                 {"removed", Removed},
                 {"connectedMarker", ConnectedMarker}};
     }
-    const auto next = encode(std::move(record), limit, archives);
-    if (!unchanged() || !write(Path, next))
+    edit.Next = encode(std::move(record), limit, archives);
+    return edit;
+  }
+
+  QString applyHistory(const HistoryEdit &edit) const {
+    if (!edit.Next.Exists)
+      return "history-updated";
+    if (!unchanged() || !write(Path, edit.Next))
       return "history-blocked";
     bool complete = true;
-    for (const auto &version : expired)
+    for (const auto &version : edit.Expired)
       if (!removeArchive(version))
         complete = false;
     return complete ? "history-updated" : "cleanup-incomplete";
@@ -822,9 +869,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
   };
   try {
     path = userConfig(*target);
-    if (!QDir::isAbsolutePath(path) || isRemotePath(path) ||
-        (!expectedPath.isEmpty() && path != expectedPath) ||
-        linkedDirectory(path))
+    if (!validClientPath(path) ||
+        (!expectedPath.isEmpty() && path != expectedPath))
       return result("invalid");
     const bool preview = action == "preview";
     const bool restoring = preview || action == "restore";
@@ -855,7 +901,9 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
       if (!backup.load() || !backup.Previous.Exists ||
           revision != QString::fromStdString(backup.Digest))
         return result("history-blocked");
-      return result(backup.editHistory(action, selection));
+      const auto edit = backup.planHistory(action, selection);
+      return result(edit ? backup.applyHistory(*edit)
+                         : QString("history-blocked"));
     }
 
     QLockFile lock(path + ".neverd.lock");
@@ -936,6 +984,135 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     // Neither parser diagnostics nor client settings belong on the wire.
     return result("invalid");
   }
+}
+
+QVariantMap gatewayBackups(const QStringList &request, const QString &command,
+                           const QStringList &arguments) {
+  const bool overview = request.first() == "backup-overview";
+  const bool apply = request.first() == "apply-backups";
+  const auto choice = request.value(1);
+  const bool clear = choice == "clear-old";
+  const QVariantMap blocked{{"registration", "batch-blocked"}};
+  QMap<QString, QString> selected;
+  if (overview) {
+    if (request.size() != 1)
+      return blocked;
+  } else {
+    // Each pair pins a displayed registration, including an empty history
+    // whose path could change before the first backup.
+    const auto start = apply ? 3 : 2;
+    if (request.size() <= start || (request.size() - start) % 2)
+      return blocked;
+    for (qsizetype i = start; i < request.size(); i += 2) {
+      if (selected.contains(request[i]))
+        return blocked;
+      selected.insert(request[i], request[i + 1]);
+    }
+  }
+
+  struct Pending {
+    ClientBackup Backup;
+    HistoryEdit Edit;
+  };
+  std::vector<Pending> pending;
+  QCryptographicHash revision(QCryptographicHash::Sha256);
+  revision.addData(choice.toUtf8());
+  QVariantList rows;
+  int deleted = 0, changes = 0;
+  qint64 bytes = 0, count = 0, savings = 0;
+  for (const auto &client : Clients) {
+    const QString id = client.Id;
+    if (!overview && !selected.contains(id))
+      continue;
+    QVariantMap row{{"id", id}, {"title", client.Title}};
+    const auto path = userConfig(client);
+    const auto label = registrationLabel(id, path, command, arguments);
+    ClientBackup backup(arguments.last(), id, label.toStdString());
+    const auto size = validClientPath(path) && backup.load()
+                          ? backup.storageBytes()
+                          : std::nullopt;
+    if (!size) {
+      if (!overview)
+        return blocked;
+      row.insert("available", false);
+      rows.append(row);
+      continue;
+    }
+    const auto stamp = QCryptographicHash::hash(
+                           label + QByteArray::fromStdString(backup.Digest) +
+                               QByteArray::number(*size),
+                           QCryptographicHash::Sha256)
+                           .toHex();
+    row.insert("available", true);
+    row.insert("revision", QString::fromLatin1(stamp));
+    row.insert("bytes", *size);
+    row.insert("count", backup.Versions.size());
+    row.insert("retention", backup.Retention);
+    row.insert("latest",
+               backup.Versions.isEmpty() ? 0 : backup.Versions.first().Created);
+    count += backup.Versions.size();
+    bytes += *size;
+    if (!overview) {
+      if (selected.take(id) != QString::fromLatin1(stamp))
+        return blocked;
+      revision.addData(stamp);
+      std::optional<HistoryEdit> edit = HistoryEdit{};
+      if (!clear || backup.Versions.size() > 1) {
+        edit = backup.planHistory(clear ? "clear-old" : "set-retention",
+                                  clear ? backup.Versions.first().Id : choice);
+        if (!edit)
+          return blocked;
+      }
+      const auto removed = edit->Expired.size();
+      row.insert("remaining", backup.Versions.size() - removed);
+      row.insert("newRetention", clear ? backup.Retention : choice.toInt());
+      row.insert("changed", edit->Next.Exists);
+      deleted += static_cast<int>(removed);
+      if (edit->Next.Exists) {
+        ++changes;
+        // Include the change in the serialized index, not just the payloads.
+        const auto delta = edit->ExpiredBytes +
+                           static_cast<qint64>(backup.Previous.Text.size()) -
+                           static_cast<qint64>(edit->Next.Text.size());
+        row.insert("freedBytes", std::max<qint64>(0, delta));
+        savings += delta;
+        if (apply) {
+          backup.Before = {};
+          pending.push_back({std::move(backup), std::move(*edit)});
+        }
+      }
+    }
+    rows.append(row);
+  }
+
+  if (!selected.isEmpty())
+    return blocked;
+  if (overview)
+    return {{"clients", rows},
+            {"count", count},
+            {"bytes", bytes},
+            {"maxRetention", kMaxClientBackupVersions},
+            {"defaultRetention", kDefaultClientBackupVersions}};
+  const auto token = QString::fromLatin1(revision.result().toHex());
+  if (!apply)
+    return {{"registration", "batch-preview"},
+            {"clients", rows},
+            {"deleted", deleted},
+            {"changes", changes},
+            {"freedBytes", std::max<qint64>(0, savings)},
+            {"revision", token}};
+  if (request[2] != token)
+    return blocked;
+
+  // All selected indexes and deletion candidates passed preflight before
+  // the first write. Each replacement is atomic, not the batch as a whole.
+  int updated = 0;
+  for (const auto &change : pending) {
+    if (change.Backup.applyHistory(change.Edit) != "history-updated")
+      return {{"registration", "batch-incomplete"}, {"updated", updated}};
+    ++updated;
+  }
+  return {{"registration", "batch-applied"}, {"updated", updated}};
 }
 
 QVariantList gatewayClients(const QString &command,

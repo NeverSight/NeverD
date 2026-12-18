@@ -840,6 +840,108 @@ def check_retention(cli, root):
         assert json.loads(Path(other).read_bytes()) == {}
 
 
+def check_overview(cli, root):
+    root.mkdir()
+    home = root / "Harness"
+    directory = home / "client-backups"
+    with workspace(cli, home, client_env(root)) as manage:
+        def overview():
+            data = manage("backup-overview")
+            return {row["id"]: row for row in data["clients"]}
+
+        def select(rows, *names):
+            return [arg for name in names for arg in (name, rows[name]["revision"])]
+
+        agents = {r["id"]: Path(r["path"]) for r in manage("clients")["clients"]}
+        rows = overview()
+        assert set(rows) == set(agents) and len(rows) == 13
+        assert all(r["count"] == r["bytes"] == r["latest"] == 0 for r in rows.values())
+        assert not directory.exists()
+        names = ("codex", "claude-code", "cursor")
+        # A policy can be configured before a client has ever been connected.
+        selected = select(rows, *names)
+        plan = manage("preview-backups", "6", *selected)
+        assert plan["registration"] == "batch-preview" and not directory.exists()
+        assert manage("apply-backups", "6", plan["revision"], *selected)["updated"] == 3
+        assert all(not p.exists() for p in agents.values())
+        for name in names:
+            path = agents[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'# private-setting\n' if name == "codex" else b'{"private-setting":1.100}')
+            for _ in range(2):
+                assert manage("connect", name)["registration"] == "added"
+                assert manage("disconnect", name)["registration"] == "removed"
+            path.write_bytes(path.read_bytes().replace(b"private-setting", b"later-setting"))
+        live = {name: agents[name].read_bytes() for name in names}
+
+        def files():
+            return {f:f.read_bytes() for f in directory.rglob("*") if f.is_file()}
+
+        def size(name):
+            return sum(len(b) for p, b in files().items()
+                       if p.relative_to(directory).parts[0].startswith(name + "-v1-"))
+
+        saved = files()
+        rows = overview()
+        assert rows["omp"]["retention"] == 10
+        for name in names:
+            versions = manage("history", name, agents[name].as_posix())["versions"]
+            assert rows[name]["latest"] == versions[0]["created"]
+            assert rows[name]["count"] == 4 and rows[name]["bytes"] == size(name)
+        selected = select(rows, *names[:2])
+        for args in ([], selected[:-1], selected * 2, ["unknown", "x"]):
+            assert manage("preview-backups", "clear-old", *args)["registration"] == "batch-blocked"
+        assert manage("preview-backups", "0", *selected)["registration"] == "batch-blocked"
+        plan = manage("preview-backups", "2", *selected)
+        assert plan["deleted"] == 4 and all(r["remaining"] == 2 for r in plan["clients"])
+        assert not any(s in json.dumps([rows, plan]) for s in ("private-setting", "later-setting", "content"))
+        for choice, group in (("clear-old", selected), ("2", selected[:2])):
+            assert manage("apply-backups", choice, plan["revision"], *group)["registration"] == "batch-blocked"
+        assert files() == saved
+        # Even a stale last row must block the *first* write.
+        assert manage("set-retention", "claude-code", agents["claude-code"].as_posix(),
+                      "5", manage("history", "claude-code", agents["claude-code"].as_posix())["revision"])["registration"] == "history-updated"
+        changed = files()
+        assert manage("apply-backups", "2", plan["revision"], *selected)["registration"] == "batch-blocked"
+        assert files() == changed
+        selected = select(overview(), *names[:2])
+        plan = manage("preview-backups", "2", *selected)
+        assert manage("apply-backups", "2", plan["revision"], *selected)["registration"] == "batch-applied"
+        rows = overview()
+        assert all(rows[n]["retention"] == rows[n]["count"] == 2 for n in names[:2])
+        assert rows["cursor"]["count"] == 4 and rows["cursor"]["retention"] == 6
+        selected = select(rows, *names[:2], "omp")
+        before = files()
+        plan = manage("preview-backups", "clear-old", *selected)
+        assert plan["deleted"] == 2 and plan["freedBytes"] > 0 and files() == before
+        victim = next(directory.glob("claude-code-*.history/*.json"))
+        victim.write_bytes(b"x" * len(before[victim]))
+        broken = files()
+        assert manage("apply-backups", "clear-old", plan["revision"], *selected)["registration"] == "batch-blocked"
+        assert files() == broken
+        victim.unlink()
+        assert not overview()["claude-code"]["available"]
+        assert overview()["codex"]["available"]
+        victim.write_bytes(before[victim])
+        assert manage("apply-backups", "clear-old", plan["revision"], *selected)["updated"] == 2
+        after = overview()
+        assert sum(rows[n]["bytes"] - after[n]["bytes"] for n in names) == plan["freedBytes"]
+        for row in plan["clients"]:
+            assert row.get("freedBytes", 0) == row["bytes"] - after[row["id"]]["bytes"]
+        assert all(after[n]["count"] == 1 and after[n]["retention"] == 2 for n in names[:2])
+        assert after["cursor"] == rows["cursor"] and after["omp"] == rows["omp"]
+        assert all(agents[name].read_bytes() == live[name] for name in names)
+        # Changing the default destination invalidates even a zero-count
+        # selection. Setting a limit must never create client folders.
+        empty = select(after, "opencode")
+        pending = manage("preview-backups", "5", *empty)
+        alternate = Path(str(agents["opencode"]) + "c")
+        alternate.parent.mkdir(parents=True, exist_ok=True)
+        alternate.write_bytes(b"{}")
+        assert manage("apply-backups", "5", pending["revision"], *empty)["registration"] == "batch-blocked"
+        assert not agents["opencode"].exists() and alternate.read_bytes() == b"{}"
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1054,6 +1156,7 @@ if __name__ == "__main__":
         check_backups(sys.argv[1], Path(directory).resolve() / "backups")
         check_history(sys.argv[1], Path(directory).resolve() / "history")
         check_retention(sys.argv[1], Path(directory).resolve() / "retention")
+        check_overview(sys.argv[1], Path(directory).resolve() / "overview")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

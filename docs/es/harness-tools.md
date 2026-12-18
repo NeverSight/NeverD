@@ -68,6 +68,12 @@ En **Historial de copias**, elige entre 1 y 50 en **Copias que conservar** y pul
 
 **Mantén la copia en privado.** Puede contener credenciales. Base64 no es cifrado. No subas la copia ni la uses para sobrescribir toda la configuración actual.
 
+### Resumen de copias
+
+Abre **Conectar clientes externos → Resumen de copias**. Cada registro actual muestra el número de copias, la última hora local, el límite y el espacio ocupado. El total incluye el índice y los archivos que enumera, no archivos ajenos ni registros no disponibles. Incluso sin copias, la política puede ocupar algo de espacio.
+
+Elige clientes o **Seleccionar todo**. **Fijar límite…** permite elegir de 1 a 50 copias incluso antes de la primera. **Borrar copias antiguas…** conserva solo la última de cada cliente sin modificar los límites. Revisa cuántas se conservarán y eliminarán y el espacio estimado que se liberará. Cancelar no escribe nada. **Aplicar cambios** vuelve a comprobar la selección. Si cambió el historial, actualiza y revisa de nuevo. La eliminación es irreversible y no modifica la configuración de los clientes.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

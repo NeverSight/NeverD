@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>所選用戶端已使用此保留上限。</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>已更新 %1 個用戶端的備份。</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>完成 %1 項更新後停止。請檢查剩餘的備份檔案。</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>將刪除 %1 份備份 · 預計釋出 %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>共 %1 份備份 · 佔用 %2 · 已選 %3 項</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>全選</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>設定上限…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>無法使用 · 未計入總數</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>沒有變更</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>保留 %1 份 · 刪除 %2 份 · 上限 %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>備份 %1 份 · 佔用 %2 · 上限 %3 份</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>最近備份：%1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>備份總覽</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>預覽備份變更</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>確認套用</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>歷程已更新，但部分備份檔案無法刪除。</translation>

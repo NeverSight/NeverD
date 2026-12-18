@@ -66,6 +66,12 @@ In **Backup history**, set **Backups to keep** to 1–50 and click **Save**. If 
 
 **Keep backups private.** The file may contain credentials. Base64 is not encryption. Do not upload the backup or copy it over your current settings.
 
+### Backup overview
+
+Open **Connect external clients → Backup overview**. For each current registration, check the backup count, latest local time, limit and file sizes. Totals include the index and its listed archives, not unrelated files or unavailable registrations. A client with no snapshots can still use a little space for its policy.
+
+Select clients or **Select all**. **Set limit…** applies a limit of 1–50, even before the first backup. **Clear old backups…** keeps only the newest per selected client without changing limits. Review what each client will keep and lose and the estimated space freed. **Cancel** writes nothing. **Apply changes** rechecks the selection before writing. If a history changed, refresh and preview again. Deletions are permanent; client settings stay untouched.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

@@ -3257,7 +3257,70 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>I client selezionati usano già questo limite.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Client aggiornati: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Operazione interrotta dopo %1 aggiornamenti. Controlla i file di backup rimasti.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Backup da eliminare: %1 · Spazio liberato stimato: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Backup: %1 · %2 · Selezionati: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Seleziona tutto</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Imposta limite…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>Non disponibile · escluso dal totale</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Nessuna modifica</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Conserva: %1 · Elimina: %2 · Limite: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Backup: %1 · %2 · Limite: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Ultimo backup: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>Panoramica backup</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Verifica modifiche ai backup</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Applica modifiche</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>Cronologia aggiornata, ma non è stato possibile eliminare alcuni file di backup.</translation>

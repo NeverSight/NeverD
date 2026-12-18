@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>The selected clients already use this limit.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Clients updated: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Stopped after %1 updates. Check the remaining backup files.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Backups to delete: %1 · Estimated space freed: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Backups: %1 · %2 · Selected: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Select all</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Set limit…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>Unavailable · excluded from totals</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>No changes</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Keep: %1 · Delete: %2 · Limit: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Backups: %1 · %2 · Limit: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Latest: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>Backup overview</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Review backup changes</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Apply changes</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>History updated, but some backup files could not be deleted.</translation>

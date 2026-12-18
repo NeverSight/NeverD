@@ -1137,6 +1137,30 @@ Unindexed files and other registrations are not swept. Deleting the latest
 snapshot leaves only the index and policy in its place. Earlier versions
 remain gateway-only restores, and deleting all versions keeps the limit.
 
+**Backup overview** under **Connect external clients** lists each supported
+client's current registration, including clients without backups. The count
+excludes the index itself. Storage uses logical file sizes: the index (which
+may also hold the newest snapshot) plus its listed archives. A saved policy
+alone uses a little space. Unavailable rows are excluded from totals and
+selection. No directory scan, client startup or client settings write is
+needed.
+
+Select clients or **Select all**, then **Set limit…** (1–50, including
+before the first backup) or **Clear old backups…** (keep the newest per
+client without changing limits). The preview shows counts to keep and
+delete, limits and estimated space freed, including changes in index size.
+Cancel to leave everything as it was. The workspace messages are:
+
+- `["backup-overview"]` returns counts, bytes, latest timestamps, limits
+  and opaque row revisions bound to the resolved registrations.
+- `["preview-backups", choice, id, rowRevision, ...]` takes a decimal
+  limit or `clear-old` and one or more unique client/revision pairs.
+- `["apply-backups", choice, previewRevision, id, rowRevision, ...]`
+  repeats the same checks for the whole selection before writing. A stale
+  selection or invalid deletion candidate blocks the batch. If a later
+  write fails, earlier updates remain: the window reports how many finished
+  and refreshes the list. Each index is replaced atomically, not the batch.
+
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
 `cancel-test`. The CLI rechecks the endpoint before and after discovery.

@@ -68,6 +68,12 @@ Dans **Historique des sauvegardes**, indiquez un nombre de 1 à 50 dans **Sauveg
 
 **Gardez la sauvegarde privée.** Le fichier peut contenir des identifiants. Base64 n’est pas un chiffrement. Ne publiez pas la sauvegarde et ne l’utilisez pas pour écraser les paramètres actuels.
 
+### Vue des sauvegardes
+
+Ouvrez **Connecter des clients externes → Vue des sauvegardes**. Chaque enregistrement actuel affiche le nombre de sauvegardes, la dernière date en heure locale, la limite et l’espace occupé. Le total inclut l’index et les archives répertoriées, sans les fichiers étrangers ni les enregistrements indisponibles. Même sans sauvegarde, la règle de conservation peut occuper un peu d’espace.
+
+Choisissez les clients ou **Tout sélectionner**. **Fixer la limite…** permet de choisir de 1 à 50 versions avant même la première sauvegarde. **Effacer les anciennes sauvegardes…** ne conserve que la plus récente par client sans changer les limites. Vérifiez les nombres à garder et à supprimer ainsi que l’espace libéré estimé. Annuler n’écrit rien. **Appliquer** vérifie à nouveau la sélection. Si l’historique a changé, actualisez l’aperçu. La suppression est définitive et ne modifie pas les paramètres des clients.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.

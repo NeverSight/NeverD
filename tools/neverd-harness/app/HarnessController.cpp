@@ -74,6 +74,10 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
   if (!args.isEmpty() &&
+      (args.first() == "backup-overview" || args.first() == "preview-backups" ||
+       args.first() == "apply-backups"))
+    return gatewayBackups(args, command, arguments);
+  if (!args.isEmpty() &&
       (args.first() == "history" || args.first() == "preview" ||
        args.first() == "restore" || args.first() == "set-retention" ||
        args.first() == "delete-backup" || args.first() == "clear-old")) {

@@ -3257,7 +3257,70 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>Los clientes seleccionados ya usan este límite.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Clientes actualizados: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Se ha detenido tras %1 actualizaciones. Revisa las copias restantes.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Copias que se eliminarán: %1 · Espacio estimado que se liberará: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Copias: %1 · %2 · Seleccionados: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Seleccionar todo</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Fijar límite…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>No disponible · no se incluye en el total</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Sin cambios</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Conservar: %1 · Eliminar: %2 · Límite: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Copias: %1 · %2 · Límite: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Última copia: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>Resumen de copias</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Revisar cambios en las copias</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Aplicar cambios</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>Se ha actualizado el historial, pero no se han podido borrar algunos archivos de copia.</translation>

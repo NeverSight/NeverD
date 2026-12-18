@@ -68,6 +68,12 @@ In **Cronologia backup**, imposta **Backup da conservare** su un valore da 1 a 5
 
 **Mantieni privato il backup.** Il file può contenere credenziali. Base64 non è una forma di crittografia. Non caricare il backup online e non usarlo per sovrascrivere le impostazioni correnti.
 
+### Panoramica backup
+
+Apri **Collega client esterni → Panoramica backup**. Per ogni registrazione corrente trovi numero di backup, data e ora locale dell’ultimo, limite e spazio usato. Il totale comprende l’indice e gli archivi elencati, non i file estranei o le registrazioni non disponibili. Anche senza backup, i criteri possono occupare un po’ di spazio.
+
+Scegli i client o **Seleziona tutto**. **Imposta limite…** permette di scegliere da 1 a 50 versioni anche prima del primo backup. **Rimuovi vecchi backup…** conserva solo il più recente per client senza cambiare i limiti. Verifica quanti backup verranno conservati ed eliminati e lo spazio che si prevede di liberare. Annullare non scrive nulla. **Applica modifiche** ricontrolla la selezione. Se la cronologia è cambiata, aggiorna l’anteprima. L’eliminazione è definitiva e non modifica le impostazioni dei client.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.

@@ -3257,7 +3257,70 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>تستخدم البرامج المحددة هذا الحد بالفعل.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>عدد العملاء الذين تم تحديثهم: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>توقّف بعد %1 من التحديثات. تحقّق من ملفات النسخ الاحتياطية المتبقية.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>النسخ التي ستُحذف: %1 · المساحة المتوقع تحريرها: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>النسخ: %1 · %2 · المحدد: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>تحديد الكل</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>ضبط الحد…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>غير متاح · غير مشمول في الإجمالي</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>لا تغييرات</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>الاحتفاظ: %1 · الحذف: %2 · الحد: %3 ← %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>النسخ: %1 · %2 · الحد: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>آخر نسخة: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>نظرة عامة على النسخ</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>مراجعة تغييرات النسخ الاحتياطية</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>تطبيق التغييرات</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>تم تحديث السجل، لكن تعذّر حذف بعض ملفات النسخ الاحتياطية.</translation>

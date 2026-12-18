@@ -3257,7 +3257,70 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>Die ausgewählten Clients verwenden bereits diese Obergrenze.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Aktualisierte Clients: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Nach %1 Aktualisierungen abgebrochen. Prüfen Sie die übrigen Sicherungsdateien.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Zu löschen: %1 · Voraussichtlich frei: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Sicherungen: %1 · %2 · Ausgewählt: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Alle auswählen</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Grenze setzen…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>Nicht verfügbar · nicht mitgezählt</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Keine Änderungen</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Behalten: %1 · Löschen: %2 · Grenze: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Sicherungen: %1 · %2 · Grenze: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Zuletzt gesichert: %1</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Backup overview</source>
+        <translation>Sicherungsübersicht</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Änderungen an Sicherungen prüfen</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Änderungen anwenden</translation>
+    </message>
     <message>
         <source>History updated, but some backup files could not be deleted.</source>
         <translation>Der Verlauf wurde aktualisiert, aber einige Sicherungsdateien konnten nicht gelöscht werden.</translation>
