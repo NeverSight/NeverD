@@ -117,6 +117,21 @@ NEVERD_LINUX_VALUE(MapDenyWrite, 0x800)
 NEVERD_LINUX_VALUE(MapNoReserve, 0x4000)
 NEVERD_LINUX_VALUE(NoDevice, 19)
 NEVERD_LINUX_VALUE(PtraceTraceMe, 0)
+// futex(2): the commands a process's only task answers or refuses, the
+// operation flags, a bitset matching every waiter, and the word and timeout
+// sizes.
+NEVERD_LINUX_VALUE(FutexWait, 0)
+NEVERD_LINUX_VALUE(FutexWake, 1)
+NEVERD_LINUX_VALUE(FutexLockPI, 6)
+NEVERD_LINUX_VALUE(FutexWaitBitset, 9)
+NEVERD_LINUX_VALUE(FutexWakeBitset, 10)
+NEVERD_LINUX_VALUE(FutexWaitRequeuePI, 11)
+NEVERD_LINUX_VALUE(FutexLockPI2, 13)
+NEVERD_LINUX_VALUE(FutexPrivate, 128)
+NEVERD_LINUX_VALUE(FutexClockRealtime, 256)
+NEVERD_LINUX_VALUE(FutexBitsetAny, 0xffffffff)
+NEVERD_LINUX_VALUE(FutexWordBytes, 4)
+NEVERD_LINUX_VALUE(FutexTimeoutBytes, 16)
 NEVERD_LINUX_VALUE(ProtRead, 0x01)
 NEVERD_LINUX_VALUE(ProtWrite, 0x02)
 NEVERD_LINUX_VALUE(ProtExecute, 0x04)
@@ -276,6 +291,7 @@ NEVERD_LINUX_SERVICE(SetRobustList, 273, 99, 2)
 NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
 NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
 NEVERD_LINUX_SERVICE(Ptrace, 101, 117, 4)
+NEVERD_LINUX_SERVICE(Futex, 202, 98, 6)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -404,6 +420,14 @@ NEVERD_LINUX_DIAGNOSTIC(FileInputPartialOutput,
                         "partial Linux standard input output fault is "
                         "unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(PtraceRequest, "Linux ptrace request {0} is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexTasks, "Linux futex among several tasks is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexCommand,
+                        "Linux futex command {0} acts on other tasks, which "
+                        "are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexSleep, "a Linux futex wait would sleep with no "
+                                    "other task to wake it")
+NEVERD_LINUX_DIAGNOSTIC(FutexTimedSleep,
+                        "a timed Linux futex wait is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(TracedSignal,
                         "a traced task's signal stop waits for its tracer, "
                         "which is unmodeled")

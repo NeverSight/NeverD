@@ -32,6 +32,7 @@ enum {
   Ptrace = 117,
   Kill = 129,
   GetPid = 172,
+  Futex = 98,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -57,6 +58,7 @@ enum {
   Ptrace = 101,
   Kill = 62,
   GetPid = 39,
+  Futex = 202,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
@@ -81,7 +83,14 @@ enum {
   TraceMe = 0,
   Attach = 16,
   UserSignal = 10,
-  KillSignal = 9
+  KillSignal = 9,
+  FutexWait = 0,
+  FutexWake = 1,
+  FutexWaitBitset = 9,
+  FutexWakeBitset = 10,
+  FutexPrivate = 128,
+  FutexClockRealtime = 256,
+  TryAgain = 11
 };
 
 static U64 raw(U64 Number, U64 A, U64 B, U64 C, U64 D) {
@@ -152,6 +161,8 @@ static unsigned char Random[64];
 static unsigned char Input[64];
 static unsigned char Status[StatusSize];
 static unsigned char Terminal[64];
+static U32 FutexWord = 5;
+static U64 BadTimeout[2] = {0, 1000000000};
 
 // The value of an auxiliary vector entry, past argv and envp.
 static U64 auxiliary(U64 *Stack, U64 Tag) {
@@ -300,6 +311,37 @@ void process_main(U64 *Stack) {
     else
       raw(Kill, raw(GetPid, 0, 0, 0, 0), Mode == 'K' ? UserSignal : KillSignal,
           0, 0);
+  }
+  if (Mode == 'F') {
+    // The only task finds no waiter to wake. A private key needs no memory;
+    // a shared one needs its page.
+    const U64 Word = (U64)&FutexWord, Unmapped = 0x1000;
+    CHECK(raw6(Futex, Word, FutexWake | FutexPrivate, 1, 0, 0, 0), 0);
+    CHECK(raw6(Futex, Word, FutexWake, 1, 0, 0, 0), 0);
+    CHECK(raw6(Futex, Unmapped, FutexWake | FutexPrivate, 1, 0, 0, 0), 0);
+    CHECK(raw6(Futex, Unmapped, FutexWake, 1, 0, 0, 0), -BadAddress);
+    CHECK(raw6(Futex, Word + 1, FutexWake | FutexPrivate, 1, 0, 0, 0),
+          -InvalidArgument);
+    CHECK(raw6(Futex, UserLimit, FutexWake | FutexPrivate, 1, 0, 0, 0),
+          -BadAddress);
+    CHECK(raw6(Futex, Word, FutexWakeBitset | FutexPrivate, 1, 0, 0, 0),
+          -InvalidArgument);
+    // A wait checks its timeout first, then the word.
+    CHECK(raw6(Futex, Word, FutexWait | FutexPrivate, 4, 0, 0, 0), -TryAgain);
+    CHECK(raw6(Futex, Unmapped, FutexWait | FutexPrivate, 5, 0, 0, 0),
+          -BadAddress);
+    CHECK(raw6(Futex, Word, FutexWaitBitset | FutexPrivate, 5, 0, 0, 0),
+          -InvalidArgument);
+    CHECK(raw6(Futex, Word, FutexWait | FutexPrivate, 4, (U64)BadTimeout, 0, 0),
+          -InvalidArgument);
+    CHECK(raw6(Futex, Word, FutexWait | FutexPrivate, 5, Unmapped, 0, 0),
+          -BadAddress);
+    CHECK(raw6(Futex, Word, FutexWait | FutexPrivate | FutexClockRealtime, 5, 0,
+               0, 0),
+          -NotImplemented);
+    CHECK(raw6(Futex, Word, 99, 5, 0, 0, 0), -NotImplemented);
+    // The word holds the value: nothing can wake the wait.
+    raw6(Futex, Word, FutexWait | FutexPrivate, 5, 0, 0, 0);
   }
   if (Mode == 'M')
     raw6(Mmap, 0, 4096, 1, 2, 0, 0);

@@ -93,6 +93,9 @@ public:
   }
 
 private:
+  /// futex(2) while the caller is the only task.
+  llvm::Expected<std::optional<uint64_t>>
+  futex(const ProcessServiceEvent &Event, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   write(ServiceKind Kind, const ProcessServiceEvent &Event,
         std::optional<llvm::ArrayRef<llvm::StringRef>> Buffers = std::nullopt);

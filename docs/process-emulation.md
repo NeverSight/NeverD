@@ -518,6 +518,20 @@ unmodeled, so delivering it a signal other than SIGKILL stops. Other ptrace
 requests stop. See the Linux [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) and [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c)
 implementations.
 
+`futex` is answered while the caller is its process's only task, as every raw
+Linux process here is, following
+[`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex). A
+timeout is copied and validated first for the commands that take one (`EFAULT`,
+`EINVAL`); `FUTEX_CLOCK_REALTIME` with a command that measures no timeout on
+that clock, or an unknown command, is `ENOSYS`; an empty bitset or an unaligned
+word is `EINVAL`, and a word past the user range `EFAULT`. A wake then finds no
+waiter and returns 0; a shared wake first needs its page present (`EFAULT`),
+which a private one does not. A wait reads the word (`EFAULT`) and returns
+`EAGAIN` when it differs; when it matches, the caller would sleep with no other
+task to wake it, so the run stops, as it does for a timed wait. Requeue, wake-op
+and priority-inheritance commands, which act on other tasks, stop, and so does
+any futex while an Android guest has more than one task.
+
 `madvise` admits `MADV_MERGEABLE` and `MADV_UNMERGEABLE`. It records KSM
 eligibility over guest RAM, including read-only and `PROT_NONE` pages. The
 deterministic profile keeps the background scanner stopped: advice does not

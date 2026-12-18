@@ -39,8 +39,8 @@ NEVERD_STARTUP_TEXT(TracedStop, "a traced task's signal stop waits for its trace
 #endif
 // Modes that stop: undeclared input, an undeclared stream status, a limit
 // write, an undeclared rseq, a non-terminal pipe ioctl, a partly mapped
-// input buffer, a ptrace request other than PTRACE_TRACEME and a file mapping
-// with no linux_files declared.
+// input buffer, a ptrace request other than PTRACE_TRACEME, a file mapping
+// with no linux_files declared and a futex wait nothing can wake.
 // The host's interpreter and C library, each at the path its own search
 // uses.
 #ifdef NEVERD_STARTUP_HOSTED_LIBRARY
@@ -56,4 +56,5 @@ NEVERD_STARTUP_STOP('t', "Linux standard stream ioctl is unmodeled")
 NEVERD_STARTUP_STOP('p', "partial Linux standard input output fault is unmodeled")
 NEVERD_STARTUP_STOP('T', "Linux ptrace request 16 is unmodeled")
 NEVERD_STARTUP_STOP('M', "Linux file services require explicit linux_files input")
+NEVERD_STARTUP_STOP('F', "a Linux futex wait would sleep with no other task to wake it")
 #endif

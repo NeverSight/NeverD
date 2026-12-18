@@ -86,6 +86,8 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 
 `MAP_FIXED` 先對超出使用者範圍的區間回傳 `ENOMEM`，再對未對齊位址回傳 `EINVAL`、對低於 `0x10000` 的位址回傳 `EPERM`，所有其他檢查通過後才取代該處原有對映。被取代的頁在記憶體預算中按已釋放計算；取代後仍超出預算時回傳 `ENOMEM` 並保留這些頁，與 Linux 位址空間限額拒絕時一樣。若隨後配置新頁失敗，該範圍將保持未對映。取代堆疊、堆疊保護區、裝置或 GPU 物件會停止。`linux_files` 中檔案的私有對映在建立時複製其位元組：檔案結尾之前是檔案內容，最後一頁其餘部分為零，完全超過檔案結尾的頁不可存取，之後無論設定何種保護都保持不可存取（Linux 在存取時發出 SIGBUS）；`MAP_FIXED` 與 `munmap` 會取代這些頁，dynamic linker 先對映程式庫的整個範圍再逐段覆蓋時正是如此。未對齊的偏移在查找描述元之前就回傳 `EINVAL`。放置之後，最後一頁超過最大檔案偏移時回傳 `EOVERFLOW`；接著檔案必須可讀，因此宣告為管道的輸出串流回傳 `EACCES`，宣告為管道的輸入串流、目錄、epoll 與行程描述元沒有對映操作（`ENODEV`）。對映可寫的記憶體檔案、裝置、proc 檔案、通訊端或未宣告的標準串流會停止，對檔案頁執行 `madvise(MADV_DONTNEED)` 也會停止。`pread64` 依偏移讀取而不移動游標：負偏移回傳 `EINVAL`，管道回傳 `ESPIPE`，目錄回傳 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父行程成為該任務的追蹤者，只成功一次，之後回傳 `EPERM`，與未在除錯器下啟動的程式相同；受追蹤任務之後的信號停止要等待追蹤者，而追蹤者未建模，因此向它遞送 SIGKILL 以外的信號會停止。其他 ptrace 請求會停止。參見 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 與 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 實作。
 
+呼叫端是行程唯一的任務時（此處每個原始 Linux 行程皆然）會回應 `futex`，遵循 [`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex)。對帶逾時的命令先複製並驗證逾時（`EFAULT`、`EINVAL`）；對不依即時時鐘計時的命令使用 `FUTEX_CLOCK_REALTIME`，或使用未知命令，回傳 `ENOSYS`；空位元集或未對齊的字回傳 `EINVAL`，超出使用者範圍的字回傳 `EFAULT`。喚醒隨後找不到等待者，回傳 0；共享喚醒先要求其頁存在（`EFAULT`），私有喚醒則不要求。等待會讀取該字（`EFAULT`），值不同時回傳 `EAGAIN`；值相同時呼叫端會進入睡眠且沒有其他任務能喚醒它，因此執行停止，帶逾時的等待同樣停止。作用於其他任務的重新排隊、喚醒操作與優先權繼承命令會停止；Android 客體有多個任務時，任何 futex 也會停止。
+
 一般檔案與匿名記憶體的共享映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
 
 選用的 `linux_kernel` 輸入記錄明確觀測到的核心介面缺失。例如，沒有 `pidfd_open` 實作的測試夾具使用：
