@@ -1885,8 +1885,16 @@ add_neverd_unittest(NeverDWasmRecoveryTests
   LINK_COMPONENTS BackendC Pipeline)
 target_include_directories(NeverDWasmRecoveryTests PRIVATE
   ${CMAKE_SOURCE_DIR}/unittests)
+# Wasm min/max need Clang's NaN-propagating IEEE minimum/maximum builtins.
+set(NEVERD_WASM_TEST_CLANG_EXECUTABLE "" CACHE FILEPATH
+  "Clang driver for compiling and running recovered WebAssembly C")
+if(NOT NEVERD_WASM_TEST_CLANG_EXECUTABLE)
+  set(NEVERD_WASM_TEST_CLANG_EXECUTABLE "${NEVERD_TEST_CLANG_EXECUTABLE}")
+elseif(NOT EXISTS "${NEVERD_WASM_TEST_CLANG_EXECUTABLE}")
+  message(FATAL_ERROR "WebAssembly C fixture Clang does not exist: ${NEVERD_WASM_TEST_CLANG_EXECUTABLE}")
+endif()
 target_compile_definitions(NeverDWasmRecoveryTests PRIVATE
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+  NEVERD_TEST_CLANG="${NEVERD_WASM_TEST_CLANG_EXECUTABLE}")
 
 add_neverd_unittest(NeverDCILRecoveryTests
   cil/CILRecoveryTests.cpp

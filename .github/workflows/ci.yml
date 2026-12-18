@@ -487,12 +487,15 @@ jobs:
             # explicitly without changing the compiler used to build NeverD.
             source_patch_clang="$(brew --prefix llvm@22)/bin/clang"
             "$source_patch_clang" --version
+            # Apple Clang 17 lacks __builtin_elementwise_minimum in Wasm C.
             fixture_compiler_args+=(
+              "-DNEVERD_WASM_TEST_CLANG_EXECUTABLE=$source_patch_clang"
               "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
             fixture_compiler_args+=(
               "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
+              "-DNEVERD_WASM_TEST_CLANG_EXECUTABLE=$NEVERD_IR_CLANG"
               "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$NEVERD_IR_CLANG")
           fi
           cmake -E make_directory build-ci/.cmake/api/v1/query
