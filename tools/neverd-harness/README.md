@@ -1830,9 +1830,14 @@ data, model message bodies and run logs.
 
 Each run captures its model configuration and key. Changes apply to subsequent
 runs. Each project, object and subtask accounts for its own current context.
-The meter displays the last provider input plus output, including cached input;
-it is not cumulative billing. New messages/tool results use a byte-based delta
-estimate calibrated to that measurement, explicitly labelled approximate.
+The meter starts with the last provider input plus output, including cached
+input; it is not cumulative billing. For [DeepSeek Chat without tools](https://api-docs.deepseek.com/guides/thinking_mode/),
+the public history omits prior reasoning. When a completed text answer has a
+consistent reasoning count, the projected context excludes just those tokens.
+The projection survives reopening. It is not applied to a request with tools,
+other protocols, missing counts, or inconsistent totals. Reply totals and
+goal charges still include the full output. New messages/tool results use a
+byte-based delta estimate calibrated to the measurement, labelled approximate.
 Missing usage and a newly compacted context use an uncalibrated estimate.
 This is not an exact provider tokenizer. Output space is reserved separately.
 For a measured chat request the context meter compares estimated and actual
@@ -1859,12 +1864,19 @@ recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
 keeps recent earlier user requests verbatim, marked as historical requests.
 In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
-Responses and Messages) an oversized paste can be skipped in that portion
-so a short earlier correction still fits even when the summary omits it.
-The newest requests get space first, then go back in chronological order,
-with later corrections taking precedence. This local policy neither enables
-DeepSeek-specific request fields on a gateway nor splits the native suffix.
-It cannot guarantee that every old request survives. The current request and its
+Responses and Messages), a public request too large to keep whole can
+contribute bounded, clearly marked excerpts instead: the beginning, the end,
+and recent short standalone lines between them. This keeps a correction
+attached to a paste in its original position relative to an earlier request,
+even when the summary omits it. When that retained public prefix includes
+excerpts, the next request and any continuation send the original questions
+and excerpts together as an ordered historical record, not separate new
+instructions. Excerpts retain their source identity and edit state. Editing
+replaces the excerpt, not the original audit record.
+The newest requests get space first, then go back in chronological order.
+The serialized request still has to fit. A gap is not a complete record:
+details inside it can be lost. Native exchanges are never split, and gateway
+request fields do not change. The current request and its
 accepted corrections remain exact. Only the older
 prefix and prior checkpoint are sent to the summarizer. Retained native tool
 evidence is not summarized again. The checkpoint
@@ -2344,17 +2356,20 @@ If the required text cannot fit, it keeps the draft rather than silently
 dropping a rule. It does not copy native reasoning, tool calls or old
 unclassified turns. A successful
 continuation becomes one assistant message, including in saved history and
-Markdown exports. If the service repeats the entire draft or its final
-Markdown section starting at a complete heading, the repeated opening is
-shown only once. Section matching is exact, including whitespace, and is
-disabled for drafts containing code fences. Ordinary repeated lines and
-partial matches are not trimmed. For a DeepSeek continuation ending on a
+Markdown exports. On ordinary restarts Harness recognizes an exact full
+draft or final Markdown section starting at a complete heading. Section
+matching includes whitespace and is disabled for fenced code. For DeepSeek
+chats with code fences, explicit repetition requests or multiline joins
+sensitive to leading whitespace, Harness can request a separate one-use
+boundary marker instead. In that mode only an exact marker at the beginning
+is removed. A missing marker leaves the text literal, even if it repeats a
+whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
 Harness can ask the model to repeat a short tail of the current line so the
 join is internal to the reply. This also works when reasoning leaves only
 a few characters: a single line of up to 24 characters can serve as its own
 anchor. Only the exact prefix is removed; Harness does not synthesize
-whitespace. Fenced code is excluded.
+whitespace. Fenced code never uses answer text as the anchor.
 All requests count toward usage. Stop
 cancels the continuation.
 
@@ -2805,6 +2820,8 @@ They cover 413 prior fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.
+An additional 46 checks cover long-request excerpts, reasoning accounting
+after reopening and literal joins in main and side chats.
 `NeverDHarness.ChatReliability` includes 142 checks: 40 numbered/unnumbered
 streams, 24 context previews, 30 prepared-summary lifetime and tail cases,
 and 48 route-policy comparisons. Another 195 cover 66 Responses consistency
