@@ -1856,14 +1856,13 @@ llvm::Error Lowering::typing() {
   constexpr uint32_t Requires32Bit = 0x2;
   if (M.Flags & Requires32Bit) {
     const auto Native = [](StackKind K) { return K == StackKind::I; };
-    bool Holds = llvm::any_of(Sig.ParamTypes, [&](const SigType &T) {
-      return Native(*stackKind(T));
-    });
-    if (Sig.ResultType)
-      Holds |= Native(*stackKind(*Sig.ResultType));
-    for (const SigType &T : Locals)
-      if (const auto K = stackKind(T))
-        Holds |= Native(*K);
+    // Value types have a layout of their own and no scalar stack kind.
+    const auto NativeType = [](const SigType &T) {
+      return stackKind(T) == StackKind::I;
+    };
+    bool Holds = llvm::any_of(Sig.ParamTypes, NativeType) ||
+                 (Sig.ResultType && NativeType(*Sig.ResultType)) ||
+                 llvm::any_of(Locals, NativeType);
     for (const auto &S : Entry)
       if (S)
         Holds |= llvm::any_of(*S, Native);

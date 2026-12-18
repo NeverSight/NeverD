@@ -687,13 +687,12 @@ TEST(CILRecovery, NativeIntegersOfA32BitAssemblyAreLeftOut) {
   Bytes[*Flags] |= 0x2;
   auto Result = neverd::recoverCILSource(Bytes);
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
-  for (const auto &M : Result->Methods) {
-    if (M.Name == "L__ShiftNative")
-      EXPECT_NE(M.Refusal.find("32-bit process"), std::string::npos)
-          << M.Refusal;
-    if (M.Name == "L__Add")
-      EXPECT_TRUE(M.Refusal.empty()) << M.Refusal;
-  }
+  const auto Refusal = refusalOf(*Result, "L::ShiftNative");
+  ASSERT_TRUE(Refusal);
+  EXPECT_NE(Refusal->find("32-bit process"), std::string::npos) << *Refusal;
+  // Pair has fixed-width fields and passes both as a result and an argument.
+  for (const char *Method : {"L::Add", "L::MakePair", "L::PairSum"})
+    EXPECT_EQ(refusalOf(*Result, Method), std::string()) << Method;
 }
 
 TEST(CILRecovery, AFileThatIsNoAssemblyFails) {
