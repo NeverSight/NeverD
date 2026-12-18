@@ -3642,6 +3642,53 @@ int main(void) {
 )c");
 }
 
+TEST(HighCPointerAddresses, AMemberOfNoSpelledTypePassesByACast) {
+  // A Microsoft PDB keeps an anonymous member as an untagged record the
+  // debug information gives no layout, which C cannot spell. The address of
+  // such a member, passed to a parameter that points to another record,
+  // converts by a cast to the parameter, and the function stays in.
+  using namespace typed_conversion_test;
+  const auto U32 = NdType::makeInt(4, false);
+  const auto U64 = NdType::makeInt(8, false);
+  auto Unlaid = std::make_shared<NdType>();
+  Unlaid->Kind = NdTypeKind::Struct;
+  Unlaid->Size = 4;
+  Unlaid->Passing = NdRecordPassing::ByValue;
+  ASSERT_FALSE(hasCSpelling(Unlaid));
+  const TypeRef Holder = record("holder", {"head", "info"}, {U64, U32});
+  ASSERT_TRUE(Holder);
+  Holder->FieldDisplayTypes[1] = Unlaid;
+  const TypeRef Base = record("base", {"word"}, {U32});
+  ASSERT_TRUE(Base);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("pass", 0x401000, U32, {{"h", NdType::makePtr(Holder)}});
+  Dbg.Functions[0x402000] =
+      function("take", 0x402000, U32, {{"b", NdType::makePtr(Base)}});
+  HighFunc Pass = machineFunction("pass", 0x401000, 1);
+  Pass.ReturnType = U32;
+  auto Call = HighExpr::makeCall(
+      "take", 0x402000,
+      {HighExpr::makeBinop(NdOp::INT_ADD, word(0), HighExpr::makeConst(8, 8))});
+  Call->Type = U32;
+  returnValue(Pass, Call);
+  HighFunc Take = machineFunction("take", 0x402000, 1);
+  Take.ReturnType = U32;
+  returnValue(Take, HighExpr::makeLoad(word(0), U32));
+  const std::string Source = emit({Pass, Take}, Dbg, R"c(
+struct holder { uint64_t head; uint32_t info; };
+struct base { uint32_t word; };
+)c",
+                                  {"holder", "base"});
+  expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct holder h = {7, 41};
+  return pass(&h) == 41 ? 0 : 1;
+}
+)c");
+}
+
 TEST(HighCPointerAddresses, APointerElementAssignedToAnIntegerIsItsAddress) {
   // `t = ((void**)v)[i]` reads a pointer element into an integer local,
   // which C takes only through uintptr_t.
