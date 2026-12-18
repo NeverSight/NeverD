@@ -3458,7 +3458,9 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
     const bool Member = Indirect && !DebugFn->Params.empty() &&
                         DebugFn->Params[0].first == "this";
-    const int Sret = !Indirect ? -1 : (Member ? 1 : 0);
+    // Arguments bound where each arrives name the result pointer among
+    // them (bindMsvcIndirectResultParams).
+    const int Sret = !Indirect || DebugArgsBound ? -1 : (Member ? 1 : 0);
     CProjectionIdentifierAllocator ParameterIdentifiers;
     unsigned ParamIdx = 0;
     for (llvm::Argument &Arg : Fn.args()) {
@@ -3662,10 +3664,6 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
 std::optional<DebugParamBindings>
 LLVMCWriter::debugArgumentBindings(const llvm::Function &Fn,
                                    const FunctionSym &Signature) const {
-  // An MSVC indirect result keeps its arguments' positions.
-  if (!Opts.PreserveLLVMFunctionTypes &&
-      isMsvcIndirectReturn(Signature.ReturnType, Opts.TheArch, Opts.Format))
-    return std::nullopt;
   // Where each argument arrives, as the lifted function records it; an
   // argument of no recorded place binds by position, as an integer prefix.
   const auto Recorded = parameter_sites::getParameterSites(Fn);
@@ -3680,6 +3678,16 @@ LLVMCWriter::debugArgumentBindings(const llvm::Function &Fn,
       Site.Bytes = static_cast<uint16_t>(
           Fn.getDataLayout().getTypeStoreSize(Arg.getType()));
     Sites.push_back(Site);
+  }
+  // An MSVC indirect result keeps its arguments' positions, as HighC binds
+  // them, where the lift recovered the declaration's parameters and the
+  // result pointer; other arguments bind where each arrives.
+  if (!Opts.PreserveLLVMFunctionTypes &&
+      isMsvcIndirectReturn(Signature.ReturnType, Opts.TheArch, Opts.Format)) {
+    if (Fn.arg_size() == Signature.Params.size() + 1)
+      return std::nullopt;
+    return bindMsvcIndirectResultParams(Opts.TheArch, Opts.Format, Signature,
+                                        Sites, Dbg);
   }
   return bindDebugParams(Opts.TheArch, Opts.Format, Signature, Sites, Dbg,
                          mips::instructionModeFromLLVM(Fn));
@@ -3782,11 +3790,20 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
       isMsvcIndirectReturn(Signature->ReturnType, Opts.TheArch, Opts.Format);
   const bool Member = Indirect && !Signature->Params.empty() &&
                       Signature->Params[0].first == "this";
-  const int Sret = !Indirect ? -1 : (Member ? 1 : 0);
+  int Sret = !Indirect ? -1 : (Member ? 1 : 0);
   const auto Bindings = debugArgumentBindings(Fn, *Signature);
   std::optional<llvm::ArrayRef<DebugParamBinding>> Bound;
   if (Bindings)
     Bound.emplace(Bindings->Params);
+  // Arguments bound where each arrives have the result pointer where it
+  // arrives (bindMsvcIndirectResultParams).
+  if (Indirect && Bindings) {
+    const auto Result = llvm::find_if(
+        Bindings->Params, [](const DebugParamBinding &B) { return B.Result; });
+    Sret = Result == Bindings->Params.end()
+               ? -1
+               : static_cast<int>(Result - Bindings->Params.begin());
+  }
   const auto SameWidth = [&](const TypeRef &Type, llvm::Type *Held) {
     if (!Opts.RecordDefinitions || !Type || Type->Kind != NdTypeKind::Ptr ||
         !Type->Pointee || !Type->Size)
