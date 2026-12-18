@@ -2892,7 +2892,10 @@ propagation, matching LLVM instead of silently skipping result transport.
 HighC liveness treats auxiliary results of both call and assignment statements
 as definitions. It omits unused result assignments while retaining the original
 instruction and every live Var/PHI result, so discarded fields need no warning
-suppression in strict C builds.
+suppression in strict C builds. Before removing an assignment, dead-store
+and forwarding passes check its entire value expression for effects. A
+discarded low byte, cast or PHI does not license removing an embedded
+call, observed load or address-space access.
 
 Both source routes and LLVM validate the complete contract before source-only
 filtering. A discarded result retains the memory instruction. Exact image-base
@@ -18225,7 +18228,19 @@ entry SSA seed. A published parameter wins. A version after a clobber is
 not a seed, and no additional argument is appended to a known prototype.
 An observed low byte or word without a parameter uses its 32-bit physical
 carrier at entry. Only the requested bits define that SSA view, including
-in a separately selected cold continuation.
+in a separately selected cold continuation. An incoming AH, BH, CH or DH
+uses byte one of the narrowest live containing register. If only byte
+views are live, seed the incoming word before SSA renaming. A real write
+after entry is not an entry seed.
+
+A bit scan's zero-source path can retain its old destination. LowIR
+removes this read before computing call summaries only if every incoming
+edge establishes a nonzero source. A loop can test the original count
+on entry and its decrement on the back edge. When the two registers
+differ, their last write must be an exact copy between them. An
+intervening write to either view, a call or an exceptional entry breaks
+the proof. The branch and its successors stay intact.
+
 A partial write drops a dependency on old high bytes only when byte demand
 through joins, calls and returns proves those bytes unobserved. In
 particular, a conditional move reads its condition and carries the selected
@@ -18309,9 +18324,15 @@ This scan stops at a preceding ordinary call: a predicate leaving its
 argument intact does not set it up for the callback it guards.
 
 For i386 regparm, a word pushed from a live-in register into a required
-stack slot of a fixed kernel call is not alignment padding. A variadic
-logger also consumes incoming words when its format proves the word
-count and the complete stack prefix agrees. Bind those words to the
+stack slot of a fixed kernel call is not alignment padding. Both x86 C
+routes share the kernel format slot, fixed parameter types and result
+for formatted interfaces, including device names, worker creation,
+audit records and ACPI diagnostics. An explicit null device format for
+a clock lookup consumes no unnamed arguments; an unknown format is not
+a null one. The clock allocator returns a fresh object: accesses linking
+that object into the clock list must survive reconstruction of the
+caller's private va_list. A variadic logger also consumes incoming words
+when its format proves the word count and the complete stack prefix agrees. Bind those words to the
 caller's registers, not to the logger's cdecl positions. Pushes beyond
 that prefix are not evidence of parameters. When a split continuation
 reads from its parent's EBP, its physical input list can also contain a
@@ -18330,11 +18351,32 @@ carry only as scratch. Check byte demand before counting regparm inputs,
 both in selected bodies and in signature-only callee conversions. A wide
 store or a live flag computation still observes the incoming bits.
 
+A zero-parameter BTF function alone does not establish an empty input
+list: assembly placeholders can look identical. For an amd64 kernel
+function with a scalar or void result, require a matching embedded C
+definition with its own explicit prototype, no formals and no ellipsis.
+For hot/cold partitions, match the entry extent to the stated symbol
+and check every range for conflicts, without granting the same signature
+to separate cold entries.
+
 For amd64, a typed BTF member can be a callback taking no arguments.
 One machine displacement can cross embedded structures. Each pointer
 indirection still requires its own load. The containing field must be
 unique, and the argument registers through the starting pointer must
 be known. An aggregate later in the parameter list cannot move it.
+For linked x86 initialization tables, the stated data object and its
+published struct name supply the root instead. Require a unique record
+and exact byte extent; follow the proven slot load without folding the
+pointer to its initializer. Early boot can replace that pointer.
+
+On i386 a call returning a 64-bit time, ratio or counter can have only
+its high word read, or feed both EDX:EAX words directly to a conversion.
+Bind both halves before SSA. A second 64-bit operand that does not fit
+in the regparm bank goes wholly on the stack. A declared pair can pass
+through an exit unchanged only if both parameter words reach the exit.
+A restored low word must have the original EAX parameter's SSA identity;
+the high word must survive all predecessors. A weak PCI device mapping
+that returns its input unchanged still consumes EAX.
 
 An adjacent spill and reload of the same receiver around a unary
 register-only observer can preserve a path through a join. For a caller

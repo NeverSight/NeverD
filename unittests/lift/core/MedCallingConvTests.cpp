@@ -12661,6 +12661,65 @@ TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
   EXPECT_EQ(foldGuardedZeroSelects(ZeroEdge), 0u);
   LowFunc Rewritten = Build(/*OnNonzeroEdge=*/true, /*WriteRdiFirst=*/true);
   EXPECT_EQ(foldGuardedZeroSelects(Rewritten), 0u);
+
+  // A loop checks the initial count on one edge and its current value on
+  // the back edge. A test on just one of those edges is insufficient.
+  auto Loop = [&](bool EnterNonzero, bool RepeatNonzero) {
+    LowFunc F = Build(EnterNonzero, false);
+    auto &B = F.Blocks[1];
+    B.Ops.pop_back();
+    LowOp Decrement;
+    Decrement.Addr = 0x100C;
+    Decrement.Opcode = NdOp::INT_SUB;
+    Decrement.Output = Rdi;
+    Decrement.addInput(Rdi);
+    Decrement.addInput(NdVar::cst(1, 8));
+    B.Ops.push_back(Decrement);
+    LowOp Test = F.Blocks[0].Ops[1];
+    Test.Addr = Decrement.Addr;
+    Test.Inputs[0] = Rdi;
+    B.Ops.push_back(Test);
+    LowOp Edge = F.Blocks[0].Ops.back();
+    Edge.Addr = 0x100E;
+    Edge.Inputs[0] = NdVar::cst(RepeatNonzero ? 0x1010 : 0x1005, 8);
+    B.Ops.push_back(Edge);
+    B.Succs = {1, 2};
+    return F;
+  };
+  for (bool Enter : {true, false})
+    for (bool Repeat : {true, false}) {
+      auto F = Loop(Enter, Repeat);
+      EXPECT_EQ(foldGuardedZeroSelects(F), unsigned(Enter && Repeat));
+    }
+  auto Exceptional = Loop(true, true);
+  Exceptional.Blocks[1].ExceptionalPreds.emplace_back();
+  EXPECT_EQ(foldGuardedZeroSelects(Exceptional), 0u);
+  auto Entry = Loop(true, true);
+  Entry.Entry = Entry.Blocks[1].StartAddr;
+  EXPECT_EQ(foldGuardedZeroSelects(Entry), 0u);
+
+  // The first test can be on the original count rather than its copy.
+  // A partial write to either one in between invalidates that proof.
+  const NdVar Rdx = NdVar::reg(x86reg::RDX, 8);
+  auto Copied = Loop(true, true);
+  auto &Head = Copied.Blocks.front();
+  Head.Ops.front().Inputs[0] = Head.Ops.front().Inputs[1] = Rdx;
+  LowOp Save;
+  Save.Addr = 0x1000;
+  Save.Opcode = NdOp::COPY;
+  Save.Output = Rdi;
+  Save.addInput(Rdx);
+  Head.Ops.insert(Head.Ops.begin(), Save);
+  for (auto Register : {Rdi, Rdx}) {
+    auto Changed = Copied;
+    auto &Ops = Changed.Blocks.front().Ops;
+    LowOp Write = Save;
+    Write.Output = NdVar::reg(Register.Offset + 1, 1);
+    Write.Inputs[0] = NdVar::cst(0, 1);
+    Ops.insert(Ops.begin() + 1, Write);
+    EXPECT_EQ(foldGuardedZeroSelects(Changed), 0u);
+  }
+  EXPECT_EQ(foldGuardedZeroSelects(Copied), 1u);
 }
 
 TEST(CallRegisterEffects, BoundsTheIncomingStackSlotsABodyReads) {

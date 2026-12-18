@@ -10,9 +10,11 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/X86/X86Regs.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <optional>
+#include <vector>
 
 namespace neverd {
 
@@ -32,8 +34,9 @@ inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {
           (A == Arch::X64 && (Size == 4 || Size == 8) && Reg <= x86reg::R15));
 }
 
-/// The high byte and full register share a single physical entry input.
-void bindX86EntryHighBytes(MedFunc &Func);
+/// Define high-byte live-ins from one physical input before SSA renaming.
+void bindX86EntryHighBytes(std::vector<MedOp> &Seeds,
+                           llvm::function_ref<MedVar(uint64_t)> Word);
 
 /// A Linux hardware entry can read its stack-switch pointer from above
 /// the incoming SP. This is not a local in the reconstructed frame.

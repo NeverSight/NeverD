@@ -723,6 +723,9 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
           High = medvarToExpr(Reaching);
       }
     }
+    if (!High && !Clobbered &&
+        returnsIncomingI386Pair(Med, CurBlock, CurOp, TRI))
+      High = parameterInRegister(Med, HighRegister);
     if (!High && !Clobbered && UnreadUnsetField(HighRegister, WordBytes))
       High = HighExpr::makeConst(0, WordBytes);
     if (High) {

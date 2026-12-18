@@ -15,6 +15,8 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
 
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -104,8 +106,8 @@ bool isNoreturnCallExpr(const HighExpr &E) {
 }
 
 bool highCExpressionHasEffect(const HighExpr &E) {
-  std::set<const HighExpr *> Seen;
-  std::vector<const HighExpr *> Pending{&E};
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 8> Pending{&E};
   while (!Pending.empty()) {
     const HighExpr *Current = Pending.back();
     Pending.pop_back();
@@ -113,6 +115,7 @@ bool highCExpressionHasEffect(const HighExpr &E) {
       continue;
     if (Current->Kind == ExprKind::Call || Current->Kind == ExprKind::Store ||
         Current->SourceObservedLoad ||
+        Current->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Current->MemoryOrdering != NdMemoryOrdering::None)
       return true;
     Current->forEachChildExpr([&](const ExprPtr &Child) {
@@ -133,7 +136,9 @@ const HighExpr *returnedCall(const HighExpr &E) {
         Cur->Kind == ExprKind::Cast || Cur->Kind == ExprKind::BitCast ||
         (Cur->Kind == ExprKind::UnaryOp &&
          (Cur->Op == NdOp::INT_ZEXT || Cur->Op == NdOp::INT_SEXT)) ||
-        (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::SUBBYTES);
+        (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::SUBBYTES &&
+         Cur->Operands.size() == 2 && Cur->Operands[1] &&
+         Cur->Operands[1]->Kind == ExprKind::Const);
     if (!View || Cur->Operands.empty())
       return nullptr;
     Cur = Cur->Operands[0].get();
@@ -278,9 +283,12 @@ void analyzeUnusedCallResults(HighCAnalysisState &State, const HighFunc &Func,
       return;
     if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
       return;
-    if (S.Val->Kind != ExprKind::Call)
-      return;
-    if (isNoreturnCallExpr(*S.Val))
+    // A discarded integer view of an ordinary call still evaluates the
+    // call, but never observes the result register. Intrinsics can also
+    // define auxiliary results and have their own statement rendering.
+    const HighExpr *Call = returnedCall(*S.Val);
+    if (!Call || isNoreturnCallExpr(*Call) ||
+        (Call != S.Val.get() && Call->IntrinsicId != Intrinsic::None))
       return;
     if (Used.count(VarFn(S.Dst->Var)))
       return;

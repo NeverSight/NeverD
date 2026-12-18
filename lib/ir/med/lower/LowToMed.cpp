@@ -78,7 +78,6 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
-#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86PlainFloating.h"
@@ -2634,16 +2633,29 @@ MedFunc LowToMedConverter::convertFunction(
           (LinuxCalls->Callbacks ||
            (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
             Physical.Opcode == NdOp::CALL)) &&
-          SourceReturnProjectionEnabled && !CachedTarget &&
+          SourceReturnProjectionEnabled &&
+          (!CachedTarget ||
+           (LinuxCalls->Callbacks && CachedTarget->ThroughSlot &&
+            Physical.Opcode == NdOp::INDIR_CALL)) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
           !MOp.SourceCallHint && !X87Arguments &&
           (!SourceEntryTypeHints ||
            !SourceEntryTypeHints->contains(Func.Entry)) &&
           (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
-        if (auto ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex,
-                                            LOp.Inputs[0], CallbackWork);
-            ABI && (!TailCall || ABI->Result)) {
+        std::optional<X86LinuxCall> ABI;
+        if (CachedTarget || LOp.Inputs[0].isConst()) {
+          const va_t Slot =
+              CachedTarget ? CachedTarget->Address : LOp.Inputs[0].Offset;
+          if ((!UserPrototypeCallees || !UserPrototypeCallees->count(Slot)) &&
+              (!SourceEntryTypeHints ||
+               !SourceEntryTypeHints->contains(Slot)) &&
+              !LinuxCalls->ParavirtSites.contains(MOp.Addr))
+            ABI = LinuxCalls->slotCallback(*Image, Slot);
+        } else
+          ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
+                                     CallbackWork);
+        if (ABI && (!TailCall || ABI->Result)) {
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for the
           // existing return-use analysis, including narrower reads.
@@ -3355,6 +3367,7 @@ MedFunc LowToMedConverter::convertFunction(
       auto It = LinuxCalls->Direct.find(Func.Entry);
       if (It != LinuxCalls->Direct.end() &&
           (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+           It->second.MayForwardInput ||
            It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
@@ -3380,9 +3393,6 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
     buildSsa(Func, UnwindEvidence);
-    if (LinuxCalls && SourceReturnProjectionEnabled &&
-        (TheArch == Arch::X86 || TheArch == Arch::X64))
-      bindX86EntryHighBytes(Func);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
     if (isPowerPC64ELFv1(TheArch) ||

@@ -83,51 +83,54 @@ std::optional<uint32_t> i386LinuxEntryStackRead(const BinaryImage &Image,
   return uint32_t(Displacement);
 }
 
-void bindX86EntryHighBytes(MedFunc &Func) {
-  if (Func.SkippedSSA || Func.Blocks.empty())
-    return;
-  auto &Entry = Func.Blocks.front();
-  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
-      !Entry.ExceptionalPreds.empty())
-    return;
-  std::array<const MedVar *, 4> Words{};
-  std::array<MedOp *, 4> High{};
-  auto End = Entry.Ops.begin();
-  for (; End != Entry.Ops.end(); ++End) {
-    auto &Op = *End;
-    if (Op.Opcode != NdOp::COPY || Op.OriginSeq >= 0 ||
-        Op.Addr != Entry.StartAddr)
-      break;
-    const auto &V = Op.Output;
-    if (V.Kind != MedVar::Reg || V.SSAVer || V.RegOff / 8 >= Words.size() ||
-        !med_calling_conv_detail::isEntryLiveInCopy(Op, V.RegOff))
+void bindX86EntryHighBytes(std::vector<MedOp> &Seeds,
+                           llvm::function_ref<MedVar(uint64_t)> Word) {
+  // The SSA live-in set tracks offsets separately. A DH read still
+  // requires two bytes of the EDX parameter, even if there is no DX read.
+  const auto Count = Seeds.size();
+  std::array<size_t, 4> Base, High;
+  Base.fill(Count);
+  High.fill(Count);
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &V = Seeds[I].Output;
+    if (V.Kind != MedVar::Reg)
       continue;
-    // EDX and RDX both contain DH. Prefer the narrowest full view
-    // already present; no extra argument or post-call version is inferred.
-    if ((V.Size == 4 || V.Size == 8) && V.RegOff % 8 == 0) {
-      auto &Word = Words[V.RegOff / 8];
-      if (!Word || Word->Size > V.Size)
-        Word = &V;
-    }
+    const auto Reg = V.RegOff / 8;
+    if (Reg >= High.size() ||
+        !med_calling_conv_detail::isEntryLiveInCopy(Seeds[I], V.RegOff))
+      continue;
     if (V.Size == 1 && V.RegOff % 8 == 1)
-      High[V.RegOff / 8] = &Op;
+      High[Reg] = I;
+    if (V.RegOff % 8 == 0 && (V.Size == 2 || V.Size == 4 || V.Size == 8) &&
+        (Base[Reg] == Count || Seeds[Base[Reg]].Output.Size > V.Size))
+      Base[Reg] = I;
   }
-  // Keep the initial self-copies a contiguous prefix. Reuse the SSA name
-  // already assigned to AH/BH/CH/DH so consumers across blocks agree.
-  for (unsigned I = 0; I < High.size(); ++I)
-    if (High[I] && Words[I]) {
-      High[I]->Opcode = NdOp::SUBBYTES;
-      High[I]->Inputs[0] = *Words[I];
-      High[I]->addInput(
-          MedVar::makeConst(1, 4, ConstantAddressProvenance::Scalar));
+
+  bool Changed = false;
+  for (unsigned R = 0; R < High.size(); ++R) {
+    if (High[R] == Count)
+      continue;
+    if (Base[R] == Count) {
+      MedOp Input;
+      Input.Addr = Seeds[High[R]].Addr;
+      Input.Opcode = NdOp::COPY;
+      Input.Output = Word(R * 8);
+      Input.addInput(Input.Output);
+      Base[R] = Seeds.size();
+      Seeds.push_back(std::move(Input));
     }
-  if (llvm::any_of(High, [](const MedOp *Op) {
-        return Op && Op->Opcode == NdOp::SUBBYTES;
-      })) {
-    std::stable_partition(Entry.Ops.begin(), End, [](const MedOp &Op) {
+    auto &Byte = Seeds[High[R]];
+    Byte.Opcode = NdOp::SUBBYTES;
+    Byte.Inputs[0] = Seeds[Base[R]].Output;
+    Byte.addInput(MedVar::makeConst(1, 4, ConstantAddressProvenance::Scalar));
+    Changed = true;
+  }
+  // All identity copies must precede the extractions, including a word
+  // created above whose first real definition might be on another path.
+  if (Changed)
+    std::stable_partition(Seeds.begin(), Seeds.end(), [](const MedOp &Op) {
       return Op.Opcode == NdOp::COPY;
     });
-  }
 }
 
 llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,

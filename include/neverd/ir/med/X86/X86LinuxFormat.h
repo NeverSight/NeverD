@@ -29,14 +29,16 @@ x86LinuxLogger(const BinaryImage *Image, va_t Target) {
              : nullptr;
 }
 
-/// BTF detail loggers still log the type, member or section without a
-/// message. An explicit null format bypasses va_start, unlike an unknown one.
+/// Clock lookup permits an absent device name. BTF detail loggers still
+/// log the type, member or section without a message. Only an explicit
+/// null in these interfaces proves there are no format operands.
 inline bool x86LinuxNullMessage(const X86LinuxPatchSites::Logger *Logger,
                                 va_t Format) {
   using Prefix = X86LinuxPatchSites::Logger::Prefix;
   return !Format && Logger &&
          (Logger->Form == Prefix::TypeDetail ||
-          Logger->Form == Prefix::MemberDetail);
+          Logger->Form == Prefix::MemberDetail ||
+          Logger->Form == Prefix::Clock);
 }
 
 /// The carrier planner and both C routes use the same fixed parameter
@@ -45,11 +47,25 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
                                        unsigned Index, unsigned PointerBytes) {
   using Prefix = X86LinuxPatchSites::Logger::Prefix;
   if (Index == Logger.formatIndex() ||
-      (Logger.Form == Prefix::ModuleLine && !Index))
+      (Logger.Form == Prefix::ModuleLine && !Index) ||
+      (Logger.Form == Prefix::Predefined && (Index == 0 || Index == 2)) ||
+      (Logger.Form == Prefix::Clock && Index == 1) ||
+      (Logger.Form == Prefix::DynamicName && !Index))
     return NdType::makePtr(NdType::makeInt(1, true));
   switch (Logger.Form) {
   case Prefix::ModuleLine:
     return NdType::makeInt(4, false);
+  case Prefix::Predefined:
+    return NdType::makeInt(Index == 1 ? 4 : 2, false);
+  case Prefix::Worker:
+    return NdType::makeInt(4, Index + 2 != Logger.FixedCount);
+  case Prefix::ContextInts:
+  case Prefix::Audit:
+    if (Index)
+      return NdType::makeInt(4,
+                             Logger.Form == Prefix::ContextInts || Index == 2);
+    break;
+  case Prefix::DynamicName:
   case Prefix::ContextInt:
     if (Index == 1)
       return NdType::makeInt(4, true);
@@ -80,14 +96,18 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
     if (Index == 2)
       return NdType::makeInt(4, false);
     break;
+  case Prefix::SignedBounded:
   case Prefix::Bounded:
     if (Index == 1)
-      return NdType::makeInt(PointerBytes, false);
+      return NdType::makeInt(PointerBytes,
+                             Logger.Form == Prefix::SignedBounded);
     break;
   case Prefix::Allocating:
     if (Index + 2 == Logger.FixedCount)
       return NdType::makeInt(4, false);
     break;
+  case Prefix::Clock:
+  case Prefix::Factory:
   case Prefix::MemberDetail:
   case Prefix::Context:
     break;
@@ -98,9 +118,10 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
 inline TypeRef x86LinuxLoggerResult(const X86LinuxPatchSites::Logger &Logger) {
   using Prefix = X86LinuxPatchSites::Logger::Prefix;
   if (Logger.Form == Prefix::Thread || Logger.Form == Prefix::Workqueue ||
-      Logger.Form == Prefix::Device)
+      Logger.Form == Prefix::Device || Logger.Form == Prefix::Factory ||
+      Logger.Form == Prefix::Clock || Logger.Form == Prefix::Worker)
     return NdType::makePtr(NdType::makeVoid());
-  if (Logger.Form == Prefix::Allocating)
+  if (Logger.Form == Prefix::Allocating || Logger.Form == Prefix::DynamicName)
     return NdType::makePtr(NdType::makeInt(1, true));
   return Logger.ReturnsValue ? NdType::makeInt(4, true) : NdType::makeVoid();
 }

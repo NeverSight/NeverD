@@ -9,9 +9,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
-#include "neverd/Limits.h"
 
 #include <algorithm>
 
@@ -49,8 +49,9 @@ bool hasImmutableReachingStores(const HighCAnalysisState &State,
   };
   std::function<bool(const HighExpr &, unsigned)> CheckValue =
       [&](const HighExpr &Expr, unsigned Depth) {
-        if (Depth > limits::kMaxHighCMemoryWalkDepth || Expr.Kind == ExprKind::Call ||
-            Expr.Kind == ExprKind::Addr || Expr.Kind == ExprKind::Store)
+        if (Depth > limits::kMaxHighCMemoryWalkDepth ||
+            Expr.Kind == ExprKind::Call || Expr.Kind == ExprKind::Addr ||
+            Expr.Kind == ExprKind::Store)
           return false;
         if (Expr.Kind == ExprKind::Load)
           return Expr.Operands.size() == 1 && Expr.Operands[0] &&
@@ -330,8 +331,7 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
         std::function<std::string(const HighExpr &)> Expand =
             [&](const HighExpr &E) -> std::string {
           if (E.Kind == ExprKind::Load && !E.Operands.empty() &&
-              E.Operands[0] &&
-              E.MemoryOrdering == NdMemoryOrdering::None) {
+              E.Operands[0] && E.MemoryOrdering == NdMemoryOrdering::None) {
             const HighExpr &AddrExpr = *E.Operands[0];
             auto Hit = [&](const std::string &Key) -> const std::string * {
               if (auto It = State.StoreFwd.find(Key);
@@ -523,11 +523,9 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
       if (State.DeadStmts.count(&S))
         return;
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var) {
-        if (S.Val &&
-            (S.Val->Kind == ExprKind::Call || S.Val->hasOrderedMemoryAccess()))
-          return;
         std::string Name = VarFn(S.Dst->Var);
-        if (!Alive.count(Name)) {
+        if (!Alive.count(Name) &&
+            (!S.Val || !highCExpressionHasEffect(*S.Val))) {
           State.DeadStmts.insert(&S);
           if (State.DeadVars.insert(Name).second)
             Changed = true;

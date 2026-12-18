@@ -68,6 +68,12 @@ btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
                    unsigned RegisterCount);
 
+/// Resolve a pointer field in a uniquely named struct. The caller must
+/// independently bind the object to the record and supply its byte size.
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, uint32_t Offset, unsigned RegisterCount);
+
 /// The first argument must be a pointer to a record, all arguments must
 /// fit in registers, and there must be no hidden result or varargs.
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
