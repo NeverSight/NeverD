@@ -3215,8 +3215,56 @@ Notes, scripts and reports appear here.</source>
         <translation>Добавить аргумент</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>Добавьте «neverd» в настройки пользователя. Доступны только включённые источники с внешним доступом. Правила подтверждения клиента не изменятся.</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>Статус отражает настройки пользователя, а не текущее подключение. Доступны только включённые источники с внешним доступом. Настройки подтверждений не меняются.</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>Зарегистрирован</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>Не зарегистрирован</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>Зарегистрирован · вне управления</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>Запись изменена · защищена</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>Запись отключена · защищена</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>Конфликт имён: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>Не удалось проверить настройки</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Подключить</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Отключить</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>Отключить %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: шлюз удалён. Перезапустите клиент, чтобы применить изменение.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>Настройки %1 изменились. Ничего не удалено.</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

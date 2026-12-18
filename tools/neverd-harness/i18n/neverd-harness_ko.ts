@@ -3215,8 +3215,56 @@ Notes, scripts and reports appear here.</source>
         <translation>인수 추가</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>사용자 설정에 “neverd”를 추가합니다. 외부 접근을 허용한 활성 소스만 공유하며 클라이언트 승인 설정은 변경하지 않습니다.</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>사용자 설정을 표시하며 실제 연결 상태를 확인하지 않습니다. 외부 액세스가 허용된 활성 소스만 공유하며 클라이언트 승인 설정은 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>등록됨</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>등록되지 않음</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>등록됨 · 관리 대상 아님</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>사용자 지정 · 보호됨</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>비활성화 · 보호됨</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>이름 충돌: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>설정을 확인할 수 없음</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>연결</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>연결 해제</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>%1 연결 해제</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1에서 게이트웨이를 제거했습니다. 적용하려면 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 설정이 변경되어 아무것도 제거하지 않았습니다.</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

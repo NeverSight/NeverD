@@ -16,13 +16,15 @@
 
 namespace neverd::harness {
 inline constexpr auto kGatewayServerName = "neverd";
+inline constexpr auto kGatewayRegistrationVar = "NEVERD_HARNESS_REGISTRATION";
 
 /// Return an error or a refreshed provider list without command arguments.
 QVariantMap toolCommand(const QString &home, const QStringList &arguments);
-/// Register the workspace gateway for one supported client without changing
-/// grants, approvals or an existing server. Never return client file contents.
-QVariantMap registerGatewayClient(const QString &client, const QString &command,
-                                  const QStringList &arguments);
+/// Inspect, add or withdraw this workspace's own gateway registration.
+/// Never return client file contents or change grants and approvals.
+QVariantMap manageGatewayClient(const QString &action, const QString &client,
+                                const QString &command,
+                                const QStringList &arguments);
 int runToolCommand(const QString &home, const QStringList &arguments);
 } // namespace neverd::harness
 

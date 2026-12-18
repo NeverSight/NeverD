@@ -3215,8 +3215,56 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Añadir argumento</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>Añade «neverd» a tu configuración de usuario. Solo se comparten las fuentes activas con acceso externo. No se cambian las aprobaciones del cliente.</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>El estado refleja los ajustes de usuario, no la conexión en vivo. Solo se comparten fuentes activas con acceso externo. Las aprobaciones del cliente no cambian.</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>Registrado</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>Sin registrar</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>Registrado · no gestionado</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>Entrada personalizada · protegida</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>Entrada desactivada · protegida</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>Conflicto de nombre: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>No se puede verificar la configuración</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Conectar</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Desconectar</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>Desconectar %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: se eliminó la puerta de enlace. Reinicia el cliente para aplicar el cambio.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>La configuración de %1 cambió. No se eliminó nada.</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

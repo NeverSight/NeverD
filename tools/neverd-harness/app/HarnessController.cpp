@@ -70,8 +70,10 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   const auto command = QCoreApplication::applicationFilePath();
   const QStringList arguments{"gateway", "--stdio", "--data-dir",
                               DataDirectory};
-  if (args.size() == 2 && args.first() == "connect")
-    return registerGatewayClient(args.last(), command, arguments);
+  if (args.size() == 2 &&
+      (args.first() == "connect" || args.first() == "status" ||
+       args.first() == "disconnect"))
+    return manageGatewayClient(args.first(), args.last(), command, arguments);
   auto result = toolCommand(DataDirectory, args);
   if (!result.contains("error")) {
     const QJsonObject server{{"command", command},

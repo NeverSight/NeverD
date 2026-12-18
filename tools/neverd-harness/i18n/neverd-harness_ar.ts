@@ -3215,8 +3215,56 @@ Notes, scripts and reports appear here.</source>
         <translation>إضافة وسيطة</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>أضف «neverd» إلى إعدادات المستخدم. لا تُشارَك إلا المصادر المفعّلة التي تسمح بالوصول الخارجي. لن تتغيّر إعدادات موافقة العميل.</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>تعكس الحالة إعدادات المستخدم لا الاتصال الفعلي. لا تُشارك إلا المصادر المفعّلة التي تسمح بالوصول الخارجي. لا تتغيّر موافقات العميل.</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>مسجّل</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>غير مسجّل</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>مسجّل · غير مُدار</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>إدخال مخصّص · محمي</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>إدخال معطّل · محمي</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>تعارض في الاسم: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>تعذّر التحقق من الإعدادات</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>اتصال</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>قطع الاتصال</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>قطع اتصال %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: أُزيلت البوابة. أعد تشغيل العميل لتطبيق التغيير.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>تغيّرت إعدادات %1. لم تتم إزالة أي شيء.</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

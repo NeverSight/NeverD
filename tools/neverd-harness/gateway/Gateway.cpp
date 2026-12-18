@@ -9,6 +9,7 @@
 
 #include "Gateway.h"
 
+#include "ToolCommands.h"
 #include "bridge/Stdio.h"
 #include "client/HarnessProtocol.h"
 #include "common/transport/Json.h"
@@ -260,6 +261,8 @@ private:
 } // namespace
 
 int runGateway(const QString &home) {
+  // The client registration marker does not belong to downstream servers.
+  qunsetenv(kGatewayRegistrationVar);
   Gateway server(home);
   return serveStdio(
       server,

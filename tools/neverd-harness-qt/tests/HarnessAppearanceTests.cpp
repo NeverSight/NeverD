@@ -2248,24 +2248,58 @@ ApplicationWindow {
       QTRY_VERIFY(visibleItem(window->contentItem(), name));
       auto *button = visibleItem(window->contentItem(), name);
       QTRY_VERIFY(button->width() > 0);
-      QTest::mouseClick(
-          window, Qt::LeftButton, {},
-          button->mapToScene(button->boundingRect().center()).toPoint());
+      auto center = [&] {
+        return button->mapToScene(button->boundingRect().center());
+      };
+      QTRY_VERIFY(QRectF(QPointF(), window->size()).contains(center()));
+      QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
       QCoreApplication::processEvents();
     };
     click("externalClients");
+    const auto config = directory.filePath("codex/config.toml");
+    QVERIFY(!QFileInfo::exists(config));
+    QVERIFY(!QFileInfo::exists(directory.filePath("claude/.claude.json")));
+    auto status = [&](const QString &client) {
+      return workspace.manageTools({"status", client})
+          .value("registration")
+          .toString();
+    };
     const auto copied = dialog->property("gateway").toString();
     QVERIFY(!copied.isEmpty());
     click("connectCodex");
     QVERIFY2(dialog->property("problem").toString().isEmpty(),
              qPrintable(dialog->property("problem").toString()));
-    QVERIFY(QFileInfo::exists(directory.filePath("codex/config.toml")));
+    QCOMPARE(status("codex"), "connected");
     QTRY_VERIFY(visibleItem(window->contentItem(), "registrationResult"));
     window->resize(460, 640);
     click("connectClaude");
     QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
     QVERIFY(dialog->property("problem").toString().isEmpty());
     QVERIFY(!dialog->property("registration").toString().isEmpty());
+    QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectClaude"));
+    click("disconnectCodex");
+    QCOMPARE(status("codex"), "missing");
+    QCOMPARE(status("claude-code"), "connected");
+    click("disconnectClaude");
+    QCOMPARE(status("claude-code"), "missing");
+    QVERIFY(dialog->property("problem").toString().isEmpty());
+
+    // Changing settings after the row was drawn must not allow stale removal.
+    click("connectCodex");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectCodex"));
+    QFile file(config);
+    QVERIFY(file.open(QIODevice::Append));
+    QVERIFY(file.write("enabled = false\n") > 0);
+    file.close();
+    click("disconnectCodex");
+    QCOMPARE(status("codex"), "disabled");
+    QVERIFY(!dialog->property("problem").toString().isEmpty());
+    QVERIFY(!visibleItem(window->contentItem(), "disconnectCodex"));
+    QVERIFY(!visibleItem(window->contentItem(), "connectCodex"));
+    QVERIFY(file.remove());
+    click("refreshClients");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "connectCodex"));
+    QVERIFY(dialog->property("problem").toString().isEmpty());
     QCOMPARE(dialog->property("gateway").toString(), copied);
   }
 

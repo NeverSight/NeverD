@@ -71,7 +71,9 @@ def check(cli, root):
         claude.write_text(json.dumps(other), encoding="utf-8")
         connect("claude-code", "added")
         updated = json.loads(claude.read_text(encoding="utf-8"))
-        assert updated["mcpServers"].pop("neverd") == dict(config, type="stdio")
+        entry = updated["mcpServers"].pop("neverd")
+        assert entry.pop("env")["NEVERD_HARNESS_REGISTRATION"]
+        assert entry == dict(config, type="stdio")
         assert updated == other
         original = b'# preserve verbatim\r\n[mcp_servers.other]\r\ncommand = "keep" # comment'
         codex.write_bytes(original)
@@ -105,10 +107,12 @@ def check(cli, root):
             connect(client, expected)
             assert path.read_bytes() == contents
         if os.name != "nt":
-            codex.unlink()
-            codex.symlink_to(root / "target")
-            connect("codex", "invalid")
-            assert codex.is_symlink() and not codex.exists()
+            for name, path in (("codex", codex), ("claude-code", claude)):
+                path.unlink()
+                path.symlink_to(root / "target")
+                for action in ("status", "connect", "disconnect"):
+                    assert manage(action, name)["registration"] == "invalid"
+                    assert path.is_symlink() and not path.exists()
 
     defaults = dict(env, CODEX_HOME="", CLAUDE_CONFIG_DIR="")
     with workspace(cli, home, defaults) as manage:
@@ -121,6 +125,132 @@ def check(cli, root):
             assert manage("connect", client)["registration"] == "conflict"
 
 
+def check_disconnect(cli, root):
+    # Client and Harness directories are all separate. No home or lock should
+    # be created by inspection or by disconnecting an absent server.
+    home = root / "active"
+    codex = root / "dev-codex/config.toml"
+    claude = root / "dev-claude/.claude.json"
+    clients = {"codex": codex, "claude-code": claude}
+    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+               CODEX_HOME=str(codex.parent), CLAUDE_CONFIG_DIR=str(claude.parent))
+    with workspace(cli, home, env) as manage:
+        copied = json.loads(manage("list")["gateway"])["mcpServers"]["neverd"]
+        assert "env" not in copied
+        for name, path in clients.items():
+            for action in ("status", "disconnect"):
+                result = manage(action, name)
+                assert result == {"registration": "missing", "path": path.as_posix()}, result
+                assert not path.parent.exists()
+            assert manage("connect", name)["registration"] == "added"
+            assert manage("status", name)["registration"] == "connected"
+            if os.name != "nt":
+                path.chmod(0o640)
+        for action in ("status", "disconnect"):
+            assert "error" in manage(action, "unknown")
+            assert "error" in manage(action, "codex", "extra")
+
+    # A new workspace process must detect ownership without starting providers.
+    with workspace(cli, home, env) as manage:
+        for name, path in clients.items():
+            assert manage("status", name)["registration"] == "connected"
+            assert manage("disconnect", name)["registration"] == "removed"
+            assert manage("disconnect", name)["registration"] == "missing"
+            if os.name != "nt":
+                assert path.stat().st_mode & 0o777 == 0o640
+        assert not (home / "tools.json").exists()
+
+        def protected(name, text, status):
+            target = clients[name]
+            target.write_bytes(text)
+            for action in ("status", "disconnect"):
+                reply = manage(action, name)
+                assert reply == dict(registration=status, path=target.as_posix()), reply
+                assert target.read_bytes() == text
+
+        # An identical manual (or legacy) gateway is not proof of ownership.
+        manual = json.dumps({"mcpServers": {"neverd": copied}}).encode()
+        protected("claude-code", manual, "unmanaged")
+        assert manage("connect", "claude-code")["registration"] == "existing"
+        assert manage("disconnect", "claude-code")["registration"] == "unmanaged"
+        command = json.dumps(copied["command"], ensure_ascii=False)
+        args = json.dumps(copied["args"], ensure_ascii=False)
+        protected("codex", f"[mcp_servers.neverd]\ncommand={command}\nargs={args}\n".encode(), "unmanaged")
+
+        for name, text, status in (
+            ("codex", b'[mcp_servers.neverd]\ncommand="elsewhere"', "conflict"),
+            ("claude-code", b'{"mcpServers":{"neverd":{"url":"https://example.org"}}}', "conflict"),
+            ("codex", b"not toml", "invalid"),
+            ("claude-code", b'{"mcpServers":{},"mcpServers":{}}', "invalid"),
+        ):
+            protected(name, text, status)
+
+        # Keep original settings verbatim, even if a different client writes
+        # more settings after registration. Never restore a whole-file backup.
+        prefix = '# 雪\r\n[mcp_servers.other]\r\ncommand="keep"# original'.encode()
+        codex.write_bytes(prefix)
+        assert manage("connect", "codex")["registration"] == "added"
+        written = codex.read_bytes()
+        assert manage("disconnect", "codex")["registration"] == "removed"
+        assert codex.read_bytes() == prefix
+        protected("codex", written + b'enabled = false\n', "disabled")
+        protected("codex", written + b'[mcp_servers.neverd.tools.a]\napproval_mode="prompt"\n', "modified")
+        protected("codex", written.replace(b"gateway", b"gate-altered", 1), "conflict")
+        protected("codex", written.replace(b"env = ", b"# my note\r\nenv = "), "modified")
+        suffix = b'# after\r\n[mcp_servers.more]\r\ncommand="keep"\r\n'
+        codex.write_bytes(written + suffix)
+        assert manage("disconnect", "codex")["registration"] == "removed"
+        assert codex.read_bytes() == prefix + b"\r\n" + suffix
+
+        for original in (
+            b'{ "custom": 1.100, "projects": {"x":{"mcpServers":{"neverd":{"command":"app"}}}} }\n',
+            b'{"mcpServers": {  }, "prefs" : [1,true]}\n',
+            b'{ "mcpServers" : {"other":{"command":"keep"}}, "key":"{ }" }\n',
+        ):
+            claude.write_bytes(original)
+            assert manage("connect", "claude-code")["registration"] == "added"
+            assert manage("disconnect", "claude-code")["registration"] == "removed"
+            assert claude.read_bytes() == original
+        assert manage("connect", "claude-code")["registration"] == "added"
+        servers = json.loads(claude.read_text(encoding="utf-8"))["mcpServers"]
+        entry = servers["neverd"]
+        assert manage("status", "claude-code")["registration"] == "connected"
+        entry["env"]["USER_OPTION"] = "keep"
+        protected("claude-code", json.dumps({"mcpServers": servers}).encode(), "modified")
+        del entry["env"]["USER_OPTION"]
+        entry["args"][-1] += "/other"
+        protected("claude-code", json.dumps({"mcpServers": servers}).encode(), "conflict")
+        entry["args"][-1] = copied["args"][-1]
+        entry["extra"] = True
+        protected("claude-code", json.dumps({"mcpServers": servers}).encode(), "modified")
+        del entry["extra"]
+        # The user may reformat the file and insert siblings before or after.
+        servers["new"] = {"command": "added later"}
+        document = {"custom": 3, "mcpServers": servers}
+        claude.write_text(json.dumps(document, indent=4), encoding="utf-8")
+        assert manage("disconnect", "claude-code")["registration"] == "removed"
+        del servers["neverd"]
+        assert json.loads(claude.read_text(encoding="utf-8")) == document
+        for name in clients:
+            assert manage("connect", name)["registration"] == "added"
+
+    for directory, config, expected in (
+        (root / "different", env, "conflict"),
+        (home, dict(env, CODEX_HOME=str(root / "copy1"),
+                    CLAUDE_CONFIG_DIR=str(root / "copy2")), "unmanaged"),
+    ):
+        with workspace(cli, directory, config) as manage:
+            for name, path in clients.items():
+                folder = Path(config["CODEX_HOME" if name == "codex" else "CLAUDE_CONFIG_DIR"])
+                folder.mkdir(exist_ok=True)
+                target = folder / path.name
+                content = path.read_bytes()
+                target.write_bytes(content)
+                assert manage("disconnect", name)["registration"] == expected
+                assert target.read_bytes() == content
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="harness-clients-") as directory:
+        check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

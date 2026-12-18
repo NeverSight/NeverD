@@ -25,14 +25,18 @@ neverd-harness tools list
 
 ## Connect an external client
 
-Open **Connect external clients** in Tool Center, select **Connect Codex CLI** or **Connect Claude Code**, then restart that client. Each button registers just `neverd` for your user account. It does not install a CLI, launch a server or approve calls. In particular, `codex exec` can still require client-side approval.
+Open **Connect external clients** in Tool Center. Each row shows the user configuration path and registration status, not a live connection test. Choose **Refresh** to recheck after an external edit.
+
+Click **Connect** next to Codex CLI or Claude Code, then restart that client. This registers just `neverd` for your account. It does not install the CLI, start any tools or approve calls. For example, `codex exec` may still require approval.
 
 - Codex CLI: `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Check with `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), not the project's `.mcp.json`. Check with `claude mcp get neverd`.
 
-Use the same environment for Qt and the client. The result shows the file path. Repeating a registration leaves the file unchanged, including disabled tools and approval rules. If `neverd` points elsewhere, the file is invalid or the target is a symbolic link, registration stops without replacing it. For a name conflict, add the gateway manually under a different name.
+Use the same environment for Qt and the client. Repeating a registration leaves the file unchanged, including disabled tools and approval rules. If `neverd` points elsewhere, the file is invalid or the target is a symbolic link, registration stops without replacing it. For a name conflict, add the gateway manually under a different name.
 
-To disconnect, first verify the command and data directory belong to this gateway. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`. This does not remove sources from Harness.
+**Disconnect** appears only for an unchanged gateway created by Tool Center. Before removing it, Harness rereads the file and checks the `NEVERD_HARNESS_REGISTRATION` marker, command and data directory. It leaves the other client, other servers and tool grants alone. Restart the affected client.
+
+Manual and older entries without a marker remain unmanaged, even if they match. Customized, disabled or conflicting entries are protected too. To remove an entry manually, verify its command and data directory first. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
 ### Manual configuration
 

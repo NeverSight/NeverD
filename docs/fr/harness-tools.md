@@ -27,14 +27,18 @@ Le fichier `tools.json` du répertoire de données de Harness contient les sourc
 
 ## Connecter un client externe
 
-Dans le centre d’outils, ouvrez **Connecter des clients externes**, choisissez **Connecter Codex CLI** ou **Connecter Claude Code**, puis redémarrez le client concerné. Chaque bouton enregistre une seule passerelle, `neverd`, dans vos paramètres utilisateur. Il n’installe pas la CLI, ne lance pas les outils et n’approuve aucun appel. Ainsi, `codex exec` peut toujours exiger une approbation côté client.
+Ouvrez **Connecter des clients externes** dans le centre d’outils. Chaque ligne affiche le chemin du fichier utilisateur et l’état de l’enregistrement, sans tester la connexion. Cliquez sur **Actualiser** après une modification externe.
+
+Cliquez sur **Connecter** en regard de Codex CLI ou Claude Code, puis redémarrez ce client. Seule la passerelle `neverd` est enregistrée pour votre compte. Cela n’installe pas la CLI, ne lance pas les outils et n’approuve aucun appel. Ainsi, `codex exec` peut toujours exiger une approbation.
 
 - Codex CLI : `~/.codex/config.toml` (ou `$CODEX_HOME/config.toml`). Vérifiez avec `codex mcp get neverd`.
 - Claude Code : `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json`), sans modifier le fichier `.mcp.json` du projet. Vérifiez avec `claude mcp get neverd`.
 
-Utilisez les mêmes variables d’environnement pour Qt et le client. Le résultat affiche le chemin du fichier. Un nouvel enregistrement identique ne modifie rien, ni les outils désactivés ni les règles d’approbation. Si `neverd` désigne un autre serveur, si le fichier est invalide ou s’il s’agit d’un lien symbolique, rien n’est écrasé. En cas de conflit de nom, ajoutez la passerelle manuellement sous un autre nom.
+Utilisez les mêmes variables d’environnement pour Qt et le client. Un nouvel enregistrement identique ne modifie rien, ni les outils désactivés ni les règles d’approbation. Si `neverd` désigne un autre serveur, si le fichier est invalide ou s’il s’agit d’un lien symbolique, rien n’est écrasé. En cas de conflit de nom, ajoutez la passerelle manuellement sous un autre nom.
 
-Pour déconnecter le client, vérifiez d’abord que la commande et le répertoire de données correspondent à cette passerelle. Exécutez ensuite `codex mcp remove neverd` ou `claude mcp remove --scope user neverd`. Les sources restent dans Harness.
+**Déconnecter** n’apparaît que pour une passerelle enregistrée par le centre d’outils et restée intacte. Avant de la supprimer, Harness relit le fichier et vérifie le marqueur `NEVERD_HARNESS_REGISTRATION`, la commande et le répertoire de données. L’autre client, les autres serveurs et les autorisations des outils restent inchangés. Redémarrez le client concerné.
+
+Les entrées manuelles ou anciennes sans marqueur ne sont pas gérées, même si elles sont identiques. Les entrées personnalisées, désactivées ou en conflit sont également protégées. N’utilisez `codex mcp remove neverd` ou `claude mcp remove --scope user neverd` qu’après avoir vérifié l’entrée à supprimer manuellement.
 
 ### Configuration manuelle
 

@@ -13,7 +13,6 @@ Dialog {
     property string gateway: ""
     property string problem: ""
     property string registration: ""
-    property string configPath: ""
     property string page: "list"
     property string removing: ""
     readonly property bool adding: page === "mcp" || page === "plugin"
@@ -50,20 +49,33 @@ Dialog {
         removing = ""
         return true
     }
-    function connectClient(client, title) {
-        const result = backend.manageTools(["connect", client])
+    function refreshClients() {
         problem = ""
         registration = ""
-        configPath = result.path || ""
+        codex.refresh()
+        claude.refresh()
+    }
+    function changeClient(client, title, disconnect) {
+        const result = backend.manageTools([disconnect ? "disconnect" : "connect", client])
+        refreshClients()
         switch (result.registration) {
         case "added":
             registration = qsTr("%1: gateway registered. Restart the client to load it.").arg(title)
+            break
+        case "removed":
+            registration = qsTr("%1: gateway removed. Restart the client to apply the change.").arg(title)
             break
         case "existing":
             registration = qsTr("%1: already registered. No settings changed.").arg(title)
             break
         case "conflict":
             problem = qsTr("%1 already has a different “neverd” server. Nothing was replaced.").arg(title)
+            break
+        case "missing":
+        case "unmanaged":
+        case "modified":
+        case "disabled":
+            problem = qsTr("The %1 settings changed. Nothing was removed.").arg(title)
             break
         case "invalid":
             problem = qsTr("Cannot safely edit the %1 configuration. Check the file or copy the configuration below.").arg(title)
@@ -74,8 +86,6 @@ Dialog {
     }
     function changePage(next) {
         registration = ""
-        configPath = ""
-
         page = next
         problem = ""
         removing = ""
@@ -83,6 +93,7 @@ Dialog {
         program.clear()
         catalog.clear()
         argumentsList.clear()
+        if (page === "gateway") refreshClients()
         if (adding) sourceId.forceActiveFocus()
     }
     function addSource() {
@@ -120,6 +131,66 @@ Dialog {
         }
         fileMode: FileDialog.OpenFile
         onAccepted: field.text = dialog.backend.pathFromUrl(selectedFile.toString())
+    }
+
+    component ClientRow: RowLayout {
+        id: row
+        required property string clientId
+        required property string title
+        property var info: ({})
+        readonly property string code: info.registration || ""
+        readonly property bool registered: code === "connected"
+        readonly property string suffix: clientId === "codex" ? "Codex" : "Claude"
+        Layout.fillWidth: true
+        spacing: Theme.spaceSmall
+
+        function refresh() {
+            info = dialog.backend.manageTools(["status", clientId])
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spaceTiny
+            Label {
+                objectName: "status" + row.suffix
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: row.title + " · " + description
+                readonly property string description: {
+                    switch (row.code) {
+                    case "connected": return qsTr("Registered")
+                    case "missing": return qsTr("Not registered")
+                    case "unmanaged": return qsTr("Registered · not managed")
+                    case "modified": return qsTr("Customized entry · protected")
+                    case "disabled": return qsTr("Disabled entry · protected")
+                    case "conflict": return qsTr("Name conflict: neverd")
+                    default: return qsTr("Cannot verify configuration")
+                    }
+                }
+                color: Theme.text
+                font.weight: Font.Medium
+                wrapMode: Text.Wrap
+            }
+            Label {
+                id: location
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: row.info.path || ""
+                font.pointSize: Theme.smallPointSize
+                color: Theme.secondary
+                elide: Text.ElideMiddle
+                ThemedToolTip { visible: pathHover.hovered && location.truncated; text: location.text }
+                HoverHandler { id: pathHover }
+            }
+        }
+        ActionButton {
+            objectName: (row.registered ? "disconnect" : "connect") + row.suffix
+            visible: row.registered || row.code === "missing"
+            text: row.registered ? qsTr("Disconnect") : qsTr("Connect")
+            hint: row.registered ? qsTr("Disconnect %1").arg(row.title)
+                : row.clientId === "codex" ? qsTr("Connect Codex CLI") : qsTr("Connect Claude Code")
+            onClicked: dialog.changeClient(row.clientId, row.title, row.registered)
+        }
     }
 
     contentItem: ColumnLayout {
@@ -318,58 +389,40 @@ Dialog {
                 }
             }
         }
-        Label {
-            textFormat: Text.PlainText
+        RowLayout {
             visible: dialog.page === "gateway"
             Layout.fillWidth: true
-            text: qsTr("Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.")
-            color: Theme.secondary
-            wrapMode: Text.Wrap
-        }
-        GridLayout {
-            visible: dialog.page === "gateway"
-            Layout.fillWidth: true
-            columns: width >= codex.implicitWidth + claude.implicitWidth + columnSpacing ? 2 : 1
-            columnSpacing: Theme.spaceSmall
-            rowSpacing: Theme.spaceSmall
-            ActionButton {
-                id: codex
-                objectName: "connectCodex"
-                text: qsTr("Connect Codex CLI")
-                Layout.fillWidth: true
-                onClicked: dialog.connectClient("codex", "Codex CLI")
-            }
-            ActionButton {
-                id: claude
-                objectName: "connectClaude"
-                text: qsTr("Connect Claude Code")
-                Layout.fillWidth: true
-                onClicked: dialog.connectClient("claude-code", "Claude Code")
-            }
-        }
-        ColumnLayout {
-            visible: dialog.page === "gateway" && !!(dialog.registration || dialog.problem)
-            Layout.fillWidth: true
-            spacing: Theme.spaceTiny
             Label {
-                objectName: "registrationResult"
-                Layout.fillWidth: true
                 textFormat: Text.PlainText
-                text: dialog.problem || dialog.registration
-                color: dialog.problem ? Theme.error : Theme.text
+                Layout.fillWidth: true
+                text: qsTr("Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.")
+                color: Theme.secondary
                 wrapMode: Text.Wrap
             }
-            Label {
-                id: configLocation
-                visible: !!dialog.configPath
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: dialog.configPath
-                color: Theme.secondary
-                elide: Text.ElideMiddle
-                ThemedToolTip { visible: pathHover.hovered && configLocation.truncated; text: dialog.configPath }
-                HoverHandler { id: pathHover }
+            ActionButton {
+                objectName: "refreshClients"
+                text: qsTr("Refresh"); glyph: "refresh"
+                onClicked: dialog.refreshClients()
             }
+        }
+        ClientRow {
+            id: codex
+            visible: dialog.page === "gateway"
+            clientId: "codex"; title: "Codex CLI"
+        }
+        ClientRow {
+            id: claude
+            visible: dialog.page === "gateway"
+            clientId: "claude-code"; title: "Claude Code"
+        }
+        Label {
+            objectName: "registrationResult"
+            visible: dialog.page === "gateway" && !!(dialog.registration || dialog.problem)
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            text: dialog.problem || dialog.registration
+            color: dialog.problem ? Theme.error : Theme.text
+            wrapMode: Text.Wrap
         }
         ScrollView {
             visible: dialog.page === "gateway"

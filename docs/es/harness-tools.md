@@ -27,14 +27,18 @@ El archivo `tools.json` del directorio de datos de Harness guarda las fuentes y 
 
 ## Conectar un cliente externo
 
-En el centro de herramientas, abre **Conectar clientes externos**, elige **Conectar Codex CLI** o **Conectar Claude Code** y reinicia ese cliente. Cada botón registra una sola pasarela, `neverd`, para tu cuenta de usuario. No instala la CLI, no inicia herramientas ni aprueba llamadas. Por ejemplo, `codex exec` aún puede requerir aprobación en el cliente.
+Abre **Conectar clientes externos** en el centro de herramientas. Cada fila muestra la ruta del archivo de usuario y el estado del registro, sin probar la conexión. Pulsa **Actualizar** si cambias la configuración fuera de la aplicación.
+
+Pulsa **Conectar** junto a Codex CLI o Claude Code y reinicia ese cliente. Solo se registra `neverd` para tu cuenta. No se instala la CLI, no se inician herramientas ni se aprueban llamadas. Por ejemplo, `codex exec` aún puede requerir aprobación.
 
 - Codex CLI: `~/.codex/config.toml` (o `$CODEX_HOME/config.toml`). Comprueba la entrada con `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (o `$CLAUDE_CONFIG_DIR/.claude.json`). No se modifica el archivo `.mcp.json` del proyecto. Comprueba la entrada con `claude mcp get neverd`.
 
-Usa las mismas variables de entorno para Qt y el cliente. El resultado muestra la ruta del archivo. Repetir el registro no modifica el archivo, las herramientas desactivadas ni las reglas de aprobación. Si `neverd` apunta a otro servidor, el archivo no es válido o es un enlace simbólico, no se sobrescribe nada. Si el nombre ya está en uso, añade la pasarela manualmente con otro nombre.
+Usa las mismas variables de entorno para Qt y el cliente. Repetir el registro no modifica el archivo, las herramientas desactivadas ni las reglas de aprobación. Si `neverd` apunta a otro servidor, el archivo no es válido o es un enlace simbólico, no se sobrescribe nada. Si el nombre ya está en uso, añade la pasarela manualmente con otro nombre.
 
-Para desconectar el cliente, comprueba primero que el comando y el directorio de datos corresponden a esta pasarela. Luego ejecuta `codex mcp remove neverd` o `claude mcp remove --scope user neverd`. No se eliminan las fuentes de Harness.
+**Desconectar** solo aparece si el centro de herramientas registró la pasarela y no se modificó la entrada. Antes de eliminarla, Harness vuelve a leer el archivo y verifica la marca `NEVERD_HARNESS_REGISTRATION`, el comando y el directorio de datos. No modifica el otro cliente, los demás servidores ni los permisos de las herramientas. Reinicia el cliente afectado.
+
+Las entradas manuales o antiguas sin marca no se gestionan, aunque coincidan. También se protegen las entradas personalizadas, desactivadas o en conflicto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo si has verificado la entrada y quieres eliminarla manualmente.
 
 ### Configuración manual
 

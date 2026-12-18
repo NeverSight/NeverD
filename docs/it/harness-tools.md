@@ -27,14 +27,18 @@ Il file `tools.json` nella directory dei dati di Harness contiene sorgenti e aut
 
 ## Collegare un client esterno
 
-Nel centro strumenti apri **Collega client esterni**, scegli **Connetti Codex CLI** o **Connetti Claude Code** e riavvia il client interessato. Ogni pulsante registra un solo gateway, `neverd`, nelle impostazioni utente. Non installa la CLI, non avvia strumenti e non approva le chiamate. Ad esempio, `codex exec` può ancora richiedere l’approvazione del client.
+Apri **Collega client esterni** nel centro strumenti. Ogni riga mostra il percorso del file utente e lo stato della registrazione, senza verificare la connessione. Premi **Aggiorna** dopo modifiche esterne.
+
+Fai clic su **Connetti** accanto a Codex CLI o Claude Code e riavvia il client. Viene registrato solo `neverd` per il tuo account. L’operazione non installa la CLI, non avvia strumenti e non approva chiamate. Ad esempio, `codex exec` può ancora richiedere l’approvazione.
 
 - Codex CLI: `~/.codex/config.toml` (o `$CODEX_HOME/config.toml`). Verifica con `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (o `$CLAUDE_CONFIG_DIR/.claude.json`), senza modificare il file `.mcp.json` del progetto. Verifica con `claude mcp get neverd`.
 
-Usa le stesse variabili d’ambiente per Qt e il client. Il risultato mostra il percorso del file. Ripetere la registrazione non modifica il file, gli strumenti disattivati o le regole di approvazione. Se `neverd` punta altrove, il file non è valido o è un collegamento simbolico, non viene sovrascritto nulla. Se il nome è già in uso, aggiungi manualmente il gateway con un altro nome.
+Usa le stesse variabili d’ambiente per Qt e il client. Ripetere la registrazione non modifica il file, gli strumenti disattivati o le regole di approvazione. Se `neverd` punta altrove, il file non è valido o è un collegamento simbolico, non viene sovrascritto nulla. Se il nome è già in uso, aggiungi manualmente il gateway con un altro nome.
 
-Prima di disconnettere il client verifica che il comando e la directory dei dati corrispondano a questo gateway. Esegui poi `codex mcp remove neverd` o `claude mcp remove --scope user neverd`. Le fonti restano in Harness.
+**Disconnetti** appare solo per un gateway registrato dal centro strumenti e non modificato. Prima di rimuoverlo, Harness rilegge il file e verifica il contrassegno `NEVERD_HARNESS_REGISTRATION`, il comando e la directory dei dati. L’altro client, gli altri server e le autorizzazioni degli strumenti restano invariati. Riavvia il client interessato.
+
+Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se coincidono. Sono protette anche le voci personalizzate, disattivate o in conflitto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo dopo aver verificato la voce che desideri rimuovere manualmente.
 
 ### Configurazione manuale
 

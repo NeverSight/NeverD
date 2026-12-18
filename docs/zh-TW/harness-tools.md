@@ -27,14 +27,18 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 
 ## 連接外部用戶端
 
-在工具中心開啟**連接外部用戶端**，點選**連接 Codex CLI**或**連接 Claude Code**，然後重新啟動對應的用戶端。每個按鈕只為目前使用者註冊一個名為 `neverd` 的閘道，不會安裝 CLI、啟動工具或代替用戶端核准呼叫。例如 `codex exec` 仍可能需要額外核准。
+在工具中心開啟**連接外部用戶端**。每列顯示用戶端的使用者設定路徑與註冊狀態，不測試即時連線。若在外部變更設定，請點選**重新整理**再次檢查。
+
+在 Codex CLI 或 Claude Code 旁點選**連接**，然後重新啟動該用戶端。此操作只為目前使用者註冊一個 `neverd` 閘道，不會安裝 CLI、啟動工具或代替用戶端核准呼叫。例如，`codex exec` 仍可能需要額外核准。
 
 - Codex CLI：寫入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 檢查。
 - Claude Code：寫入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不變更專案的 `.mcp.json`。用 `claude mcp get neverd` 檢查。
 
-請讓 Qt 和用戶端使用相同的環境變數。結果會顯示目標檔案路徑。重複連接不會改寫檔案，已停用的工具和核准規則也會保留。若 `neverd` 已指向其他位置、設定格式無效或目標檔案是符號連結，工具中心會停止寫入。名稱衝突時，可依下方的手動方式另取名稱。
+請讓 Qt 和用戶端使用相同的環境變數。重複連接不會改寫檔案，已停用的工具和核准規則也會保留。若 `neverd` 已指向其他位置、設定格式無效或目標檔案是符號連結，工具中心會停止寫入。名稱衝突時，可依下方的手動方式另取名稱。
 
-如需中斷連接，請先核對指令與資料目錄，確認是這次註冊的閘道，再執行 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。這不會移除 Harness 裡的工具來源。
+只有工具中心註冊且未經變更的閘道才會顯示**中斷連線**。點選後，Harness 會重新讀取檔案，核對 `NEVERD_HARNESS_REGISTRATION` 標記、指令和資料目錄，只移除該用戶端的閘道。另一個用戶端、其他伺服器與工具授權均不變。請重新啟動剛中斷連線的用戶端。
+
+手動新增或舊版註冊的項目沒有標記，即使指向相同閘道也會顯示為「已註冊 · 非代管」。自訂、停用或名稱衝突的項目也不會自動移除。只有在確認該項目並決定手動移除後，才使用 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。
 
 ### 手動設定
 

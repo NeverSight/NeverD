@@ -3215,8 +3215,56 @@ Notes, scripts and reports appear here.</source>
         <translation>新增引數</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>將「neverd」加入使用者設定。只會共用已啟用且允許外部存取的來源，不會變更用戶端的核准設定。</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>狀態以使用者設定為準，不代表即時連線。只共用已啟用且允許外部存取的來源，不變更用戶端的核准設定。</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>已註冊</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>未註冊</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>已註冊 · 非代管</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>已自訂 · 受保護</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>已停用 · 受保護</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>名稱衝突：neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>無法確認設定</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>連接</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>中斷連線</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>中斷與 %1 的連線</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>已移除 %1 的閘道。請重新啟動用戶端以套用變更。</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 的設定已變更，未移除任何內容。</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

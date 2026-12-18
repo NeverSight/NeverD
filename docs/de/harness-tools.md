@@ -27,14 +27,18 @@ Die Datei `tools.json` im Harness-Datenverzeichnis enthält Quellen und Freigabe
 
 ## Externen Client verbinden
 
-Öffnen Sie im Tool-Center **Externe Clients verbinden**, wählen Sie **Codex CLI verbinden** oder **Claude Code verbinden** und starten Sie den jeweiligen Client neu. Jede Schaltfläche registriert lediglich das Gateway `neverd` für Ihr Benutzerkonto. Sie installiert keine CLI, startet keine Tools und genehmigt keine Aufrufe. So kann `codex exec` weiterhin eine Freigabe im Client verlangen.
+Öffnen Sie im Tool-Center **Externe Clients verbinden**. Jede Zeile zeigt den Pfad der Benutzerkonfiguration und den Registrierungsstatus, keine Live-Verbindung. Prüfen Sie externe Änderungen mit **Aktualisieren**.
+
+Klicken Sie neben Codex CLI oder Claude Code auf **Verbinden** und starten Sie diesen Client neu. Damit wird nur `neverd` für Ihr Benutzerkonto registriert. Es werden weder die CLI installiert noch Tools gestartet oder Aufrufe genehmigt. So kann `codex exec` weiterhin eine Freigabe verlangen.
 
 - Codex CLI: `~/.codex/config.toml` (oder `$CODEX_HOME/config.toml`). Prüfen Sie den Eintrag mit `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (oder `$CLAUDE_CONFIG_DIR/.claude.json`), nicht die Projektdatei `.mcp.json`. Prüfen Sie den Eintrag mit `claude mcp get neverd`.
 
-Verwenden Sie für Qt und den Client dieselben Umgebungsvariablen. Das Ergebnis zeigt den Dateipfad an. Eine wiederholte Registrierung ändert weder die Datei noch deaktivierte Tools oder Freigaberegeln. Wenn `neverd` auf einen anderen Server verweist, die Datei ungültig oder ein symbolischer Link ist, wird nichts überschrieben. Bei einem Namenskonflikt können Sie das Gateway manuell unter einem anderen Namen eintragen.
+Verwenden Sie für Qt und den Client dieselben Umgebungsvariablen. Eine wiederholte Registrierung ändert weder die Datei noch deaktivierte Tools oder Freigaberegeln. Wenn `neverd` auf einen anderen Server verweist, die Datei ungültig oder ein symbolischer Link ist, wird nichts überschrieben. Bei einem Namenskonflikt können Sie das Gateway manuell unter einem anderen Namen eintragen.
 
-Prüfen Sie vor dem Trennen, ob Befehl und Datenverzeichnis zu diesem Gateway gehören. Führen Sie dann `codex mcp remove neverd` oder `claude mcp remove --scope user neverd` aus. Die Quellen in Harness bleiben erhalten.
+**Trennen** erscheint nur bei unveränderten Einträgen des Tool-Centers. Vor dem Entfernen liest Harness die Datei erneut und prüft die Markierung `NEVERD_HARNESS_REGISTRATION`, den Befehl und das Datenverzeichnis. Der andere Client, weitere Server und Tool-Berechtigungen bleiben unverändert. Starten Sie den betroffenen Client neu.
+
+Manuelle und ältere Einträge ohne Markierung werden auch bei gleichem Ziel nicht verwaltet. Angepasste oder deaktivierte Einträge und Namenskonflikte sind ebenfalls geschützt. Verwenden Sie `codex mcp remove neverd` oder `claude mcp remove --scope user neverd` nur, wenn Sie den Eintrag geprüft haben und ihn manuell entfernen möchten.
 
 ### Manuelle Konfiguration
 

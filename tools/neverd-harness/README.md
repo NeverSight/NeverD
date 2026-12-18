@@ -996,21 +996,35 @@ neverd-harness tools grant docs external
 neverd-harness tools doctor
 ```
 
-In **Connect external clients**, click **Connect Codex CLI** or **Connect
-Claude Code** to add one user-level `neverd` server. The result shows the
-target file. Use the same environment variables when starting Qt and the CLI:
+Open **Connect external clients** to check both registrations, or choose
+**Refresh** after editing settings elsewhere. Each row shows the client’s
+user configuration file and whether it contains this gateway. This is not
+a health check: it does not start the CLI, launch providers or test approvals.
+Use the same environment variables for Qt and the CLI.
 
 | Client | User configuration | Verify in a new client session |
 | --- | --- | --- |
 | Codex CLI | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `codex mcp get neverd` |
 | Claude Code | `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`) | `claude mcp get neverd` |
 
-Registration only edits the client file. It neither starts a CLI nor changes
-approvals. It leaves a matching entry alone, including user restrictions.
-A different server named `neverd`, an invalid file or a symlink is not
-replaced. Use **Copy configuration** to set up another client or a different
-name manually. To disconnect, first verify the entry points to this gateway,
-then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
+Click **Connect** beside Codex CLI or Claude Code to register one user-level
+`neverd` server. **Disconnect** removes only that client's managed entry.
+Restart the affected client. Other servers, Harness sources, grants and
+client approvals are unchanged; running sessions are not terminated.
+
+Tool Center uses the same `manageTools` workspace request for `status`,
+`connect` and `disconnect`. Only a new registration gets the non-secret
+`NEVERD_HARNESS_REGISTRATION` environment marker, bound to the client file,
+executable and arguments (including the data directory). The gateway clears it
+before starting tools. Disconnect rereads the file under the registration lock,
+checks the marker and entry, then removes just that entry from the current
+file, not by restoring an old backup. It refuses to replace a changed file.
+
+A matching entry without a marker (including an older registration or
+**Copy configuration**) is reported as unmanaged, not adopted. Customized
+or disabled entries, name conflicts, invalid files and symlinks are left
+alone. To remove a manual entry, verify its command and data directory first;
+only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
 All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running

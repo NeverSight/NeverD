@@ -3215,8 +3215,56 @@ Notes, scripts and reports appear here.</source>
         <translation>引数を追加</translation>
     </message>
     <message>
-        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>ユーザー設定に「neverd」を追加します。外部アクセスを許可した有効なソースだけが共有されます。クライアントの承認設定は変更しません。</translation>
+        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>ユーザー設定に基づく表示で、接続テストではありません。外部アクセスを許可した有効なソースのみを共有し、クライアントの承認設定は変更しません。</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>登録済み</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>未登録</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>登録済み・管理対象外</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>カスタマイズ済み・保護中</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>無効・保護中</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>名前の競合：neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>設定を確認できません</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>接続</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>切断</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>%1 を切断</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1 のゲートウェイを削除しました。クライアントを再起動すると反映されます。</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 の設定が変更されました。何も削除していません。</translation>
     </message>
     <message>
         <source>Connect Codex CLI</source>

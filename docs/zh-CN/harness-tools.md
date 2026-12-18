@@ -27,14 +27,18 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 
 ## 连接外部客户端
 
-在工具中心打开**连接外部客户端**，点击**接入 Codex CLI**或**接入 Claude Code**，然后重启对应客户端。每个按钮只为当前用户登记一个名为 `neverd` 的网关，不安装 CLI、不启动工具，也不代替客户端批准调用。比如 `codex exec` 仍可能要求单独审批。
+在工具中心打开**连接外部客户端**。每行显示对应客户端的用户配置路径和注册状态，不检测实时连接。若在外部修改过配置，点击**刷新**重新检查。
+
+在 Codex CLI 或 Claude Code 旁点击**接入**，然后重启对应客户端。此操作只为当前用户登记一个 `neverd` 网关，不安装 CLI、不启动工具，也不代替客户端批准调用。例如，`codex exec` 仍可能要求单独审批。
 
 - Codex CLI：写入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 检查。
 - Claude Code：写入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不修改项目的 `.mcp.json`。用 `claude mcp get neverd` 检查。
 
-请确保 Qt 和客户端使用相同的环境变量。操作结果会显示目标文件路径。重复接入不会改写文件，已禁用的工具和审批规则也会保留。如果 `neverd` 已指向别处、配置格式无效或目标文件是符号链接，工具中心会停止写入。遇到同名冲突时，可按下面的手动方式另取名称。
+请确保 Qt 和客户端使用相同的环境变量。重复接入不会改写文件，已禁用的工具和审批规则也会保留。如果 `neverd` 已指向别处、配置格式无效或目标文件是符号链接，工具中心会停止写入。遇到同名冲突时，可按下面的手动方式另取名称。
 
-如需断开，请先核对命令和数据目录，确认是本次接入的网关，再执行 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。这不会删除 Harness 中的工具来源。
+只有工具中心登记且未被改动的网关才会显示**断开**。点击后，Harness 会重新读取文件，核对 `NEVERD_HARNESS_REGISTRATION` 标记、命令和数据目录，只移除该客户端的网关。另一个客户端、其他服务器和工具授权不变。请重启刚断开的客户端。
+
+手动添加或旧版登记的条目没有标记，即使指向同一网关也会显示为“已注册 · 非托管”。自定义、已禁用或同名冲突的条目也不会自动删除。只有在核实具体条目并决定手动移除后，才使用 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。
 
 ### 手动配置
 
