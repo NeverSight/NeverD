@@ -17362,7 +17362,10 @@ missing call supplies no instruction position and no evidence for a
 parameter. When the register's own incoming word is still saved directly
 below the return slot, the listing can retain a load of the return word
 or the assignment of a different preserved register to an argument
-register. A save alone is insufficient.
+register. A save alone is insufficient. If the disputed call itself is
+the first instruction, an immutable, fully decoded indirect near call
+can stand alone as assembly with the original diagnostic. It supplies
+no argument list, cleanup or fallthrough.
 
 When the caller constrains a continuation but the callee
 has a displaced return, the listing marks the continuation conditional.

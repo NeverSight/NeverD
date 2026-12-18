@@ -754,6 +754,43 @@ TEST(FastX86Windows, RecognizesAnIncomingSavedRegisterFrameAtAMachineReturn) {
   EXPECT_FALSE(View.Functions.back().LeftOut.empty());
 }
 
+TEST(FastX86Windows, QuotesAnIndirectEntryCallWithContradictoryCleanup) {
+  // The entry call is complete. Its continuation needs a negative
+  // cleanup, so neither its argument list nor a C return is supported.
+  auto Image =
+      stackFixture({0xff, 0x53, 8, 0x83, 0xc4, 2, 0xc3, 0xff, 0xd1, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_332"}, {Text + 7, "nd_fixture_333"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\".byte 0xFF, 0x53, 0x8\")"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("\n    return"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 1u);
+  EXPECT_EQ(Page.Instructions.front().first, Text);
+  EXPECT_TRUE(View.Functions.back().LeftOut.empty());
+  EXPECT_EQ(View.Functions.back().Text.find("Partial listing."),
+            std::string::npos);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("take off the stack does not"), std::string::npos);
+
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  const auto Writable = fasttest::decompile(Image, Entries);
+  EXPECT_TRUE(leftOut(Writable, "nd_fixture_332")) << Writable;
+  EXPECT_EQ(Writable.find("__asm__"), std::string::npos);
+}
+
 TEST(FastX86Windows, ShowsACopiedReturnWordOverASavedRegister) {
   // Save ESI, copy the incoming word to the stack and reload ESI.
   // Pushing EDI instead supplies no proof of a copied return word.
