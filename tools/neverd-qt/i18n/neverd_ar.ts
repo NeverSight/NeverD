@@ -2501,6 +2501,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>شيفرة زائفة سريعة، للقراءة</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>الشيفرة المصدرية الأصلية:
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4099,6 +4105,18 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 أو %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>التجميع المضمّن لمعمارية x86/x64:</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>ينطبق هذا الخيار على الشيفرة الزائفة في F5 فقط. يستخدم الوضع التلقائي صيغة Intel لملفات PE/COFF والصور الخام وصيغة AT&amp;T لملفات ELF وMach-O. لا يتغير تفكيك التعليمات أو تجميع التصحيحات.</translation>
     </message>
 </context>
 <context>

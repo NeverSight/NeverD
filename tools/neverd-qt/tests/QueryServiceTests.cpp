@@ -1,5 +1,6 @@
 #include "QueryService.h"
 #include "ResourceLimits.h"
+#include "common/binary/ARMModes.h"
 #include "common/binary/Tools.h"
 #include "mcp/SharedReads.h"
 
@@ -136,17 +137,19 @@ private slots:
     }
   }
 
-  // An attached client is offered every project tool of the shared
-  // catalog, and the broker forwards only shared reads: a tool whose
-  // operation is not one was refused when called. The register trace, the
-  // C++ classes and the call arguments were.
-  void everyProjectToolIsASharedRead() {
-    // The catalog composes the overview from other reads.
-    const QSet<QString> composed{"binary_overview"};
+  void everyAttachedProjectToolIsASharedRead() {
     const auto &reads = neverd::gui::sharedSessionReads();
     for (const auto &tool : neverd::binary_tools::projectTools()) {
       const auto operation = QString::fromStdString(tool.Operation);
-      QVERIFY2(composed.contains(operation) || reads.contains(operation),
+      // File reads need a file backend. Only a standalone session can change
+      // ARM mode assumptions. Neither belongs on the shared read channel.
+      if (neverd::binary_tools::isFileOnlyRead(tool.Operation) ||
+          tool.Operation == neverd::binary_tools::arm_modes::AssumeOperation) {
+        QVERIFY2(!reads.contains(operation), qPrintable(operation));
+        continue;
+      }
+      // The catalog composes the overview from other reads.
+      QVERIFY2(operation == "binary_overview" || reads.contains(operation),
                qPrintable(operation));
     }
   }

@@ -46,6 +46,12 @@ inline constexpr char WasmModuleOperation[] = "wasm_module";
 inline constexpr char PythonCodeOperation[] = "python_code";
 inline constexpr char PythonListOperation[] = "python_code_list";
 
+/// A shared or in-memory image cannot serve these file-format reads.
+inline constexpr bool isFileOnlyRead(std::string_view Operation) {
+  return Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
+         Operation == PythonCodeOperation || Operation == PythonListOperation;
+}
+
 struct Tool {
   /// The worker operation the tool runs.
   std::string Operation;

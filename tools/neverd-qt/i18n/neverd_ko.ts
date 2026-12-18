@@ -2476,6 +2476,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>빠른 의사 코드, 읽기용</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>원본 소스 코드:
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4069,6 +4075,18 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 또는 %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64 인라인 어셈블리:</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>F5 의사 코드에만 적용됩니다. 자동 모드는 PE/COFF 및 원시 이미지에 Intel 구문을, ELF 및 Mach-O에 AT&amp;T 구문을 사용합니다. 디스어셈블리와 패치 어셈블리는 변경되지 않습니다.</translation>
     </message>
 </context>
 <context>
