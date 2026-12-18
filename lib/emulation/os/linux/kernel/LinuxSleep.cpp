@@ -1,4 +1,4 @@
-//===- LinuxSleep.cpp - Relative nanosleep admission ---------------------===//
+//===- LinuxSleep.cpp - Relative nanosleep and clock_nanosleep ------------===//
 //
 // NeverD Decompiler
 //
@@ -84,6 +84,68 @@ sleepService(ExecutionBackend &CPU, const ProcessServiceEvent &Event,
       int64_t(llvm::support::endian::read64le(Bytes + 8))};
   return sleepRelative(CPU, Layout, Duration, Clock, Thread, Result,
                        Event.Arguments[1]);
+}
+
+llvm::Expected<std::optional<uint64_t>>
+clockSleepService(ExecutionBackend &CPU, const ProcessServiceEvent &Event,
+                  const MemoryLayout &Layout, LinuxClock &Clock,
+                  ThreadContext *Thread, ProcessResult &Result) {
+  using Reply = std::optional<uint64_t>;
+  // posix-timers.c selects the clock and its sleep before it copies the
+  // request: an unknown clock is EINVAL and one without a sleep EOPNOTSUPP.
+  // Relative sleeps on realtime, monotonic, boot time and TAI all last the
+  // same elapsed time. CPU-time, alarm and dynamic clocks are unmodeled.
+  switch (int32_t(Event.Arguments[0])) {
+  case ClockRealtime:
+  case ClockMonotonic:
+  case ClockBootTime:
+  case ClockTAI:
+    break;
+  case ClockThreadCPU:
+  case ClockMonotonicRaw:
+  case ClockRealtimeCoarse:
+  case ClockMonotonicCoarse:
+    return Reply(0 - OperationNotSupported);
+  case ClockProcessCPU:
+  case ClockRealtimeAlarm:
+  case ClockBootTimeAlarm:
+    Result.Stop = ProcessStopReason::UnsupportedService;
+    Result.Diagnostic = ClockSleepClock;
+    return Reply();
+  default:
+    if (int32_t(Event.Arguments[0]) < 0) {
+      Result.Stop = ProcessStopReason::UnsupportedService;
+      Result.Diagnostic = ClockSleepClock;
+      return Reply();
+    }
+    return Reply(0 - InvalidArgument);
+  }
+  if (!Clock.advancesOnIdle())
+    return sleepRelative(CPU, Layout, {0, 0}, Clock, Thread, Result);
+  uint8_t Bytes[16];
+  const uint64_t Address = Event.Arguments[2];
+  if (Address > Layout.UserLimit || sizeof(Bytes) > Layout.UserLimit - Address)
+    return Reply(0 - BadAddress);
+  auto Readable = CPU.canAccess(Address, sizeof(Bytes), Read | UserAccessible);
+  if (!Readable)
+    return Readable.takeError();
+  if (!*Readable)
+    return Reply(0 - BadAddress);
+  if (auto E = CPU.read(Address, Bytes))
+    return std::move(E);
+  const LinuxTimespec Duration{
+      int64_t(llvm::support::endian::read64le(Bytes)),
+      int64_t(llvm::support::endian::read64le(Bytes + 8))};
+  if (Duration.Seconds < 0 || !isNormalizedTimespec(Duration))
+    return Reply(0 - InvalidArgument);
+  // An absolute deadline is validated like a relative one, then refused.
+  if (uint32_t(Event.Arguments[1]) & TimerAbsoluteTime) {
+    Result.Stop = ProcessStopReason::UnsupportedService;
+    Result.Diagnostic = ClockSleepAbsolute;
+    return Reply();
+  }
+  return sleepRelative(CPU, Layout, Duration, Clock, Thread, Result,
+                       Event.Arguments[3]);
 }
 
 std::optional<uint64_t> sleepRelative(ExecutionBackend &CPU,

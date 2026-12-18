@@ -38,6 +38,10 @@ enum {
   Getcwd = 17,
   NewFstatAt = 79,
   ReadlinkAt = 78,
+  ClockGetTime = 113,
+  ClockNanosleep = 115,
+  GetIntervalTimer = 102,
+  SetIntervalTimer = 103,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -69,6 +73,11 @@ enum {
   Getcwd = 79,
   NewFstatAt = 262,
   ReadlinkAt = 267,
+  ClockGetTime = 228,
+  ClockNanosleep = 230,
+  GetIntervalTimer = 36,
+  SetIntervalTimer = 38,
+  Alarm = 37,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
@@ -106,7 +115,11 @@ enum {
   // /fixture/map in mode R.
   InodeOffset = 8,
   SizeOffset = 48,
-  RelativeMapBytes = 4096
+  RelativeMapBytes = 4096,
+  OperationNotSupported = 95,
+  TimerAbsoluteTime = 1,
+  // The monotonic time the test declares, in seconds.
+  BootSeconds = 100
 };
 
 static U64 raw(U64 Number, U64 A, U64 B, U64 C, U64 D) {
@@ -180,6 +193,9 @@ static unsigned char Terminal[64];
 static U32 FutexWord = 5;
 static unsigned char Uts[6 * 65];
 static char WorkingDirectory[64];
+// struct itimerval: interval then value, each seconds and microseconds.
+static U64 Timer[4], OldTimer[4];
+static U64 Sleep[2], Now[2];
 static U64 BadTimeout[2] = {0, 1000000000};
 
 // The value of an auxiliary vector entry, past argv and envp.
@@ -390,6 +406,76 @@ void process_main(U64 *Stack) {
     CHECK(raw(Getcwd, (U64)WorkingDirectory, sizeof WorkingDirectory, 0, 0),
           sizeof "/fixture");
     finish(0);
+  }
+  if (Mode == 'I') {
+    // clock_nanosleep picks its clock and the clock's sleep before it reads
+    // the request: there is no clock 10, and monotonic raw cannot sleep.
+    CHECK(raw(ClockNanosleep, 10, 0, 0, 0), -InvalidArgument);
+    CHECK(raw(ClockNanosleep, 4, 0, 0, 0), -OperationNotSupported);
+    CHECK(raw(ClockNanosleep, 1, 0, 0x1000, 0), -BadAddress);
+    Sleep[0] = 0;
+    Sleep[1] = 1000000000;
+    CHECK(raw(ClockNanosleep, 1, 0, (U64)Sleep, 0), -InvalidArgument);
+    // ITIMER_REAL starts disarmed, and there is no timer 3.
+    CHECK(raw(GetIntervalTimer, 3, (U64)Timer, 0, 0), -InvalidArgument);
+    CHECK(raw(GetIntervalTimer, 0, (U64)Timer, 0, 0), 0);
+    CHECK(Timer[0] | Timer[1] | Timer[2] | Timer[3], 0);
+    // Armed for 2.5 s every 1 s, it runs down by a relative realtime sleep of
+    // 1.25 s, which advances monotonic time as much.
+    Timer[0] = 1;
+    Timer[1] = 0;
+    Timer[2] = 2;
+    Timer[3] = 500000;
+    CHECK(raw(SetIntervalTimer, 0, (U64)Timer, (U64)OldTimer, 0), 0);
+    CHECK(OldTimer[0] | OldTimer[1] | OldTimer[2] | OldTimer[3], 0);
+    Sleep[0] = 1;
+    Sleep[1] = 250000000;
+    CHECK(raw(ClockNanosleep, 0, 0, (U64)Sleep, 0), 0);
+    CHECK(raw(ClockGetTime, 1, (U64)Now, 0, 0), 0);
+    CHECK(Now[0], BootSeconds + 1);
+    CHECK(Now[1], 250000000);
+    CHECK(raw(GetIntervalTimer, 0, (U64)Timer, 0, 0), 0);
+    CHECK(Timer[0], 1);
+    CHECK(Timer[1], 0);
+    CHECK(Timer[2], 1);
+    CHECK(Timer[3], 250000);
+    // A timeval past a second is EINVAL, and so is timer 3 with a valid one;
+    // neither changes the timer. A null value disarms it, clears its
+    // interval and reports what was left.
+    Timer[3] = 1000000;
+    CHECK(raw(SetIntervalTimer, 0, (U64)Timer, 0, 0), -InvalidArgument);
+    Timer[3] = 0;
+    CHECK(raw(SetIntervalTimer, 3, (U64)Timer, 0, 0), -InvalidArgument);
+    CHECK(raw(SetIntervalTimer, 0, 0, (U64)OldTimer, 0), 0);
+    CHECK(OldTimer[0], 1);
+    CHECK(OldTimer[2], 1);
+    CHECK(OldTimer[3], 250000);
+    CHECK(raw(GetIntervalTimer, 0, (U64)Timer, 0, 0), 0);
+    CHECK(Timer[0] | Timer[1] | Timer[2] | Timer[3], 0);
+#if !defined(__aarch64__)
+    // alarm returns the seconds left, rounding a part second of half a second
+    // or more up.
+    CHECK(raw(Alarm, 5, 0, 0, 0), 0);
+    Sleep[0] = 0;
+    Sleep[1] = 400000000;
+    CHECK(raw(ClockNanosleep, 1, 0, (U64)Sleep, 0), 0);
+    CHECK(raw(Alarm, 3, 0, 0, 0), 5);
+    CHECK(raw(Alarm, 0, 0, 0, 0), 3);
+#endif
+    finish(0);
+  }
+  if (Mode == 'A') {
+    // A sleep that reaches an armed ITIMER_REAL stops before time passes it.
+    Timer[2] = 1;
+    CHECK(raw(SetIntervalTimer, 0, (U64)Timer, 0, 0), 0);
+    Sleep[0] = 2;
+    raw(ClockNanosleep, 1, 0, (U64)Sleep, 0);
+  }
+  if (Mode == 'V')
+    raw(GetIntervalTimer, 1, (U64)Timer, 0, 0);
+  if (Mode == 'N') {
+    Sleep[0] = 1;
+    raw(ClockNanosleep, 0, TimerAbsoluteTime, (U64)Sleep, 0);
   }
   if (Mode == 'U') {
     // The whole utsname is copied, or nothing for an unmapped buffer.

@@ -47,11 +47,25 @@ public:
   /// A cumulative workload count, shared by every thread. Repeated counts
   /// cannot bill an instruction twice; failed advancement commits no time.
   bool accountInstructions(uint64_t Total, ProcessResult &Result);
+  /// The workload's ITIMER_REAL, which its threads share: nanoseconds until it
+  /// expires, zero while disarmed, and the interval it rearms with.
+  uint64_t realTimerRemaining() const {
+    return RealTimerDeadline ? *RealTimerDeadline - Elapsed : 0;
+  }
+  uint64_t realTimerInterval() const { return RealTimerInterval; }
+  /// Arms ITIMER_REAL to expire Value nanoseconds from now with Interval, or
+  /// for zero disarms it and clears its interval, as Linux treats
+  /// it_real_incr. A deadline past the modeled time range stops and changes
+  /// nothing. Time that reaches an armed deadline stops before it advances,
+  /// since SIGALRM delivery is unmodeled.
+  bool setRealTimer(uint64_t Value, uint64_t Interval, ProcessResult &Result);
 
 private:
   const std::optional<LinuxTimeOptions> &Options;
   uint64_t Elapsed = 0;
   uint64_t AccountedInstructions = 0;
+  std::optional<uint64_t> RealTimerDeadline;
+  uint64_t RealTimerInterval = 0;
 };
 llvm::Expected<std::optional<uint64_t>>
 timeService(ExecutionBackend &CPU, ServiceKind Kind,
@@ -62,6 +76,16 @@ llvm::Expected<std::optional<uint64_t>>
 sleepService(ExecutionBackend &CPU, const ProcessServiceEvent &Event,
              const MemoryLayout &Layout, LinuxClock &Clock,
              ThreadContext *Thread, ProcessResult &Result);
+/// clock_nanosleep: a relative sleep on realtime, monotonic, boot time or TAI
+/// through the nanosleep policy, with the clock checks Linux makes first.
+llvm::Expected<std::optional<uint64_t>>
+clockSleepService(ExecutionBackend &CPU, const ProcessServiceEvent &Event,
+                  const MemoryLayout &Layout, LinuxClock &Clock,
+                  ThreadContext *Thread, ProcessResult &Result);
+/// alarm, getitimer and setitimer on the workload's ITIMER_REAL.
+llvm::Expected<std::optional<uint64_t>> intervalTimerService(
+    ExecutionBackend &CPU, ServiceKind Kind, const ProcessServiceEvent &Event,
+    const MemoryLayout &Layout, LinuxClock &Clock, ProcessResult &Result);
 /// Admit a copied or scalar duration through the same virtual sleep policy.
 /// A modeled libc automatic retains a value instead of inventing guest heap
 /// storage. Both destinations receive the same kernel-owned remainder.

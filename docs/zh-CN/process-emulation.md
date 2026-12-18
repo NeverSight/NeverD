@@ -148,6 +148,8 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 
 `advance_on_idle: true` 显式启用 x64／ARM64 的相对 `nanosleep`，包括 Android 命名及 variadic 包装。墙钟 ID 0、1、7 随虚拟空闲时间推进，进程 CPU 样本可同时存在且保持固定；其他时钟不接受此策略。已阻塞线程保留原服务，其他可运行线程先执行；全部阻塞时推进至最早期限，单线程直接推进。指令执行不增加时间或 CPU 用量。
 
+原始 `clock_nanosleep`（x64 230、ARM64 115）先检查时钟：未知时钟返回 `EINVAL`，线程 CPU 时间、monotonic raw 与 coarse 时钟返回 `EOPNOTSUPP`。realtime、monotonic、boottime 或 TAI 上的相对睡眠遵循 `nanosleep` 策略；其他时钟及有效的 `TIMER_ABSTIME` 请求明确停止。x64 `alarm` 与 x64／ARM64 `getitimer`／`setitimer` 共用一个按已流逝虚拟时间计时的 `ITIMER_REAL`；报告值截断到微秒，`alarm` 按 Linux 规则向上取整。会到达已设定期限的时间推进在任何时钟变化前停止，因为 SIGALRM 投递尚未建模；`ITIMER_VIRTUAL` 与 `ITIMER_PROF` 停止。
+
 `clock_gettime` 取 ID 的低 32 位有符号值，在目标复制前检查类别、任务及观察值；非法类别／外部目标可返回 `EINVAL`，有效样本的目标复制可返回 `EFAULT`。缺少观察值和未支持的动态／FD／编码线程时钟明确停止。原始陷阱保留负错误，Bionic 单独转换 errno。已有 `gettimeofday` 与 `time` 的有序写入及部分故障规则仍适用；参见[已发布 GKI 时钟契约](android-gki-kernels.md)与[完整时钟规则](../process-emulation.md#explicit-guest-clocks)。
 
 <a id="explicit-memory-files"></a>

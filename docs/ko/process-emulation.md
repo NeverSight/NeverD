@@ -148,6 +148,8 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
 
 `advance_on_idle: true`는 x64/ARM64 상대 `nanosleep`과 Android 이름 기반/variadic 래퍼를 활성화합니다. 벽시계 0, 1, 7과 고정 CPU 표본이 공존할 수 있으며 다른 종류는 이 정책에서 거부합니다. 실행 가능한 스레드가 먼저 진행하고 모두 차단되면 가장 이른 기한까지 시간을 진행합니다. 단일 스레드는 직접 진행합니다. FD/동적/인코딩된 스레드 시계는 미지원입니다.
 
+원시 `clock_nanosleep`(x64 230, ARM64 115)은 먼저 클록을 검사합니다. 알 수 없는 클록은 `EINVAL`을, 스레드 CPU 시간·monotonic raw·coarse 클록은 `EOPNOTSUPP`를 반환합니다. realtime, monotonic, boottime, TAI의 상대 대기는 `nanosleep` 정책을 따르고, 다른 클록과 유효한 `TIMER_ABSTIME` 요청은 중지됩니다. x64 `alarm`과 x64/ARM64 `getitimer`/`setitimer`는 경과한 가상 시간을 세는 하나의 `ITIMER_REAL`을 공유합니다. 보고 값은 마이크로초로 잘리고 `alarm`은 Linux처럼 올림합니다. 설정된 기한에 도달할 시간 진행은 SIGALRM 전달이 모델링되지 않았으므로 어떤 클록도 움직이기 전에 중지됩니다. `ITIMER_VIRTUAL`과 `ITIMER_PROF`는 중지됩니다.
+
 현재 작업의 TID도 해당 프로세스 그룹을 식별하며 외부 목록이 없는 Android 협력 스레드에도 적용됩니다. 닫힌 목록에 없는 외부 PID나 살아 있는 비리더는 출력 접근 전에 `EINVAL`을 반환합니다. 목록 생략 시 외부 조회와 알려진 그룹의 표본 누락은 출력 전에 미지원으로 중단합니다. 잘못된 종류는 `EINVAL`, 유효한 표본의 사용자 복사는 `EFAULT`를 반환할 수 있습니다. 원시 트랩은 음수 오류를 유지하며 Bionic만 errno를 갱신하고 -1을 반환합니다. [GKI](android-gki-kernels.md).
 
 <a id="explicit-memory-files"></a>
