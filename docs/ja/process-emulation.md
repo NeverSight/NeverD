@@ -19,7 +19,7 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-対応する Linux host では KVM、Windows host では WHP を選びます。その他の host/guest ISA 組み合わせは Unicorn を使用します。選択 backend が利用不可なら error となり、暗黙 fallback はありません。Windows 上で実行しても ELF は Linux process model を使用します。命令範囲と制限は[CPU 実行](cpu-execution.md)を参照してください。
+対応する Linux host では KVM、Windows host では WHP を選びます。その他の host/guest ISA 組み合わせは Unicorn を使用します。`auto` ではホストのハードウェア仮想化を優先します。ホストがそれを提供できない場合（デバイスへのアクセス不可、古い API、能力の不足、ビルドに含まれない）は同じ要求を Unicorn で実行し、`backend_selection_reason` に利用できなかった仮想化 backend とその理由を記録します。明示的に指定した backend は置き換えず、利用不可ならその error となります。Windows 上で実行しても ELF は Linux process model を使用します。命令範囲と制限は[CPU 実行](cpu-execution.md)を参照してください。
 
 CLI は JSON report を一つ出力します。exit code は guest status が 0 なら 0、その他なら 2、未完了（fault/limit 含む）なら 3、setup/API error なら 1 です。実際の guest status は `exit_status` にあります。追加 C entry [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は session、空でない input path、明示 profile、任意の options JSON を受け取ります。結果を `neverd_free_string` で解放します。NULL は setup error で、`neverd_last_error` に詳細があります。guest fault や resource stop も report を返します。session の分析用ロード済み image は不要で、変更もしません。
 

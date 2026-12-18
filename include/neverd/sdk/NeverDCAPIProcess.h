@@ -32,8 +32,10 @@ enum {
 /// scalar arguments, load_bias, properties, memory, read_memory, initialize,
 /// trace_limit, and an explicit libraries/symbols catalogue.
 /// See docs/android-native-emulation.md for the wire format.
-/// Unknown fields, invalid values, unavailable backends and unsupported image
-/// layouts fail before entry. The host environment is never inherited.
+/// Unknown fields, invalid values, an unavailable backend named explicitly and
+/// unsupported image layouts fail before entry; "auto" (the default) prefers
+/// the host's hypervisor and runs on Unicorn where the host cannot provide it,
+/// as backend_selection_reason says. The host environment is never inherited.
 ///
 /// The owned JSON report distinguishes guest exit_status from incomplete
 /// execution; Android native returns use stop_reason=returned and return_value.

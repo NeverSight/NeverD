@@ -29,10 +29,13 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-Matching Linux hosts select KVM, matching Windows hosts select WHP, and
-matching macOS hosts select HVF. Other
-host/guest ISA combinations use Unicorn. An unavailable selected backend is an
-error, with no silent fallback. An ELF guest still uses the Linux process model
+With `auto`, matching Linux hosts prefer KVM, matching Windows hosts WHP and
+matching macOS hosts HVF. Other host/guest ISA combinations use Unicorn. A host
+that cannot provide its hypervisor (no device access, an older API, a missing
+capability or a build without it) runs the same request on Unicorn, and
+`backend_selection_reason` names the hypervisor and why it was unavailable. A
+backend named explicitly is never replaced: if it is unavailable, that is the
+error. An ELF guest still uses the Linux process model
 when executed on Windows. See [CPU execution](cpu-execution.md) for the checked
 instruction inventory, native availability and cancellation limitations.
 Instruction support follows the selected checked CPU contract; vector register

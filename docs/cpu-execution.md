@@ -37,7 +37,10 @@ and execute at supervisor privilege. `checked-user-x64-v1` and
 `checked-user-aarch64-v1` execute the corresponding bounded instruction inventory
 at CPL3 and EL0, respectively, with architectural MMU isolation and explicit
 service-request exits. They support Unicorn and matching-host KVM/WHP/HVF; `auto`
-follows the existing host selection.
+prefers the matching host's hypervisor and, on a host that cannot provide it,
+runs the same request on Unicorn, which admits these profiles with the same
+privilege and address width. `driver-strict` runs flat on Unicorn, so it never
+falls back.
 `direct-user-x64-v1` runs the x64 user inventory on Unicorn or the matching-host KVM/WHP transport
 between architectural events instead of single-stepping it, for workloads whose
 startup needs billions of instructions. It admits nothing and observes neither
@@ -234,7 +237,8 @@ The schema version is 1. The report separates:
 - `build`: adapter build and compiled host ABI compatibility, without creating
   a CPU or calling a hypervisor API.
 - `host`: null unless `--probe-host` is requested. A probe initializes a
-  temporary CPU over private RAM and reports live availability.
+  temporary CPU over private RAM and reports live availability and the
+  `backend` it initialized.
 
 `native_execution` means the contract permits a native adapter. It does not
 mean this build includes it or this machine can initialize it. Instruction
@@ -243,7 +247,10 @@ authoritative. Host probing checks initialization only, including any adapter
 startup probe, and does not certify a workload or replace independent native ARM64 validation.
 Availability can change after the query. Reasons distinguish disabled builds,
 host platform/ISA mismatches, device access, host API errors, missing capability
-and other initialization failures. No unavailable backend silently falls back.
+and other initialization failures. A backend named explicitly never falls
+back. With `auto`, a host that cannot provide its hypervisor reports `host`
+available with `backend` `unicorn` when Unicorn admits the same request, and
+the reason names the hypervisor and why it was unavailable.
 
 `thread_pointer` covers x64 FS/GS base state and admitted scalar memory operands,
 and ARM64 `TPIDR_EL0` state with its exact `MRS`/`MSR` encodings. Each native
