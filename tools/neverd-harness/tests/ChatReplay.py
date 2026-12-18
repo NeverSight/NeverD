@@ -9,8 +9,10 @@ import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -35,6 +37,43 @@ BUSY = (503, "busy")
 OVERFLOW = (400, "context_length_exceeded")
 LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
 DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
+
+
+def windows_snapshot(path, _flags):
+    # A normal CRT reader denies FILE_SHARE_DELETE, so polling a live
+    # journal can prevent QSaveFile from committing its replacement.
+    import _winapi
+    import msvcrt
+
+    share_read, share_write, share_delete = 1, 2, 4
+    handle = _winapi.CreateFile(
+        path, _winapi.GENERIC_READ, share_read | share_write | share_delete,
+        _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL,
+    )
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        _winapi.CloseHandle(handle)
+        raise
+
+
+def poll_json(path, seen):
+    # Open each published version once. A replacement can be in progress
+    # between directory enumeration and open, so let the bounded poll retry.
+    opener = windows_snapshot if sys.platform == "win32" else None
+    try:
+        info = path.stat()
+        version = (info.st_ino, info.st_mtime_ns, info.st_size)
+        if seen.get(path) == version:
+            return None
+        with open(path, "rb", opener=opener) as stream:
+            data = stream.read()
+    except (FileNotFoundError, PermissionError):
+        if sys.platform != "win32":
+            raise
+        return None
+    seen[path] = version
+    return json.loads(data)
 
 
 def chat(text, stop="stop", *, native=False, tokens=112, cached=90):
@@ -304,10 +343,11 @@ class Workspace:
 
     def journal(self, state):
         deadline = time.monotonic() + 8
+        seen = {}
         while time.monotonic() < deadline:
             for path in self.book.rglob("retry.json"):
-                entry = json.loads(path.read_bytes())
-                if entry["state"] == state:
+                entry = poll_json(path, seen)
+                if entry is not None and entry["state"] == state:
                     return entry
             time.sleep(0.04)
         raise AssertionError(f"Missing retry state: {state}")
@@ -711,7 +751,8 @@ def recovery():
         c.invoke("setDraft", RULE)
         conversation = next(c.book.rglob("conversation.json"))
         deadline = time.monotonic() + 8
-        while json.loads(conversation.read_bytes())["draft"] != RULE:
+        seen = {}
+        while (saved := poll_json(conversation, seen)) is None or saved["draft"] != RULE:
             assert time.monotonic() < deadline, "draft was not saved"
             time.sleep(0.05)
         c.reopen(crash=True)
@@ -1137,10 +1178,13 @@ def optional_envelopes():
 
 def saved_reply(book, variant, side):
     deadline = time.monotonic() + 8
+    seen = {}
     while time.monotonic() < deadline:
         for path in book.rglob("conversation.json"):
             # The reply and its recovery receipt must come from the same write.
-            saved = json.loads(path.read_bytes())
+            saved = poll_json(path, seen)
+            if saved is None:
+                continue
             messages = saved.get("messages")
             if not messages or TAIL not in messages[-1]["text"]:
                 continue
