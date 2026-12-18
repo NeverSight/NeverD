@@ -68,6 +68,13 @@ inline constexpr unsigned kGuestLibraryLinkLimit = 40;
 // The Linux signals a guest starts with, all at their default disposition
 // with nothing blocked, as a program a shell starts has them.
 inline constexpr int kGuestSignalCount = 64;
+// The kernel identity a guest's uname reports instead of the host's: a
+// neutral node name, a release no supported C library refuses, and no NIS
+// domain, as the kernel reports one unset.
+inline constexpr char kGuestNodeName[] = "localhost";
+inline constexpr char kGuestKernelRelease[] = "6.12.0";
+inline constexpr char kGuestKernelVersion[] = "#1 SMP PREEMPT_DYNAMIC";
+inline constexpr char kGuestDomainName[] = "(none)";
 
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.

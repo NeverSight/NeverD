@@ -181,9 +181,15 @@ int main() {
              Signals.at("initial_mask") == 0 &&
              Signals.at("alternate_stack_disabled") == true,
          "every signal starts at its default disposition, none blocked");
-  expect(Options.at("linux_kernel") ==
-             Json({{"unavailable_syscalls", {"rseq"}}}),
+  expect(Options.at("linux_kernel").at("unavailable_syscalls") ==
+             Json({"rseq"}),
          "rseq is absent");
+  expect(Options.at("linux_kernel").at("uname") ==
+             Json({{"nodename", kGuestNodeName},
+                   {"release", kGuestKernelRelease},
+                   {"version", kGuestKernelVersion},
+                   {"domainname", kGuestDomainName}}),
+         "uname reports a fixed identity, not the host's");
 
   // A static program needs nothing from the root.
   Json Static = Json::object();

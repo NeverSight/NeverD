@@ -41,10 +41,10 @@ linuxLibraryRoot(std::string_view Architecture);
 /// Declares Program's linux_files, linux_signals and linux_kernel inputs in
 /// Options: pipes on the standard streams, InputHex as standard input when
 /// given, every signal at its default disposition with none blocked, rseq
-/// absent, and for a program that names an interpreter, that interpreter and
-/// every library it needs, transitively, read under the library root. Throws
-/// Error when a dynamically linked program has no root, or a file it needs is
-/// not under it.
+/// absent, a fixed kernel identity for uname, and for a program that names an
+/// interpreter, that interpreter and every library it needs, transitively,
+/// read under the library root. Throws Error when a dynamically linked program
+/// has no root, or a file it needs is not under it.
 void declareLinuxGuest(Json &Options,
                        const std::optional<std::string> &InputHex,
                        const std::filesystem::path &Program,

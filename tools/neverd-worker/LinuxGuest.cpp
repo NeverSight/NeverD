@@ -7,11 +7,12 @@
 /// \file
 /// Declares the environment `printf input | guest` gives a Linux guest: its
 /// standard streams are pipes, stdin holding the input and then end of file;
-/// its signals have their default dispositions; and the kernel has no rseq,
-/// as one built without CONFIG_RSEQ. A dynamically linked program runs its
-/// own interpreter over its own libraries, supplied from a library root the
-/// worker is configured with, never from a path a request names; the engine
-/// reads no host file beyond the program, and every other open is ENOENT.
+/// its signals have their default dispositions; the kernel has no rseq, as
+/// one built without CONFIG_RSEQ, and a fixed identity instead of the host's. A
+/// dynamically linked program runs its own interpreter over its own libraries,
+/// supplied from a library root the worker is configured with, never from a
+/// path a request names; the engine reads no host file beyond the program, and
+/// every other open is ENOENT.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -285,6 +286,12 @@ void declareLinuxGuest(Json &Options,
   Options[field::LinuxSignals] = {{field::SignalActions, std::move(Actions)},
                                   {field::SignalInitialMask, 0},
                                   {field::SignalAlternateStackDisabled, true}};
-  Options[field::LinuxKernel] = {{field::UnavailableSyscalls, {"rseq"}}};
+  Options[field::LinuxKernel] = {
+      {field::UnavailableSyscalls, {"rseq"}},
+      {field::KernelIdentity,
+       {{field::KernelNodeName, kGuestNodeName},
+        {field::KernelRelease, kGuestKernelRelease},
+        {field::KernelVersion, kGuestKernelVersion},
+        {field::KernelDomainName, kGuestDomainName}}}};
 }
 } // namespace neverd::worker
