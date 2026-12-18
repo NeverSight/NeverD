@@ -42,7 +42,8 @@ namespace neverd {
 void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
                                                      Arch TargetArch,
                                                      BinaryFormat Format,
-                                                     const BinaryImage *Image) {
+                                                     const BinaryImage *Image,
+                                                     unsigned BoundStackWords) {
   // i386 passes stack arguments at [esp_entry + 4 + 4*i] (the return address
   // occupies [esp_entry + 0]).  Recover those incoming-stack loads as function
   // parameters AND rewrite each load to read its parameter, so the lifted
@@ -273,49 +274,46 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   // spans several 4-byte slots, so it extends MaxIdx by its width — otherwise
   // the high slots of a wide argument read at the last offset are never
   // created.
-  std::set<int64_t> Offsets;
-  int MaxIdx = -1;
-  for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
-      if (auto Read = med_calling_conv_detail::stackMemoryRead(Op))
-        if (auto Off = rawStackArgOffset(Op.Inputs[Read->AddressInput])) {
-          Offsets.insert(4 + ((*Off - 4) / 4) * 4);
-          int LastSlot = static_cast<int>((*Off - 4 + Read->Bytes - 1) / 4);
-          MaxIdx = std::max(MaxIdx, LastSlot);
-        }
+  int MaxIdx = static_cast<int>(BoundStackWords) - 1;
+  if (!BoundStackWords) {
+    for (const auto &Blk : Func.Blocks)
+      for (const auto &Op : Blk.Ops)
+        if (auto Read = med_calling_conv_detail::stackMemoryRead(Op))
+          if (auto Off = rawStackArgOffset(Op.Inputs[Read->AddressInput])) {
+            int LastSlot = static_cast<int>((*Off - 4 + Read->Bytes - 1) / 4);
+            MaxIdx = std::max(MaxIdx, LastSlot);
+          }
 
-  // A tail jump at the entry stack pointer hands its callee this function's
-  // incoming arguments: the slots of the positions the callee is known to
-  // read (MedOp::CalleeStackArgs) are parameters passed through, though the
-  // body never loads them, as in a thunk `jmp [__imp__calloc]`.
-  for (const auto &Blk : Func.Blocks)
-    for (size_t I = 0; I + 1 < Blk.Ops.size(); ++I) {
-      const MedOp &Call = Blk.Ops[I];
-      if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
-          Call.CalleeStackArgs <= 0 || Blk.Ops[I + 1].Opcode != NdOp::RETURN ||
-          Blk.Ops[I + 1].Addr != Call.Addr)
-        continue;
-      // The stack pointer at the call: the block's last write before it, else
-      // the entry block's incoming one.
-      std::optional<int64_t> CallOff;
-      bool Written = false;
-      for (size_t J = I; J-- > 0 && !Written;)
-        if (const MedVar &Out = Blk.Ops[J].Output;
-            Out.Kind == MedVar::Reg && Out.RegOff == SpOff && Out.Size > 0) {
-          CallOff = traceOff(traceOff, Out, 0);
-          Written = true;
-        }
-      if (!Written && Blk.Preds.empty())
-        CallOff = 0;
-      if (CallOff != 0)
-        continue;
-      for (int K = 0; K < Call.CalleeStackArgs; ++K) {
-        Offsets.insert(4 + 4 * K);
-        MaxIdx = std::max(MaxIdx, K);
+    // A tail jump at the entry stack pointer hands its callee this function's
+    // incoming arguments: the slots of the positions the callee is known to
+    // read (MedOp::CalleeStackArgs) are parameters passed through, though the
+    // body never loads them, as in a thunk `jmp [__imp__calloc]`.
+    for (const auto &Blk : Func.Blocks)
+      for (size_t I = 0; I + 1 < Blk.Ops.size(); ++I) {
+        const MedOp &Call = Blk.Ops[I];
+        if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
+            Call.CalleeStackArgs <= 0 ||
+            Blk.Ops[I + 1].Opcode != NdOp::RETURN ||
+            Blk.Ops[I + 1].Addr != Call.Addr)
+          continue;
+        // The stack pointer at the call: the block's last write before it, else
+        // the entry block's incoming one.
+        std::optional<int64_t> CallOff;
+        bool Written = false;
+        for (size_t J = I; J-- > 0 && !Written;)
+          if (const MedVar &Out = Blk.Ops[J].Output;
+              Out.Kind == MedVar::Reg && Out.RegOff == SpOff && Out.Size > 0) {
+            CallOff = traceOff(traceOff, Out, 0);
+            Written = true;
+          }
+        if (!Written && Blk.Preds.empty())
+          CallOff = 0;
+        if (CallOff != 0)
+          continue;
+        MaxIdx = std::max(MaxIdx, Call.CalleeStackArgs - 1);
       }
-    }
-
-  if (Offsets.empty())
+  }
+  if (MaxIdx < 0)
     return;
   Func.CC = CallingConv::CDECL;
   for (int I = 0; I <= MaxIdx; ++I) {
@@ -412,6 +410,8 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
         // A load wider than a slot reads every slot it covers, the last one
         // perhaps in part.
         const unsigned Slots = Bytes > 4 ? (Bytes + 3u) / 4u : 1;
+        if (BoundStackWords && (*Off - 4) / 4 + Slots > BoundStackWords)
+          continue;
         bool Mutable = false;
         for (unsigned K = 0; K < Slots; ++K)
           Mutable |= MutableArgOffsets.count(*Off + 4 * K) != 0;

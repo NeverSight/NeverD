@@ -18384,6 +18384,18 @@ For linked x86 initialization tables, the stated data object and its
 published struct name supply the root instead. Require a unique record
 and exact byte extent; follow the proven slot load without folding the
 pointer to its initializer. Early boot can replace that pointer.
+The same rule applies to typed members of the linked `pv_ops` object.
+An untyped `paravirt_callee_save.func` does not establish a normal
+callback ABI. Site-specific paravirt contracts still take precedence.
+
+A declared stack argument need not exhaust the integer register bank.
+Use the same physical word order at a call and a co-selected definition.
+For example, a SysV amd64 `ZSTD_customMem` descriptor occupies three
+consecutive stack words, even when only its middle field is read. On
+i386, a `tnum` occupies four stack words; a sequence writer takes both
+halves of its 64-bit argument on the stack after EAX and EDX. Recover
+the values from the outgoing area after copies, not from a spare argument
+register. Do not infer this layout from a gap in a register read set.
 
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
@@ -18392,7 +18404,9 @@ in the regparm bank goes wholly on the stack. A declared pair can pass
 through an exit unchanged only if both parameter words reach the exit.
 A restored low word must have the original EAX parameter's SSA identity;
 the high word must survive all predecessors. A weak PCI device mapping
-that returns its input unchanged still consumes EAX.
+that returns its input unchanged still consumes EAX. Bind PCI size and
+alignment results as pairs only with evidence of wide physical addresses;
+a pointer or an `unsigned long` is still one word.
 
 An adjacent spill and reload of the same receiver around a unary
 register-only observer can preserve a path through a join. For a caller
@@ -18579,7 +18593,9 @@ can preserve the stack depth without fixing the mutable call target.
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
 every unnamed register, the GP offset and both pointers must agree before
-using native `va_start` and `va_end`. A guarded list needs one consumer on the
+using native `va_start` and `va_end`. A final non-returning call that
+consumes an unguarded list has no following `va_end`; keep that call as
+the block terminator. A guarded list needs one consumer on the
 initialization path. End the list there, not after the paths merge. A
 merge of saved inputs and call clobbers is removable only if unused.
 Accesses to a fixed field of the incoming context remain in place. A

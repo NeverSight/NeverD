@@ -440,9 +440,9 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                     "acpi_bios_warning"},
                    {3, false, Logger::Prefix::ModuleLine})
             .Case("acpi_exception", {4, false, Logger::Prefix::ModuleLine})
-            .Cases({"panic", "__warn_printk", "vmcoreinfo_append_str",
-                    "acpi_os_printf", "acpi_info", "early_printk",
-                    "rdt_last_cmd_printf"},
+            .Cases({"panic", "panic_show_mem", "__warn_printk",
+                    "vmcoreinfo_append_str", "acpi_os_printf", "acpi_info",
+                    "early_printk", "rdt_last_cmd_printf"},
                    {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},
