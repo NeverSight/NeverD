@@ -23,6 +23,7 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QUuid>
 #include <algorithm>
 #include <cstddef>
 #include <exception>
@@ -32,6 +33,7 @@
 #include <string>
 #include <system_error>
 #include <toml++/toml.hpp>
+#include <utility>
 #include <vector>
 
 namespace neverd::harness {
@@ -110,6 +112,12 @@ QByteArray registrationLabel(const QString &client, const QString &path,
                      .toHex();
 }
 
+struct ConfigFile {
+  std::string Text;
+  bool Exists = false;
+  bool operator==(const ConfigFile &) const = default;
+};
+
 // A user may already have registered exactly this endpoint. Only new Tool
 // Center entries get the private management label (a standard stdio env
 // field). Bind it to the client file and the complete gateway command.
@@ -119,10 +127,21 @@ struct Registration {
   std::string Command;
   std::vector<std::string> Arguments;
   std::string Label;
+  // The suffix records whether this particular edit introduced a group
+  // or a newline. Restore must not accept a different, also valid suffix.
+  std::string Marker;
   std::optional<std::string> Update;
   // A probe profile contains just the verified server, never adjacent client
   // settings, hooks, credentials or additional environment variables.
   QByteArray Standalone;
+
+  QString edit(const ConfigFile &file, const Client &client) {
+    if (client.Format == Syntax::Toml)
+      return tomlEntry(file.Text);
+    if (!file.Exists)
+      return json("{}\n", client);
+    return json(file.Text, client);
+  }
 
   QString tomlEntry(const std::string &original);
   QString json(const std::string &original, const Client &client);
@@ -150,8 +169,8 @@ QString Registration::tomlEntry(const std::string &original) {
       return "invalid";
     if (Action == "connect") {
       const bool separator = !original.empty() && original.back() != '\n';
-      Update = original + (separator ? newline : "") +
-               block(separator ? Label + "-nl" : Label);
+      Marker = separator ? Label + "-nl" : Label;
+      Update = original + (separator ? newline : "") + block(Marker);
     }
     return "missing";
   }
@@ -182,6 +201,7 @@ QString Registration::tomlEntry(const std::string &original) {
   const auto text = block(label);
   if (original.compare(begin, text.size(), text) != 0)
     return "modified";
+  Marker = label;
   Standalone = QByteArray::fromStdString(text);
   if (Action == "disconnect") {
     const auto end = begin + text.size();
@@ -276,8 +296,8 @@ QString Registration::json(const std::string &text, const Client &client) {
     entry["tools"] = Json::array({"*"});
   }
   if (adding) {
-    entry[envKey] = {
-        {kGatewayRegistrationVar, newGroup ? Label + "-group" : Label}};
+    Marker = newGroup ? Label + "-group" : Label;
+    entry[envKey] = {{kGatewayRegistrationVar, Marker}};
     const auto begin =
         newGroup ? text.find('{') : jsonObject(text, groupKey, false).Begin;
     const bool comma = newGroup ? root.size() > 1 : !servers.empty();
@@ -311,6 +331,7 @@ QString Registration::json(const std::string &text, const Client &client) {
     entry[envKey] = {{kGatewayRegistrationVar, label}};
     if (saved != entry)
       return "modified";
+    Marker = label;
     Standalone = QByteArray::fromStdString(config.dump());
     if (Action != "disconnect")
       return "connected";
@@ -353,18 +374,13 @@ bool linkedDirectory(const QString &path) {
   }
 }
 
-struct ConfigFile {
-  std::string Text;
-  bool Exists = false;
-  bool operator==(const ConfigFile &) const = default;
-};
-
-std::optional<ConfigFile> readConfig(const QString &path, Syntax format) {
+std::optional<ConfigFile> readConfig(const QString &path,
+                                     qint64 limit = kMaxStateBytes) {
   const QFileInfo info(path);
   if (info.isSymLink() || info.isJunction())
     return std::nullopt;
   if (!info.exists())
-    return ConfigFile{format == Syntax::Toml ? "" : "{}\n"};
+    return ConfigFile{};
   // An atomic replacement would silently sever a shared dotfile.
   std::error_code error;
   QFile file(path);
@@ -372,13 +388,99 @@ std::optional<ConfigFile> readConfig(const QString &path, Syntax format) {
       std::filesystem::hard_link_count(info.filesystemFilePath(), error) != 1 ||
       !file.open(QIODevice::ReadOnly))
     return std::nullopt;
-  auto bytes = file.read(kMaxStateBytes + 1);
+  auto bytes = file.read(limit + 1);
   // A literal NUL can make a JSON reader accept only a valid prefix.
-  if (file.error() != QFileDevice::NoError || bytes.size() > kMaxStateBytes ||
+  if (file.error() != QFileDevice::NoError || bytes.size() > limit ||
       bytes.contains('\0'))
     return std::nullopt;
   return ConfigFile{bytes.toStdString(), true};
 }
+
+// One private undo slot per registration. The label already binds the client,
+// resolved file, executable and Harness home. Only the random id goes to Qt.
+// Keep the prior slot until the client replacement succeeds.
+struct ClientBackup {
+  QString Path;
+  std::string Label;
+  ConfigFile Previous;
+  QString Id, Action;
+  ConfigFile Before;
+
+  ClientBackup(const QString &home, const QString &client,
+               const std::string &label)
+      : Path(QDir(home).filePath("client-backups/" + client + "-" +
+                                 QString::fromStdString(label) + ".json")),
+        Label(label) {}
+
+  static std::string checksum(const Json &record) {
+    return QCryptographicHash::hash(QByteArray::fromStdString(record.dump()),
+                                    QCryptographicHash::Sha256)
+        .toHex()
+        .toStdString();
+  }
+
+  bool load() {
+    if (linkedDirectory(Path))
+      return false;
+    auto raw = readConfig(Path, kMaxClientBackupBytes);
+    if (!raw)
+      return false;
+    if (!raw->Exists)
+      return true;
+    try {
+      auto record = transport::parseJson(raw->Text, kMaxClientBackupBytes);
+      const auto digest = record.at("sha256");
+      record.erase("sha256");
+      if (record.at("version") != kStorageVersion ||
+          record.at("registration") != Label || digest != checksum(record))
+        return false;
+      Action = QString::fromStdString(record.at("action").get<std::string>());
+      Id = QString::fromStdString(record.at("id").get<std::string>());
+      Before.Exists = record.at("existed").get<bool>();
+      const auto bytes = QByteArray::fromBase64Encoding(
+          QByteArray::fromStdString(record.at("content").get<std::string>()),
+          QByteArray::AbortOnBase64DecodingErrors);
+      if (!bytes || bytes.decoded.size() > kMaxStateBytes ||
+          bytes.decoded.contains('\0') || QUuid(Id).isNull() ||
+          (Action != "connect" && Action != "disconnect") ||
+          (!Before.Exists && (Action != "connect" || !bytes.decoded.isEmpty())))
+        return false;
+      Before.Text = bytes.decoded.toStdString();
+      Previous = std::move(*raw);
+      return true;
+    } catch (const std::exception &) {
+      // Never forward parser diagnostics or overwrite an unrecognized file.
+      return false;
+    }
+  }
+
+  bool write(const ConfigFile &record) const {
+    if (!record.Exists)
+      return QFile::remove(Path);
+    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
+    QSaveFile file(Path);
+    const auto size = static_cast<qint64>(record.Text.size());
+    return QDir().mkpath(QFileInfo(Path).absolutePath(),
+                         permissions | QFile::ExeOwner) &&
+           file.open(QIODevice::WriteOnly) &&
+           file.setPermissions(permissions) &&
+           file.write(record.Text.data(), size) == size && file.commit();
+  }
+
+  bool save(const ConfigFile &original, const QString &action) const {
+    Json record{
+        {"version", kStorageVersion},
+        {"registration", Label},
+        {"id",
+         QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()},
+        {"action", action.toStdString()},
+        {"existed", original.Exists},
+        {"content",
+         QByteArray::fromStdString(original.Text).toBase64().toStdString()}};
+    record["sha256"] = checksum(record);
+    return write({record.dump(), true});
+  }
+};
 } // namespace
 
 QByteArray desktopRegistration() {
@@ -404,7 +506,8 @@ QByteArray desktopRegistration() {
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
                                 const QStringList &arguments, QByteArray *probe,
-                                const QString &expectedPath) {
+                                const QString &expectedPath,
+                                const QString &restoreId) {
   const auto *target =
       std::find_if(std::begin(Clients), std::end(Clients),
                    [&](const Client &item) { return client == item.Id; });
@@ -430,7 +533,7 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     if (action != "status" &&
         (QFileInfo(lock.fileName()).isSymLink() || !lock.tryLock()))
       return result("unavailable");
-    const auto original = readConfig(path, target->Format);
+    const auto original = readConfig(path);
     if (!original)
       return result("invalid");
     Registration entry;
@@ -440,11 +543,32 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
       entry.Arguments.push_back(arg.toStdString());
     entry.Label =
         registrationLabel(client, path, command, arguments).toStdString();
-    const auto state = target->Format == Syntax::Toml
-                           ? entry.tomlEntry(original->Text)
-                           : entry.json(original->Text, *target);
+    const bool restoring = action == "restore";
+    ClientBackup backup(arguments.last(), client, entry.Label);
+    bool exact = false;
+    std::string connectedMarker;
+    if (restoring) {
+      if (!original->Exists || !backup.load() || backup.Id.isEmpty() ||
+          backup.Id != restoreId)
+        return result("restore-blocked");
+      // Recompute what we actually wrote from the saved bytes using the
+      // usual ownership checks. Only a byte-for-byte match can be reverted
+      // verbatim. Otherwise splice the inverse into the current file.
+      Registration replay = entry;
+      replay.Action = backup.Action;
+      if (replay.edit(backup.Before, *target) == "invalid" || !replay.Update)
+        return result("restore-blocked");
+      if (backup.Action == "connect")
+        connectedMarker = replay.Marker;
+      exact = *replay.Update == original->Text;
+      entry.Action = backup.Action == "connect" ? "disconnect" : "connect";
+    }
+    const auto state = entry.edit(*original, *target);
     if (state == "invalid")
       return result(state);
+    if (restoring && (!entry.Update || (!connectedMarker.empty() &&
+                                        entry.Marker != connectedMarker)))
+      return result("restore-blocked");
     if (probe)
       *probe = entry.Standalone;
     if (!entry.Update) {
@@ -453,18 +577,42 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
       return result(state);
     }
 
-    // Other applications don't take our lock. Recheck the contents before
-    // replacing the file so edits made while preparing the update win.
+    // Other applications don't take our lock. Recheck immediately before
+    // replacing or removing anything, including after saving the backup.
+    const auto unchanged = [&] {
+      return userConfig(*target) == path && !linkedDirectory(path) &&
+             readConfig(path) == original;
+    };
+    const auto restored = [&] {
+      return result(QFile::remove(backup.Path) ? "restored"
+                                               : "restored-retained");
+    };
+    if (exact && !backup.Before.Exists) {
+      // Unlike QSaveFile, unlink only needs a writable parent on Unix.
+      // Respect a user who made the generated file read-only afterwards.
+      const QFileInfo file(path);
+      if (!file.permission(QFile::WriteOwner) || !file.isWritable() ||
+          !unchanged() || !QFile::remove(path))
+        return result("unavailable");
+      return restored();
+    }
     QSaveFile file(path);
-    const auto &updated = *entry.Update;
+    const auto &updated = exact ? backup.Before.Text : *entry.Update;
     const auto size = static_cast<qint64>(updated.size());
     if (size > kMaxStateBytes || !file.open(QIODevice::WriteOnly) ||
         (!original->Exists && !file.setPermissions(QFileDevice::ReadOwner |
                                                    QFileDevice::WriteOwner)) ||
-        file.write(updated.data(), size) != size ||
-        userConfig(*target) != path || linkedDirectory(path) ||
-        readConfig(path, target->Format) != original || !file.commit())
+        file.write(updated.data(), size) != size)
       return result("unavailable");
+    if (!restoring && (!backup.load() || !backup.save(*original, action)))
+      return result("backup-failed");
+    if (!unchanged() || !file.commit()) {
+      if (!restoring && !backup.write(backup.Previous))
+        return result("backup-failed");
+      return result("unavailable");
+    }
+    if (restoring)
+      return restored();
     return result(action == "disconnect" ? "removed" : "added");
   } catch (const std::exception &) {
     // Neither parser diagnostics nor client settings belong on the wire.
@@ -479,6 +627,17 @@ QVariantList gatewayClients(const QString &command,
     QByteArray probe;
     auto row =
         manageGatewayClient("status", client.Id, command, arguments, &probe);
+    const auto state = row.value("registration").toString();
+    const auto path = row.value("path").toString();
+    if ((state == "connected" || state == "missing") &&
+        QFileInfo::exists(path)) {
+      ClientBackup backup(
+          arguments.last(), client.Id,
+          registrationLabel(client.Id, path, command, arguments).toStdString());
+      if (backup.load() && !backup.Id.isEmpty() &&
+          ((state == "connected") == (backup.Action == "connect")))
+        row.insert("restoreId", backup.Id);
+    }
     row.insert("testable", !probe.isEmpty());
     row.insert("id", client.Id);
     row.insert("title", client.Title);

@@ -54,6 +54,14 @@ Use the same environment for Qt and the client. Tool Center leaves invalid files
 
 Manual and older entries without a marker remain unmanaged, even if they match. Customized, disabled or conflicting entries are protected too. To remove an entry manually, verify its command and data directory first. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
 
+### Back up and restore a registration
+
+Before **Connect** or **Disconnect** changes a file, Harness saves its full contents or records that it did not exist. It keeps one backup per registration in `client-backups` under the Harness data directory. If backup fails, the client file is left alone. Refresh, tests and repeated clicks that change nothing do not replace the backup.
+
+Click **Restore** in that row to undo the last change, then restart the client. If nothing else changed, you get the original bytes back, or the newly created file is removed. Otherwise Harness edits only `neverd`. For example, a server you added later stays in the file. If the gateway itself changed, the name is taken, the file was deleted or the backup no longer matches, Harness stops. A successful restore consumes the backup.
+
+**Keep backups private.** The file may contain credentials. Base64 is not encryption. Do not upload the backup or copy it over your current settings.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

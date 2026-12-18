@@ -73,6 +73,10 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
                               DataDirectory};
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
+  if (args.size() == 4 && args.first() == "restore" &&
+      QDir::isAbsolutePath(args[2]) && !args[3].isEmpty())
+    return manageGatewayClient("restore", args[1], command, arguments, nullptr,
+                               args[2], args[3]);
   // Older windows send just the id. New ones also bind the operation to
   // the displayed file, which can change between listing and clicking.
   const bool clientRequest =

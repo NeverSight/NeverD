@@ -3250,6 +3250,12 @@ ApplicationWindow {
       QCOMPARE(dialog->property("page").toString(), "gateway");
     };
     test("testCodex");
+    click("restoreCodex");
+    QCOMPARE(status("codex"), "missing");
+    QVERIFY(!QFileInfo::exists(config));
+    QVERIFY(!visibleItem(window->contentItem(), "restoreCodex"));
+    click("connectCodex");
+    QCOMPARE(status("codex"), "connected");
     for (const auto &client : QStringList{"opencode", "omp"}) {
       click("connect" + client);
       QCOMPARE(status(client), "connected");
@@ -3270,6 +3276,11 @@ ApplicationWindow {
     click("disconnectClaude");
     QCOMPARE(status("claude-code"), "missing");
     QVERIFY(dialog->property("problem").toString().isEmpty());
+    click("restoreClaude");
+    QCOMPARE(status("claude-code"), "connected");
+    QVERIFY(!visibleItem(window->contentItem(), "restoreClaude"));
+    click("disconnectClaude");
+    QCOMPARE(status("claude-code"), "missing");
 
     // Changing settings after the row was drawn must not allow stale removal.
     click("connectCodex");
@@ -3283,6 +3294,7 @@ ApplicationWindow {
     QVERIFY(!dialog->property("problem").toString().isEmpty());
     QVERIFY(!visibleItem(window->contentItem(), "disconnectCodex"));
     QVERIFY(!visibleItem(window->contentItem(), "connectCodex"));
+    QVERIFY(!visibleItem(window->contentItem(), "restoreCodex"));
     QVERIFY(file.remove());
     click("refreshClients");
     QTRY_VERIFY(visibleItem(window->contentItem(), "connectCodex"));

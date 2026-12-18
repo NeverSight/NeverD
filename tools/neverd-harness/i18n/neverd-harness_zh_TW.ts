@@ -3215,6 +3215,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>還原</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>復原上次連接 %1 的操作</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>還原上次從 %1 中斷連線的閘道</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1：已還原先前的閘道設定。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1：已還原閘道設定，但無法刪除備份。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1：備份或閘道已變更，未執行還原。請重新整理並確認設定。</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1：備份失敗，未變更用戶端設定。請檢查 Harness 資料目錄中的 client-backups。</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>連接與中斷連線前會在本機備份整份設定檔。還原時只變更閘道項目。</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>新增 MCP 伺服器</translation>
     </message>

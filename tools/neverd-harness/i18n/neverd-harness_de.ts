@@ -3215,6 +3215,38 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>Wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>Letzte Verbindung mit %1 rückgängig machen</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>Das von %1 getrennte Gateway wiederherstellen</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: Vorherige Gateway-Einstellung wiederhergestellt. Starten Sie den Client neu.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: Gateway-Einstellung wiederhergestellt, die Sicherung ließ sich jedoch nicht löschen. Starten Sie den Client neu.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: Sicherung oder Gateway wurde geändert. Nichts wiederhergestellt. Aktualisieren und prüfen Sie die Einstellungen.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: Sicherung fehlgeschlagen. Prüfen Sie client-backups im Harness-Datenverzeichnis. Die Client-Einstellungen sind unverändert.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>Vor dem Verbinden und Trennen wird die ganze Datei lokal gesichert. Die Wiederherstellung ändert nur den Gateway-Eintrag.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>MCP-Server hinzufügen</translation>
     </message>

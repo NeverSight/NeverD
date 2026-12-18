@@ -56,6 +56,14 @@ Usa las mismas variables de entorno para Qt y el cliente. No se modifican archiv
 
 Las entradas manuales o antiguas sin marca no se gestionan, aunque coincidan. También se protegen las entradas personalizadas, desactivadas o en conflicto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo si has verificado la entrada y quieres eliminarla manualmente.
 
+### Copia de seguridad y restauración del registro
+
+Antes de que **Conectar** o **Desconectar** modifiquen un archivo, Harness guarda una copia completa o anota que no existía. Conserva una copia por registro en `client-backups`, en el directorio de datos de Harness. Si falla la copia, el archivo del cliente queda intacto. Actualizar, probar la conexión y repetir acciones sin cambios no reemplazan la copia.
+
+Pulsa **Restaurar** en la fila correspondiente para deshacer el último cambio y reinicia el cliente. Si no hubo otros cambios, Harness recupera los bytes originales o elimina el archivo recién creado. De lo contrario, solo modifica `neverd`. Por ejemplo, se mantienen los servidores añadidos después. Si cambió la pasarela, el nombre está ocupado, el archivo se eliminó o la copia ya no coincide, Harness se detiene. Tras una restauración correcta se elimina la copia.
+
+**Mantén la copia en privado.** Puede contener credenciales. Base64 no es cifrado. No subas la copia ni la uses para sobrescribir toda la configuración actual.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

@@ -3215,6 +3215,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>復元</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>%1 への直前の接続を取り消す</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>%1 から切断したゲートウェイを復元</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1：以前のゲートウェイ設定を復元しました。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1：ゲートウェイ設定は復元しましたが、バックアップを削除できません。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1：バックアップまたはゲートウェイが変更されたため、復元しませんでした。更新して設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1：バックアップに失敗しました。Harness のデータディレクトリ内の client-backups を確認してください。クライアントの設定は変更していません。</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>接続・切断前に設定ファイル全体をローカルにバックアップします。復元時に変更するのはゲートウェイ項目のみです。</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>MCP サーバーを追加</translation>
     </message>

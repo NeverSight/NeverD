@@ -1500,19 +1500,24 @@ struct Session {
       Pipeline::promoteScaffoldingAllocas(*Candidate);
       if (Sources)
         Sources->refreshExpressionOrigins();
-    } else if (!SpecializedSource && BodyMask && OriginalImageStorage &&
-               OptimizeOwned) {
-      if (tryOptimizeOwnedSourceModule(*Candidate, Sources.get(),
-                                       SourceOptions))
-        return Candidate;
-      // A failed transform may have changed any IR or tracking handle.
-      // Re-emit the original and use the rollback-capable fallback once.
-      Candidate.reset();
-      Sources.reset();
-      return emitNativeLlvm(NoOpt, BodyMask, Sources, OriginalImageStorage,
-                            PreparedHigh, /*OptimizeOwned=*/false,
-                            NeedSourceMap);
     } else if (!SpecializedSource) {
+      if (BodyMask && OriginalImageStorage && OptimizeOwned) {
+        switch (tryOptimizeOwnedSourceModule(*Candidate, Sources.get(),
+                                             SourceOptions)) {
+        case OwnedSourceResult::Optimized:
+          return Candidate;
+        case OwnedSourceResult::Rebuild:
+          Candidate.reset();
+          Sources.reset();
+          return emitNativeLlvm(NoOpt, BodyMask, Sources, OriginalImageStorage,
+                                PreparedHigh, /*OptimizeOwned=*/false,
+                                NeedSourceMap);
+        case OwnedSourceResult::Unchanged:
+          // The contract check ran before any pass. Use the verified input
+          // below, including its original source observations.
+          break;
+        }
+      }
       const OptimizationResult Optimization = Pipeline::optimizeOrPromoteModule(
           *Candidate, Sources.get(), SourceOptions);
       if (Optimization.Stop == OptimizationStopReason::VerificationFailed) {
