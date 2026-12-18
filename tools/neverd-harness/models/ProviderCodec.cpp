@@ -149,10 +149,11 @@ QJsonObject toolResult(ModelProtocol protocol, const QString &id,
         {"type", "function_call_output"}, {"call_id", id}, {"output", text}};
   if (protocol == ModelProtocol::ChatCompletions)
     return {{"role", "tool"}, {"tool_call_id", id}, {"content", text}};
-  return {{"type", "tool_result"},
-          {"tool_use_id", id},
-          {"content", text},
-          {"is_error", result["error"].isString()}};
+  return {
+      {"type", "tool_result"},
+      {"tool_use_id", id},
+      {"content", text},
+      {"is_error", result["error"].isString() || result["isError"].toBool()}};
 }
 } // namespace
 

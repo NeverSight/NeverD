@@ -1,0 +1,91 @@
+**言語**: [English](../harness-tools.md) | [简体中文](../zh-CN/harness-tools.md) | [繁體中文](../zh-TW/harness-tools.md) | [日本語](harness-tools.md) | [한국어](../ko/harness-tools.md) | [Français](../fr/harness-tools.md) | [Deutsch](../de/harness-tools.md) | [Español](../es/harness-tools.md) | [Italiano](../it/harness-tools.md) | [Русский](../ru/harness-tools.md) | [العربية](../ar/harness-tools.md)
+
+[← ドキュメント索引](README.md)
+
+# Harness ツールセンターと MCP ゲートウェイ
+
+> [英語版](../harness-tools.md)
+
+プログラムは Harness に一度だけ登録します。外部 CLI ごとに必要なのはゲートウェイの MCP 設定 1 件だけです。**共有するのは設定であり、プロセスやリクエスト ID ではありません。** Qt ウィンドウを開いたままにする必要はありません。
+
+## ツールの提供元を登録する
+
+`neverd-harness-qt` で **ワークスペース設定 → 一般 → ツールセンター** を開くか、`--show-tool-center` を付けて起動します。ローカルの実行ファイルを選び、引数をシェルの引用符なしで 1 欄に 1 つずつ入力します。プロセスプラグインにはマニフェストと[ツールカタログ](tools-layer.md)を指定します。登録時にパッケージのインストールやプロジェクトの走査は行いません。
+
+登録直後は有効ですが、どちらにも利用権限はありません。**NeverD Harness**（`agent`）、**外部クライアント**（`external`）の一方または両方を選ぶと、即座に保存されます。次の例では文書サーバーを双方に、計算プラグインを Harness だけに許可します。パスは実際のものに置き換えてください。
+
+```sh
+neverd-harness tools add-mcp docs -- /opt/docs/bin/server --stdio
+neverd-harness tools add-plugin /opt/math/plugin.json --catalog /opt/math/tools.json --id math
+neverd-harness tools grant docs agent
+neverd-harness tools grant docs external
+neverd-harness tools grant math agent
+neverd-harness tools list
+```
+
+提供元と権限は Harness のデータディレクトリの `tools.json` に保存されます。プラグイン側のカタログとは別です。設定を分ける場合は、ウィンドウ、管理 CLI、ゲートウェイに同じ `--data-dir` を指定します。許可は提供元全体が対象で、同じディレクトリを使う外部クライアントには同じ権限が適用されます。
+
+## 外部クライアントを接続する
+
+**外部クライアントを接続 → 設定をコピー** を選択します。実際の CLI のパスとデータディレクトリを含む設定が生成されます。`mcpServers` 形式で既定のデータディレクトリを使う例です。
+
+```json
+{
+  "mcpServers": {
+    "neverd": {
+      "command": "/opt/neverd/bin/neverd-harness",
+      "args": ["gateway", "--stdio"]
+    }
+  }
+}
+```
+
+別の形式でも実行ファイルと引数配列は同じです。`serve --stdio` はデスクトップ専用の内部プロトコルです。[`gateway --stdio`](../../tools/neverd-harness/gateway/Gateway.cpp) が提供するのは MCP ツールのみで、会話、プロジェクト操作、モデルの認証情報、接続中のワークベンチセッションは公開しません。リソース、プロンプト、HTTP も中継しません。
+
+## 呼び出しが提供元に届くまで
+
+```text
+neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
+
+HarnessLoop                 ── agent    ─┐
+MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
+                                             │
+                                    NphTools / ToolRegistry
+                                             │
+                                  ┌──────────┴──────────┐
+                             StdioMcpClient       ProcessActions
+                                  │                     │
+                              MCP server           NPH plugin
+```
+
+1. ウィンドウは既存の接続で [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) を呼び出します。CLI と共通の [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) と [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) が設定を検証し、アトミックに保存します。一覧の表示ではプログラムを起動せず、引数も表示しません。
+
+2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) は有効かつ許可された提供元を選び、利用側の [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp) に登録します。[`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) がモデルのステップ単位またはゲートウェイの接続単位で登録を固定します。`docs` サーバーの `search` は `docs__search` になります。長い名前や非対応文字を含む名前にはハッシュの接尾辞が付くので、一覧の名前を使います。
+
+3. [`StdioMcpClient`](../../tools/neverd-harness/runtime/StdioMcpClient.cpp) がプロセスを初期化し、`tools/list` の各ページを取得します。入力スキーマを保ったまま `tools/call` を転送し、提供元が引数を検証します。破壊的または読み取り専用ではないと明記されたツールは除外します。ND 専用の [`AnalysisSession`](../../tools/neverd-harness/runtime/AnalysisSession.cpp) は引き続きファイルの同一性確認とリソース読み取りを担います。
+
+4. [プロセスプラグイン](plugin-host.md)では [`installProcessTools`](../../lib/tools/ProcessTools.cpp) が [`ProcessActions`](../../lib/plugin/ProcessActions.cpp) 経由でアクションを結び付けます。単独で動作するヘッドレスの `read` アクションで、`context: "none"` かつホストサービス不要のものに限ります。戻り値 9 は `{"data":9}` になります。キャンセルは NPH が処理し、切断時にはそのクライアントのプロセスだけが終了します。
+
+## 権限とトラブルシューティング
+
+**注釈だけを信用せず、信頼できる実行ファイルだけを許可してください。** プログラムはサンドボックス外で利用者の権限で動きます。注釈のない MCP ツールも使える場合があります。引数はローカルに保存されるため、秘密情報を含めないでください。結果はモデルへの入力や会話履歴に残ることがあります。
+
+```sh
+neverd-harness tools doctor
+neverd-harness tools revoke docs external
+neverd-harness tools disable math
+neverd-harness tools enable math
+neverd-harness tools remove math
+```
+
+- **ツールが見つからない場合：** データディレクトリ、有効状態、権限を確認します。追加や許可の後は Harness で新しい実行を始めるか、再接続します。許可の取り消し、無効化、登録内容の変更は、古い一覧に名前が残っていても次の呼び出し時の再確認で反映されます。開始済みの処理は元に戻りません。
+
+- **初期化に失敗した場合：** `doctor` はローカルファイルとカタログのヘッダーだけを確認し、実際の接続は試しません。該当する提供元を修正または無効化して再試行してください。`remove` は登録のみを削除し、ファイルを残します。
+
+- **回帰テスト：** テストを有効にして CLI とテスト用プログラムをビルド後、プロトコル、提供元、ワークスペースのローカルテストを実行します。有料モデルは不要です。
+
+```sh
+ctest --test-dir build-harness -C Release --output-on-failure \
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+```

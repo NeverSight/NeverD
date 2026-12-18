@@ -35,7 +35,7 @@ struct ResearchRunOptions {
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
   QString WorkerPath;
-  QString GuiAttachment;
+  QString ToolHome, GuiAttachment;
   QString UserPrompt;
   RequestObjectImport ImportObject;
   std::shared_ptr<const AnswerSchema> OutputSchema;
@@ -151,7 +151,7 @@ private:
   Project ProjectValue;
   ModelProfile Profile;
   QString Key, McpPath, WorkerPath, RunId, SelectedId;
-  QString GuiAttachment;
+  QString ToolHome, GuiAttachment;
   RequestObjectImport ImportObject;
   QString SessionId, ContextDirectory, UserPrompt;
   bool SideConversation = false;

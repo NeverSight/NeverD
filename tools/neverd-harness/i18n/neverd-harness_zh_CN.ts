@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>添加 MCP 服务器</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>添加进程插件</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>连接外部客户端</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>工具中心</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>请只为可信程序授权。更改后，请启动新的 Harness 任务或重新连接外部客户端。</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>添加 MCP 服务器…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>添加进程插件…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>还没有工具来源。请添加服务器或插件，然后选择谁可以使用它。</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP 服务器</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>进程插件</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>已启用</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>外部客户端</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>移除…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>要从列表中移除 %1 吗？相关文件将保留。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>添加来源不会自动授权。请在列表中选择谁可以使用它。</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>来源 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>例如 local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>留空则使用插件 ID</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>服务器可执行文件</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>插件清单 (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>本地绝对路径</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>选择</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>工具目录 (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>参数保存在本机。每栏填写一个参数，不要加 Shell 引号，也不要填写密钥等敏感信息。</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>参数 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>移除参数 %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>添加参数</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>每个客户端只需注册一次此 MCP 服务器。客户端只能使用已启用且允许外部访问的来源。</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 配置</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>连接外部客户端…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>复制配置</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>记忆</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>工具中心…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

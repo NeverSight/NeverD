@@ -6,10 +6,12 @@
 
 > 本页是[英文指南](../tools-layer.md)的精简版，保留架构、注册与调用规则、操作记录、无界面协议和验证命令；续接调用、取消和关闭的详细语义请见英文指南。
 
-`neverd_tools` 是位于 NPH 之上的 C++20 库。它发现工具、冻结使用方的步骤、调用精确的动作注册、保留操作记录，并路由显式的后续调用。它不依赖 Qt、Agent、模型客户端或分析引擎。`neverd-plugin-host tools` 和 `neverd-harness` 都使用该注册表。
+`neverd_tools` 是位于 NPH 之上的 C++20 库。它发现工具、冻结使用方的步骤、调用精确的动作注册、保留操作记录，并路由显式的后续调用。它不依赖 Qt、Harness、模型客户端或分析引擎。`neverd-plugin-host tools` 和 `neverd-harness` 都使用该注册表。
+
+[Harness 工具中心与 MCP 网关](harness-tools.md) — 集中配置本地 MCP 服务器和进程插件，分别授权 Harness 与外部客户端
 
 ```text
-headless JSON-lines caller / NeverD Harness
+neverd-plugin-host tools / NeverD Harness / MCP gateway
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -17,9 +19,7 @@ headless JSON-lines caller / NeverD Harness
               NPH Actions / ProcessActions
        owner registrations, leases, Tasks, Process, Protocol
                          ↓
-             external plugin and project adapter
-                         ↓
-         existing ND worker / SDK revision and journal
+           process plugin / MCP server / ND worker
 ```
 
 ## 已实现的能力

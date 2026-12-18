@@ -765,6 +765,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
   options.GuiAttachment = WorkbenchAttachment;
+  options.ToolHome = DataDirectory;
   options.WorkerPath = resolveWorker();
   options.ImportObject = objectImportFor(session);
   if (goalRound) {

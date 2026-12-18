@@ -13,6 +13,10 @@
 #include <QtGlobal>
 
 namespace neverd::harness {
+// Tool names are shared by the model adapters and the stdio gateway.
+inline constexpr int kPublicToolNameCharacters = 64;
+inline constexpr int kToolNameDigestCharacters = 12;
+inline constexpr int kToolProcessPollMs = 20;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;

@@ -6,10 +6,12 @@
 
 > Cette page résume le [guide en anglais](../tools-layer.md). Elle conserve l’architecture, les règles d’enregistrement et d’appel, le registre des opérations, le protocole sans interface et les commandes de vérification ; la sémantique détaillée des continuations, de l’annulation et de l’arrêt reste dans le guide en anglais.
 
-`neverd_tools` est une bibliothèque C++20 placée au-dessus de NPH. Elle découvre les outils, fige une étape de consommateur, invoque des enregistrements d’actions exacts, conserve les enregistrements d’opérations et achemine les appels de suite explicites. Elle ne dépend ni de Qt, ni d’un Agent, ni d’un client de modèle, ni du moteur d’analyse, et les commandes `neverd-plugin-host tools` et `neverd-harness` utilisent le registre.
+`neverd_tools` est une bibliothèque C++20 placée au-dessus de NPH. Elle découvre les outils, fige une étape de consommateur, invoque des enregistrements d’actions exacts, conserve les enregistrements d’opérations et achemine les appels de suite explicites. Elle ne dépend ni de Qt, ni de Harness, ni d’un client de modèle, ni du moteur d’analyse, et les commandes `neverd-plugin-host tools` et `neverd-harness` utilisent le registre.
+
+[Centre d’outils et passerelle MCP de Harness](harness-tools.md) — Catalogue commun des serveurs MCP locaux et des plugins de processus, avec des autorisations distinctes pour Harness et les clients externes
 
 ```text
-headless JSON-lines caller / NeverD Harness
+neverd-plugin-host tools / NeverD Harness / MCP gateway
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -17,9 +19,7 @@ headless JSON-lines caller / NeverD Harness
               NPH Actions / ProcessActions
        owner registrations, leases, Tasks, Process, Protocol
                          ↓
-             external plugin and project adapter
-                         ↓
-         existing ND worker / SDK revision and journal
+           process plugin / MCP server / ND worker
 ```
 
 ## Fonctions implémentées

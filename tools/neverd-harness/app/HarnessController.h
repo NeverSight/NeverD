@@ -141,6 +141,7 @@ public:
   void closePreview();
   void showProjectFolder();
   bool updateSettings(bool sharing, bool lightTheme, const QString &guiPath);
+  QVariantMap manageTools(const QStringList &args);
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }

@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center" dir="rtl">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | تجريبي: [Android](android.md) و[iOS](ios.md) |
 | `patch` | ثنائي | إعادة كتابة شيفرة الآلة |
 
+لأغراض الفحص، يحتفظ `decompile --func` (خرج C الافتراضي) وصفحتا C والتحويل من LLVM إلى C في بيئة العمل بعرض جزئي إذا حالت تعليمة دون إتمام الرفع. يعرض الشيفرة الوصفية لكل تعليمة ويحدّد مواضع الرفض بتعليمات تجميع مضمّنة وعناوينها. إذا كان طول التعليمة مجهولًا يتوقف ذلك المسار وحده دون الكتل المعروفة الأخرى. لا يمكن إعادة ترجمة هذه القائمة بوصفها شيفرة C. يظل `--check-all` وإخراج الوحدة بأكملها والرفع الأصلي يبلّغون عن الرفض الأصلي.
+
 ```bash
 # شيفرة زائفة بلغة البرنامج نفسه (C++ أو Rust أو Go أو C)
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 في EVM، يختار الاستدعاء `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` صيغة Solidity صراحةً؛ بينما ما زالت الدالة القديمة `neverd_decompile_all` تُخرج C. راجع [أمثلة C API لـEVM](evm.md#c-api).
 
 تشترك المكتبات الأصلية المشتركة وملفات Python `.py` في دورة حياة واحدة للإضافات، وتُكتشف في `<neverd-dir>/plugins` و`~/.neverd/plugins` و`$NEVERD_PLUGIN_PATH`. ابنِ المثال الأصلي بالخيار `-DNEVERD_BUILD_PLUGINS=ON`؛ ويغطي [دليل الإضافات الأصلية](plugins.md) الواصف ودوال رد النداء وخطوات البناء وقواعد ABI. دعم Python مفعّل افتراضيًا ويمكن تعطيله بالخيار `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`؛ ويغطي [دليل إضافات Python](python-plugins.md) حزمة SDK المنمّطة ومسار التغليف.
+
+سجّل خوادم MCP المحلية التي تستخدم stdio وإضافات العمليات مرة واحدة في [مركز أدوات Harness](harness-tools.md). امنح صلاحيات الوصول لكلّ من Harness والعملاء الخارجيين على حدة. يكفي إدخال واحد لبوابة MCP في كل عميل.
 
 <!-- i18n-section: contributing -->
 

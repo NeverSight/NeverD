@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 実験的：[Android](android.md)、[iOS](ios.md) |
 | `patch` | バイナリ | 機械語を書き換え |
 
+調査用の `decompile --func`（既定の C 出力）とワークベンチの C および LLVM から C への変換ページでは、ある命令のためにリフトを完了できない場合でも部分表示を残します。命令ごとの擬似コードを表示し、拒否された箇所をインラインアセンブリとアドレスで示します。命令長が不明な場合はその経路だけを停止し、ほかの既知のブロックには影響しません。この表示は C として再コンパイルできません。`--check-all`、ユニット全体の出力、ネイティブリフトでは引き続き元の拒否理由を報告します。
+
 ```bash
 # プログラム自身の言語による擬似コード（C++、Rust、Go、C）
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 EVM では、`neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` で Solidity を明示的に選べます。従来の `neverd_decompile_all` は引き続き C を出力します。[EVM の C API の例](evm.md#c-api)を参照してください。
 
 ネイティブ共有ライブラリと Python の `.py` ファイルは同じプラグインライフサイクルを共有し、`<neverd-dir>/plugins`、`~/.neverd/plugins`、`$NEVERD_PLUGIN_PATH` から検出されます。ネイティブのサンプルは `-DNEVERD_BUILD_PLUGINS=ON` でビルドします。ディスクリプター、コールバック、ビルド手順、ABI の規則は[ネイティブプラグインガイド](plugins.md)にまとめています。Python サポートは既定で有効で、`-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF` で無効にできます。型付き SDK とパッケージの手順は [Python プラグインガイド](python-plugins.md)を参照してください。
+
+ローカルの stdio MCP サーバーとプロセスプラグインは [Harness ツールセンター](harness-tools.md) に一度だけ登録します。Harness と外部クライアントには別々にアクセスを許可します。各クライアントに設定するのは MCP ゲートウェイ 1 件だけです。
 
 <!-- i18n-section: contributing -->
 

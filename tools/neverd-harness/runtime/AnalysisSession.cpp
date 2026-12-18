@@ -121,35 +121,18 @@ AnalysisSession::AnalysisSession(QObject *parent) : QObject(parent) {
 void AnalysisSession::receive() {
   Buffer += Process.readAllStandardOutput();
   while (!Buffer.isEmpty()) {
-    QByteArray json;
-    if (Mode == Transport::Worker) {
-      if (Buffer.size() < 4)
-        return;
-      const auto size = qFromBigEndian<quint32>(Buffer.constData());
-      if (size == 0 || size > transport::MaxJsonBytes) {
-        failAll("ND worker sent an invalid frame length.");
-        Process.kill();
-        return;
-      }
-      if (Buffer.size() < qsizetype(size) + 4)
-        return;
-      json = Buffer.mid(4, size);
-      Buffer.remove(0, size + 4);
-    } else {
-      const auto end = Buffer.indexOf('\n');
-      if (end > model_limits::kMaxResponseBytes ||
-          (end < 0 && Buffer.size() > model_limits::kMaxResponseBytes)) {
-        failAll("ND response exceeds the size limit.");
-        Process.kill();
-        return;
-      }
-      if (end < 0)
-        return;
-      json = Buffer.left(end);
-      Buffer.remove(0, end + 1);
-      if (json.trimmed().isEmpty())
-        continue;
+    if (Buffer.size() < 4)
+      return;
+    const auto size = qFromBigEndian<quint32>(Buffer.constData());
+    if (size == 0 || size > transport::MaxJsonBytes) {
+      failAll("ND worker sent an invalid frame length.");
+      Process.kill();
+      return;
     }
+    if (Buffer.size() < qsizetype(size) + 4)
+      return;
+    const auto json = Buffer.mid(4, size);
+    Buffer.remove(0, size + 4);
     const auto document = QJsonDocument::fromJson(json);
     if (!document.isObject()) {
       failAll("ND sent malformed analysis JSON.");
@@ -161,8 +144,7 @@ void AnalysisSession::receive() {
 }
 
 void AnalysisSession::dispatch(const QJsonObject &response) {
-  const bool worker = Mode == Transport::Worker;
-  if (worker && response["type"] == "hello") {
+  if (response["type"] == "hello") {
     if (response["protocol_major"] != 1 ||
         !response["capabilities"].toArray().contains("analysis_tools_open")) {
       failAll("This ND worker does not support native binary tools. Use the "
@@ -171,30 +153,28 @@ void AnalysisSession::dispatch(const QJsonObject &response) {
     }
     return;
   }
-  if (worker && response["type"] == "fatal") {
+  if (response["type"] == "fatal") {
     failAll(response["error"].toObject()["message"].toString(
         "ND worker protocol failure."));
     return;
   }
-  if (worker &&
-      (response["type"] != "response" || response["status"] == "progress"))
+  if (response["type"] != "response" || response["status"] == "progress")
     return;
-  const auto id = worker ? response["request_id"].toString().toLongLong()
-                         : response["id"].toInteger(-1);
+  const auto id = response["request_id"].toString().toLongLong();
   auto done = Pending.take(id);
   if (auto *timer = Timers.take(id))
     timer->deleteLater();
   if (!done)
     return;
-  const auto result = response[worker ? "payload" : "result"];
+  const auto result = response["payload"];
   if (response.contains("error")) {
     const auto error = response["error"].toObject();
     QJsonObject failure{
         {"error", error["message"].toString("ND request failed.")}};
-    if (worker && error["code"].isString())
+    if (error["code"].isString())
       failure["error_code"] = error["code"];
     done(std::move(failure));
-  } else if (worker && response["status"] == "cancelled")
+  } else if (response["status"] == "cancelled")
     done({{"cancelled", true}, {"error", "ND query cancelled."}});
   else if (!result.isObject())
     done({{"error", "ND returned a non-object result."}});
@@ -211,25 +191,15 @@ AnalysisSession::~AnalysisSession() {
 }
 void AnalysisSession::send(const QJsonObject &message) {
   const auto json = QJsonDocument(message).toJson(QJsonDocument::Compact);
-  if (Mode == Transport::Mcp) {
-    Process.write(json + '\n');
-    return;
-  }
   QByteArray frame(4, '\0');
   qToBigEndian<quint32>(quint32(json.size()), frame.data());
   Process.write(frame + json);
 }
 void AnalysisSession::sendCancellation(qint64 id) {
-  if (Mode == Transport::Worker) {
-    send({{"protocol_major", 1},
-          {"request_id", QString::number(++NextId)},
-          {"operation", "cancel"},
-          {"payload", QJsonObject{{"request_id", QString::number(id)}}}});
-  } else {
-    send({{"jsonrpc", "2.0"},
-          {"method", "notifications/cancelled"},
-          {"params", QJsonObject{{"requestId", id}}}});
-  }
+  send({{"protocol_major", 1},
+        {"request_id", QString::number(++NextId)},
+        {"operation", "cancel"},
+        {"payload", QJsonObject{{"request_id", QString::number(id)}}}});
 }
 qint64 AnalysisSession::request(const QString &method,
                                 const QJsonObject &params, Done done) {
@@ -248,23 +218,16 @@ qint64 AnalysisSession::request(const QString &method,
                       "finishing."}});
   });
   timer->start(TimeoutMs);
-  if (Mode == Transport::Worker)
-    send({{"protocol_major", 1},
-          {"request_id", QString::number(id)},
-          {"operation", method},
-          {"payload", params}});
-  else
-    send({{"jsonrpc", "2.0"},
-          {"id", id},
-          {"method", method},
-          {"params", params}});
+  send({{"protocol_major", 1},
+        {"request_id", QString::number(id)},
+        {"operation", method},
+        {"payload", params}});
   return id;
 }
 void AnalysisSession::start(const QString &executable,
                             const AnalysisObject &object, Transport transport,
                             int timeoutSeconds, Done ready,
                             const QString &attachment) {
-  Mode = transport;
   TimeoutMs = timeoutSeconds * 1000;
   Attached = !attachment.isEmpty();
   Identity = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -278,7 +241,7 @@ void AnalysisSession::start(const QString &executable,
   auto *watcher = new QFutureWatcher<FingerprintResult>(this);
   connect(
       watcher, &QFutureWatcher<FingerprintResult>::finished, this,
-      [this, watcher, executable, object, attachment,
+      [this, watcher, executable, object, attachment, transport, timeoutSeconds,
        ready = std::move(ready)] {
         const auto fingerprint = watcher->result();
         watcher->deleteLater();
@@ -289,6 +252,32 @@ void AnalysisSession::start(const QString &executable,
                       ? "Analysis object changed since it was registered. "
                         "Add the new version as a separate object."
                       : fingerprint.Error}});
+          return;
+        }
+        if (transport == Transport::Mcp) {
+          // Naming files rather than exposing their locations is a contract
+          // of the object-bound ND adapter, not of generic tool providers.
+          Mcp = std::make_unique<StdioMcpClient>();
+          const auto args = attachment.isEmpty()
+                                ? QStringList{"--file", object.Path}
+                                : QStringList{"--attach", attachment};
+          const QJsonObject capabilities{
+              {"experimental",
+               QJsonObject{{"neverd", QJsonObject{{"nameFiles", true}}}}}};
+          Mcp->start(
+              executable, args, timeoutSeconds,
+              [this, ready](QJsonObject result) {
+                if (result.contains("error"))
+                  return ready(std::move(result));
+                NamesFiles = result["capabilities"]
+                                 .toObject()["experimental"]
+                                 .toObject()["neverd"]
+                                 .toObject()["nameFiles"]
+                                 .toBool();
+                installTools(Mcp->tools());
+                ready({{"ready", true}});
+              },
+              capabilities);
           return;
         }
         auto startDone = std::make_shared<Done>(ready);
@@ -308,82 +297,43 @@ void AnalysisSession::start(const QString &executable,
             &Process, &QProcess::started, this,
             [this, startDone, connection, object, attachment] {
               QObject::disconnect(*connection);
-              const auto installCatalog = [this, startDone,
-                                           attached = !attachment.isEmpty()](
-                                              QJsonObject result) {
-                if (!*startDone)
-                  return;
-                auto done = std::move(*startDone);
-                if (result.contains("error")) {
-                  done(result);
-                  return;
-                }
-                if (!result["tools"].isArray()) {
-                  done({{"error", "ND returned an invalid tool catalog."}});
-                  return;
-                }
-                if (Mode == Transport::Worker && !attached) {
-                  LoadError = result["load_error"].toString().trimmed();
-                  for (const auto &reader : result["readers"].toArray())
-                    if (supportsReadOnlyIn(result["tools"].toArray(),
-                                           reader.toString()))
-                      Readers.append(reader.toString());
-                }
-                for (const auto &tool : result["tools"].toArray()) {
-                  const auto name = tool.toObject().value("name").toString();
-                  if (!attached ||
-                      (name != "current_selection" && name != "navigate_gui" &&
-                       name != "highlight_gui"))
-                    Tools.append(tool);
-                }
-                Ready = true;
-                done({{"ready", true}});
-              };
-              if (Mode == Transport::Worker) {
-                request("analysis_tools_open",
-                        {{"path", object.Path},
-                         {"sha256", object.Sha256},
-                         {"attachment", attachment}},
-                        installCatalog);
-                return;
-              }
-              // The provider's answers go to a model that is not given
-              // the host's file system: NeverD's MCP adapter then names
-              // files, and another provider ignores the capability.
-              request("initialize",
-                      {{"protocolVersion", "2025-06-18"},
-                       {"capabilities",
-                        QJsonObject{
-                            {"experimental",
-                             QJsonObject{{"neverd",
-                                          QJsonObject{{"nameFiles", true}}}}}}},
-                       {"clientInfo", QJsonObject{{"name", "neverd-harness"},
-                                                  {"version", "0.1"}}}},
-                      [this, installCatalog](QJsonObject result) {
-                        if (result.contains("error")) {
-                          installCatalog(std::move(result));
-                          return;
-                        }
-                        NamesFiles = result["capabilities"]
-                                         .toObject()["experimental"]
-                                         .toObject()["neverd"]
-                                         .toObject()["nameFiles"]
-                                         .toBool();
-                        send({{"jsonrpc", "2.0"},
-                              {"method", "notifications/initialized"}});
-                        request("tools/list", {}, installCatalog);
-                      });
+              request(
+                  "analysis_tools_open",
+                  {{"path", object.Path},
+                   {"sha256", object.Sha256},
+                   {"attachment", attachment}},
+                  [this, startDone](QJsonObject result) {
+                    auto done = std::move(*startDone);
+                    if (result.contains("error"))
+                      return done(result);
+                    if (!result["tools"].isArray())
+                      return done(
+                          {{"error", "ND returned an invalid tool catalog."}});
+                    installTools(result["tools"].toArray());
+                    if (!Attached) {
+                      LoadError = result["load_error"].toString().trimmed();
+                      for (const auto &reader : result["readers"].toArray())
+                        if (supportsReadOnly(reader.toString()))
+                          Readers.append(reader.toString());
+                    }
+                    Ready = true;
+                    done({{"ready", true}});
+                  });
             },
             Qt::SingleShotConnection);
         Process.setWorkingDirectory(QFileInfo(executable).absolutePath());
-        QStringList args;
-        if (Mode == Transport::Mcp)
-          args = attachment.isEmpty() ? QStringList{"--file", object.Path}
-                                      : QStringList{"--attach", attachment};
-        Process.start(executable, args, QIODevice::ReadWrite);
+        Process.start(executable, {}, QIODevice::ReadWrite);
       });
   watcher->setFuture(QtConcurrent::run(
       [path = object.Path] { return ProjectStore::fingerprint(path); }));
+}
+void AnalysisSession::installTools(const QJsonArray &tools) {
+  for (const auto &tool : tools) {
+    const auto name = tool.toObject().value("name").toString();
+    if (!Attached || (name != "current_selection" && name != "navigate_gui" &&
+                      name != "highlight_gui"))
+      Tools.append(tool);
+  }
 }
 bool AnalysisSession::supportsReadOnly(const QString &tool) const {
   return supportsReadOnlyIn(Tools, tool);
@@ -400,7 +350,7 @@ bool AnalysisSession::supportsReadOnlyIn(const QJsonArray &tools,
 }
 qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
                              Done done) {
-  if (!Ready) {
+  if (!ready()) {
     done({{"error", "ND analysis session is not ready."}});
     return 0;
   }
@@ -427,19 +377,22 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
           {"tool", tool}});
     return 0;
   }
-  return request(
-      Mode == Transport::Worker ? "analysis_tool_call" : "tools/call",
-      {{"name", tool}, {"arguments", arguments}}, namingFiles(std::move(done)));
+  if (Mcp)
+    return Mcp->call(tool, arguments, namingFiles(std::move(done)));
+  return request("analysis_tool_call",
+                 {{"name", tool}, {"arguments", arguments}}, std::move(done));
 }
 AnalysisSession::Done AnalysisSession::namingFiles(Done done) const {
   // A provider that did not say it names files may locate the input it was
   // given; its reader is not given the host's file system.
-  if (Mode != Transport::Mcp || NamesFiles)
+  if (NamesFiles)
     return done;
   return [done = std::move(done), locations = Locations, name = FileName](
              QJsonObject result) { done(namedInput(result, locations, name)); };
 }
 void AnalysisSession::cancel(qint64 id) {
+  if (Mcp)
+    return Mcp->cancel(id);
   auto done = Pending.take(id);
   if (auto *timer = Timers.take(id))
     timer->deleteLater();
@@ -461,12 +414,12 @@ void AnalysisSession::failAll(const QString &error) {
     done({{"error", error}});
 }
 qint64 AnalysisSession::readResource(const QString &uri, Done done) {
-  if (!Ready || !uri.startsWith("neverd://")) {
+  if (!ready() || !uri.startsWith("neverd://")) {
     done({{"error", "Expected a resource URI returned by this ND session."}});
     return 0;
   }
-  return request(Mode == Transport::Worker ? "analysis_tool_resource"
-                                           : "resources/read",
-                 {{"uri", uri}}, namingFiles(std::move(done)));
+  if (Mcp)
+    return Mcp->readResource(uri, namingFiles(std::move(done)));
+  return request("analysis_tool_resource", {{"uri", uri}}, std::move(done));
 }
 } // namespace neverd::harness

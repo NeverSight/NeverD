@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>MCP サーバーを追加</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>プロセスプラグインを追加</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>外部クライアントを接続</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>ツールセンター</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>信頼できるプログラムにのみアクセスを許可してください。変更を反映するには、Harness を新たに実行するか、外部クライアントを再接続してください。</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>MCP サーバーを追加…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>プロセスプラグインを追加…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>ツールの提供元がまだありません。サーバーまたはプラグインを追加し、利用を許可する相手を選択してください。</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP サーバー</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>プロセスプラグイン</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>有効</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>外部クライアント</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>削除…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>%1 を一覧から削除しますか？ファイルは残ります。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>提供元を追加しただけではアクセスは許可されません。一覧から利用を許可する相手を選択してください。</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>提供元 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>例：local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>空欄の場合はプラグイン ID を使用</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>サーバーの実行ファイル</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>プラグインのマニフェスト (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>ローカルの絶対パス</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>参照…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>ツールカタログ (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>引数はローカルに保存されます。各欄に 1 つずつ入力してください。シェル用の引用符や機密情報は含めないでください。</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>引数 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>引数 %1 を削除</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>引数を追加</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>クライアントごとに一度だけこの MCP サーバーを登録してください。有効で、外部アクセスが許可された提供元のみ利用できます。</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 設定</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>外部クライアントを接続…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>追加</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>設定をコピー</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>記憶</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>ツールセンター…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

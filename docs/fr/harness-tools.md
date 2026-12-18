@@ -1,0 +1,91 @@
+**Langues** : [English](../harness-tools.md) | [简体中文](../zh-CN/harness-tools.md) | [繁體中文](../zh-TW/harness-tools.md) | [日本語](../ja/harness-tools.md) | [한국어](../ko/harness-tools.md) | [Français](harness-tools.md) | [Deutsch](../de/harness-tools.md) | [Español](../es/harness-tools.md) | [Italiano](../it/harness-tools.md) | [Русский](../ru/harness-tools.md) | [العربية](../ar/harness-tools.md)
+
+[← Index de la documentation](README.md)
+
+# Centre d’outils et passerelle MCP de Harness
+
+> [Guide en anglais](../harness-tools.md)
+
+Enregistrez chaque programme une seule fois dans Harness. Chaque CLI externe n’a besoin que d’une entrée MCP pour la passerelle, pas d’une copie de la configuration de chaque serveur. **Le catalogue est partagé, mais pas les processus ni les identifiants de requête.** La fenêtre Qt peut rester fermée.
+
+## Enregistrer une source
+
+Dans `neverd-harness-qt`, ouvrez **Paramètres de l’espace de travail → Général → Centre d’outils** ou lancez l’application avec `--show-tool-center`. Sélectionnez un exécutable local et saisissez un argument par champ, sans guillemets de shell. Pour un plugin de processus, choisissez son manifeste et son [catalogue d’outils](tools-layer.md). L’enregistrement n’installe aucun paquet et ne parcourt pas le projet.
+
+La source est activée par défaut, mais personne n’y a encore accès. Cochez **NeverD Harness** (`agent`), **Clients externes** (`external`) ou les deux. Les modifications sont enregistrées immédiatement. Remplacez les chemins ci-dessous : les deux clients auront accès au serveur documentaire, mais seul Harness pourra utiliser le plugin de calcul.
+
+```sh
+neverd-harness tools add-mcp docs -- /opt/docs/bin/server --stdio
+neverd-harness tools add-plugin /opt/math/plugin.json --catalog /opt/math/tools.json --id math
+neverd-harness tools grant docs agent
+neverd-harness tools grant docs external
+neverd-harness tools grant math agent
+neverd-harness tools list
+```
+
+Le fichier `tools.json` du répertoire de données de Harness contient les sources et leurs autorisations. Ce n’est pas le catalogue du plugin. Pour isoler une configuration, passez le même `--data-dir` à l’interface, à la CLI de gestion et à la passerelle. Une autorisation couvre toute la source. Tous les clients externes utilisant ce répertoire ont les mêmes droits.
+
+## Connecter un client externe
+
+Sélectionnez **Connecter des clients externes → Copier la configuration**. La configuration générée contient le chemin réel de la CLI et le répertoire de données. Exemple pour un client au format `mcpServers` avec le répertoire par défaut :
+
+```json
+{
+  "mcpServers": {
+    "neverd": {
+      "command": "/opt/neverd/bin/neverd-harness",
+      "args": ["gateway", "--stdio"]
+    }
+  }
+}
+```
+
+Les autres formats utilisent le même exécutable et le même tableau d’arguments. Ne choisissez pas `serve --stdio`, le protocole privé du bureau. [`gateway --stdio`](../../tools/neverd-harness/gateway/Gateway.cpp) ne publie que des outils MCP, sans exposer les conversations, les actions du projet, les identifiants du modèle ni la session de l’atelier. La passerelle ne relaie ni ressources, ni modèles de requête, ni HTTP.
+
+## Parcours d’un appel
+
+```text
+neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
+
+HarnessLoop                 ── agent    ─┐
+MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
+                                             │
+                                    NphTools / ToolRegistry
+                                             │
+                                  ┌──────────┴──────────┐
+                             StdioMcpClient       ProcessActions
+                                  │                     │
+                              MCP server           NPH plugin
+```
+
+1. La fenêtre appelle [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) sur sa connexion existante. Elle partage avec la CLI [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) et [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) pour valider et enregistrer les paramètres de façon atomique. L’affichage de la liste ne lance aucun programme et masque les arguments.
+
+2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) sélectionne les sources activées et autorisées pour le consommateur et les enregistre dans son instance de [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp). [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) fige les enregistrements pour chaque étape du modèle ou connexion à la passerelle. L’outil `search` du serveur `docs` apparaît sous le nom `docs__search`. Un suffixe de hachage est ajouté aux noms trop longs ou non portables. Utilisez le nom annoncé.
+
+3. [`StdioMcpClient`](../../tools/neverd-harness/runtime/StdioMcpClient.cpp) initialise le processus, parcourt les pages de `tools/list` et relaie `tools/call` en conservant le schéma d’entrée. Le fournisseur valide les arguments. Les outils déclarés destructifs ou explicitement non limités à la lecture sont exclus. L’adaptateur ND distinct, [`AnalysisSession`](../../tools/neverd-harness/runtime/AnalysisSession.cpp), continue de vérifier l’identité du fichier et de lire les ressources.
+
+4. Pour un [plugin de processus](plugin-host.md), [`installProcessTools`](../../lib/tools/ProcessTools.cpp) associe les actions via [`ProcessActions`](../../lib/plugin/ProcessActions.cpp). Seules les actions `read` autonomes, sans interface, avec `context: "none"` et sans service hôte requis sont accessibles. La valeur 9 devient `{"data":9}`. NPH gère l’annulation ; la fermeture d’un client arrête uniquement ses propres fournisseurs.
+
+## Autorisations et dépannage
+
+**Vérifiez l’exécutable, pas seulement ses annotations.** Les programmes s’exécutent avec vos droits, sans bac à sable. Un outil MCP sans annotation peut être accessible. Les arguments sont enregistrés localement : n’y mettez pas de secrets. Les résultats peuvent figurer dans l’entrée du modèle et l’historique.
+
+```sh
+neverd-harness tools doctor
+neverd-harness tools revoke docs external
+neverd-harness tools disable math
+neverd-harness tools enable math
+neverd-harness tools remove math
+```
+
+- **Outil absent :** vérifiez le répertoire, l’activation et les droits. Après un ajout ou une autorisation, lancez une nouvelle exécution de Harness ou reconnectez le client. Révoquer, désactiver ou modifier une entrée bloque les appels suivants lors du contrôle, même si le nom figure encore sur une ancienne liste. Le travail déjà entamé n’est pas annulé.
+
+- **Échec de l’initialisation :** `doctor` vérifie les fichiers locaux et les en-têtes du catalogue, pas la négociation réelle. Corrigez ou désactivez la source indiquée puis réessayez. `remove` supprime uniquement l’entrée, pas les fichiers.
+
+- **Tests de régression :** après compilation de la CLI et des programmes de test avec les tests activés, vérifiez localement le protocole, les fournisseurs et l’espace de travail. Aucun modèle payant n’est nécessaire.
+
+```sh
+ctest --test-dir build-harness -C Release --output-on-failure \
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+```

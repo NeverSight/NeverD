@@ -547,6 +547,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Key = std::move(key);
   McpPath = std::move(mcp);
   WorkerPath = std::move(options.WorkerPath);
+  ToolHome = std::move(options.ToolHome);
   GuiAttachment = std::move(options.GuiAttachment);
   ImportObject = std::move(options.ImportObject);
   SelectedId = objectId;
@@ -820,23 +821,16 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
     system.clear();
   // Defer start so the caller can connect completion before local validation
   // fails.
-  QTimer::singleShot(
-      0, loop, [this, loop, system, prompt, session, error]() mutable {
-        --StartingNodes;
-        if (loop == Root && !loop->OutputSchema && !system.isEmpty())
-          system +=
-              "During longer tasks, include brief user-facing progress updates "
-              "alongside tool calls when you have a concrete result or "
-              "blocker. "
-              "Use the user's language. Do not expose private reasoning.\n";
-        if (!error.isEmpty()) {
-          // Activation failure is retained by NPH; start reports that
-          // diagnosis.
-          loop->start(system, prompt, session);
-          return;
-        }
-        loop->start(system, prompt, session);
-      });
+  QTimer::singleShot(0, loop, [this, loop, system, prompt, session]() mutable {
+    --StartingNodes;
+    if (loop == Root && !loop->OutputSchema && !system.isEmpty())
+      system +=
+          "During longer tasks, include brief user-facing progress updates "
+          "alongside tool calls when you have a concrete result or "
+          "blocker. "
+          "Use the user's language. Do not expose private reasoning.\n";
+    loop->start(system, prompt, session, ToolHome);
+  });
   return loop;
 }
 void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,

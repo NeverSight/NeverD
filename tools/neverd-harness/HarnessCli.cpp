@@ -6,10 +6,13 @@
 /// \file
 /// Serve both Harness frontends or run a request directly from a terminal.
 
+#include "ToolCommands.h"
 #include "app/HarnessController.h"
 #include "bridge/HarnessWorkbench.h"
 #include "bridge/HarnessWorkspace.h"
+#include "bridge/Stdio.h"
 #include "client/HarnessProtocol.h"
+#include "gateway/Gateway.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
@@ -19,20 +22,10 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
-#include <QFile>
 #include <QTextStream>
 #include <QTimer>
-#include <cerrno>
 #include <cstdio>
 #include <memory>
-#include <thread>
-#ifdef Q_OS_WIN
-#include <fcntl.h>
-#include <io.h>
-#else
-#include <csignal>
-#include <unistd.h>
-#endif
 
 namespace neverd::harness {
 namespace {
@@ -42,8 +35,7 @@ class HarnessServer final : public QObject {
   Q_DECLARE_TR_FUNCTIONS(neverd::harness::HarnessServer)
 
 public:
-  HarnessServer(const QString &home, QFile &output)
-      : Home(home), Output(output) {}
+  explicit HarnessServer(const QString &home) : Home(home) {}
 
   void dispatch(const QJsonObject &request) {
     if (ExitCode)
@@ -140,84 +132,34 @@ private:
                                          {"error", text}}
                            : QJsonObject{{"type", "error"}, {"text", text}});
     }
-    if (Output.write(frame) != frame.size() || !Output.flush() ||
-        message.value("fatal").toBool())
+    if (!writeStdio(frame) || message.value("fatal").toBool())
       ExitCode = 1;
   }
 
   QString Home;
-  QFile &Output;
   std::unique_ptr<HarnessWorkspace> Workspace;
   std::unique_ptr<HarnessWorkbench> Workbench;
   bool Closing = false;
   int ExitCode = 0;
 };
 
-// Only the reader thread blocks on stdin. Each admitted frame is dispatched
-// in the event loop before the reader queues another one.
-void readRequests(HarnessServer &server) {
-  QByteArray pending;
-  char buffer[4096];
-  bool invalid = false;
-  while (!invalid) {
-#ifdef Q_OS_WIN
-    const auto count = _read(_fileno(stdin), buffer, sizeof(buffer));
-#else
-    const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
-#endif
-    if (count < 0 && errno == EINTR)
-      continue;
-    if (count <= 0) {
-      invalid = count < 0 || !pending.isEmpty();
-      break;
-    }
-    pending.append(buffer, count);
-    while (true) {
-      const auto end = pending.indexOf('\n');
-      if (end < 0) {
-        invalid = pending.size() >= wire::kMaxFrameBytes;
-        break;
-      }
-      const auto document = wire::decode(pending.first(end + 1));
-      if (!document.isObject()) {
-        invalid = true;
-        break;
-      }
-      pending.remove(0, end + 1);
-      QMetaObject::invokeMethod(
-          &server,
-          [&server, request = document.object()] { server.dispatch(request); },
-          Qt::BlockingQueuedConnection);
-    }
-  }
-  QMetaObject::invokeMethod(
-      &server,
-      [&server, invalid] {
+int serve(const QString &home) {
+  HarnessServer server(home);
+  return serveStdio(
+      server,
+      [&](const QByteArray &frame) {
+        const auto document = wire::decode(frame);
+        if (!document.isObject())
+          return false;
+        server.dispatch(document.object());
+        return true;
+      },
+      [&](bool invalid) {
         if (invalid)
           server.reject(
               HarnessServer::tr("Invalid NeverD Harness CLI input frame."));
         server.close();
-      },
-      Qt::QueuedConnection);
-}
-
-int serve(const QString &home) {
-#ifdef Q_OS_WIN
-  _setmode(_fileno(stdin), _O_BINARY);
-  _setmode(_fileno(stdout), _O_BINARY);
-#else
-  std::signal(SIGPIPE, SIG_IGN);
-#endif
-  QFile output;
-  if (!output.open(stdout, QIODevice::WriteOnly)) {
-    qCritical("Cannot open NeverD Harness CLI output.");
-    return 1;
-  }
-  HarnessServer server(home, output);
-  std::thread reader([&server] { readRequests(server); });
-  const auto result = QCoreApplication::exec();
-  reader.join();
-  return result;
+      });
 }
 
 int run(const QString &home, const QCommandLineParser &parser) {
@@ -284,11 +226,29 @@ int main(int argc, char **argv) {
   QCoreApplication::setApplicationName("neverd-harness");
   QCoreApplication::setApplicationVersion("0.1.0");
   QCoreApplication::setOrganizationName("NeverSight");
+  // Everything after the tools subcommand's "--" belongs to the provider.
+  auto args = app.arguments().mid(1);
+  const int command = args.value(0) == "--data-dir" ? 2 : 0;
+  if (args.value(command) == "tools") {
+    args.removeAt(command);
+    QString directory;
+    const auto option = args.indexOf("--data-dir");
+    const auto separator = args.indexOf("--");
+    if (option >= 0 && (separator < 0 || option < separator)) {
+      if (args.value(option + 1).isEmpty() || separator == option + 1)
+        return 2;
+      directory = args.at(option + 1);
+      args.remove(option, 2);
+    }
+    return neverd::harness::runToolCommand(
+        neverd::harness::harnessHome(directory), args);
+  }
   QCommandLineParser parser;
   parser.setApplicationDescription("NeverD Harness headless runtime");
   parser.addHelpOption();
   parser.addVersionOption();
-  parser.addPositionalArgument("command", "serve --stdio or run");
+  parser.addPositionalArgument(
+      "command", "serve --stdio or run; tools --help; gateway --stdio");
   parser.addOption(
       {"stdio", "Serve the Harness protocol on standard streams."});
   parser.addOption({"data-dir", "Harness data directory.", "directory"});
@@ -319,12 +279,14 @@ int main(int argc, char **argv) {
                                : neverd::harness::workbenchLanguage());
   const auto commands = parser.positionalArguments();
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
-  if (commands.size() == 1 && commands.front() == "serve" &&
+  if (commands.size() == 1 &&
+      (commands.front() == "serve" || commands.front() == "gateway") &&
       parser.isSet("stdio") && !parser.isSet("project") &&
       !parser.isSet("object") && !parser.isSet("prompt") &&
       !parser.isSet("output-schema") && !parser.isSet("empty-analysis-role") &&
       !parser.isSet("eager-tools") && !parser.isSet("review-all-gaps"))
-    return neverd::harness::serve(home);
+    return commands.front() == "gateway" ? neverd::harness::runGateway(home)
+                                         : neverd::harness::serve(home);
   if (commands.size() == 1 && commands.front() == "run" &&
       !parser.isSet("stdio") && !parser.value("project").isEmpty() &&
       !parser.value("prompt").trimmed().isEmpty())

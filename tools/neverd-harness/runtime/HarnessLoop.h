@@ -58,7 +58,8 @@ public:
   /// A loop destroyed while it runs, or while its tools close, returns its
   /// share of the run budget.
   ~HarnessLoop() override;
-  void start(QString system, QString prompt, QString sessionPath);
+  void start(QString system, QString prompt, QString sessionPath,
+             const QString &toolHome = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }

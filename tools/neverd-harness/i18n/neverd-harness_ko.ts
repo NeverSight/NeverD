@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>MCP 서버 추가</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>프로세스 플러그인 추가</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>외부 클라이언트 연결</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>도구 센터</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>신뢰하는 프로그램에만 액세스를 허용하세요. 변경 사항을 적용하려면 새 Harness 작업을 시작하거나 외부 클라이언트를 다시 연결하세요.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>MCP 서버 추가…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>프로세스 플러그인 추가…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>새로 고침</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>아직 도구 소스가 없습니다. 서버나 플러그인을 추가한 다음 사용 대상을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP 서버</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>프로세스 플러그인</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>활성화됨</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>외부 클라이언트</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>제거…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>목록에서 %1 항목을 제거하시겠습니까? 파일은 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>제거</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>소스를 추가해도 액세스 권한은 부여되지 않습니다. 목록에서 사용 대상을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>소스 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>예: local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>비워 두면 플러그인 ID 사용</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>서버 실행 파일</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>플러그인 매니페스트 (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>로컬 절대 경로</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>찾아보기…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>도구 카탈로그 (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>인수는 로컬에 저장됩니다. 필드마다 인수를 하나씩 입력하세요. 셸 따옴표나 기밀 정보는 포함하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>인수 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>인수 %1 제거</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>인수 추가</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>클라이언트마다 이 MCP 서버를 한 번씩 등록하세요. 활성화되어 있고 외부 액세스가 허용된 소스만 사용할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 구성</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>외부 클라이언트 연결…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>뒤로</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>추가</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>복사됨</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>구성 복사</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>메모리</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>도구 센터…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

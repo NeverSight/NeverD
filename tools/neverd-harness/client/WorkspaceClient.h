@@ -190,6 +190,7 @@ public:
   Q_INVOKABLE void showProjectFolder();
   Q_INVOKABLE bool updateSettings(bool sharing, bool lightTheme,
                                   const QString &guiPath);
+  Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);

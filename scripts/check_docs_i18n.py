@@ -66,7 +66,8 @@ MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
 CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
-    "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
+    "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "harness-tools",
+    "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
     "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
     "runtime-modules", "gui", "object-inspector",
@@ -750,6 +751,7 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "gui-plugins": ("README.md",),
     "plugin-host": ("README.md",),
     "tools-layer": ("README.md",),
+    "harness-tools": ("README.md",),
     "analysis-sections": ("README.md",),
     "library-recognition": ("README.md",),
     "web-source-rewrite-profile": ("README.md",),
@@ -923,6 +925,11 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "neverd-plugin-host tools plugin.json tools.json --output <new-directory>",
         "--allow-project-writes",
         "python pluginsdk/common/examples/tool-roundtrip/prepare.py E:/plugins/tool-roundtrip",
+    ),
+    "harness-tools": (
+        "neverd-harness-qt", "--show-tool-center", "neverd-harness tools grant docs agent",
+        "neverd-harness tools grant docs external", "gateway --stdio", "ToolHub",
+        "ToolRegistry", "StdioMcpClient", "ProcessActions", "docs__search",
     ),
     "analysis-sections": (
         "include/neverd/sdk/NeverDCAPISession.h", "neverd_analysis_sections_import_json()",

@@ -1,4 +1,4 @@
-//===- NphTools.cpp - Harness consumer of shared ND tools -------------------===//
+//===- NphTools.cpp - Harness consumer of shared ND tools -----------------===//
 //
 // NeverD Decompiler
 //
@@ -7,6 +7,8 @@
 /// Keep action validation, cancellation and receipts in NPH, not the model SDK.
 //===----------------------------------------------------------------------===//
 #include "NphTools.h"
+
+#include "ToolHub.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -53,12 +55,20 @@ QJsonObject NphTools::stringParameter(const QString &id, const QString &title,
           {"maxLength", maxLength}};
 }
 NphTools::NphTools(QString project, QString session, QObject *parent)
-    : QObject(parent), Host([](auto work) {
-        QTimer::singleShot(0, QCoreApplication::instance(), std::move(work));
+    : QObject(parent), Control(std::make_shared<plugin::Executor>()),
+      Host([control = Control](auto work) {
+        // Process completion and NPH lease retirement must run on the same
+        // queue, as in the workbench's PluginJobs.
+        control->post(std::move(work));
+        QTimer::singleShot(0, QCoreApplication::instance(),
+                           [control] { control->drain(); });
       }),
       Actions(Host),
       Registry(
-          Host, Actions, [this] { return Environment; }, {},
+          Host, Actions, [this] { return Environment; },
+          [this](const auto &tool, const auto &) {
+            return Hub ? Hub->policy(tool) : plugin::Diagnostic{};
+          },
           [this](const tools::Operation &operation) {
             if (!plugin::terminal(operation.Result.Phase))
               return;
@@ -66,13 +76,22 @@ NphTools::NphTools(QString project, QString session, QObject *parent)
             auto done = Pending.take(id);
             if (!done)
               return;
-            Operations.removeAll(QString::fromStdString(operation.Id));
+            Operations.remove(id);
             if (Receipt)
               Receipt(object(tools::describeOperation(operation)),
                       operation.Tool.Action.Effect);
-            if (operation.Result.Phase == plugin::ActionPhase::Succeeded)
-              done(object(operation.Result.Data));
-            else
+            // The gateway assigns unique call IDs and has no continuation
+            // or receipt API. Do not retain every payload until disconnect.
+            if (Hub && Hub->external())
+              Registry.forgetCompleted(operation.Id);
+            if (operation.Result.Phase == plugin::ActionPhase::Succeeded) {
+              // Process tools may return scalars or arrays, not just objects.
+              const auto &data = operation.Result.Data;
+              if (Host.ownerOf(operation.Tool.Token) != Component)
+                done(object({{"data", data}}));
+              else
+                done(object(data));
+            } else
               done({{"error_code",
                      QString::fromStdString(operation.Result.Error.Code)},
                     {"error",
@@ -101,6 +120,19 @@ NphTools::NphTools(QString project, QString session, QObject *parent)
   else
     Component = *component;
 }
+NphTools::~NphTools() {
+  Registry.setObserver({});
+  cancel();
+}
+
+void NphTools::prepareHub(const QString &home, bool external,
+                          std::function<void(QString)> done) {
+  if (home.isEmpty() || !SetupError.isEmpty())
+    return done(SetupError);
+  Hub = std::make_unique<ToolHub>(*this, home, external);
+  Hub->prepare(std::move(done));
+}
+
 bool NphTools::add(const QString &name, const QString &description,
                    const QJsonArray &parameters, Handler handler,
                    QString &error, plugin::ActionEffect effect, bool concurrent,
@@ -204,6 +236,8 @@ QJsonArray NphTools::resolve(int step, QString &error,
   Tokens.clear();
   Searchable.clear();
   Deferred.clear();
+  if (Hub)
+    Hub->refresh();
   plugin::Diagnostic diagnostic;
   auto set = Registry.resolve(Session.toStdString(), std::to_string(step),
                               plugin::Json::object(), plugin::Json::object(),
@@ -219,7 +253,12 @@ QJsonArray NphTools::resolve(int step, QString &error,
   for (const auto &tool : Set.tools()) {
     if (!tool.Unavailable.Code.empty())
       continue;
-    const QString name = QString::fromStdString(tool.Tool.Id);
+    const auto name =
+        Hub ? Hub->name(tool) : QString::fromStdString(tool.Tool.Id);
+    if (Tokens.contains(name) || Searchable.contains(name)) {
+      error = "Duplicate public tool name: " + name;
+      return {};
+    }
     const auto available = Available.constFind(name);
     if (available != Available.cend() && !(*available)())
       continue;
@@ -244,6 +283,8 @@ QJsonArray NphTools::resolve(int step, QString &error,
     if (const auto schema = QuerySchemas.constFind(name);
         schema != QuerySchemas.cend()) {
       value["input_schema"] = *schema;
+      if (Hub && Hub->external())
+        value["mcp"] = true;
     } else {
       // Empty string defaults are NPH's internal representation of omitted
       // arguments. Keep real defaults, ranges and provider-owned schemas.
@@ -386,6 +427,8 @@ void NphTools::call(const ModelToolCall &call, Done done) {
           {"error", "Tool is absent from this model step."}});
     return;
   }
+  if (Hub)
+    Hub->refresh();
   Pending.insert(call.Id, std::move(done));
   plugin::Diagnostic error;
   auto arguments = json(call.Arguments);
@@ -397,17 +440,36 @@ void NphTools::call(const ModelToolCall &call, Done done) {
     auto completion = Pending.take(call.Id);
     if (completion)
       completion({{"error", QString::fromStdString(error.Message)}});
-  } else if (Pending.contains(call.Id))
-    Operations.append(QString::fromStdString(*operation));
+  } else if (Pending.contains(call.Id)) {
+    Operations.insert(call.Id, QString::fromStdString(*operation));
+    if (Hub)
+      Hub->pollPlugins();
+  }
+}
+void NphTools::cancel(const QString &id) {
+  if (Operations.contains(id))
+    Registry.cancel(Operations.value(id).toStdString());
 }
 void NphTools::cancel() {
-  const auto operations = Operations;
+  const auto operations = Operations.values();
   for (const auto &operation : operations)
     Registry.cancel(operation.toStdString());
 }
 void NphTools::close(std::function<void()> done) {
   cancel();
   Set.release();
-  Host.close(Host.root(), [done = std::move(done)](const auto &) { done(); });
+  auto retire = [this, done = std::move(done)] {
+    Host.close(Host.root(), [this, done](const auto &) {
+      // The close callback can run inside the plugin timer's drain.
+      QTimer::singleShot(0, this, [this, done] {
+        Hub.reset();
+        done();
+      });
+    });
+  };
+  if (Hub)
+    Hub->shutdown(std::move(retire));
+  else
+    retire();
 }
 } // namespace neverd::harness

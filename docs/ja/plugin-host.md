@@ -94,4 +94,6 @@ neverd-plugin-host plugins E:/plugins/catalog.json remove workbench-explorer
 
 ## 現在の制限
 
-このシリーズで実装したのは、外部プロセスプラグインのホスティングと、モデルに依存しない Tools ライブラリです。ネイティブパッケージのネゴシエーション、LowIR、MedIR、HighIR のパス登録、永続的なプロジェクトプロバイダー、エージェントのアダプターは、別の作業として残っています。GUI が管理するのはプロセスのマニフェストで（[GUI プロセスプラグイン](gui-plugins.md)を参照）、Tools カタログはまだ検出しません。
+このシリーズで実装したのは、外部プロセスプラグインのホスティングと、モデルに依存しない Tools ライブラリです。ネイティブパッケージのネゴシエーション、LowIR、MedIR、HighIR のパス登録、永続的なプロジェクトプロバイダーは、別の作業として残っています。ワークベンチが管理するのはプロセスのマニフェストで（[GUI プロセスプラグイン](gui-plugins.md)を参照）、Tools カタログはまだ検出しません。
+
+NeverD Harness と `neverd-harness gateway --stdio` は同じ Tools ライブラリを使用します。`neverd-harness-qt` の[ツールセンター](harness-tools.md)でプロセスプラグインまたは stdio MCP サーバーを追加し、Harness と外部クライアントのアクセスを個別に許可します。どちらもプロジェクトを自動スキャンしたり、ワークベンチのタスクペインからプラグインを取り込んだりしません。

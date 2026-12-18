@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Experimental: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Reescribir el código máquina |
 
+Para la inspección, `decompile --func` (salida C por defecto) y las páginas de C y de LLVM a C del entorno de trabajo conservan una vista parcial si una instrucción impide completar la elevación. Se muestra pseudocódigo por instrucción y se marcan los puntos rechazados con ensamblador en línea y sus direcciones. Una longitud desconocida detiene solo esa ruta, no los demás bloques conocidos. El listado no se puede recompilar como C. `--check-all`, la salida de la unidad completa y la elevación nativa siguen informando del rechazo original.
+
 ```bash
 # Pseudocódigo en el propio lenguaje del programa (C++, Rust, Go o C)
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 Para EVM, `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` selecciona Solidity de forma explícita; la función heredada `neverd_decompile_all` sigue emitiendo C. Consulta los [ejemplos de la API C para EVM](evm.md#c-api).
 
 Las bibliotecas compartidas nativas y los archivos `.py` de Python comparten un mismo ciclo de vida de plugin y se detectan en `<neverd-dir>/plugins`, `~/.neverd/plugins` y `$NEVERD_PLUGIN_PATH`. Compila el ejemplo nativo con `-DNEVERD_BUILD_PLUGINS=ON`; la [guía de plugins nativos](plugins.md) cubre el descriptor, los callbacks, los pasos de compilación y las reglas de ABI. La compatibilidad con Python está activada por defecto y puede desactivarse con `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`; la [guía de plugins de Python](python-plugins.md) describe el SDK con tipos y el flujo de empaquetado.
+
+Registre los servidores MCP locales por stdio y los plugins de proceso una sola vez en el [centro de herramientas de Harness](harness-tools.md). Conceda acceso por separado a Harness y a los clientes externos. Cada cliente solo necesita una entrada para la pasarela MCP.
 
 <!-- i18n-section: contributing -->
 

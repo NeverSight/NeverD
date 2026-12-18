@@ -33,6 +33,7 @@ install(FILES "${neverd_answer_schema_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/json-schema-validator)
 
 set(NEVERD_HARNESS_SOURCES
+  ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
@@ -70,7 +71,7 @@ if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
-  bridge/HarnessWorkspace.cpp)
+  bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 include(runtime/Monty.cmake)
 set_target_properties(neverd-harness PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
@@ -107,6 +108,11 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  foreach(test gateway_protocol tool_hub)
+    add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
+    set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
+  endforeach()
   add_test(NAME NeverDHarness.ChatReplay
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
             "$<TARGET_FILE:neverd-harness>")

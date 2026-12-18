@@ -65,6 +65,8 @@ namespace {
 void openSettingsFrom(QWindow &window, const QByteArray &action) {
   if (action == "settings")
     QMetaObject::invokeMethod(&window, "showSettings");
+  else if (action == "tool-center")
+    QMetaObject::invokeMethod(&window, "showToolCenter");
   else if (action == "model-settings")
     QMetaObject::invokeMethod(&window, "showModelSettings");
 }
@@ -132,6 +134,7 @@ int main(int argc, char **argv) {
   parser.setApplicationDescription("NeverD Harness project workspace");
   parser.addHelpOption();
   parser.addVersionOption();
+  parser.addOption({"show-tool-center", "Open Tool Center."});
   parser.addOption({"show-settings", "Open model and analysis settings."});
   parser.addOption({"show-workspace-settings", "Open workspace settings."});
   parser.addOption({"data-dir",
@@ -151,7 +154,9 @@ int main(int argc, char **argv) {
                     "Native capture size in logical pixels, WIDTHxHEIGHT.",
                     "size", "1360x860"});
   parser.process(app);
-  const QByteArray action = parser.isSet("show-workspace-settings") ? "settings"
+  const QByteArray action = parser.isSet("show-tool-center") ? "tool-center"
+                            : parser.isSet("show-workspace-settings")
+                                ? "settings"
                             : parser.isSet("show-settings") ? "model-settings"
                                                             : "activate";
 

@@ -395,6 +395,16 @@ bool ToolRegistry::cancel(const std::string &Id) {
     I->second->Call->cancel();
   return true;
 }
+bool ToolRegistry::forgetCompleted(const std::string &Id) {
+  State->checkThread();
+  const auto I = State->Operations.find(Id);
+  if (I == State->Operations.end() || !terminal(I->second->Info.Result.Phase))
+    return false;
+  const auto &Op = I->second->Info;
+  State->Calls.erase({Op.Session, Op.Step, Op.CallId});
+  State->Operations.erase(I);
+  return true;
+}
 void ToolRegistry::setObserver(Changed Notify) {
   State->checkThread();
   State->Notify = std::move(Notify);

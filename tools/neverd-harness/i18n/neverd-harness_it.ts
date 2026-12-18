@@ -3073,6 +3073,165 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>Aggiungi server MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>Aggiungi plugin di processo</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>Collega client esterni</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>Centro strumenti</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>Concedi l’accesso solo a programmi affidabili. Per applicare le modifiche, avvia una nuova esecuzione di Harness o ricollega i client esterni.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>Aggiungi server MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>Aggiungi plugin di processo…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Aggiorna</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>Nessuna fonte di strumenti. Aggiungi un server o un plugin e scegli chi può usarlo.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>Server MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>Plugin di processo</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Attivato</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>Client esterni</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>Rimuovi…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>Rimuovere %1 dall’elenco? I file verranno conservati.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Rimuovi</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>L’aggiunta di una fonte non concede l’accesso. Scegli nell’elenco chi può usarla.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>ID della fonte</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>Ad esempio, local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>Lascia vuoto per usare l’ID del plugin</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>Eseguibile del server</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>Manifest del plugin (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>Percorso locale assoluto</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Sfoglia…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>Catalogo degli strumenti (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>Gli argomenti vengono salvati in locale. Inseriscine uno per campo, senza virgolette della shell né dati riservati.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>Argomento %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>Rimuovi argomento %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>Aggiungi argomento</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>Registra questo server MCP una sola volta per client. Sono disponibili solo le fonti attive che consentono l’accesso esterno.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Configurazione MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>Collega client esterni…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Indietro</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Aggiungi</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copiato</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Copia configurazione</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Memory</source>
         <translation>Memoria</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>Centro strumenti…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

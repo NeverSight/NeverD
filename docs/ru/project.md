@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Экспериментально: [Android](android.md), [iOS](ios.md) |
 | `patch` | бинарный файл | Перезапись машинного кода |
 
+Если из-за одной инструкции не удаётся завершить лифтинг, `decompile --func` (по умолчанию C) и страницы C и LLVM в C в рабочей среде сохраняют частичное представление для просмотра. В нём показан псевдокод для отдельных инструкций, а места отказа отмечены ассемблерными вставками и адресами. Неизвестная длина инструкции останавливает только этот путь, не затрагивая другие известные блоки. Такой листинг нельзя перекомпилировать как C. `--check-all`, вывод всей единицы трансляции и нативный лифтинг по-прежнему сообщают об исходном отказе.
+
 ```bash
 # Псевдокод на языке самой программы (C++, Rust, Go или C)
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 Для EVM вызов `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` явно выбирает Solidity; прежняя функция `neverd_decompile_all` по-прежнему выдаёт C. См. [примеры C API для EVM](evm.md#c-api).
 
 Нативные разделяемые библиотеки и файлы Python `.py` используют общий жизненный цикл плагина и обнаруживаются в `<neverd-dir>/plugins`, `~/.neverd/plugins` и `$NEVERD_PLUGIN_PATH`. Нативный пример собирается с `-DNEVERD_BUILD_PLUGINS=ON`; в [руководстве по нативным плагинам](plugins.md) описаны дескриптор, колбэки, шаги сборки и правила ABI. Поддержка Python включена по умолчанию и отключается параметром `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`; [руководство по плагинам Python](python-plugins.md) описывает типизированный SDK и процесс упаковки.
+
+Зарегистрируйте локальные MCP-серверы с транспортом stdio и процессные плагины один раз в [центре инструментов Harness](harness-tools.md). Выдайте права Harness и внешним клиентам по отдельности. Каждому клиенту нужна только одна запись для шлюза MCP.
 
 <!-- i18n-section: contributing -->
 

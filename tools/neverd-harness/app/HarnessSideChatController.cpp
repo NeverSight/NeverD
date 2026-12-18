@@ -39,6 +39,7 @@ QVariantList HarnessController::sideChats() const {
 void HarnessController::connectSideChat(SideChat *chat,
                                         const SessionKey &session) {
   const auto &projectId = session.ProjectId;
+  chat->ToolHome = DataDirectory;
   chat->ImportObject = objectImportFor(session, chat->id());
   chat->AutomaticTitles = AutomaticTitles;
   connect(chat, &SideChat::memorySource, this,

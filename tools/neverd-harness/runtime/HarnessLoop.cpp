@@ -1598,7 +1598,8 @@ bool HarnessLoop::audit(QJsonObject event) {
   complete({}, tr("Unable to save analysis evidence: %1").arg(error));
   return false;
 }
-void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
+void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
+                        const QString &toolHome) {
   Running = true;
   ++Budget->Active;
   Status = "running";
@@ -1631,10 +1632,6 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
       else
         finishChatTimeout(false);
     });
-  if (!CompactOnly && !Tools.activate(error)) {
-    complete({}, error);
-    return;
-  }
   QJsonObject previous;
   if (!SessionPath.isEmpty() &&
       !ProjectStore::readJson(SessionPath, previous, error, true,
@@ -1763,8 +1760,17 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath) {
     beginCompaction(false);
     return;
   }
-  Current = {ProviderCodec::message("user", Prompt)};
-  next();
+  // History-only compaction never starts a provider.
+  Tools.prepareHub(AllowTextContinuation && Usage.TextOnlyHistory ? QString{}
+                                                                  : toolHome,
+                   false, [this](QString error) {
+                     if (Completing || !Running)
+                       return;
+                     if (!error.isEmpty() || !Tools.activate(error))
+                       return complete({}, error);
+                     Current = {ProviderCodec::message("user", Prompt)};
+                     next();
+                   });
 }
 QJsonArray HarnessLoop::history(const QString &checkpoint,
                                 const QJsonArray &groups,

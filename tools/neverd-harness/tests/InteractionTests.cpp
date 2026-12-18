@@ -167,6 +167,82 @@ public:
 class InteractionTests final : public QObject {
   Q_OBJECT
 private slots:
+  void toolCenterSharesGrantsWithModelSteps() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("tool home");
+    QString error;
+    WorkspaceClient workspace(home);
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    auto executable = QDir(QCoreApplication::applicationDirPath())
+                          .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    executable += ".exe";
+#endif
+    const auto result = workspace.manageTools(
+        {"add-mcp", "docs", "--", executable, "--file", "private argument"});
+    QVERIFY2(!result.contains("error"),
+             qPrintable(result.value("error").toString()));
+    QCOMPARE(result.value("providers").toList().size(), 1);
+    const auto config =
+        QJsonDocument::fromJson(result.value("gateway").toString().toUtf8());
+    const auto gateway = config["mcpServers"]["neverd"].toObject();
+    QCOMPARE(gateway["command"].toString(), findHarnessCliExecutable());
+    QCOMPARE(gateway["args"].toArray(),
+             (QJsonArray{"gateway", "--stdio", "--data-dir", home}));
+    QVERIFY(!QJsonDocument::fromVariant(result).toJson().contains(
+        "private argument"));
+    QVERIFY(workspace.manageTools({"add-mcp", "docs", "--", executable})
+                .contains("error"));
+    QVERIFY(workspace.createProject("Hub", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    const auto grant = [&](const QString &action, const QString &consumer) {
+      return !workspace.manageTools({action, "docs", consumer})
+                  .contains("error");
+    };
+    const auto visible = [&](int index) {
+      return QJsonDocument(server.Requests[index]["tools"].toArray())
+          .toJson()
+          .contains("docs__read_cfg");
+    };
+    QVERIFY(grant("grant", "external"));
+    workspace.setDraft("Check the tool list");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(!visible(0));
+    server.respond(0, ModelProtocol::Responses, "No grant");
+    QTRY_VERIFY(!workspace.running());
+
+    QVERIFY(grant("grant", "agent"));
+    workspace.setDraft("Read the fixture");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QVERIFY(visible(1));
+    server.respond(1, ModelProtocol::Responses, {}, {"docs__read_cfg"});
+    QTRY_COMPARE(server.Requests.size(), 3);
+    const auto input =
+        QJsonDocument(server.Requests[2]["input"].toArray()).toJson();
+    QVERIFY(input.contains("neverd://result/1"));
+    QVERIFY(!input.contains("private argument"));
+
+    // Revoke after the model sees the frozen set but before its next call.
+    QVERIFY(grant("revoke", "agent"));
+    server.respond(2, ModelProtocol::Responses, {}, {"docs__read_cfg"}, {},
+                   "-again");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QVERIFY(!visible(3));
+    QVERIFY(QJsonDocument(server.Requests[3]["input"].toArray())
+                .toJson()
+                .contains("revoked"));
+    server.respond(3, ModelProtocol::Responses, "Done");
+    QTRY_VERIFY(!workspace.running());
+    QVERIFY(workspace.manageTools({"remove", "docs"})
+                .value("providers")
+                .toList()
+                .isEmpty());
+    QVERIFY(workspace.prepareClose());
+  }
   void fetchModelsThroughTheWorkspaceBeforeSavingSettings() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

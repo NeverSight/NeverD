@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 实验性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二进制文件 | 重写机器码 |
 
+如果某条指令无法提升，`decompile --func`（默认 C 输出）以及工作台的 C 和 LLVM 转 C 页面仍会保留可读的部分结果。视图按指令显示伪代码，以内联汇编和地址标出无法提升的位置。若无法确定指令长度，仅停止当前路径，不影响其他已知基本块。这份代码不能作为 C 重新编译。`--check-all`、整个单元的输出和原生提升仍会报告原先的拒绝原因。
+
 ```bash
 # 以程序自身语言输出伪代码（C++、Rust、Go 或 C）
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 对于 EVM，`neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` 可显式选择 Solidity；旧版 `neverd_decompile_all` 仍输出 C。参见 [EVM C API 示例](evm.md#c-api)。
 
 原生共享库和 Python `.py` 文件共用同一套插件生命周期，会从 `<neverd-dir>/plugins`、`~/.neverd/plugins` 和 `$NEVERD_PLUGIN_PATH` 中自动发现。使用 `-DNEVERD_BUILD_PLUGINS=ON` 构建原生示例；[原生插件指南](plugins.md)介绍了描述符、回调、构建步骤和 ABI 规则。Python 支持默认开启，可通过 `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF` 关闭；[Python 插件指南](python-plugins.md)介绍了带类型的 SDK 和打包流程。
+
+在 [Harness 工具中心](harness-tools.md) 统一配置本地 stdio MCP 服务器和进程插件，分别为 Harness 和外部客户端授权。每个客户端只需添加一个 MCP 网关入口。
 
 <!-- i18n-section: contributing -->
 

@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Sperimentale: [Android](android.md), [iOS](ios.md) |
 | `patch` | binario | Riscrive il codice macchina |
 
+Per l’ispezione, `decompile --func` (output C predefinito) e le pagine C e da LLVM a C del workbench conservano una vista parziale se un’istruzione impedisce il lifting completo. La vista mostra lo pseudocodice per istruzione e segnala i punti rifiutati con assembly inline e indirizzi. Una lunghezza sconosciuta interrompe solo quel percorso, non gli altri blocchi noti. Il listato non è ricompilabile come C. `--check-all`, l’output dell’intera unità e il lifting nativo continuano a segnalare il rifiuto originale.
+
 ```bash
 # Pseudocodice nel linguaggio del programma stesso (C++, Rust, Go o C)
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 Per EVM, `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` seleziona esplicitamente Solidity; la funzione precedente `neverd_decompile_all` continua a produrre C. Vedi gli [esempi di API C per EVM](evm.md#c-api).
 
 Le librerie condivise native e i file Python `.py` condividono lo stesso ciclo di vita dei plugin e vengono rilevati in `<neverd-dir>/plugins`, `~/.neverd/plugins` e `$NEVERD_PLUGIN_PATH`. Compila l’esempio nativo con `-DNEVERD_BUILD_PLUGINS=ON`; la [guida ai plugin nativi](plugins.md) descrive descrittore, callback, passaggi di compilazione e regole ABI. Il supporto a Python è attivo di default e si può disattivare con `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`; la [guida ai plugin Python](python-plugins.md) descrive l’SDK tipizzato e il flusso di creazione dei pacchetti.
+
+Registra una sola volta i server MCP locali su stdio e i plugin di processo nel [centro strumenti di Harness](harness-tools.md). Concedi l’accesso separatamente a Harness e ai client esterni. A ogni client basta una voce per il gateway MCP.
 
 <!-- i18n-section: contributing -->
 

@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 01afa414a1dbd25c2d6a5da72ca013dfa04b9edf8b3c4d8a7db917a589afa08f -->
+<!-- i18n-source: 1d833b4084bbf3f176764efa68387032cfa6bfcd4b4e0ca69b91511a6222c9c4 -->
 
 [← مشروع NeverD](project.md)
 
@@ -30,6 +30,7 @@
 | [الاختبارات](testing.md) | المجموعات، وfixtures المولدة، ودورات Unicorn، والأوامر التزايدية |
 | [بيئة العمل المكتبية](gui.md) | تخطيط أداة تفكيك كلاسيكي وعامل منفصل وقواعد بيانات المشاريع والتوطين واتصالات MCP |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | محادثات المشاريع وبروتوكولات النماذج والتحليل المفوض والذاكرة القابلة للنقل وإضافة الدردشة الرسومية |
+| [مركز أدوات Harness وبوابة MCP](harness-tools.md) | دليل موحّد لخوادم MCP المحلية وإضافات العمليات، مع أذونات منفصلة لـ Harness والعملاء الخارجيين |
 | [أقسام صورة التحليل](analysis-sections.md) | إضافة الشيفرة والبيانات المجسدة عبر C ABI والعامل وCLI وبيئة العمل؛ العروض الأصلية وحفظ المشروع |
 | [التعرّف على المكتبات](library-recognition.md) | هويات STL وATL/MFC وCOM وlibc المدعومة بالأدلة، وملفات التعريف وطي شيفرة C القابل للتراجع |
 | [سجل تحقق سطح المكتب](gui-qualification.md) | أدلة GUI المقاسة وحدود الحزم والتحقق المتبقي للمنصات |

@@ -1,0 +1,91 @@
+**语言**：[English](../harness-tools.md) | [简体中文](harness-tools.md) | [繁體中文](../zh-TW/harness-tools.md) | [日本語](../ja/harness-tools.md) | [한국어](../ko/harness-tools.md) | [Français](../fr/harness-tools.md) | [Deutsch](../de/harness-tools.md) | [Español](../es/harness-tools.md) | [Italiano](../it/harness-tools.md) | [Русский](../ru/harness-tools.md) | [العربية](../ar/harness-tools.md)
+
+[← 文档索引](README.md)
+
+# Harness 工具中心与 MCP 网关
+
+> [英文原文](../harness-tools.md)
+
+把本地 MCP 服务器和进程插件统一登记在 Harness 中。每个外部 CLI 只需配置一个网关入口，不用逐个配置工具。**共享的是配置，不是进程或请求 ID。** 使用网关时不需要一直打开 Qt 窗口。
+
+## 添加工具来源
+
+在 `neverd-harness-qt` 中打开**工作区设置 → 常规 → 工具中心**，或用 `--show-tool-center` 直接进入。选择本地可执行文件，每个参数单独填一项，不加 shell 引号。进程插件需要选择清单和[工具目录](tools-layer.md)。登记时不会安装软件包，也不会扫描项目。
+
+新增来源默认启用，但 Harness 和外部客户端都还没有使用权限。按需勾选 **NeverD Harness**（`agent`）、**外部客户端**（`external`）或两者，修改立即保存。请将下例中的路径换成本机实际路径。这里让双方都能使用文档服务器，但只允许 Harness 使用数学插件：
+
+```sh
+neverd-harness tools add-mcp docs -- /opt/docs/bin/server --stdio
+neverd-harness tools add-plugin /opt/math/plugin.json --catalog /opt/math/tools.json --id math
+neverd-harness tools grant docs agent
+neverd-harness tools grant docs external
+neverd-harness tools grant math agent
+neverd-harness tools list
+```
+
+Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自己的工具目录。若需要隔离配置，请给桌面程序、管理命令和网关指定相同的 `--data-dir`。授权以来源为单位；使用同一数据目录的外部客户端共享外部授权。
+
+## 连接外部客户端
+
+选择**连接外部客户端 → 复制配置**。生成的配置含有实际的 CLI 路径与数据目录。支持 `mcpServers` 的客户端使用默认数据目录时，可以这样写：
+
+```json
+{
+  "mcpServers": {
+    "neverd": {
+      "command": "/opt/neverd/bin/neverd-harness",
+      "args": ["gateway", "--stdio"]
+    }
+  }
+}
+```
+
+其他格式也使用同一个程序和参数数组。不要填 `serve --stdio`，那是桌面端私有协议。[`gateway --stdio`](../../tools/neverd-harness/gateway/Gateway.cpp) 只提供 MCP 工具，不开放对话、项目操作、模型凭据或已连接的工作台会话，也不代理资源、提示模板或 HTTP。
+
+## 一次调用如何到达工具
+
+```text
+neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
+
+HarnessLoop                 ── agent    ─┐
+MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
+                                             │
+                                    NphTools / ToolRegistry
+                                             │
+                                  ┌──────────┴──────────┐
+                             StdioMcpClient       ProcessActions
+                                  │                     │
+                              MCP server           NPH plugin
+```
+
+1. 窗口通过已有连接调用 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)。桌面端与命令行共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 校验配置并原子保存。列出来源不会启动程序，也不显示启动参数。
+
+2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) 选出已启用且对当前使用方授权的来源，注册到该使用方的 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)。每轮模型请求或每条网关连接都通过 [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) 固定本次使用的注册项。例如，`docs` 服务器的 `search` 对外名为 `docs__search`。过长或含不兼容字符的名称会加上摘要后缀，请使用实际列出的名称。
+
+3. [`StdioMcpClient`](../../tools/neverd-harness/runtime/StdioMcpClient.cpp) 初始化进程，分页读取 `tools/list`，保留工具的输入参数定义并转发 `tools/call`。参数由提供方校验。明确标注为破坏性或非只读的工具会被过滤。独立的 ND 适配器 [`AnalysisSession`](../../tools/neverd-harness/runtime/AnalysisSession.cpp) 仍负责文件身份校验和资源读取。
+
+4. 对于[进程插件](plugin-host.md)，[`installProcessTools`](../../lib/tools/ProcessTools.cpp) 通过 [`ProcessActions`](../../lib/plugin/ProcessActions.cpp) 绑定动作。只开放可独立执行、无需界面的 `read` 动作，且必须为 `context: "none"`、不依赖宿主服务。返回值 9 会封装为 `{"data":9}`。取消操作走 NPH；关闭一个客户端只会清理它自己的工具进程。
+
+## 授权与排错
+
+**只授权可信程序，不要只看工具声明。** 程序以当前用户身份运行，不在沙箱中。没有注解的 MCP 工具也可能可用。参数会保存在本机，不要填写密钥；结果可能进入模型输入和对话历史。
+
+```sh
+neverd-harness tools doctor
+neverd-harness tools revoke docs external
+neverd-harness tools disable math
+neverd-harness tools enable math
+neverd-harness tools remove math
+```
+
+- **找不到工具：** 核对数据目录、启用状态与授权。添加或新增授权后，启动新的 Harness 任务或重新连接客户端。撤权、禁用或更改配置项后，即使旧列表仍显示工具名，后续调用也会在复查时被拒绝。已经开始的工作不会因此回滚。
+
+- **初始化失败：** `doctor` 只检查本地文件和工具目录的基本结构，不会启动服务器进行握手。修复或禁用报错的来源后重试。`remove` 只删除配置项，不删除程序文件。
+
+- **回归验证：** 启用测试并构建 CLI 与测试程序后，执行以下协议、提供方和工作区测试，无需付费模型。
+
+```sh
+ctest --test-dir build-harness -C Release --output-on-failure \
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+```

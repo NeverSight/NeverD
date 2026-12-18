@@ -30,6 +30,16 @@ std::optional<std::remove_cvref_t<T>> decodeArgument(const QJsonValue &value) {
   if constexpr (std::is_same_v<Type, QString>) {
     if (value.isString())
       return value.toString();
+  } else if constexpr (std::is_same_v<Type, QStringList>) {
+    if (!value.isArray())
+      return std::nullopt;
+    QStringList args;
+    for (const auto &item : value.toArray()) {
+      if (!item.isString())
+        return std::nullopt;
+      args.append(item.toString());
+    }
+    return args;
   } else if constexpr (std::is_same_v<Type, QVariantMap>) {
     if (value.isObject())
       return value.toObject().toVariantMap();

@@ -215,6 +215,7 @@ int main(int argc, char **argv) {
            {"read_cfg", "read_file_bytes", "read_decompilation", "list_xrefs",
             "list_imports", "find_string_references", "list_call_tree"}) {
         QJsonObject tool{{"name", name},
+                         {"inputSchema", QJsonObject{{"type", "object"}}},
                          {"annotations", QJsonObject{{"readOnlyHint", true}}}};
         if (sourceOnly && tool["name"] == "read_decompilation") {
           const QJsonObject representation{{"type", "string"},

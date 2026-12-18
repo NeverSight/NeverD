@@ -305,6 +305,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   options.UserPrompt = input->Text;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
+  options.ToolHome = ToolHome;
   options.WorkerPath = WorkerPath;
   options.ImportObject = ImportObject;
   options.SessionId = Id;

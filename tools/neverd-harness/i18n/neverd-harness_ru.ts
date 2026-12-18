@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>Добавить сервер MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>Добавить процессный плагин</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>Подключить внешние клиенты</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>Центр инструментов</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>Предоставляйте доступ только доверенным программам. Чтобы применить изменения, запустите новую задачу Harness или переподключите внешние клиенты.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>Добавить сервер MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>Добавить процессный плагин…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>Источников инструментов пока нет. Добавьте сервер или плагин и выберите, кто сможет им пользоваться.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>Сервер MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>Процессный плагин</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Включён</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>Внешние клиенты</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>Удалить…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>Удалить %1 из списка? Файлы сохранятся.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>Добавление источника не даёт права доступа. Выберите в списке, кто сможет им пользоваться.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>ID источника</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>Например, local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>Оставьте поле пустым, чтобы использовать ID плагина</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>Исполняемый файл сервера</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>Манифест плагина (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>Абсолютный локальный путь</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>Каталог инструментов (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>Аргументы сохраняются локально. Вводите по одному аргументу в каждое поле, без кавычек командной оболочки и конфиденциальных данных.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>Аргумент %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>Удалить аргумент %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>Добавить аргумент</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>Зарегистрируйте этот сервер MCP один раз в каждом клиенте. Доступны только включённые источники, для которых разрешён внешний доступ.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Конфигурация MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>Подключить внешние клиенты…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Добавить</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Скопировано</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Копировать конфигурацию</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>Память</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>Центр инструментов…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

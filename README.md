@@ -301,6 +301,11 @@ For EVM, `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` selects Sol
 
 Native shared libraries and Python `.py` files share one plugin lifecycle and are discovered in `<neverd-dir>/plugins`, `~/.neverd/plugins` and `$NEVERD_PLUGIN_PATH`. Build the native example with `-DNEVERD_BUILD_PLUGINS=ON`; the [native plugin guide](docs/plugins.md) covers the descriptor, callbacks, build steps and ABI rules. Python support is on by default and can be removed with `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`; the [Python plugin guide](docs/python-plugins.md) covers its typed SDK and package workflow.
 
+Register local stdio MCP servers and process plugins once in the
+[Harness Tool Center](docs/harness-tools.md). Grant access to Harness and
+external clients separately. Each client needs only one entry for the MCP
+gateway.
+
 <!-- i18n-section: contributing -->
 
 ## Contributing

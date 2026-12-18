@@ -12,6 +12,7 @@
 
 #include "Config.h"
 #include "ConversationTitle.h"
+#include "ToolCommands.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
@@ -22,6 +23,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
 #include <QProcess>
 #include <QStandardPaths>
@@ -63,6 +65,19 @@ bool sameDirectory(const QString &left, const QString &right) {
   return !canonical.isEmpty() && canonical == second.canonicalFilePath();
 }
 } // namespace
+
+QVariantMap HarnessController::manageTools(const QStringList &args) {
+  auto result = toolCommand(DataDirectory, args);
+  if (!result.contains("error")) {
+    const QJsonObject server{
+        {"command", QCoreApplication::applicationFilePath()},
+        {"args",
+         QJsonArray{"gateway", "--stdio", "--data-dir", DataDirectory}}};
+    const QJsonObject config{{"mcpServers", QJsonObject{{"neverd", server}}}};
+    result["gateway"] = QString::fromUtf8(QJsonDocument(config).toJson());
+  }
+  return result;
+}
 
 HarnessController::HarnessController(QString directory, QObject *parent)
     : QObject(parent), DataDirectory(std::move(directory)) {

@@ -94,4 +94,6 @@ Das Lesen des Katalogs startet keinen Provider, eine fehlgeschlagene Aktivierung
 
 ## Aktuelle Grenzen
 
-Diese Reihe setzt das Hosting externer Prozess-Plugins und die modellunabhängige Tools-Bibliothek um. Native Paketverhandlung, die Registrierung von LowIR-, MedIR- und HighIR-Pässen, persistente Projekt-Provider und Agent-Adapter bleiben getrennte Arbeit. Die GUI verwaltet Prozess-Manifeste ([GUI-Prozess-Plugins](gui-plugins.md)) und erkennt Tools-Kataloge noch nicht.
+Diese Reihe setzt das Hosting externer Prozess-Plugins und die modellunabhängige Tools-Bibliothek um. Native Paketverhandlung, die Registrierung von LowIR-, MedIR- und HighIR-Pässen und persistente Projekt-Provider bleiben getrennte Arbeit. Die Workbench verwaltet Prozess-Manifeste ([GUI-Prozess-Plugins](gui-plugins.md)) und erkennt Tools-Kataloge noch nicht.
+
+NeverD Harness und `neverd-harness gateway --stdio` verwenden dieselbe Tools-Bibliothek. Fügen Sie im [Tool-Center](harness-tools.md) von `neverd-harness-qt` ein Prozess-Plugin oder einen MCP-Server über stdio hinzu und gewähren Sie Harness und externen Clients getrennt Zugriff. Keiner der beiden Verbraucher durchsucht Projekte automatisch oder importiert Plugins aus dem Aufgabenbereich der Workbench.

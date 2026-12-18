@@ -107,6 +107,7 @@ ApplicationWindow {
         deleteSessionDialog.sessionTitle = name
         deleteSessionDialog.open()
     }
+    function showToolCenter() { if (!startupError && !toolCenter.visible) toolCenter.open() }
     function showModelSettings() { modelSettingsDialog.open() }
     function showContextPicker(side) { contextPicker.side = side; contextPicker.open() }
     function showEvidence(id, title) {
@@ -812,6 +813,7 @@ ApplicationWindow {
         backend: controller
         onChooseWorkbench: guiFileDialog.open()
         onOpenModel: window.showModelSettings()
+        onOpenToolCenter: window.showToolCenter()
         onExportRequested: (projectId, sessionId) => exportDialog.showFor(projectId, sessionId, "")
         onDeleteRequested: (projectId, sessionId, title) => window.confirmDeleteSession(projectId, sessionId, title)
     }
@@ -845,6 +847,7 @@ ApplicationWindow {
             }
         }
     }
+    ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
     GoalEditor { id: goalEditor; backend: controller; parent: Overlay.overlay }
     Sheet {

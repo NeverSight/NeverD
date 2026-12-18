@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_ANALYSISSESSION_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_ANALYSISSESSION_H
+#include "StdioMcpClient.h"
 #include "project/ProjectStore.h"
 
 #include <QHash>
@@ -19,6 +20,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <functional>
+#include <memory>
 namespace neverd::harness {
 /// \p result, an answer about the input known by \p locations, with each
 /// location given as \p name. A location counts where it stands whole, as
@@ -40,7 +42,7 @@ public:
   qint64 call(const QString &tool, const QJsonObject &arguments, Done done);
   qint64 readResource(const QString &uri, Done done);
   void cancel(qint64 id);
-  bool ready() const { return Ready; }
+  bool ready() const { return Mcp ? Mcp->ready() : Ready; }
   bool supportsReadOnly(const QString &tool) const;
   // Whether catalog \p tools offers \p tool as a read-only tool.
   static bool supportsReadOnlyIn(const QJsonArray &tools, const QString &tool);
@@ -50,11 +52,14 @@ public:
   /// revision then also moves with the user's edits.
   bool attached() const { return Attached; }
   qint64 idleRequestId() const {
+    if (Mcp)
+      return Mcp->idleRequestId();
     return Ready && Pending.isEmpty() ? NextId : 0;
   }
 
 private:
   qint64 request(const QString &method, const QJsonObject &params, Done done);
+  void installTools(const QJsonArray &tools);
   Done namingFiles(Done done) const;
   void send(const QJsonObject &message);
   void receive();
@@ -71,7 +76,7 @@ private:
   QStringList Readers;
   qint64 NextId = 0;
   int TimeoutMs = 0;
-  Transport Mode = Transport::Worker;
+  std::unique_ptr<StdioMcpClient> Mcp;
   bool Ready = false;
   bool Attached = false;
   QString Identity;

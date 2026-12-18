@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1953fa3a37b9ff9cd92cdffcecddedebf4043dfef27c00a228f56a7a09041a44 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,6 +209,8 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 실험적: [Android](android.md), [iOS](ios.md) |
 | `patch` | 바이너리 | 기계어 재작성 |
 
+명령어 하나 때문에 리프팅을 완료할 수 없더라도 `decompile --func`(기본 C 출력)와 워크벤치의 C 및 LLVM에서 C로 변환하는 페이지에는 검토용 부분 보기가 남습니다. 명령어별 의사 코드를 표시하고 거부된 위치는 인라인 어셈블리와 주소로 표시합니다. 명령어 길이를 알 수 없으면 해당 경로만 중단하고 이미 알려진 다른 블록은 계속 처리합니다. 이 결과는 C로 다시 컴파일할 수 없습니다. `--check-all`, 전체 단위 출력 및 네이티브 리프팅은 여전히 원래의 거부 사유를 보고합니다.
+
 ```bash
 # 프로그램 자체 언어로 된 의사 코드(C++, Rust, Go 또는 C)
 neverd decompile --language=source -o out.rs rust-binary
@@ -295,6 +297,8 @@ neverd_session_destroy(s);
 EVM에서는 `neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` 호출로 Solidity를 명시적으로 선택합니다. 기존 `neverd_decompile_all`은 여전히 C를 출력합니다. [EVM C API 예제](evm.md#c-api)를 참고하세요.
 
 네이티브 공유 라이브러리와 Python `.py` 파일은 하나의 플러그인 수명 주기를 공유하며 `<neverd-dir>/plugins`, `~/.neverd/plugins`, `$NEVERD_PLUGIN_PATH`에서 검색됩니다. 네이티브 예제는 `-DNEVERD_BUILD_PLUGINS=ON`으로 빌드합니다. 디스크립터, 콜백, 빌드 절차, ABI 규칙은 [네이티브 플러그인 가이드](plugins.md)에서 다룹니다. Python 지원은 기본으로 켜져 있으며 `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`로 끌 수 있습니다. 타입 힌트를 갖춘 SDK와 패키지 워크플로는 [Python 플러그인 가이드](python-plugins.md)에서 다룹니다.
+
+[Harness 도구 센터](harness-tools.md)에 로컬 stdio MCP 서버와 프로세스 플러그인을 한 번만 등록하고 Harness와 외부 클라이언트에 각각 접근 권한을 부여하세요. 각 클라이언트에는 MCP 게이트웨이 항목 하나만 추가하면 됩니다.
 
 <!-- i18n-section: contributing -->
 

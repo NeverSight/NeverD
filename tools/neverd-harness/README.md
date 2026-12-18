@@ -16,6 +16,11 @@ conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
 subtask. The CLI, side chat and workbench panel share this execution model.
 
+To share local MCP servers and process plugins with other clients, open the
+[Tool Center](#tool-center-and-external-mcp-clients). The
+[multilingual guide](../../docs/harness-tools.md) includes the client configuration
+and describes how the gateway uses the existing Tools library.
+
 ## Upgrading
 
 New installations use `~/.nd_harness` for user data and `.nd-harness` in each
@@ -955,6 +960,38 @@ setting `automaticTitles` to `true` in `initialize`. This is enabled in the
 standalone desktop app. Clients that omit the option, the workbench plugin
 and the terminal `run` command do not make title requests.
 
+## Tool Center and external MCP clients
+
+Open **Workspace settings → General → Tool Center** in the standalone window
+or run `neverd-harness-qt --show-tool-center`. Add a local stdio MCP server
+or a process plugin with its manifest and Tools catalog. Enable access for
+**NeverD Harness** (`agent`) and **External clients** (`external`) separately.
+Both grants start off and apply to a whole source. Programs run as your user,
+not in a sandbox. Only add trusted programs and keep secrets out of arguments.
+
+The window and CLI manage the same catalog. Replace the example path before
+running these commands:
+
+```sh
+neverd-harness tools --help
+neverd-harness tools add-mcp docs -- /opt/docs/bin/server --stdio
+neverd-harness tools grant docs agent
+neverd-harness tools grant docs external
+neverd-harness tools doctor
+```
+
+Use **Connect external clients → Copy configuration** to register
+`neverd-harness gateway --stdio` once in each MCP client. This tools-only
+gateway does not require an open window. It shares the catalog, not running
+providers, model credentials or the workbench session. Do not point an MCP
+client at the private `serve --stdio` protocol. If you use `--data-dir DIR`,
+give the same directory to the window, CLI and gateway.
+
+Start a new run or reconnect to pick up additions. To withdraw external
+access, run `neverd-harness tools revoke docs external`. Calls recheck the
+grant; revocation does not undo work that has already started. See the
+[guide](../../docs/harness-tools.md) for plugin setup and diagnostics.
+
 ## First use
 
 1. Create a named project in a chosen directory, or open a directory containing
@@ -1077,6 +1114,7 @@ sharing: anything already written in a message stays in the export.
 ```text
 <user home>/.nd_harness/          # global application directory
   config.json                 # projects, appearance, model profile, key reference
+  tools.json                  # optional user tool sources, arguments and grants
   credentials/<uuid>.key      # Windows DPAPI data; legacy Unix files migrate
   catalog.json                # rebuildable object fingerprint index
   harness.log
@@ -2128,8 +2166,9 @@ index. Private conversations are not shared between projects.
 
 ## Implementation boundaries
 
-- `HarnessCli.cpp` owns the command entry point, shared protocol handshake and
-  standard-stream transport. `bridge/` binds the workspace and workbench
+- `HarnessCli.cpp` owns the command entry point and desktop handshake.
+  `bridge/Stdio.*` handles standard streams for both desktop and gateway
+  protocols. `bridge/` binds the workspace and workbench
   session modes to the runtime. `client/WorkspaceClient.*` exposes the CLI's
   workspace state to QML, and both frontends use `client/HarnessProcess.*`.
 - `project/ProjectStore.*` owns persistent schemas, validation, binary identity
@@ -2143,6 +2182,10 @@ index. Private conversations are not shared between projects.
   are used.
 - `models/` owns endpoint/profile validation, credentials, streaming codecs and
   asynchronous HTTP. Only complete successful model turns dispatch tools.
+- `ToolCommands.*` handles CLI and workspace `manageTools` requests.
+  `runtime/ToolCatalog.*` validates user sources. `runtime/ToolHub.*` admits
+  providers for one consumer and rechecks grants. `gateway/Gateway.*` exposes
+  only its own external registrations over MCP.
 - `runtime/NphTools.*` consumes the existing `neverd_tools` library and captures
   exact tool registrations per model step. NPH retains validation, owner
   activation, cancellation, retirement and receipts.
@@ -2153,7 +2196,8 @@ index. Private conversations are not shared between projects.
   schemas because each discovered ND service owns its nested payload contract.
 - `runtime/HarnessLoop.*` owns one model context and complete-turn persistence.
   `ResearchRuntime.*` owns conversation scope, optional subtasks and
-  run evidence. `McpSession.*` is the asynchronous object-bound ND transport.
+  run evidence. `AnalysisSession.*` owns the object-bound ND adapter and
+  shares the MCP transport in `StdioMcpClient.*` with ToolHub.
 - `app/HarnessController.*` and `HarnessModelController.*` route asynchronous
   replies by project and conversation IDs. Switching projects or conversations
   flushes the old draft before changing context.
@@ -2173,8 +2217,8 @@ Model selection per object, automatic semantic consolidation across different
 topic keys, and attaching to an existing GUI analysis session remain future
 work. Analysis queries are read-only; ND edits follow the existing change-review
 flow. No engine, IR pass or analysis semantics are reimplemented here.
-The current Harness registers its workspace actions and ND MCP adapter; it does
-not yet discover external process-plugin catalogs automatically.
+Harness loads external providers only from explicitly granted user entries.
+It does not search project directories for plugins or MCP configuration.
 
 The floating chat uses rounded message bubbles and keeps quick questions in
 reach by folding the welcome text in a short window. Headings, lists, emphasis,
@@ -2212,6 +2256,11 @@ Object hashes are checked when starting an analysis process; changed files are
 refused and must be registered explicitly as another object/version.
 
 ## Verification
+
+`NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
+gateway, provider lifecycle and grants with local fixtures.
+`NeverDHarness.Interactions` also exercises Tool Center through the workspace
+protocol.
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
 Python 3.10+ (standard library only). It covers 265 prior fault and control

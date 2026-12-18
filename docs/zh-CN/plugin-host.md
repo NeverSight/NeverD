@@ -94,4 +94,6 @@ neverd-plugin-host plugins E:/plugins/catalog.json remove workbench-explorer
 
 ## 当前限制
 
-本系列实现了外部进程插件托管和不依赖模型的 Tools 库。原生包协商、LowIR、MedIR 和 HighIR 遍的注册、持久的项目提供程序以及智能体适配器仍属于单独的工作。GUI 管理进程清单（见 [GUI 进程插件](gui-plugins.md)），尚不能发现 Tools 目录。
+本系列实现了外部进程插件托管和不依赖模型的 Tools 库。原生包协商、LowIR、MedIR 和 HighIR 遍的注册以及持久的项目提供程序仍属于单独的工作。工作台管理进程清单（见 [GUI 进程插件](gui-plugins.md)），尚不能发现 Tools 目录。
+
+NeverD Harness 和 `neverd-harness gateway --stdio` 使用同一个 Tools 库。在 `neverd-harness-qt` 的[工具中心](harness-tools.md)添加进程插件或 stdio MCP 服务器后，需分别为 Harness 和外部客户端授权。两者都不会自动扫描项目或从工作台任务窗格导入插件。

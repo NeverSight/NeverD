@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>إضافة خادم MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>إضافة ملحق عملية</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>توصيل عملاء خارجيين</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>مركز الأدوات</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>لا تمنح حق الوصول إلا للبرامج التي تثق بها. لتطبيق التغييرات، ابدأ مهمة جديدة في Harness أو أعد توصيل العملاء الخارجيين.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>إضافة خادم MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>إضافة ملحق عملية…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>تحديث</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>لا توجد مصادر أدوات بعد. أضف خادمًا أو ملحقًا، ثم اختر من يمكنه استخدامه.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>خادم MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>ملحق عملية</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>مفعّل</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>العملاء الخارجيون</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>إزالة…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>هل تريد إزالة %1 من القائمة؟ سيُحتفظ بملفاته.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>إزالة</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>لا تمنح إضافة المصدر حق الوصول تلقائيًا. اختر من القائمة من يمكنه استخدامه.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>معرّف المصدر</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>مثال: local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>اتركه فارغًا لاستخدام معرّف الملحق</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>الملف التنفيذي للخادم</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>ملف بيان الملحق (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>مسار محلي مطلق</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>استعراض…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>دليل الأدوات (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>تُحفظ الوسيطات محليًا. أدخل وسيطة واحدة في كل حقل، من دون علامات اقتباس الصدفة أو معلومات سرية.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>الوسيطة %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>إزالة الوسيطة %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>إضافة وسيطة</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>سجّل خادم MCP هذا مرة واحدة في كل عميل. لا تتوفر إلا المصادر المفعّلة التي تسمح بالوصول الخارجي.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>إعدادات MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>توصيل عملاء خارجيين…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>إضافة</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>تم النسخ</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>نسخ الإعدادات</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>الذاكرة</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>مركز الأدوات…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

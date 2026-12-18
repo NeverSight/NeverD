@@ -3073,6 +3073,165 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Add MCP server</source>
+        <translation>Add MCP server</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>Add process plugin</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>Connect external clients</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>Tool Center</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>Add MCP server…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>Add process plugin…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>No tool sources yet. Add a server or plugin, then choose who can use it.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP server</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>Process plugin</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Enabled</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>External clients</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>Remove…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>Remove %1 from the list? Its files will be kept.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>Adding a source does not grant access. Choose who can use it in the list.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>Source ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>e.g. local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>Leave empty to use the plugin ID</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>Server executable</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>Plugin manifest (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>Absolute local path</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Browse…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>Tool catalog (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>Argument %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>Remove argument %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>Add argument</translation>
+    </message>
+    <message>
+        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
+        <translation>Register this MCP server once per client. Only enabled sources with external access are available.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP configuration</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>Connect external clients…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Copy configuration</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3137,6 +3296,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Memory</source>
         <translation>Memory</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>Tool Center…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>
