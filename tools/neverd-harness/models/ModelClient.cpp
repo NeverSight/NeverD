@@ -240,6 +240,17 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       // The protocol finished. Closing an outstanding HTTP read is local
       // cleanup, not a user cancellation or a transport failure.
       turn = Codec->finish(true, {});
+      // abort() can deliver finished() before Qt's HTTP worker has retired
+      // the closing socket. A follow-up started by our finished() signal
+      // would then inherit its RemoteHostClosedError before sending a byte.
+      // This manager serves one request at a time. Keep reusable connections.
+      const auto closing = [](const QByteArray &token) {
+        return token.trimmed().compare("close", Qt::CaseInsensitive) == 0;
+      };
+      if (Reply->error() == QNetworkReply::OperationCanceledError &&
+          std::ranges::any_of(Reply->rawHeader("Connection").split(','),
+                              closing))
+        Network.clearConnectionCache();
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();

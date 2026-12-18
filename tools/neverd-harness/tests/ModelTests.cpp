@@ -8754,6 +8754,58 @@ private slots:
         ProviderCodec::contextExceeded({{"type", "context_window_exceeded"}}));
   }
 
+  void streamConnectionHandoff_data() {
+    QTest::addColumn<bool>("closeAtDone");
+    QTest::newRow("close-with-marker") << true;
+    QTest::newRow("marker-before-close") << false;
+  }
+  void streamConnectionHandoff() {
+    QFETCH(bool, closeAtDone);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    ModelClient client;
+    QSignalSpy posted(&client, &ModelClient::posted);
+    QSignalSpy settled(&client, &ModelClient::settled);
+    QList<ModelTurn> turns;
+    connect(&client, &ModelClient::finished, this, [&](const ModelTurn &turn) {
+      turns.append(turn);
+      if (turns.size() == 1)
+        client.start(profile, {}, "Continue", {}, {});
+    });
+    client.start(profile, {}, "Start", {}, {});
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject choice{{"delta", QJsonObject{{"content", "One"}}},
+                             {"finish_reason", "length"}};
+    auto first = server.Sockets.first();
+    first->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                 "Connection: Close\r\n\r\n");
+    first->write(sseEvent({{"choices", QJsonArray{choice}}}));
+    first->write("data: [DONE]\r\n\r\n");
+    if (closeAtDone)
+      first->disconnectFromHost();
+    // Don't wait for EOF, resend, or inherit a late close on the next POST.
+    QVERIFY(server.waitForRequest(1));
+    QVERIFY(server.Sockets[1] != first);
+    QCOMPARE(turns.size(), 1);
+    QVERIFY(turns.first().OutputLimited);
+    QCOMPARE(turns.first().Text, "One");
+    const QJsonObject finalChoice{
+        {"message", ProviderCodec::message("assistant", "Two")},
+        {"finish_reason", "stop"}};
+    server.respond(1, {{"choices", QJsonArray{finalChoice}}});
+    QTRY_COMPARE(turns.size(), 2);
+    QVERIFY2(turns.last().Error.isEmpty(), qPrintable(turns.last().Error));
+    QCOMPARE(turns.last().Text, "Two");
+    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(posted.size(), 2);
+    QCOMPARE(settled.size(), 2);
+    for (int i = 0; i < 2; ++i)
+      QCOMPARE(posted[i][0], settled[i][0]);
+  }
+
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");
     QTest::newRow("thinking-deltas-extend-the-investigation") << true;

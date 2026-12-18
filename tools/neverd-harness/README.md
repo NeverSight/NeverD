@@ -1896,7 +1896,9 @@ ends early, those counts still contribute once to the incomplete subtotal.
 For example, [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
 can report usage on the last choice before `[DONE]`. A valid finish reason
 and that marker settle the reply once, without waiting for the HTTP connection
-to close. The counters alone do not make an incomplete stream successful.
+to close. If the server also sends `Connection: close`, a follow-up starts
+on a fresh connection, without replaying the POST. The counters alone do not
+make an incomplete stream successful.
 Older replies without these records have no usage line.
 
 In either chat, expand **Timing and usage** on a reply (click, or Tab and
