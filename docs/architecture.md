@@ -18575,6 +18575,12 @@ alternatives. Arithmetic still requires a single known value.
 LLVMC can spell a linked string on the incoming edge of a full-width
 merge used only as a verified format. A PHI's own backedge does not
 observe the address; a second consumer does.
+At a direct or indirect ellipsis, a small integer literal gets no
+conversion from a named parameter. LLVMC preserves the i64 operand
+width even for zero and negative values that fit in an int, so i386
+does not lose the upper stack word and amd64 retains the high bits.
+Explicit scalar argument types and library forwarding contracts take
+precedence over this signless carrier.
 For an LLVM register slot initialized with unknown entry state, a full
 integer write can also define a narrower read at the same address. It
 must dominate every read; a partial write, escaping slot, volatile access

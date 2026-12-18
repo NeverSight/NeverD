@@ -7759,6 +7759,54 @@ static int observed(int fd, int command, ...) {
   }
 }
 
+TEST(LLVMCValues, VariadicIntegerLiteralsKeepTheirOperandWidth) {
+  llvm::LLVMContext C;
+  llvm::Module M("variadic-literals", C);
+  llvm::IRBuilder<> B(C);
+  auto *Ty = llvm::FunctionType::get(B.getInt32Ty(), {B.getInt32Ty()}, true);
+  auto Target = M.getOrInsertFunction("read_words", Ty);
+  auto *Fn = llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), {B.getPtrTy()}, false),
+      llvm::GlobalValue::ExternalLinkage, "pass_words", M);
+  B.SetInsertPoint(llvm::BasicBlock::Create(C, "entry", Fn));
+  llvm::Value *Args[] = {B.getInt32(4), B.getInt64(-129), B.getInt64(0),
+                         B.getInt64(17), B.getInt32(5)};
+  auto *Direct = B.CreateCall(Target, Args);
+  auto *Indirect = B.CreateCall(Ty, Fn->getArg(0), Args);
+  B.CreateRet(B.CreateAdd(Direct, Indirect));
+  ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+
+  for (auto Arch : {neverd::Arch::X86, neverd::Arch::X64}) {
+    M.setDataLayout(Arch == neverd::Arch::X86 ? "e-p:32:32" : "e-p:64:64");
+    neverd::CEmitterOptions Options;
+    Options.TheArch = Arch;
+    Options.Format = neverd::BinaryFormat::ELF;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(M, OS, Options));
+    // A register ABI can hide an int passed where va_arg reads a full word.
+    const llvm::StringRef Tail =
+        "(4, (uint64_t)(-129), (uint64_t)(0), (uint64_t)(0x11), 5)";
+    EXPECT_EQ(llvm::StringRef(Text).count(Tail), 2u) << Text;
+    const auto Program = "#include <stdarg.h>\n" + Text + R"(
+uint32_t read_words(uint32_t n, ...) {
+  va_list args;
+  va_start(args, n);
+  uint64_t a = va_arg(args, uint64_t);
+  uint64_t b = va_arg(args, uint64_t);
+  uint64_t c = va_arg(args, uint64_t);
+  int d = va_arg(args, int);
+  va_end(args);
+  return n == 4 && a == (uint64_t)-129 && b == 0 && c == 17 && d == 5;
+}
+int main(void) { return pass_words((void *)read_words) != 2; }
+)";
+    for (const char *Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
 TEST(LLVMCValues, PreservedIndirectVariadicCallKeepsFixedPrototype) {
   llvm::LLVMContext C;
   llvm::Module M("indirect-variadic-call", C);
