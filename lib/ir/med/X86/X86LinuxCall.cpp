@@ -152,7 +152,8 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
       Name == "_raw_spin_unlock_irqrestore")
     return 2;
   if (TheArch == Arch::X86) {
-    if (Name == "ce4100_reset" || Name == "cs5530a_warm_reset")
+    if (Name == "ce4100_reset" || Name == "cs5530a_warm_reset" ||
+        Name == "neigh_invalidate")
       return 1;
     // arch/x86/kernel/irq_32.c: C regparm, not the raw interrupt frame.
     const auto Stack = i386StackTransfer(Name);
@@ -666,10 +667,15 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // kernel/bpf/tnum.c: a tnum is two u64 fields. Under regparm(3)
     // the entire record goes to the stack. The printers forward the
     // buffer and its size in AX and DX; tnum_in compares two records.
-    if (Name == "tnum_in" || Name == "tnum_strn" || Name == "tnum_sbin") {
+    // tnum_subreg takes a hidden result pointer in AX. The callee
+    // only loads the low word of each field, not a packed pair.
+    if (Name == "tnum_in" || Name == "tnum_strn" || Name == "tnum_sbin" ||
+        Name == "tnum_subreg") {
       const bool Predicate = Name == "tnum_in";
       auto Call = Predicate ? registers({}, RAX, Volatile)
-                            : registers({RAX, RDX}, RAX, Volatile);
+                  : Name == "tnum_subreg"
+                      ? registers({RAX}, RAX, Volatile)
+                      : registers({RAX, RDX}, RAX, Volatile);
       Call.BindDefinition = true;
       // Keep EAX as the machine result. The predicate is consumed
       // through AL, but either return path can define the whole word.
@@ -724,20 +730,41 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // kernel/time/timekeeping.c and drivers/rtc/lib.c return a scalar
     // ktime_t or time64_t in DX:AX. The high word can be the only word
     // read, or be forwarded immediately as part of the next argument.
-    if (Name == "get_jiffies_64" || Name == "ktime_get" ||
-        Name == "ktime_get_raw" || Name == "ktime_get_seconds" ||
-        Name == "ktime_get_real_seconds") {
+    if (Name == "acpi_os_get_timer" || Name == "get_jiffies_64" ||
+        Name == "ktime_get" || Name == "ktime_get_raw" ||
+        Name == "ktime_get_seconds" || Name == "ktime_get_real_seconds") {
       Pair = true;
       return registers({}, RAX, Volatile);
     }
     // __sock_gen_cookie returns u64. resource_alignment returns
     // resource_size_t, a pair only when phys_addr_t is eight bytes.
-    if (Name == "__delayacct_blkio_ticks" || Name == "__percpu_counter_sum" ||
-        Name == "rtc_tm_to_time64" || Name == "ktime_get_with_offset" ||
+    if (Name == "stable_page_flags" || Name == "__delayacct_blkio_ticks" ||
+        Name == "__percpu_counter_sum" || Name == "rtc_tm_to_time64" ||
+        Name == "ktime_get_with_offset" ||
         Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
+    }
+    // kernel/time/namespace.c: clockid, both halves of ktime_t, then
+    // the offsets pointer. Only the returned duration is in DX:AX.
+    if (Name == "do_timens_ktime_to_host") {
+      Pair = true;
+      return fourRegparmWords();
+    }
+    // net/core/secure_seq.c forwards SipHash's full 64-bit result.
+    // Record the inputs too: a selected definition can have no callers
+    // to establish demand for the high half.
+    if (Name == "secure_ipv4_port_ephemeral" ||
+        Name == "secure_ipv6_port_ephemeral") {
+      Pair = true;
+      auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
+      Call.Arguments.Parameters.back().Bytes = 2;
+      return Call;
+    }
+    if (Name == "__siphash_aligned" || Name == "__siphash_unaligned") {
+      Pair = true;
+      return registers({RAX, RDX, RCX}, RAX, Volatile);
     }
     // kernel/time/time.c: u64 conversions consume and produce EDX:EAX.
     // Do not conflate these with conversions returning unsigned long.
@@ -759,9 +786,45 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     if (nullaryWordResult(Name))
       return registers({}, RAX, Volatile);
+    // ACPICA's path and resource walkers take three register arguments
+    // and a stacked flag or context, not a fourth register in EBX.
+    if (Name == "acpi_ns_build_normalized_path" ||
+        Name == "acpi_walk_resources") {
+      auto Call = fourRegparmWords();
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // The pathname wrapper receives no_trailing in DL and forwards it
+    // as the fourth word of both path-builder calls. It is an argument
+    // of the wrapper, not ambient machine state.
+    if (Name == "acpi_ns_get_normalized_pathname") {
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      Call.Arguments.Parameters.back().Bytes = 1;
+      Call.BindDefinition = true;
+      return Call;
+    }
     // drivers/base/devres.c: dev, release, match, match_data.
     if (Name == "devres_release")
       return fourRegparmWords();
+    // SETcc only defines the low byte. A subsequent MOV of its full
+    // register into EAX does not make the old high bytes parameters.
+    if (Name == "kprobe_disarmed" || Name == "bpf_helper_changes_pkt_data" ||
+        Name == "acpi_dev_ready_for_enumeration" ||
+        Name == "tick_check_replacement" || Name == "pm_wakeup_pending") {
+      auto Call = Name == "pm_wakeup_pending" ? registers({}, RAX, Volatile)
+                  : Name == "tick_check_replacement"
+                      ? registers({RAX, RDX}, RAX, Volatile)
+                      : registers({RAX}, RAX, Volatile);
+      Call.ResultBytes = 1;
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // lib/vsprintf.c: a format cursor and a printf_spec pointer.
+    if (Name == "format_decode") {
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      Call.BindDefinition = true;
+      return Call;
+    }
     if (auto Count = x86LinuxVoidParameters(Name, Image.Arch)) {
       if (*Count > 2) {
         const auto Params = stackedVoidParameters(Name, Image.Arch);
@@ -806,6 +869,9 @@ bool i386LinuxPairResult(llvm::StringRef Name, bool WidePhysical) {
          llvm::StringSwitch<bool>(Name)
              .Cases({"memparse", "simple_strtoull", "div64_u64"}, true)
              .Cases({"prb_next_seq", "pvclock_clocksource_read"}, true)
+             .Cases({"siphash_1u64", "siphash_2u64", "siphash_3u64",
+                     "siphash_4u64", "siphash_1u32", "siphash_3u32"},
+                    true)
              .Default(false);
 }
 // PV_CALLEE_SAVE_REGS_THUNK saves the caller-saved integer registers

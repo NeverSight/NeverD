@@ -6485,6 +6485,53 @@ int main(void) {
     compileAndRun(Source, Level);
 }
 
+// The last conditional in a braced arm can fall through to a shared
+// destination. Closing the braces must not send it to the other arm.
+TEST(LLVMCValues, ConditionalExitKeepsItsSharedFallthrough) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+define i32 @measure(i32 %n) {
+  ret i32 %n
+}
+define i32 @classify(i32 %n) {
+entry:
+  %later = icmp ugt i32 %n, 41
+  br i1 %later, label %special, label %pair
+pair:
+  %hit = icmp ugt i32 %n, 39
+  br i1 %hit, label %accept, label %small
+small:
+  %value = call i32 @measure(i32 %n)
+  %miss = icmp ugt i32 %value, 1
+  br i1 %miss, label %reject, label %accept
+accept:
+  ret i32 1
+reject:
+  ret i32 0
+special:
+  %extra = icmp eq i32 %n, 50
+  br i1 %extra, label %accept, label %reject
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"(
+int main(void) {
+  for (unsigned n = 0; n < 64; ++n)
+    if (classify(n) != (n <= 1 || n == 40 || n == 41 || n == 50))
+      return 1;
+  return 0;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 // Store forwarding proves that each frame read below reads one stored value
 // and drops the frame's stores. A read the writer also names as a frame slot
 // printed that slot, which no statement assigned since its store was

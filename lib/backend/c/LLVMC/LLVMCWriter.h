@@ -1316,9 +1316,13 @@ public:
   std::set<const llvm::AllocaInst *> JoinCallArgAllocas;
   std::map<const llvm::AllocaInst *, std::set<const llvm::BasicBlock *>>
       JoinArmBlocks;
-  /// The blocks a conditional prints inside its braces while it prints
-  /// them; no other block prints next to one of them.
-  const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *BracedRegion = nullptr;
+  /// Blocks printed inside the current braces, and the destination of
+  /// a skip that may need an explicit goto immediately after them.
+  struct BracedLayout {
+    const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *Blocks = nullptr;
+    const llvm::BasicBlock *Skip = nullptr;
+  };
+  BracedLayout BracedRegion;
   /// Assign-and-branch arms already printed inside a conditional.
   std::set<const llvm::BasicBlock *> FoldedJoinArms;
   /// Single-predecessor else bodies printed at the branch so their later

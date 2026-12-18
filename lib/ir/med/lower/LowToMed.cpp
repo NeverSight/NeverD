@@ -2288,14 +2288,14 @@ MedFunc LowToMedConverter::convertFunction(
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
       }
-      // A store of a buffer size can coincide with a per-CPU symbol
-      // just like a field displacement. Do not rebase the payload.
+      // A stored scalar can coincide with a per-CPU symbol. This also
+      // applies to a PUSH of a flag below the usual global threshold:
+      // another use can materialize the template at offset zero.
       if (MOp.Opcode == NdOp::STORE && LinuxCalls && Image &&
           SourceReturnProjectionEnabled) {
         auto &Value = MOp.Inputs[1];
         if (Value.isConst() &&
             Value.Provenance == ConstantAddressProvenance::Unknown &&
-            Value.ConstVal >= limits::kMinGlobalDataAddr &&
             isLinkedPerCpuOffset(*Image, Value.ConstVal))
           Value.Provenance = ConstantAddressProvenance::Scalar;
       }
@@ -3254,6 +3254,46 @@ MedFunc LowToMedConverter::convertFunction(
           [&](unsigned Even) {
             return ndVarToMedVar(NdVar::reg(mipsreg::w(Even), 8));
           });
+
+    // A selected definition must agree with the fixed void or zero-argument
+    // contract used at its callers. A stack reservation made with PUSH
+    // is not an additional C parameter. For a boolean result observe
+    // AL before subregister repair: MOV EAX, ECX after SETcc CL needs
+    // a slice of the reaching EAX, not a distinct live-in AL.
+    if (LinuxCalls && SourceReturnProjectionEnabled && !BoundEntry &&
+        !Func.SourceTypeHint &&
+        (!SourceEntryTypeHints ||
+         !SourceEntryTypeHints->contains(Func.Entry)) &&
+        (!UserPrototypeCallees ||
+         !UserPrototypeCallees->contains(Func.Entry))) {
+      auto It = LinuxCalls->Direct.find(Func.Entry);
+      if (It != LinuxCalls->Direct.end() &&
+          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+           It->second.BindDefinition ||
+           It->second.UserStore != X86LinuxCall::Store::None)) {
+        const auto &ABI = It->second;
+        BoundEntry = &ABI.Arguments;
+        if (!ABI.Result || ABI.ResultBytes == 1 ||
+            ABI.UserStore != X86LinuxCall::Store::None)
+          for (auto &Block : Func.Blocks)
+            for (auto &Op : Block.Ops) {
+              if (Op.Opcode != NdOp::RETURN)
+                continue;
+              if (!ABI.Result)
+                Op.NumInputs = 0;
+              else if (ABI.UserStore != X86LinuxCall::Store::None) {
+                Op.NumInputs = 0;
+                Op.addInput(
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
+              } else if (Op.NumInputs == 1 &&
+                         Op.Inputs[0].Kind == MedVar::Reg &&
+                         Op.Inputs[0].RegOff == *ABI.Result &&
+                         Op.Inputs[0].Size == 4)
+                Op.Inputs[0] =
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
+            }
+      }
+    }
     fixupSubRegisters(Func);
     debugVerifyMedFunc(Func, "fixupSubRegisters");
 
@@ -3354,44 +3394,6 @@ MedFunc LowToMedConverter::convertFunction(
           if (Op.Opcode == NdOp::RETURN)
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
-    // A selected definition must agree with the fixed void or zero-argument
-    // contract used at its callers. A stack reservation made with PUSH
-    // is not an additional C parameter. For a boolean result observe
-    // AL before SSA, not the incoming high bytes retained by SETcc.
-    if (LinuxCalls && SourceReturnProjectionEnabled && !BoundEntry &&
-        !Func.SourceTypeHint &&
-        (!SourceEntryTypeHints ||
-         !SourceEntryTypeHints->contains(Func.Entry)) &&
-        (!UserPrototypeCallees ||
-         !UserPrototypeCallees->contains(Func.Entry))) {
-      auto It = LinuxCalls->Direct.find(Func.Entry);
-      if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
-           It->second.BindDefinition ||
-           It->second.UserStore != X86LinuxCall::Store::None)) {
-        const auto &ABI = It->second;
-        BoundEntry = &ABI.Arguments;
-        if (!ABI.Result || ABI.ResultBytes == 1 ||
-            ABI.UserStore != X86LinuxCall::Store::None)
-          for (auto &Block : Func.Blocks)
-            for (auto &Op : Block.Ops) {
-              if (Op.Opcode != NdOp::RETURN)
-                continue;
-              if (!ABI.Result)
-                Op.NumInputs = 0;
-              else if (ABI.UserStore != X86LinuxCall::Store::None) {
-                Op.NumInputs = 0;
-                Op.addInput(
-                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
-              } else if (Op.NumInputs == 1 &&
-                         Op.Inputs[0].Kind == MedVar::Reg &&
-                         Op.Inputs[0].RegOff == *ABI.Result &&
-                         Op.Inputs[0].Size == 4)
-                Op.Inputs[0] =
-                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
-            }
-      }
-    }
     buildSsa(Func, UnwindEvidence);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);

@@ -37,6 +37,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -874,13 +875,29 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
       Convention && (Convention->ArgumentsFromCallSetup ||
                      (Convention->StackArgumentSummary &&
                       Convention->PositionalArgumentSlots));
-  const bool HasIndirectCalls =
-      llvm::any_of(Result.MedFuncs, [](const auto &F) {
-        return llvm::any_of(F.Blocks, [](const auto &B) {
-          return llvm::any_of(B.Ops, [](const auto &Op) {
-            return Op.Opcode == NdOp::INDIR_CALL;
-          });
-        });
+  // A direct call after split pushes needs the same MedIR stack PHI
+  // whether or not another selected function contains an indirect call.
+  const bool KernelStack = !SetupArguments && Img.Arch == Arch::X64 &&
+                           Img.isELF() && isLinuxKernelTypeImage(Img);
+  const auto StackPointer = getTargetRegInfo(Img.Arch).StackPointer;
+  const bool NeedsCallSetup =
+      !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
+        bool Direct = false, JoinedSP = false;
+        for (const auto &B : F.Blocks) {
+          if (KernelStack && !JoinedSP && B.Preds.size() > 1)
+            JoinedSP = llvm::any_of(B.Phis, [&](const auto &Phi) {
+              return Phi.Output.Kind == MedVar::Reg &&
+                     Phi.Output.RegOff == StackPointer;
+            });
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INDIR_CALL)
+              return true;
+            Direct |= Op.Opcode == NdOp::CALL;
+          }
+          if (Direct && JoinedSP)
+            return true;
+        }
+        return false;
       });
   // Before Go's internal ABI a call passes its arguments on the stack, as
   // call recovery reads them (MedFunc::StackArgumentsOnly) and the HighIR
@@ -903,7 +920,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
                   });
                 });
               })));
-  if (SetupArguments || HasIndirectCalls || GoArguments) {
+  if (SetupArguments || NeedsCallSetup || GoArguments) {
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true);

@@ -10676,7 +10676,10 @@ a string as the runtime prints one, and ends the process with status 2.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the
-function (`joinPrintsNext`, `BracedRegion`).
+function (`joinPrintsNext`, `BracedRegion`). A forward skip can emit a
+`goto` immediately after the closing brace. Track its target with the
+region so a conditional exit to a different shared block keeps its own
+transfer. Nested regions restore the enclosing layout when they close.
 
 AArch64 hands a callee the storage of a result it returns in memory in X8,
 the indirect result location register, which C passes only for a record wider
@@ -18412,7 +18415,15 @@ consecutive stack words, even when only its middle field is read. On
 i386, a `tnum` occupies four stack words; a sequence writer takes both
 halves of its 64-bit argument on the stack after EAX and EDX. Recover
 the values from the outgoing area after copies, not from a spare argument
-register. Do not infer this layout from a gap in a register read set.
+register. For `tnum_subreg`, EAX points to the result and the complete
+input record follows on the stack even though only its first and third
+words are read. Do not infer this layout from a gap in a register read set.
+
+In i386 ACPICA, `acpi_ns_get_normalized_pathname` receives `no_trailing`
+in DL and forwards it as the fourth, stacked word of both calls to
+`acpi_ns_build_normalized_path`. Keep the byte parameter at the wrapper
+boundary: reading an ambient EDX in its definition would let selected
+callers omit the flag.
 
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
@@ -18423,7 +18434,13 @@ A restored low word must have the original EAX parameter's SSA identity;
 the high word must survive all predecessors. A weak PCI device mapping
 that returns its input unchanged still consumes EAX. Bind PCI size and
 alignment results as pairs only with evidence of wide physical addresses;
-a pointer or an `unsigned long` is still one word.
+a pointer or an `unsigned long` is still one word. The i386 time namespace
+conversion takes a clock ID in EAX, a duration in EDX and ECX, and the
+offsets pointer on the stack. Its result is a new EDX:EAX pair.
+
+For a declared byte predicate, narrow the return read before subregister
+repair. In `setne cl; mov eax, ecx; ret`, AL comes from the new EAX.
+It is neither an independent live-in nor a use of ECX's upper bytes.
 
 An adjacent spill and reload of the same receiver around a unary
 register-only observer can preserve a path through a join. For a caller
@@ -18553,6 +18570,11 @@ On i386 a printed long or size_t occupies one word; a long long does not.
 A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
 only if the format alternatives agree on that argument, and resolve it
 like a fixed pointer rather than printing a linked address as an int.
+Copying a full pointer register also copies its bounded set of format
+alternatives. Arithmetic still requires a single known value.
+LLVMC can spell a linked string on the incoming edge of a full-width
+merge used only as a verified format. A PHI's own backedge does not
+observe the address; a second consumer does.
 For an LLVM register slot initialized with unknown entry state, a full
 integer write can also define a narrower read at the same address. It
 must dominate every read; a partial write, escaping slot, volatile access
@@ -18570,8 +18592,12 @@ This does not reclassify saves outside the prefix. The prefix remains
 typed when later arguments spill to the stack. The amd64 binding uses
 the callee-entry stack offsets from the same ABI layout as the registers.
 A fixed, register-only call does not consume a caller spill. At an i386
-join, an ESP PHI can bind stack slots on its individual incoming edges
-without assuming equal absolute depths. Every path must supply the slot.
+join or a fixed direct amd64 kernel call with a stack tail, a stack
+pointer PHI can bind stack slots on its individual incoming edges without
+assuming equal absolute depths. Every path must supply the complete slot.
+The proof does not depend on selecting an unrelated indirect caller.
+Even small pushed flags remain scalar when a zero-based per-CPU
+template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
 register live-ins from the one-time preheader, not from the backedge. On both

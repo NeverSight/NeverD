@@ -1768,10 +1768,19 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     }
     return Bytes;
   };
+  // A bound i386 entry can explicitly return AL on every exit. A copy
+  // transporting the predicate in EAX is not a four-byte result. Look
+  // at the RETURN operands, never just the last partial register write.
+  bool AllByteResults = TheArch == Arch::X86 && Func.ExactRegisterParameters &&
+                        !Func.SourceTypeHint;
+  bool SawReturn = false;
   for (const auto &Blk : Func.Blocks) {
     for (auto Rit = Blk.Ops.rbegin(); Rit != Blk.Ops.rend(); ++Rit) {
       if (Rit->Opcode != NdOp::RETURN)
         continue;
+      SawReturn = true;
+      AllByteResults =
+          AllByteResults && Rit->NumInputs == 1 && Rit->Inputs[0].Size == 1;
 
       // Pick the *widest* non-SUBBYTES write to the integer return register,
       // not the first one in reverse order.  A trailing narrow sub-register
@@ -2004,6 +2013,10 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     }
   }
 
+  if (AllByteResults && SawReturn) {
+    DefinedReturnBytes = 1;
+    return NdType::makeInt(1, false);
+  }
   if (AllVMXReturns && AnyVMXReturn && !BestIntPhiWidth &&
       !WidestReturnedBytes) {
     DefinedReturnBytes = ppc::VectorBytes;

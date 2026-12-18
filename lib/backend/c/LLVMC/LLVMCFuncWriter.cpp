@@ -6340,15 +6340,18 @@ bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
     return nullptr;
   };
   // Inside a conditional's braces only that region's blocks print, in
-  // function order, so the next of them follows a block of the region. After
-  // the last, the braces close, and what follows them follows in the
-  // function's order.
-  if (BracedRegion && BracedRegion->contains(From))
+  // function order. At the end of a skip region a goto can follow the
+  // closing brace. A different successor needs its own transfer even if
+  // it is adjacent to the last block in LLVM's layout.
+  if (BracedRegion.Blocks && BracedRegion.Blocks->contains(From)) {
     if (const llvm::BasicBlock *Next =
             NextPrinted([&](const llvm::BasicBlock *BB) {
-              return BracedRegion->contains(BB);
+              return BracedRegion.Blocks->contains(BB);
             }))
       return Next == Printed;
+    if (BracedRegion.Skip && BracedRegion.Skip != Printed)
+      return false;
+  }
   return NextPrinted([](const llvm::BasicBlock *) { return true; }) == Printed;
 }
 
