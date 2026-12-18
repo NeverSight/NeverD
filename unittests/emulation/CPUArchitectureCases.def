@@ -57,6 +57,7 @@ NEVERD_CPU_TEST_VALUE(Remaps, 16)
 #endif
 #ifdef NEVERD_CPU_TEST_TEXT
 NEVERD_CPU_TEST_TEXT(RequireNative, "NEVERD_REQUIRE_AARCH64_HARDWARE")
+NEVERD_CPU_TEST_TEXT(RequireWhp, "NEVERD_REQUIRE_NATIVE_WHP")
 #endif
 #ifdef NEVERD_CPU_TEST_CP_REGISTER
 // A standalone Unicorn machine starts at EL3; model the upper-level state
