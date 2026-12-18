@@ -64,9 +64,10 @@ protected:
 
   // A relocated MinGW GCC can have an empty configured sysroot. Its startup
   // object still identifies the target installation used to link the PE.
-  ::testing::AssertionResult mingwSysroot(std::string &Argument) const {
-    const auto CRT =
-        exec("x86_64-w64-mingw32-gcc", {"-print-file-name=crt2.o"});
+  ::testing::AssertionResult
+  mingwSysroot(std::string &Argument,
+               const char *Compiler = "x86_64-w64-mingw32-gcc") const {
+    const auto CRT = exec(Compiler, {"-print-file-name=crt2.o"});
     if (!CRT.ok())
       return ::testing::AssertionFailure() << CRT.err;
     const fs::path Object(llvm::StringRef(CRT.out).trim().str());
@@ -2845,6 +2846,59 @@ TEST_F(NativePointerRelocationBoundary,
   const RunResult Syntax =
       exec(NEVERD_TEST_CLANG,
            {"--target=x86_64-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
+}
+
+TEST_F(NativePointerRelocationBoundary, AnI386X87ValueConvertsAtEitherSize) {
+  // An x87 value's bits travel in an unsigned _BitInt(80) and compute as a
+  // long double, which i386 MinGW gives 16 and 12 bytes: no
+  // __builtin_bit_cast converts between them there.  They convert through
+  // a union where the value is used, with no helper function.
+  if (!exec("i686-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the i686 MinGW compiler";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot, "i686-w64-mingw32-gcc"));
+  const fs::path Source = tmpFile("x87_value.c");
+  {
+    std::ofstream Out(Source);
+    ASSERT_TRUE(Out);
+    Out << "__attribute__((noinline)) long double twice(const long double "
+           "*p) {\n"
+           "  return *p * 2;\n"
+           "}\n"
+           "__attribute__((noinline)) void store(long double *p, long double "
+           "v) {\n"
+           "  *p = v + 1;\n"
+           "}\n"
+           "int main(int argc, char **argv) {\n"
+           "  long double x = argc, y;\n"
+           "  store(&y, twice(&x));\n"
+           "  return (int)y;\n"
+           "}\n";
+  }
+  const fs::path Program = tmpFile("x87_value.exe");
+  const RunResult Built = exec(
+      "i686-w64-mingw32-gcc", {"-O2", "-o", Program.string(), Source.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const fs::path CFile = tmpFile("x87_value_decompiled.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Program.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  EXPECT_NE(Text.find("}).value"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_bit_cast(long double"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("__builtin_bit_cast(unsigned _BitInt(80)"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd_x87_value"), std::string::npos) << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=i686-w64-mingw32", Sysroot, "-fms-extensions",
             "-fsyntax-only", "-w", CFile.string()});
   EXPECT_TRUE(Syntax.ok()) << Syntax.err;
 }

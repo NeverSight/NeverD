@@ -10103,15 +10103,29 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         Src.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (const auto Member = floatAlternative(*Src.Operands[0], *E.Type))
         return *Member;
-    // An x87 value's 80 bits are the low ten bytes of a `long double`, whose
-    // size the unit asserts is that of the `unsigned _BitInt(80)` carrying
-    // them; the bytes past them are padding to both.
-    if (isX87Value(E))
-      return "__builtin_bit_cast(long double, (unsigned _BitInt(80))(" +
-             exprStr(Src) + "))";
-    if (isX87Value(Src))
-      return "__builtin_bit_cast(unsigned _BitInt(80), (long double)(" +
-             exprStr(Src) + "))";
+    // An x87 value's 80 bits are the low ten bytes of a `long double` and
+    // of the `unsigned _BitInt(80)` carrying them; the bytes past them are
+    // padding to both, which every x86-64 ABI gives 16 bytes, so one
+    // __builtin_bit_cast converts either way.  The i386 ABIs disagree, 12
+    // and 12 bytes on Linux, 12 and 16 on MinGW, 16 and 12 on Darwin, so
+    // there the bytes convert through a union where the value is used.
+    if (isX87Value(E) || isX87Value(Src)) {
+      const bool ToValue = isX87Value(E);
+      const std::string Operand =
+          (ToValue ? "(unsigned _BitInt(80))(" : "(long double)(") +
+          exprStr(Src) + ")";
+      if (Opts.TheArch != Arch::X86)
+        return (ToValue ? "__builtin_bit_cast(long double, "
+                        : "__builtin_bit_cast(unsigned _BitInt(80), ") +
+               Operand + ")";
+      // Set through the first member, read through the second.
+      const char *Union =
+          ToValue ? "((union { unsigned _BitInt(80) bits; long double value; "
+                    "}){"
+                  : "((union { long double value; unsigned _BitInt(80) bits; "
+                    "}){";
+      return Union + Operand + (ToValue ? "}).value" : "}).bits");
+    }
     // The explicit source cast prevents integer promotions (or an unsuffixed
     // constant) from changing the operand's byte width inside the builtin.
     return "__builtin_bit_cast(" + typeToC(E.Type) + ", (" + typeToC(Src.Type) +
