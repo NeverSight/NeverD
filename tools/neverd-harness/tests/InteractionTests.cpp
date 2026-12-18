@@ -1093,10 +1093,14 @@ private slots:
         server.respond(1, protocol, "First line");
       else if (outcome == "busy")
         server.sendJson(1, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
-      else if (outcome == "suffix")
-        server.cutOff(1, protocol, "\nSecond");
-      else
-        server.cutOff(1, protocol, "First line\nSecond");
+      else {
+        const QString draft = "First line\nSecond";
+        server.cutOff(1, protocol, outcome == "suffix" ? "\nSecond" : draft);
+        QTRY_COMPARE(server.Requests.size(), 3);
+        QVERIFY(!server.Requests[2].contains("tools"));
+        // A third response with no new prose must not restart the loop.
+        server.cutOff(2, protocol, draft);
+      }
       QTRY_VERIFY(!workspace.running());
       const auto reply = workspace.messages().last().toMap();
       QCOMPARE(reply["status"].toString(), outcome == "cancel" ? "cancelled"
@@ -1106,13 +1110,14 @@ private slots:
       if (outcome == "cut" || outcome == "suffix")
         QVERIFY(reply["text"].toString().startsWith("First line\nSecond"));
     }
-    QCOMPARE(server.Requests.size(), 2);
+    const int attempts = outcome == "cut" || outcome == "suffix" ? 3 : 2;
+    QCOMPARE(server.Requests.size(), attempts);
     if (outcome == "cut" || outcome == "suffix" || outcome == "busy" ||
         outcome == "echo") {
       workspace.setDraft("Continue from the last line");
       QVERIFY(workspace.sendRequest(""));
-      QTRY_COMPARE(server.Requests.size(), 3);
-      const auto input = server.Requests[2]["input"].toArray();
+      QTRY_COMPARE(server.Requests.size(), attempts + 1);
+      const auto input = server.Requests[attempts]["input"].toArray();
       QCOMPARE(input.size(), server.Requests[0]["input"].toArray().size() + 2);
       const auto partial = input.at(input.size() - 2).toObject();
       const auto body = partial["content"].toString();
@@ -1126,7 +1131,7 @@ private slots:
       QVERIFY(!wire.contains("private-draft"));
       QVERIFY(!wire.contains("Continue exactly"));
       QVERIFY(!wire.contains("HTTP 503"));
-      server.respond(2, protocol, "Last line.");
+      server.respond(attempts, protocol, "Last line.");
       QTRY_VERIFY(!workspace.running());
     }
     QVERIFY(workspace.prepareClose());

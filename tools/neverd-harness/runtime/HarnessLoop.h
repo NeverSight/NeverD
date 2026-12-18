@@ -146,6 +146,7 @@ private:
   void rejectInput(const QString &reason = {});
   QJsonArray continuationInput(const QString &instructions) const;
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
+  bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
   void sendTurn(const QString &instructions, const QJsonArray &input,
                 const QJsonArray &tools, const QJsonObject &estimate);
@@ -197,6 +198,7 @@ private:
   QByteArray ChatBase;
   QString PrefixArm, PreviousChatInput, ChatInput;
   QString ContinuationPrefix;
+  int TextFollowups = 0;
   qsizetype MatchingLength = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool RebuiltThinkingReply = false;

@@ -31,6 +31,17 @@ bool textMessageBlock(const QJsonObject &block) {
   const auto type = block["type"].toString();
   return type == "text" || type == "thinking" || type == "redacted_thinking";
 }
+// Only explicit service failures are interruptions. An HTTP 200 stream
+// can also end with a refusal or an authentication error.
+bool serviceInterruption(ModelProtocol protocol, const QJsonObject &error) {
+  const auto code = error["code"];
+  const auto type = error["type"];
+  if (protocol == ModelProtocol::Messages && type == "overloaded_error")
+    return code.isUndefined() || code == type;
+  return code == "server_error" &&
+         (type.isUndefined() || type == "server_error" ||
+          (protocol == ModelProtocol::Responses && type == "error"));
+}
 bool textResponseItem(const QJsonObject &item) {
   if (item["type"] == "reasoning")
     return true;
@@ -273,12 +284,7 @@ bool ProviderCodec::event(const QByteArray &data,
     Final = obj;
     const auto error = obj["error"].toObject();
     Error = error["message"].toString("Model returned an error.");
-    // An explicit server interruption can end a successful HTTP stream.
-    // Do not treat an arbitrary error (especially a refusal) as a cutoff.
-    InterruptedChat =
-        Protocol == ModelProtocol::ChatCompletions &&
-        error["code"] == "server_error" &&
-        (!error.contains("type") || error["type"] == "server_error");
+    InterruptedChat = serviceInterruption(Protocol, error);
     ProviderFailed = true;
     return false;
   }
@@ -313,14 +319,18 @@ bool ProviderCodec::event(const QByteArray &data,
           Final["incomplete_details"].toObject()["reason"].toString();
       if (type == "response.incomplete")
         StopReason = reason;
-      else
+      else {
         ProviderFailed = true;
+        InterruptedChat =
+            serviceInterruption(Protocol, Final["error"].toObject());
+      }
       Error = Final["error"].toObject()["message"].toString(
           "Model response incomplete (" + reason +
           "); no tool calls were executed.");
     } else if (type == "error") {
       Final["error"] = obj;
       Error = obj["message"].toString("Model stream error.");
+      InterruptedChat = serviceInterruption(Protocol, obj);
       ProviderFailed = true;
     }
   } else if (Protocol == ModelProtocol::ChatCompletions) {
@@ -448,13 +458,8 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
-    if (InterruptedChat && plainTextStream()) {
-      r.Interrupted = ModelTurn::Interruption::Stream;
-      r.UnfinishedTextStream = true;
-      r.UsageIncomplete = true;
-    }
     r.Output = Final["output"].toArray();
-    r.TextOnly = r.OutputLimited && !NonTextOutput;
+    r.TextOnly = (r.OutputLimited || InterruptedChat) && plainTextStream();
     for (const auto &item : r.Output) {
       r.TextOnly &= textResponseItem(item.toObject());
       if (item.toObject()["type"] != "message")
@@ -462,6 +467,12 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
       for (const auto &part : item.toObject()["content"].toArray())
         if (part.toObject()["type"] == "output_text")
           r.Text += part.toObject()["text"].toString();
+    }
+    // The terminal output can contain calls or refusals not seen in deltas.
+    if (InterruptedChat && r.TextOnly) {
+      r.Interrupted = ModelTurn::Interruption::Stream;
+      r.UnfinishedTextStream = true;
+      r.UsageIncomplete = true;
     }
     return r;
   }

@@ -68,22 +68,31 @@ def packet(**data):
     return b"data: " + json.dumps(data).encode() + b"\n\n"
 
 
-def protocol_reply(protocol, text):
+def response_item(text):
+    return dict(type="message", role="assistant", content=[dict(type="output_text", text=text)])
+
+
+def protocol_reply(protocol, text, *, tokens=112, limited=False):
     if protocol == "chat-completions":
+        if limited or tokens != 112:
+            return chat(text, "length" if limited else "stop", native=True, tokens=tokens)
         return stream(text)
     if protocol == "responses":
-        message = dict(
-            type="message", role="assistant", content=[dict(type="output_text", text=text)]
-        )
         usage = dict(
-            input_tokens=112, output_tokens=30, input_tokens_details=dict(cached_tokens=90)
+            input_tokens=tokens, output_tokens=30, input_tokens_details=dict(cached_tokens=90)
         )
+        status = "incomplete" if limited else "completed"
+        response = dict(status=status, output=[response_item(text)], usage=usage)
+        if limited:
+            response["incomplete_details"] = dict(reason="max_output_tokens")
         return packet(type="response.output_text.delta", delta=text) + packet(
-            type="response.completed",
-            response=dict(status="completed", output=[message], usage=usage),
+            type="response." + status, response=response
         )
     usage = dict(
-        input_tokens=20, cache_creation_input_tokens=2, cache_read_input_tokens=90, output_tokens=0
+        input_tokens=tokens - 92,
+        cache_creation_input_tokens=2,
+        cache_read_input_tokens=90,
+        output_tokens=0,
     )
     return b"".join(
         [
@@ -96,7 +105,7 @@ def protocol_reply(protocol, text):
             packet(type="content_block_stop", index=0),
             packet(
                 type="message_delta",
-                delta=dict(stop_reason="end_turn"),
+                delta=dict(stop_reason="max_tokens" if limited else "end_turn"),
                 usage=dict(output_tokens=30),
             ),
             packet(type="message_stop"),
@@ -474,7 +483,12 @@ def initial():
             counts(c.ask(status="succeeded" if done else "failed"), incomplete=not done)
     for name, plan, status, expected in [
         ("continuation_503", [cut, BUSY], "failed", DRAFT),
-        ("double_length_next", [cut, stream(TAIL, "length")], "interrupted", answer),
+        (
+            "double_length_next",
+            [cut, stream(TAIL, "length"), stream(answer, "length")],
+            "interrupted",
+            answer,
+        ),
         ("continuation_busy_next", [cut, BUSY], "failed", DRAFT),
         ("missing_done_next", [stream(DRAFT, done=False)], "failed", DRAFT),
     ]:
@@ -603,8 +617,18 @@ def reopen_cases():
     cut = chat(a, "length", native=True)
     for side in (False, True):
         for name, plan, status, expected in [
-            ("both_cut", [cut, chat(b, "length", native=True)], "interrupted", a + b),
-            ("503_first_restarted", [BUSY, cut, stream(a + b, "length")], "interrupted", a + b),
+            (
+                "both_cut",
+                [cut, chat(b, "length", native=True), stream(a + b, "length")],
+                "interrupted",
+                a + b,
+            ),
+            (
+                "503_first_restarted",
+                [BUSY, cut, stream(a + b, "length"), stream(a + b, "length")],
+                "interrupted",
+                a + b,
+            ),
             ("busy_suffix", [cut, BUSY], "failed", a),
             ("abrupt_end", [stream(a, done=False)], "failed", a),
             ("echo_abrupt_end", [cut, stream(a + b, done=False)], "failed", a + b),
@@ -676,8 +700,12 @@ def sections():
             reply += frame("", "stop" if mode == "eof" else mode)
             if mode != "eof":
                 reply += b"data: [DONE]\n\n"
-        with case(name, [chat(opening, "length", native=True), reply, chat("OK")]) as c:
-            status = {"length": "interrupted", "eof": "failed"}.get(mode, "succeeded")
+        plan = [chat(opening, "length", native=True), reply]
+        if mode == "length":
+            plan.append(stream(" Done."))
+            expected += " Done."
+        with case(name, plan + [chat("OK")]) as c:
+            status = "failed" if mode == "eof" else "succeeded"
             row = c.ask(status=status)
             assert (
                 row["text"] == expected
@@ -1103,18 +1131,24 @@ def public_replies():
     for side in (False, True):
         for name, reply, status in [
             ("ok", chat(TAIL, native=True), "succeeded"),
-            ("limit", stream(TAIL, "length"), "interrupted"),
+            ("limit", stream(TAIL, "length"), "succeeded"),
             ("aborted", stream(TAIL, "aborted"), "interrupted"),
             ("eof", frame(TAIL), "failed"),
         ]:
-            plan = [chat("", "length", native=True), reply, chat("Next")]
+            plan = [chat("", "length", native=True), reply]
+            if name == "limit":
+                plan.append(stream(" Done."))
+            plan.append(chat("Next"))
             with case(f"short_reply_{name}_{side}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
                 row = c.ask(QUESTION, side, status)
                 assert TAIL in row["text"] and TAIL in c.export(side)
-                assert len(c.requests) == 2 and not c.requests[1].get("tools")
-                assert "shorter reply" in c.last[-1]["content"]
+                assert len(c.requests) == len(plan) - 1 and not c.requests[1].get("tools")
+                assert "shorter reply" in c.requests[1]["messages"][-1]["content"]
+                if name == "limit":
+                    assert row["text"] == TAIL + " Done." and not c.requests[2].get("tools")
+                    assert "Continue exactly" in c.last[-1]["content"]
                 c.reopen()
                 c.ask("Continue", side)
                 assert [m["role"] for m in c.last if m["role"] != "system"] == [
@@ -1124,7 +1158,7 @@ def public_replies():
                 ]
                 assert c.last[-3]["content"] == QUESTION
                 assert c.last[-2]["content"] == (
-                    TAIL if status == "succeeded" else "Unfinished reply:\n" + TAIL
+                    row["text"] if status == "succeeded" else "Unfinished reply:\n" + TAIL
                 )
                 assert "shorter reply" not in str(c.last)
         mixed = chat(TAIL, "length", native=True)
@@ -1324,6 +1358,201 @@ def saved_replies():
 
 
 PROTOCOLS = ("responses", "messages", "chat-completions")
+MORPH_FLASH = "morph-dsv41flash-1214"
+
+
+def length_stop(protocol, text):
+    return protocol_reply(protocol, text, limited=True)
+
+
+def stream_failure(protocol, text="", mode="server"):
+    if protocol == "chat-completions":
+        return frame(text) + service_error()
+    if protocol == "messages":
+        prefix = protocol_reply(protocol, text).split(b'data: {"type": "content_block_stop"')[0]
+        return prefix + packet(
+            type="error", error=dict(type="overloaded_error", message="diagnostic-only")
+        )
+    prefix = packet(type="response.output_text.delta", delta=text) if text else b""
+    error = dict(code="server_error", message="diagnostic-only")
+    if mode == "error":
+        return prefix + packet(type="error", **error)
+    if mode == "conflict":
+        error["type"] = "authentication_error"
+    output = []
+    if mode == "terminal":
+        prefix = b""
+        output.append(response_item(text))
+    if mode == "mixed":
+        output.append(dict(type="function_call", arguments="partial-tool-args"))
+    return prefix + packet(
+        type="response.failed", response=dict(status="failed", error=error, output=output)
+    )
+
+
+def preflight_recovery():
+    for side in (False, True):
+        for p in PROTOCOLS:
+            for kind in ("server", "margin", "payment", "auth"):
+                final = 59800 if kind == "margin" else 49500
+                plan = [protocol_reply(p, "Noted", tokens=n) for n in (18000, 32000, final)]
+                if kind in ("payment", "auth"):
+                    plan.append((402 if kind == "payment" else 401, "diagnostic-only"))
+                    status = "failed"
+                else:
+                    plan.append(stream_failure(p))
+                    status = "interrupted"
+                if kind == "server":
+                    plan.append(protocol_reply(p, TAIL))
+                    status = "succeeded"
+                with case(f"preflight_{p}_{kind}_{side}", plan, protocol=p, model=MORPH_FLASH) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    for prompt in NOTES:
+                        c.ask(prompt, side)
+                    row = c.ask(QUESTION, side, status)
+                    assert not c.requests[3].get("tools")
+                    assert c.context(side)["compactions"] == 0
+                    if kind == "server":
+                        assert (
+                            row["text"] == TAIL and not (c.side if side else c.state)["queuePaused"]
+                        )
+                        assert NOTES[0].rstrip() in str(c.requests[-1])
+                        assert "diagnostic-only" not in str(c.requests[-1])
+                        assert row["turnUsage"]["phases"]["answer"]["requests"] == 1
+                    else:
+                        c.reopen()
+                        state = c.side if side else c.state
+                        assert state["draft"] == QUESTION and state["queuePaused"] == (
+                            status == "failed"
+                        )
+
+
+def interrupted_drafts():
+    for p, mode in [
+        ("responses", k) for k in ("server", "error", "terminal", "mixed", "conflict")
+    ] + [("messages", "server")]:
+        for side in (False, True):
+            for joined in (False, True):
+                plan = ([length_stop(p, DRAFT)] if joined else []) + [
+                    stream_failure(p, TAIL, mode),
+                    protocol_reply(p, "OK"),
+                ]
+                with case(
+                    f"draft_{p}_{mode}_{joined}_{side}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    keep = mode not in ("mixed", "conflict")
+                    row = c.ask(QUESTION, side, "interrupted" if keep else "failed")
+                    expected = (DRAFT if joined else "") + TAIL
+                    if keep:
+                        assert row["text"].startswith(expected) and expected in c.export(side)
+                    c.reopen()
+                    assert len(c.requests) == len(plan) - 1
+                    c.ask("Continue", side)
+                    v = json.dumps(
+                        c.requests[-1].get("input", c.requests[-1].get("messages")),
+                        ensure_ascii=False,
+                    )
+                    assert "diagnostic-only" not in v and "partial-tool-args" not in v
+                    assert (TAIL in v) == keep
+                    if keep:
+                        assert json.dumps("Unfinished reply:\n" + expected, ensure_ascii=False) in v
+
+
+def continued_limits():
+    for p in PROTOCOLS:
+        model = MORPH_FLASH if p == "responses" else "deepseek-v4-pro"
+        for side in (False, True):
+            for kind in ("progress", "restart", "cap", "echo", "blank"):
+                pieces = ["甲，", "乙，", "丙，", "丁。"]
+                plan = [length_stop(p, pieces[0]), length_stop(p, pieces[1])]
+                if kind == "restart":
+                    plan[1] = length_stop(p, pieces[0] + pieces[1])
+                if kind in ("echo", "blank"):
+                    plan.append(length_stop(p, "".join(pieces[:2]) if kind == "echo" else " "))
+                else:
+                    plan.append(length_stop(p, pieces[2]))
+                    plan.append((length_stop if kind == "cap" else protocol_reply)(p, pieces[3]))
+                complete = kind in ("progress", "restart")
+                plan.append(protocol_reply(p, "Next"))
+                with case(f"multi_{p}_{kind}_{side}", plan, protocol=p, model=model) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(QUESTION, side, "succeeded" if complete else "interrupted")
+                    assert len(c.requests) == len(plan) - 1
+                    for i, req in enumerate(c.requests[1:], 1):
+                        assert not req.get("tools") and "fixture-private" not in str(req)
+                        assert "".join(pieces[:i]) in str(req)
+                        assert req.get("max_output_tokens", req.get("max_tokens")) == 4096
+                    expected = "".join(pieces[:2] if kind in ("echo", "blank") else pieces)
+                    assert row["text"].startswith(expected) and c.export(side).count(expected) == 1
+                    c.reopen()
+                    assert len(c.requests) == len(plan) - 1
+                    c.ask("Next?", side)
+                    history = str(c.requests[-1])
+                    assert (
+                        history.count(expected) == 1
+                        and ("Unfinished reply:" in history) != complete
+                    )
+                    assert "Continue exactly" not in history and "fixture-private" not in history
+                    if complete:
+                        assert row["text"] == expected
+                        assert row["turnUsage"]["phases"]["answer"]["requests"] == 4
+
+
+def recovery_edges():
+    for side in (False, True):
+        for p in PROTOCOLS:
+            for blank in ("", " "):
+                plan = [length_stop(p, ""), length_stop(p, blank)]
+                with case(f"length_no_prose_{p}_{side}_{len(blank)}", plan, protocol=p) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(QUESTION, side, "interrupted")
+                    assert not c.requests[1].get("tools")
+                    c.reopen()
+                    assert (c.side if side else c.state)["draft"] == QUESTION
+
+        # A hard preflight failure must never overwrite work typed while waiting.
+        for queued in (False, True):
+            with case(f"preflight_newer_{queued}_{side}", capacity() + ["slow_error:402"]) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                c.submit(QUESTION, side)
+                if queued:
+                    c.submit(RULE, side)
+                else:
+                    c.invoke("side.setDraft" if side else "setDraft", RULE)
+                c.idle(side)
+                c.reopen()
+                state = c.side if side else c.state
+                assert state["queuePaused"] and state["draft"] == ("" if queued else RULE)
+                if queued:
+                    assert [i["text"] for i in state["pendingInputs"]] == [RULE]
+
+        # The answer has its own continuation budget even after an automatic
+        # checkpoint. The checkpoint survives every text-only continuation.
+        p = "responses"
+        plan = [protocol_reply(p, "Noted", tokens=n) for n in (18000, 32000, 49500)]
+        plan += [
+            protocol_reply(p, SUMMARY.replace("BLUE-KITE", "ORANGE-123")),
+            length_stop(p, DRAFT),
+            length_stop(p, TAIL),
+            protocol_reply(p, "."),
+        ]
+        with case(f"post_summary_continue_{side}", plan, protocol=p, model=MORPH_FLASH) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            for note in NOTES:
+                c.ask(note, side)
+            assert c.ask(QUESTION, side)["text"] == DRAFT + TAIL + "."
+            assert c.context(side)["compactions"] == 1
+            for req in c.requests[-2:]:
+                assert "ORANGE-123" in str(req["input"]) and not req.get("tools")
 
 
 def queue_protocols():
@@ -1343,7 +1572,7 @@ def queue_protocols():
         with case(f"stall_after_output_{p}", ["stall:" + p], protocol=p, timeoutSeconds=1) as c:
             row = c.ask(status="interrupted")
             assert row["text"].count(TAIL) == 1 and row["turnUsage"]["incomplete"]
-        for model in ("deepseek-flash", "deepseek/deepseek-v4-pro", "morph-dsv41flash-1214"):
+        for model in ("deepseek-flash", "deepseek/deepseek-v4-pro", MORPH_FLASH):
             with case(
                 f"queue_{p}_{model}", ["wait:" + p], protocol=p, model=model, timeoutSeconds=1
             ) as c:
@@ -1853,7 +2082,7 @@ def preview_charges():
 
 def preview_routes():
     for protocol in PROTOCOLS:
-        for model in ("morph-dsv41flash-1214", "catalog-alias"):
+        for model in (MORPH_FLASH, "catalog-alias"):
             capabilities = {"owned_by": "DeepSeek"} if model == "catalog-alias" else {}
             with case(
                 f"preview_{protocol}_{model}",
@@ -1932,6 +2161,10 @@ if __name__ == "__main__":
         history_branches: 22,
         preview_charges: 20,
         preview_routes: 10,
+        preflight_recovery: 24,
+        interrupted_drafts: 24,
+        continued_limits: 30,
+        recovery_edges: 18,
     }
     parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
     args = parser.parse_args()

@@ -443,6 +443,11 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         turn.Output.first().toObject()["reasoning_content"].isString())
       RebuiltThinkingReply = true;
     if (turn.UnfinishedTextStream && chatReply) {
+      // Some Responses gateways supply the last public part only on
+      // response.failed. Never replace already displayed text on a mismatch.
+      if (turn.TextOnly && turn.Text.startsWith(StreamedText) &&
+          turn.Text.size() > StreamedText.size())
+        appendText(turn.Text.mid(StreamedText.size()));
       complete({}, turn.Error,
                RecoveringOverflow ||
                    turn.Interrupted == ModelTurn::Interruption::Stream,
@@ -560,21 +565,19 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         return;
       }
       if (turn.OutputLimited && !RequestedShorterReply) {
-        // Spend the one retry on the missing text instead of starting over
-        // when the very first answer was plain prose. Never resume a call.
+        // Continue only the public prose of an ordinary chat. Never
+        // resume a call, even if it arrived alongside visible text.
         if (firstChatReply && PendingSteers.isEmpty() && turn.TextOnly &&
             (turn.Text.isEmpty() || turn.Text.startsWith(StreamedText))) {
-          if (turn.Text.size() > StreamedText.size())
-            appendText(turn.Text.mid(StreamedText.size()));
-          if (!StreamedText.trimmed().isEmpty()) {
-            ContinuationPrefix = StreamedText;
-            if (audit({{"kind", "output_limit_continue_text"}}))
-              QTimer::singleShot(0, this, &HarnessLoop::next);
+          if (!turn.Text.trimmed().isEmpty() ||
+              !StreamedText.trimmed().isEmpty()) {
+            if (!continueText(turn))
+              finishOutputLimit(turn.Text, true);
             return;
           }
-          // Reasoning exhausted the allowance before any public prose.
-          // This is still the user's first text answer, but the one
-          // length recovery is spent. Keep its hint out of Current.
+          // Reasoning used the whole allowance. Ask for a shorter reply
+          // once, without adding the temporary instruction to Current.
+          ++TextFollowups;
           AllowTextContinuation = true;
           VisibleTools = {};
         }
@@ -776,6 +779,28 @@ QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
     recent.append(item);
   return recent;
 }
+bool HarnessLoop::continueText(const ModelTurn &turn) {
+  if (TextFollowups >= model_limits::kMaxTextFollowups ||
+      Budget->LimitReached ||
+      (!turn.Text.isEmpty() && !turn.Text.startsWith(StreamedText)))
+    return false;
+  if (turn.Text.size() > StreamedText.size())
+    appendText(turn.Text.mid(StreamedText.size()));
+  // A delta-only cutoff is also a usable draft. Never spend another
+  // request on a replay of the prefix, a heading or whitespace alone.
+  const auto suffix = QStringView(StreamedText)
+                          .mid(replayLength(ContinuationPrefix, StreamedText));
+  if (MatchingLength || suffix.trimmed().isEmpty())
+    return false;
+  ContinuationPrefix += suffix;
+  StreamedText.clear();
+  ++TextFollowups;
+  if (audit(
+          {{"kind", "output_limit_continue_text"}, {"attempt", TextFollowups}}))
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+  return true;
+}
+
 bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   // This request can only supply prose. Do not send its errors or unsolicited
   // calls into the ordinary retry, argument repair or dispatch paths.
@@ -786,6 +811,16 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   if (!turn.Error.isEmpty() && !turn.OutputLimited) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
+  }
+  if (turn.OutputLimited && turn.TextOnly && !RetryingEmpty) {
+    if (continueText(turn))
+      return false;
+    if (ContinuationPrefix.isEmpty() && StreamedText.trimmed().isEmpty() &&
+        turn.Text.trimmed().isEmpty()) {
+      StreamedText.clear();
+      rejectInput(tr("No visible answer. You can resend your question."));
+      return false;
+    }
   }
   const auto skip = replayLength(ContinuationPrefix, turn.Text);
   const auto suffix = QStringView(turn.Text).mid(skip);
@@ -2821,8 +2856,14 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
             .arg(error);
     if (RecoveringOverflow)
       rejectInput(reason);
-    else
+    else {
+      // A hard failure (e.g. HTTP 402) is not permission to send the
+      // answer. Keep the failed status and let the composer restore the
+      // question, unless the user has already typed or queued a new one.
+      if (proactive)
+        RejectedPrompt = Prompt;
       finishModelFailure({}, reason);
+    }
     return;
   }
   CompactRetryReason.clear();
@@ -3397,6 +3438,7 @@ bool HarnessLoop::applySteering() {
     RecoveringOverflow = PublicReply = false;
     RebuiltThinkingReply = false;
     ContinuationPrefix.clear();
+    TextFollowups = 0;
     MatchingLength = 0;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};

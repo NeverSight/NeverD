@@ -5299,9 +5299,18 @@ private slots:
     if (stop != "eof")
       socket->write("data: [DONE]\r\n\r\n");
     socket->disconnectFromHost();
-    QTRY_COMPARE(done.size(), 1);
     const QString expected =
         opening + (deduplicate ? QString{} : repeated) + ending;
+    if (stop == "length") {
+      QVERIFY(server.waitForRequest(2));
+      const auto input = server.Requests[2]["messages"].toArray();
+      QCOMPARE(input.at(input.size() - 2).toObject(),
+               ProviderCodec::message("assistant", expected));
+      auto echo = choice;
+      echo["message"] = ProviderCodec::message("assistant", expected);
+      server.respond(2, {{"choices", QJsonArray{echo}}});
+    }
+    QTRY_COMPARE(done.size(), 1);
     QCOMPARE(live, expected);
     QCOMPARE(loop.status(), stop == "stop"  ? "succeeded"
                             : stop == "eof" ? "failed"
@@ -5315,7 +5324,7 @@ private slots:
              stop == "stop" ? expected : "Unfinished reply:\n" + expected);
     QCOMPARE(group["items"].toArray().last().toObject()["content"].toString(),
              body);
-    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(server.Requests.size(), stop == "length" ? 3 : 2);
   }
   void streamEndsBeforeDone_data() {
     QTest::addColumn<QString>("mode");

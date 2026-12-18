@@ -83,6 +83,9 @@ inline constexpr int kPreflightLimitMs = 30 * 1000;
 // Bound the entire plain reply, including preflight, backoff and continuation.
 // Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
 inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
+// A plain reply may span four output windows. Shortening a reasoning-only
+// first response uses one follow-up too; further requests require new text.
+inline constexpr int kMaxTextFollowups = 3;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;

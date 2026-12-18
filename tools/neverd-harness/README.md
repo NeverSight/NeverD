@@ -1624,15 +1624,20 @@ Completions choices array on this preflight uses the same single correction
 as an invalid checkpoint. If that fails, the original history and last
 committed checkpoint remain intact.
 An empty JSON object, a Chat stream ending with `[DONE]` without a finish
-reason, or an explicit in-stream `server_error` supplies no checkpoint to
-correct. On an optional preflight Harness checks whether it can send the
-original question directly, without another summary request.
+reason, or an explicit in-stream service interruption supplies no checkpoint
+to correct. This includes `server_error` in Chat and Responses (including
+`response.failed`) and `overloaded_error` in Messages. On an optional
+preflight Harness checks whether it can send the original question directly,
+without another summary request.
 Fallback requires a measured baseline, space for the full output and safety
 margin, and a local estimate that fits. Harness does not retry compaction on
 that question. If there is not enough room or the provider then rejects the
 input, the normal draft recovery rules apply. Explicit overflow recovery and
 manual compression never use this fallback. Cancelling, a refused credential,
 an explicit content rejection or a storage failure never starts another answer.
+A hard provider failure such as HTTP 401 or 402 during automatic preflight
+pauses the queue. The unanswered question goes back to the composer for
+manual retry unless a newer draft, attachment or queued input takes priority.
 If the deadline expires before an HTTP status is available, Harness keeps
 the question for manual retry rather than assuming the server accepted it.
 A remaining server cooldown also keeps the draft and shows the wait in seconds.
@@ -1912,35 +1917,39 @@ answer that already showed text as if it were blank. A second empty reply
 leaves the question available for manual retry without overwriting a newer
 draft. Reported usage from both attempts counts.
 
-When the provider reports an output limit, Harness allows one recovery
-request without increasing the configured limit. For an ordinary main or
-side chat with no project objects, workbench attachment or attached context,
-if the first reply contains only public prose and no tool calls, Harness
-asks for just the missing text. A context summary before the reply does
-not consume this opportunity. This request has no tools. It includes recent
-public chat pairs and a text-only checkpoint when they fit, the current
-question, the visible opening and a temporary instruction. It does not copy
+When a plain text reply reaches the output limit, Harness asks for just
+the missing text, without raising the per-request limit. This applies to
+ordinary main and side chats without project objects, attached context,
+workbench attachments or tool calls. If another cutoff adds new public
+text, Harness can continue again, up to three follow-ups in total. A
+context summary before the reply does not use this allowance.
+
+Each follow-up has no tools. It includes the question, the visible draft,
+a temporary instruction and, when they fit, recent public chat pairs
+and a text-only checkpoint. It does not copy
 native reasoning, tool calls or old unclassified turns. A successful
 continuation becomes one assistant message, including in saved history and
 Markdown exports. If the service repeats the entire draft or its final
 Markdown section starting at a complete heading, the repeated opening is
 shown only once. Section matching is exact, including whitespace, and is
 disabled for drafts containing code fences. Ordinary repeated lines and
-partial matches are not trimmed. Both requests count toward usage. Stop
+partial matches are not trimmed. All requests count toward usage. Stop
 cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
-the same one recovery request asks for a shorter text answer instead. It
-uses the same public history, without a partial assistant message. Neither
+the first follow-up asks for a shorter text answer instead. It uses
+the same public history, without a partial assistant message. Neither
 the short-answer instruction nor the continuation instruction becomes a
-user turn in the conversation.
+user turn in the conversation. If thinking exhausts that request too,
+Harness returns the question to the composer instead of retrying indefinitely.
 
-If either recovery hits the limit again or the service is unavailable,
-the next message can pick up from the saved public text, even after reopening
-the chat. This also applies when a plain text stream ends without its final
-event (including an early `[DONE]`), reports an in-stream `server_error`,
+If the allowance runs out, a cutoff makes no progress or the service is
+unavailable, the next message can pick up from the saved public text, even
+after reopening the chat. This also applies when a plain text stream ends
+without its final event, reports an explicit in-stream service interruption,
 times out, disconnects or exceeds a byte limit. Harness labels the saved
-text as unfinished. Failures without usable text do not insert a synthetic
+text as unfinished, including any new public text already displayed during
+a continuation. Failures without usable text do not insert a synthetic
 assistant error into future requests. The transcript still shows the
 interrupted or failed status.
 
