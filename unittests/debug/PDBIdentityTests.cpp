@@ -982,8 +982,18 @@ TEST(PDBIdentityIntegration, FuncLoadIngestsOnlyRequestedPublics) {
   for (const FunctionSym &Function : Seeded)
     EXPECT_NE(Function.Addr, Outer);
 
+  // Lazy public and type lookups must outlive the source sections.
+  ImageOr->Sections = std::vector<Section>();
+  Restricted.Sections = std::vector<Section>();
+  EXPECT_EQ((*ContextOr)->functionName(Outer), (*FullOr)->functionName(Outer));
+  const auto FromWholeImage = (*FullOr)->resolveVariable(Overflow, -0x18);
+  ASSERT_TRUE(FromWholeImage && FromWholeImage->Type);
+  EXPECT_TRUE(isCharArray16(FromWholeImage->Type));
+
   auto Buf = (*ContextOr)->resolveVariable(Overflow, -0x18);
   ASSERT_TRUE(Buf.has_value());
+  ASSERT_TRUE(Buf->Type);
+  EXPECT_EQ(Buf->Type->str(), FromWholeImage->Type->str());
   EXPECT_EQ(Buf->Name, "buf");
 
   auto OuterFn = (*ContextOr)->resolveFunction(Outer);
