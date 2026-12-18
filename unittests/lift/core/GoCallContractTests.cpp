@@ -4580,8 +4580,15 @@ TEST(GoStackABI, AnIndirectCallPassesNothingInARegister) {
   const std::string Method = highCBody(R, T.Img, "main_m");
   EXPECT_NE(Method.find(")(arg0);"), std::string::npos) << Method;
   EXPECT_EQ(Method.find("__builtin_trap"), std::string::npos) << Method;
-  // The goroutine the check read reaches nothing now.
-  EXPECT_EQ(Method.find("neverd_mem_load_fs"), std::string::npos) << Method;
+  // Removing the stack check leaves its FS read observable. The read
+  // must stay at FS:-8 exactly once, without becoming a call argument.
+  const size_t Read = Method.find("neverd_mem_load_fs_i64(");
+  ASSERT_NE(Read, std::string::npos) << Method;
+  EXPECT_EQ(Method.find("neverd_mem_load_fs", Read + 1), std::string::npos)
+      << Method;
+  EXPECT_LT(Method.find("(-8)", Read), Method.find(';', Read)) << Method;
+  EXPECT_LT(Read, Method.find(")(arg0);")) << Method;
+  EXPECT_EQ(Method.find("morestack"), std::string::npos) << Method;
   const std::string FuncValue = highCBody(R, T.Img, "main_n");
   EXPECT_NE(FuncValue.find(")))();"), std::string::npos) << FuncValue;
   EXPECT_EQ(FuncValue.find("__builtin_trap"), std::string::npos) << FuncValue;

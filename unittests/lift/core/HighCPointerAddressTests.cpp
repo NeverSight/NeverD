@@ -27306,7 +27306,7 @@ TEST(LLVMCPointerAddresses, CxxThrowCallPrintsThrowWithoutDebugTrap) {
   EXPECT_EQ(Source.find("__builtin_debugtrap"), std::string::npos) << Source;
 }
 
-TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
+static void checkIfCallReturn(NdMemoryAddressSpace Space) {
   HighFunc Func;
   Func.Name = "gs_like";
   Func.Entry = 0x140001000;
@@ -27350,17 +27350,16 @@ TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
   Copy.Val = parameter(0);
   IfElse.Body.push_back(std::move(Copy));
 
-  MedVar GsTmp;
-  GsTmp.Kind = MedVar::Temp;
-  GsTmp.Id = 52;
-  GsTmp.Size = 8;
-  HighStmt GsLoad;
-  GsLoad.Kind = StmtKind::Assign;
-  GsLoad.Dst = HighExpr::makeVar(GsTmp);
-  GsLoad.Val =
-      HighExpr::makeLoad(parameter(0), NdType::makeInt(8),
-                         NdMemoryOrdering::None, NdMemoryAddressSpace::X86GS);
-  IfElse.Body.push_back(std::move(GsLoad));
+  MedVar LoadResult;
+  LoadResult.Kind = MedVar::Temp;
+  LoadResult.Id = 52;
+  LoadResult.Size = 8;
+  HighStmt Load;
+  Load.Kind = StmtKind::Assign;
+  Load.Dst = HighExpr::makeVar(LoadResult);
+  Load.Val = HighExpr::makeLoad(parameter(0), NdType::makeInt(8),
+                                NdMemoryOrdering::None, Space);
+  IfElse.Body.push_back(std::move(Load));
 
   HighStmt ThenJoin;
   ThenJoin.Kind = StmtKind::Assign;
@@ -27399,7 +27398,27 @@ TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
   EXPECT_EQ(Source.find("return t4"), std::string::npos) << Source;
   // Return folding may eliminate the explicit join. Both source paths still
   // have to return their own defined value, and only one path calls out.
-  compileAndRunCallOrdering(Source + R"(
+  std::string Program = Source;
+  if (Space == NdMemoryAddressSpace::X86GS) {
+    const size_t Read = Source.find("%%gs:");
+    ASSERT_NE(Read, std::string::npos) << Source;
+    EXPECT_EQ(Source.find("%%gs:", Read + 1), std::string::npos) << Source;
+#if defined(__linux__) && defined(__x86_64__)
+    // The unused value does not make a segment read removable. Give the
+    // zero-offset access a real word, then restore GS before the call path.
+    Program += R"(
+#include <asm/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#define TEST_GS 1
+)";
+#else
+    // The ordinary-memory variant exercises both paths on every host.
+    // Executing the segmented variant requires an x86-64 GS base.
+    return;
+#endif
+  }
+  compileAndRunCallOrdering(Program + R"(
 static int calls, bad, result;
 /* The frame handler takes the dispatcher's four integer arguments. */
 int64_t CxxFrameHandler3(int64_t a, int64_t b, int64_t c, int64_t d) {
@@ -27408,7 +27427,17 @@ int64_t CxxFrameHandler3(int64_t a, int64_t b, int64_t c, int64_t d) {
     return result;
 }
 int main(void) {
-    if (gs_like(0, (void *)17, (void *)19, (void *)23) != 1 || calls) return 1;
+#ifdef TEST_GS
+    static int64_t word = 17;
+    uintptr_t saved_gs;
+    if (syscall(SYS_arch_prctl, ARCH_GET_GS, &saved_gs)) return 3;
+    if (syscall(SYS_arch_prctl, ARCH_SET_GS, (uintptr_t)&word)) return 4;
+#endif
+    int64_t zero_result = gs_like(0, (void *)17, (void *)19, (void *)23);
+#ifdef TEST_GS
+    if (syscall(SYS_arch_prctl, ARCH_SET_GS, saved_gs)) return 5;
+#endif
+    if (zero_result != 1 || calls) return 1;
     const int values[] = {0, 1, -71, INT32_MIN, INT32_MAX};
     for (unsigned i = 0; i != sizeof(values) / sizeof(values[0]); ++i) {
         calls = 0;
@@ -27419,6 +27448,14 @@ int main(void) {
     return 0;
 }
 )");
+}
+
+TEST(HighCPointerAddresses, EmptyIfCallReturnDoesNotLeaveUninitOrUnknownArgs) {
+  checkIfCallReturn(NdMemoryAddressSpace::Default);
+}
+
+TEST(HighCPointerAddresses, IfCallReturnPreservesTheUnusedGsRead) {
+  checkIfCallReturn(NdMemoryAddressSpace::X86GS);
 }
 
 TEST(HighCPointerAddresses, Win64MemberCallUsesRewrittenRcxNotSret) {
