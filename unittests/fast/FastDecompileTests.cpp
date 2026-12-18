@@ -467,7 +467,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // One cold value should leave room for every recurring form.
-  constexpr size_t Ways = fast::limits::kX64TemplateWays;
+  // Fill both the primary and the alternate bucket for this key.
+  constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   for (size_t I = 0; I <= Ways; ++I) {
@@ -671,10 +672,38 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
           {0xf3, 0x0f, 0x10, 0x84, 0x24, 4, 1, 0, 0, 0xf3, 0x0f, 0x10, 0x84,
            0x24, 0xfc, 0xfe, 0xff, 0xff, 0xc3});
   // A long store relative to RIP has a different destination at each
-  // site. The displacement is followed by an immediate.
+  // site. Bind the next PC and the signed displacement independently,
+  // checking the entire literal that follows the displacement.
   Compare(Arch::X64, false, {0x48, 0xc7, 5, 4, 1, 0, 0, 7, 0, 0, 0,   0x48,
-                             0xc7, 5,    4, 1, 0, 0, 7, 0, 0, 0, 0xc3},
+                             0xc7, 5,    4, 1, 0, 0, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 5,    4,    1,    0,    0, 7, 0, 0, 0,   0x48,
+           0xc7, 5,    0xfc, 0xfe, 0xff, 0xff, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 5,    4,    1,    0,    0, 7, 0, 0, 0,   0x48,
+           0xc7, 5,    0xfc, 0xfe, 0xff, 0xff, 7, 0, 0, 1, 0xc3},
           false);
+  // Byte and sign-extended immediates must not enter the bound offset.
+  Compare(Arch::X64, false,
+          {0xc6, 0x44, 0x24, 8, 0xff, 0xc6, 0x44, 0x24, 0xf0, 0xff, 0xc3});
+  Compare(Arch::X64, false,
+          {0x83, 0x79, 8, 0xff, 0x83, 0x79, 0xf0, 0xff, 0xc3});
+  Compare(Arch::X64, false, {0x80, 0x79, 8, 0, 0x80, 0x79, 0xf0, 1, 0xc3},
+          false);
+  // A zero displacement has no address addition. Its exact encoding
+  // collides with the packed key for the first instruction.
+  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3});
+  // A displacement classified as an address needs its own lift.
+  Compare(
+      Arch::X64, true,
+      {0x83, 0xb9, 8, 0, 0, 0, 0xff, 0x83, 0xb9, 0, 0x10, 0x40, 0, 0xff, 0xc3},
+      false);
+  Compare(Arch::X64, false,
+          {0x81, 0x79, 4, 5, 0, 0, 0, 0x81, 0x79, 0xf8, 5, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0xf2, 0x0f, 0x2a, 0xc0, 0xf2, 0x0f, 0x2a, 0xc0, 0xc3});
+  Compare(Arch::X64, false, {0x0f, 0x2f, 0xc1, 0x0f, 0x2f, 0xc1, 0xc3});
+  Compare(Arch::X64, false, {0xf3, 0xa4, 0xf3, 0xa4, 0xc3});
   // A short segment tail has no readable bytes beyond the return.
   Compare(Arch::X64, false, {0x59, 0x59, 0xc3});
   Compare(Arch::X64, false, {0xff, 0xd0, 0xff, 0xd0, 0xc3});
@@ -733,6 +762,17 @@ TEST(FastDecompile, ShortLookupDoesNotCompleteATruncatedOperandWithZeroes) {
   EXPECT_TRUE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
   Slot.Tail |= 1u << 24;
   EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
+
+  // With a variable disp32 the entire immediate still has to match.
+  Slot.Field = {4, 0, false, 4};
+  Slot.Mask = UINT64_MAX;
+  const uint64_t Word = Slot.Bytes;
+  Slot.Bytes = 0x000000072484c748ULL;
+  EXPECT_FALSE(Slot.matches(Word, Store, sizeof(Store) - 1, Delta));
+  EXPECT_TRUE(Slot.matches(Word, Store, sizeof(Store), Delta));
+  EXPECT_EQ(Delta, 256);
+  Slot.Bytes |= uint64_t{1} << 56;
+  EXPECT_FALSE(Slot.matches(Word, Store, sizeof(Store), Delta));
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {

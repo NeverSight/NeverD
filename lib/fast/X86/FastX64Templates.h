@@ -44,6 +44,19 @@ constexpr bool hasSingleAddress(uint8_t Opcode) {
          (Opcode < 0x40 && (Opcode & 6) == 2);
 }
 
+// Unprefixed MOV or CMP of a literal to a memory operand. Only these
+// forms can skip a displacement and still have a literal to compare.
+constexpr uint8_t trailingLiteral(uint8_t Opcode, uint8_t ModRM) {
+  if ((ModRM & 0xc0) == 0xc0)
+    return 0;
+  if ((ModRM & 0x38) == 0 && (Opcode & 0xfe) == 0xc6)
+    return Opcode == 0xc6 ? 1 : 4;
+  if ((ModRM & 0x38) == 0x38 &&
+      (Opcode == 0x80 || Opcode == 0x81 || Opcode == 0x83))
+    return Opcode == 0x81 ? 4 : 1;
+  return 0;
+}
+
 } // namespace x86detail
 
 /// One reading uses one decoder configuration and one immutable image.
@@ -57,7 +70,8 @@ public:
   struct Displacement {
     uint8_t Bytes = 0;
     uint8_t Add = 0;
-    bool Relative = false;
+    uint8_t Relative : 1 = false;
+    uint8_t Literal : 7 = 0;
   };
 
   struct Entry {
@@ -81,6 +95,19 @@ public:
 
     llvm::ArrayRef<WalkOp> ops() const { return {Data, Count}; }
 
+    // Pack the bytes on either side of the displacement into the same
+    // word. Both the opcode and the complete literal participate in the
+    // comparison, including literal bytes beyond the first eight bytes.
+    static uint64_t withLiteral(uint64_t Word, const uint8_t *Code,
+                                unsigned Prefix, unsigned Offset,
+                                uint8_t Literal) {
+      const uint64_t Bits =
+          Literal == 1 ? Code[Offset]
+                       : llvm::support::endian::read32le(Code + Offset);
+      return (Word & (UINT64_MAX >> (64 - Prefix * 8))) |
+             (Bits << (Prefix * 8));
+    }
+
     bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
                  int64_t &Delta) const {
       if (!Size || Size > Available)
@@ -88,11 +115,14 @@ public:
       if (Size > sizeof(Word) && !Field.Bytes)
         return Word == Bytes && llvm::support::endian::read32le(
                                     Code + Size - sizeof(Tail)) == Tail;
+      if (Field.Literal)
+        Word = withLiteral(Word, Code, Size - Field.Literal - Field.Bytes,
+                           Size - Field.Literal, Field.Literal);
       if ((Word & Mask) != Bytes)
         return false;
       if (!Field.Bytes)
         return true;
-      const uint8_t *At = Code + Size - Field.Bytes;
+      const uint8_t *At = Code + Size - Field.Literal - Field.Bytes;
       Delta = Field.Bytes == 1
                   ? static_cast<int8_t>(*At)
                   : static_cast<int32_t>(llvm::support::endian::read32le(At));
@@ -289,7 +319,7 @@ public:
     static constexpr auto Widths = [] {
       std::array<uint8_t, 256> Table{};
       for (unsigned Op = 0; Op < Table.size(); ++Op) {
-        if ((Op & 0xf0) == 0x50 || Op == 0x90)
+        if ((Op & 0xf0) == 0x50 || Op == 0x90 || Op == 0xa4)
           Table[Op] = 1;
         else if ((Op & 0xf8) == 0xb8 || Op == 0x81 || Op == 0xc7 ||
                  Op == 0x68 || Op == 0xa9 || (Op < 0x40 && (Op & 7) == 5))
@@ -307,7 +337,21 @@ public:
       return Table;
     }();
     unsigned Bytes = Widths[Opcode];
-    if (Bytes == Address)
+    uint64_t IndexWord = Word;
+    // This only selects a bucket. Publication verifies the decoded
+    // field offsets and the actual address computation before binding.
+    if (const uint8_t Literal = x86detail::trailingLiteral(Opcode, ModRM);
+        Literal && Cache->Wide && ((ModRM & 0xc0) || (ModRM & 7) == 5)) {
+      const unsigned Prefix = 2 + Rex + ((ModRM & 7) == 4);
+      const unsigned Offset = Prefix + ((ModRM & 0xc0) == 0x40 ? 1 : 4);
+      if (Offset + Literal <= Available) {
+        IndexWord = Entry::withLiteral(Word, Code, Prefix, Offset, Literal);
+        Bytes = Prefix + Literal - Rex;
+      }
+    }
+    if (Opcode == 0xf3 && ModRM == 0xa4)
+      Bytes = 2; // REP MOVSB
+    else if (Bytes == Address)
       Bytes = 2 + ((ModRM & 0xc0) != 0xc0 && (ModRM & 7) == 4);
     else if (Bytes == Other) {
       if (!Cache->Wide && (Opcode & 0xf0) == 0x40)
@@ -315,26 +359,35 @@ public:
       else if ((ModRM & 0xc0) == 0x40 || (ModRM & 0xc0) == 0x80)
         Bytes = 3 + ((ModRM & 7) == 4);
     }
-    const uint64_t Key = Word & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
+    const uint64_t Key = IndexWord & (UINT64_MAX >> (64 - 8 * (Bytes + Rex)));
     const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
                            static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
-    const size_t Start =
-        (Mixed >> (32 - Cache->IndexBits)) * limits::kX64TemplateWays;
-    llvm::MutableArrayRef<Entry> Choices(Cache->Entries.get() + Start,
-                                         limits::kX64TemplateWays);
-    Vacant = nullptr;
-    for (Entry &Slot : Choices) {
-      // No reader waits for a lift. Only a published entry can be
-      // inspected, and it stays immutable until every worker has joined.
-      const auto Status = Slot.Status.load(std::memory_order_acquire);
-      if (Status == Entry::Empty) {
-        Vacant = &Slot;
-        break;
+    const auto Probe = [&](uint32_t Hash) -> const Entry * {
+      const size_t Start =
+          (Hash >> (32 - Cache->IndexBits)) * limits::kX64TemplateWays;
+      llvm::MutableArrayRef<Entry> Choices(Cache->Entries.get() + Start,
+                                           limits::kX64TemplateWays);
+      Vacant = nullptr;
+      for (Entry &Slot : Choices) {
+        // No reader waits for a lift. Only a published entry can be
+        // inspected, and it stays immutable until every worker has joined.
+        const auto Status = Slot.Status.load(std::memory_order_acquire);
+        if (Status == Entry::Empty) {
+          Vacant = &Slot;
+          break;
+        }
+        if (Status == Entry::Ready &&
+            Slot.matches(Word, Code, Available, Delta))
+          return &Slot;
       }
-      if (Status == Entry::Ready && Slot.matches(Word, Code, Available, Delta))
-        return &Slot;
-    }
-    return nullptr;
+      return nullptr;
+    };
+    // Once a bucket fills it never empties. Probe a second bucket only
+    // on a full miss, without growing the shared table or moving a lift.
+    const Entry *First = Probe(Mixed);
+    if (First || Vacant || !Cache->Wide)
+      return First;
+    return Probe((Mixed ^ (Mixed >> 16)) * 0xd168aaadu);
   }
 
   void remember(Entry &Slot, uint64_t Word, const uint8_t *Code,
@@ -345,7 +398,7 @@ public:
         Ops.size() > limits::kMaxX64TemplateOps ||
         Calls != (DI.Id == X86_INS_CALL))
       return;
-    bool SSEForm = false;
+    bool Extended = false;
     switch (DI.Id) {
     case X86_INS_NOP:
     case X86_INS_SETA:
@@ -410,8 +463,18 @@ public:
       // Only the 0F 10/11 moves. MOVSD can also name a string operation.
       if (!hasSSEMoveEncoding(Word, Cache->Wide))
         return;
-      SSEForm = true;
+      Extended = true;
       break;
+    case X86_INS_MOVSB:
+    case X86_INS_MOVDQU:
+    case X86_INS_CVTSI2SD:
+    case X86_INS_CVTSI2SS:
+    case X86_INS_CVTSD2SS:
+    case X86_INS_CVTSS2SD:
+    case X86_INS_COMISS:
+    case X86_INS_COMISD:
+    case X86_INS_UCOMISS:
+    case X86_INS_UCOMISD:
     case X86_INS_MOVAPS:
     case X86_INS_MOVAPD:
     case X86_INS_MOVDQA:
@@ -433,13 +496,13 @@ public:
     case X86_INS_XORPD:
       if (!Cache->Wide)
         return;
-      SSEForm = true;
+      Extended = true;
       break;
     default:
       return;
     }
     const Displacement Field =
-        displacement(Word, DI, Ops, Cache->Wide, SSEForm || Calls);
+        displacement(Word, DI, Ops, Cache->Wide, Extended || Calls);
     const unsigned Matched = DI.Size - Field.Bytes;
     // For a variable displacement the mask must still fit the first
     // word. A longer exact instruction uses the tail instead.
@@ -447,7 +510,7 @@ public:
       return;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
-    if (Matched > ShortBytes) {
+    if (Matched > ShortBytes && !Field.Relative) {
       const cs_x86 &X = DI.Raw->detail->x86;
       for (unsigned I = 0; I < X.op_count; ++I) {
         const auto &Op = X.operands[I];
@@ -456,17 +519,17 @@ public:
           return;
       }
     }
-    // SSE guards and floating control operations can have more than two
+    // String moves and floating control operations can have more than two
     // inputs. No retained operand may refer to the publishing walk's arena.
-    if (Intrinsic && !SSEForm)
+    if (Intrinsic && !Extended)
       return;
     size_t Extra = 0;
     for (const WalkOp &Op : Ops) {
       if (Op.Addr != DI.Addr ||
-          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !SSEForm))
+          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !Extended))
         return;
       if (Op.Inputs.More) {
-        if (!SSEForm)
+        if (!Extended)
           return;
         Extra += Op.NumInputs - WalkOp::Operands::Inline;
       }
@@ -478,7 +541,11 @@ public:
     const bool Long = Matched > sizeof(Word);
     const uint64_t Mask =
         Long ? UINT64_MAX : UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
-    const uint64_t Bytes = Word & Mask;
+    const uint64_t Bytes =
+        Field.Literal
+            ? Entry::withLiteral(Word, Code, Matched - Field.Literal,
+                                 DI.Size - Field.Literal, Field.Literal)
+            : Word & Mask;
     const uint32_t Tail = Long ? llvm::support::endian::read32le(
                                      Code + DI.Size - sizeof(Slot.Tail))
                                : 0;
@@ -527,7 +594,8 @@ private:
 
   // Keep register destinations and comparisons separate from memory
   // updates. The latter can build the address twice, once for each access.
-  // Only rebind a trailing displacement with one address addition.
+  // Only rebind a displacement with one address addition. If an immediate
+  // follows it, the decoder must confirm the complete trailing field.
   static Displacement displacement(uint64_t Word, const DecodedInsn &DI,
                                    llvm::ArrayRef<WalkOp> Ops, bool Wide,
                                    bool SingleAddress) {
@@ -535,12 +603,20 @@ private:
     const uint8_t Opcode = Word >> (Rex ? 8 : 0);
     const bool Extend =
         Opcode == 0x0f && (DI.Id == X86_INS_MOVZX || DI.Id == X86_INS_MOVSX);
-    if (!x86detail::hasSingleAddress(Opcode) && !Extend && !SingleAddress)
-      return {};
     const cs_x86 &X = DI.Raw->detail->x86;
+    const uint8_t Literal =
+        Wide && (DI.Id == X86_INS_MOV || DI.Id == X86_INS_CMP)
+            ? x86detail::trailingLiteral(Opcode, X.modrm)
+            : 0;
+    if (!x86detail::hasSingleAddress(Opcode) && !Extend && !SingleAddress &&
+        !Literal)
+      return {};
+    if (Literal && (X.encoding.imm_size != Literal ||
+                    X.encoding.imm_offset + Literal != DI.Size))
+      return {};
     const uint8_t Bytes = X.encoding.disp_size;
-    if (!X.disp || (Bytes != 1 && Bytes != 4) ||
-        X.encoding.disp_offset + Bytes != DI.Size)
+    if (!X.disp || (Bytes != 1 && Bytes != 4) || !X.encoding.disp_offset ||
+        X.encoding.disp_offset + Bytes + Literal != DI.Size)
       return {};
     const bool Relative = (X.modrm & 0xc7) == 5;
     if (Relative) {
@@ -561,7 +637,7 @@ private:
               NdVar::scalar(static_cast<uint64_t>(X.disp), Wide ? 8 : 4)) {
         if (Field.Bytes)
           return {};
-        Field = {Bytes, static_cast<uint8_t>(I), Relative};
+        Field = {Bytes, static_cast<uint8_t>(I), Relative, Literal};
       }
     }
     return Field;
