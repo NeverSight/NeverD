@@ -414,6 +414,16 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
       Result.FunctionAudits.push_back(std::move(Audit));
       continue;
     }
+    // Bytes the Go linker frames its text with hold no function: the build
+    // ID string and the FIPS module's framing (GoModuleInfo::TextFraming).
+    // Their symbols stay for the module data that points at them.
+    if (const auto &Go = Img.ExceptionMetadata.GoModule;
+        Go && std::binary_search(Go->TextFraming.begin(), Go->TextFraming.end(),
+                                 Entry)) {
+      Audit.Disposition = PipelineFunctionDisposition::SkippedRuntimeScaffold;
+      Result.FunctionAudits.push_back(std::move(Audit));
+      continue;
+    }
     // The shared stack-probe contract already owns these calls' effects.
     // Their size register is not an ordinary C argument and the helper stays
     // in the native runtime, like an import veneer. Do not reinterpret its

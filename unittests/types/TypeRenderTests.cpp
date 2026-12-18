@@ -9,6 +9,10 @@
 #include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
+
 #include <gtest/gtest.h>
 
 using namespace neverd::types;
@@ -1335,6 +1339,55 @@ TEST(TypeRender, UnitsSpellReservedTypedefsInExactWidths) {
   EXPECT_TRUE(contains(
       renderType(Library, *Library.find("__darwin_size_t"), in(Language::C)),
       "typedef uint64_t __darwin_size_t;"));
+}
+
+TEST(TypeRender, UnitsSpellMembersACLibraryNamesByMacros) {
+  // glibc's <signal.h> defines sa_handler as the path to a member of a
+  // union its struct sigaction holds, si_addr likewise for siginfo_t, and
+  // <sys/stat.h> st_mtime as a timespec's seconds: a program's record with
+  // a member so named, as Go's runtime.sigactiont, did not compile beside
+  // them.  The unit, which spells each member's whole path, undefines them.
+  TypeLibrary Library(DataModel::LP64);
+  ASSERT_TRUE(parseCTypes("struct sigactiont { unsigned long sa_handler;\n"
+                          "  unsigned long sa_flags; unsigned long sa_mask; "
+                          "};\n"
+                          "struct stamp { long st_mtime; void *si_addr; };\n",
+                          Library)
+                  .ok());
+  RenderOptions Options = in(Language::C);
+  Options.Asserts = true;
+  const EmbeddedC Embedded = renderEmbeddedC(
+      Library, {Library.find("sigactiont"), Library.find("stamp")}, Options);
+  for (const char *Member : {"sa_handler", "st_mtime", "si_addr"}) {
+    const size_t Undefined =
+        Embedded.Text.find("#undef " + std::string(Member) + "\n");
+    ASSERT_NE(Undefined, std::string::npos) << Member << Embedded.Text;
+    EXPECT_LT(Undefined, Embedded.Text.find("struct sigactiont\n"))
+        << Embedded.Text;
+  }
+  EXPECT_EQ(Embedded.Text.find("#undef sa_flags"), std::string::npos)
+      << Embedded.Text;
+#if defined(__linux__)
+  const auto Compiler = llvm::sys::findProgramByName("clang");
+  if (!Compiler)
+    return;
+  llvm::SmallString<128> Source;
+  int Descriptor = -1;
+  ASSERT_FALSE(
+      llvm::sys::fs::createTemporaryFile("members", "c", Descriptor, Source));
+  {
+    llvm::raw_fd_ostream Out(Descriptor, /*shouldClose=*/true);
+    // As a decompiled unit does, which takes the headers' POSIX and GNU
+    // declarations, these macros among them.
+    Out << "#define _GNU_SOURCE 1\n#include <assert.h>\n#include <signal.h>\n"
+           "#include <stddef.h>\n#include <stdint.h>\n#include <sys/stat.h>\n"
+        << Embedded.Text;
+  }
+  const llvm::StringRef Check[] = {*Compiler, "-std=c11", "-fsyntax-only",
+                                   Source};
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(*Compiler, Check), 0) << Embedded.Text;
+  llvm::sys::fs::remove(Source);
+#endif
 }
 
 TEST(TypeRender, NamesThatAreNoIdentifiersCompile) {

@@ -390,6 +390,14 @@ struct GoModuleInfo {
   /// FuncID of every release, which the runtime's recover() looks past for
   /// the deferred call a panic made.  Recorded from Go 1.18 on.
   std::vector<va_t> WrapperEntries;
+  /// Entries the function table lists for places in text that hold no
+  /// function, sorted: the build ID string a non-ELF image starts its text
+  /// with (`go:buildid`, `go.buildid` before Go 1.20) and the byte each of
+  /// `go:textfipsstart` and `go:textfipsend` frames the FIPS module's code
+  /// with (cmd/link).  Their symbols stay, as words of the module data and of
+  /// the FIPS record point at them; no function is lifted there.  Empty
+  /// unless the text base is proven.
+  std::vector<va_t> TextFraming;
   /// Entries of the runtime's stack-growth routines a function's prologue
   /// calls (`runtime.morestack`, `runtime.morestack_noctxt`,
   /// `runtime.morestackc`), sorted.  Empty unless the text base is proven.

@@ -4181,6 +4181,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   std::set<const ExprPtr *> AccessOperands;
   std::vector<const HighExpr *> ImageConstants;
   HighExprSet SeenImageConstants;
+  // The function each image constant is read in: the one an escape of it
+  // that has no extent fails.
+  llvm::DenseMap<const HighExpr *, const HighFunc *> ImageConstantFunctions;
   auto NoteAccessAddress = [&](const ExprPtr &Address,
                                const TypeRef &Access = nullptr,
                                bool Written = false) {
@@ -4354,8 +4357,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           NoteWhole(*Owner, nullptr, false);
         return;
       }
-    if (E.Kind == ExprKind::Const && SeenImageConstants.insert(&E).second)
+    if (E.Kind == ExprKind::Const && SeenImageConstants.insert(&E).second) {
       ImageConstants.push_back(&E);
+      ImageConstantFunctions.try_emplace(&E, Reading);
+    }
     // A data import read names the import's slot; the read-only pointer it
     // may be read through (MinGW's `.refptr`) is no object of the program's.
     if (E.Kind == ExprKind::Load &&
@@ -4599,7 +4604,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // to the original storage. Other routes report an unknown extent when the
   // function that exposes the pointer is rendered.
   const bool SharedRustStorage = readsRustOriginalImageStorage();
-  const auto NoteEscapingStorage = [&](va_t Addr) {
+  const auto NoteEscapingStorage = [&](va_t Addr, const HighFunc *Exposer) {
     if (SharedRustStorage)
       return;
     if (NoteWhole(Addr, nullptr, false))
@@ -4645,7 +4650,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       noteImageAddress(Addr);
       ImageObjects[Addr].UsesOriginalAddress = true;
     } else {
-      UnbackedEscapes.try_emplace(ValueFunction, Addr);
+      UnbackedEscapes.try_emplace(Exposer, Addr);
     }
   };
   std::function<void(const HighExpr &, bool)> NoteValues =
@@ -4725,6 +4730,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   }
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
+    const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
@@ -4777,7 +4783,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           if ((E.ConstProvenance == ConstantAddressProvenance::Address ||
                E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
               !sizedObjectAt(E.ConstVal))
-            NoteEscapingStorage(E.ConstVal);
+            NoteEscapingStorage(E.ConstVal, Exposer);
         }
       } else if (ValueExpressions.count(&E) && Opts.Image &&
                  Opts.Image->isELF() && Opts.Image->IsRelocatable &&
@@ -4789,7 +4795,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         // of a local table that -O0 code copies with memcpy. Without listing
         // names, only ELF object sections supply this implicit materialization;
         // linked images and Mach-O metadata retain their existing admission.
-        NoteEscapingStorage(E.ConstVal);
+        NoteEscapingStorage(E.ConstVal, Exposer);
       } else if (ValueExpressions.count(&E) &&
                  (E.ConstProvenance == ConstantAddressProvenance::Address ||
                   E.ConstProvenance ==
@@ -4808,7 +4814,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           // storage bounded by the same symbols and section as an indexed
           // access, including bytes before an interior address.
           if (!Object)
-            NoteEscapingStorage(E.ConstVal);
+            NoteEscapingStorage(E.ConstVal, Exposer);
         }
       }
     }

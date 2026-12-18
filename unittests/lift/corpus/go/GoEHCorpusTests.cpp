@@ -9,6 +9,7 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -17,6 +18,7 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SHA256.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -197,6 +199,50 @@ TEST(GoEHCorpus, LocatesPclnTabWhereTheLinkerLeftIt) {
   }
 
   EXPECT_GT(Images, 0u);
+}
+
+// The Go linker names places in text that hold no function.  runtime.text
+// and runtime.etext bound it with no bytes of their own, and an ELF symbol
+// table types each a function; the Mach-O loader gives a function symbol an
+// export.  go:buildid holds a non-ELF image's build ID string (go.buildid
+// before Go 1.20), and go:textfipsstart and go:textfipsend frame the FIPS
+// module's code with a byte each: the function table lists them with the
+// functions, and their symbols stay for the module data that points at
+// them, as framing no function is lifted at.
+TEST(GoEHCorpus, TheLinkersTextFramingIsNoFunction) {
+  auto ExpectationsOrErr = loadExpectations();
+  ASSERT_TRUE(static_cast<bool>(ExpectationsOrErr))
+      << toString(ExpectationsOrErr.takeError());
+  const std::filesystem::path CorpusRoot(NEVERD_BINARY_CORPUS_ROOT);
+  unsigned Bounds = 0, Framing = 0;
+  for (const GoEHArtifactExpectation &Expectation : *ExpectationsOrErr) {
+    std::optional<BinaryImage> Image =
+        loadArtifact(CorpusRoot / Expectation.Path);
+    if (!Image)
+      continue;
+    SCOPED_TRACE(Expectation.Path);
+    const auto &Module = Image->ExceptionMetadata.GoModule;
+    for (const Symbol &S : Image->Symbols) {
+      const StringRef Name = cNameOfSymbol(S.Name, Image->Format, Image->Arch);
+      if (Name == "runtime.text" || Name == "runtime.etext") {
+        ++Bounds;
+        EXPECT_FALSE(S.IsFunc) << Name.str();
+      } else if (Module &&
+                 (Name == "go:textfipsstart" || Name == "go:textfipsend" ||
+                  Name == "go:buildid" || Name == "go.buildid")) {
+        ++Framing;
+        EXPECT_TRUE(std::binary_search(Module->TextFraming.begin(),
+                                       Module->TextFraming.end(), S.Addr))
+            << Name.str();
+      }
+    }
+    for (const Export &E : Image->Exports) {
+      const StringRef Name = cNameOfSymbol(E.Name, Image->Format, Image->Arch);
+      EXPECT_TRUE(Name != "runtime.text" && Name != "runtime.etext") << E.Name;
+    }
+  }
+  EXPECT_GT(Bounds, 0u);
+  EXPECT_GT(Framing, 0u);
 }
 
 // Go's defer, panic, and recover are not spelled in any table the platform
