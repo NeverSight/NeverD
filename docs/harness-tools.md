@@ -67,6 +67,10 @@ The results distinguish names confirmed by a client or its MCP module from those
 - **VS Code** opens a temporary window with a separate profile and extensions directory. Harness starts only `neverd` and reads the names published by `vscode.lm.tools`. The check needs a compatible desktop build (`code` on `PATH` or the standard macOS app).
 - **Kiro, Windsurf (Cascade) and Claude Desktop**: in the client you already use, refresh `neverd` or restart the client. Keep it connected and test again. For a Tool Center registration, Harness checks whether a live connection requested the same `tools/list`. This also works as a fallback for VS Code. No sign-in data is read or copied. This confirms the list sent by the gateway, **not** which tools the client kept or approved. Without a match, only gateway results are shown.
 
+**Check the names in the desktop client.** Sign in there if prompted. Expand `neverd` in Kiro’s MCP servers panel, in Windsurf’s Cascade MCP settings, or in Claude Desktop’s connector menu. Compare the names and enabled states with Tool Center. For example, if Harness lists `lab__stamp` and `math__square` but the client disables the latter, count only `lab__stamp`. If the client shows just a connection or a count, the names remain unverified. Do not change permissions to make the lists match.
+
+For a disposable test, back up the client configuration **before launching the app**. Use a separate profile and verify the directory the client actually uses. On macOS, changing `HOME` alone does not isolate Claude Desktop. A normal launch can rewrite preferences even before sign-in.
+
 If client discovery is unavailable or fails, the window labels the gateway results. If a successful test lists no tools, check external access and retest. Project policies and approvals still apply in real sessions.
 
 ### Manual configuration

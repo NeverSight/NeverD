@@ -69,6 +69,10 @@ Il risultato indica se i nomi sono stati confermati dal client, dal suo modulo M
 - **VS Code** apre una finestra temporanea con un profilo e una cartella delle estensioni separati. Harness avvia solo `neverd` e legge i nomi pubblicati da `vscode.lm.tools`. Serve una versione desktop compatibile (`code` nel `PATH` o l’app nella posizione predefinita di macOS).
 - **Kiro, Windsurf (Cascade) e Claude Desktop**: aggiorna `neverd` nel client abituale o riavvia il client. Ripeti il test senza disconnetterti. Per le registrazioni del centro strumenti, Harness controlla se una connessione attiva ha richiesto lo stesso elenco tramite `tools/list`. Il controllo funge anche da alternativa per VS Code. I dati di accesso non vengono letti né copiati. Si conferma l’elenco inviato dal gateway, **non** quali strumenti il client abbia selezionato o approvato. In assenza di corrispondenze si vede solo il risultato del gateway.
 
+**Verifica i nomi nel client desktop.** Accedi dal client se richiesto. Espandi `neverd` nel pannello dei server MCP di Kiro, nelle impostazioni MCP di Cascade in Windsurf o nel menu dei connettori di Claude Desktop. Confronta i nomi con il centro strumenti e verifica quali sono abilitati. Se Harness elenca `lab__stamp` e `math__square` ma il client disabilita il secondo, conta solo `lab__stamp`. Lo stato della connessione o il numero di strumenti non confermano i nomi. Non cambiare i permessi per far coincidere gli elenchi.
+
+Per un test temporaneo, salva una copia della configurazione del client **prima di avviare l’app**. Usa un profilo separato e verifica la directory effettivamente utilizzata. Su macOS, modificare solo `HOME` non isola Claude Desktop. All’avvio l’app può riscrivere le preferenze anche prima dell’accesso.
+
 Se non è possibile verificare il client o il test non riesce, la finestra indica che i risultati provengono dal gateway. Se la connessione riesce ma l’elenco è vuoto, controlla l’accesso esterno e ripeti il test. Nella sessione effettiva restano valide le regole del progetto e le approvazioni.
 
 ### Configurazione manuale

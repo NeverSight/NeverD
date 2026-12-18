@@ -1123,6 +1123,19 @@ the result.
   unavailable or fails. Gateway failure is not an empty list. Check external
   grants and retest. Project policies and client approvals still apply.
 
+To check the actual desktop list, sign in through the client if prompted.
+Expand `neverd` in Kiro's MCP servers panel, Windsurf's Cascade MCP
+settings, or Claude Desktop's connector menu. Compare **enabled names**,
+not server counts, with the names in Tool Center. A disabled tool can
+still appear in the gateway response. A connector without visible tool
+names is not proof of client enumeration. No model prompt is necessary.
+
+For a disposable desktop test, back up the configuration before the
+first launch. Check which directory the client actually uses before
+registering a test server. On macOS, `HOME` alone does not isolate
+Claude Desktop, and startup can rewrite preferences before sign-in.
+Do not copy sign-in data to a test profile.
+
 All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running
 providers, model credentials or the workbench session. Do not point an MCP

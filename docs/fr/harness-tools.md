@@ -69,6 +69,10 @@ Le résultat précise si les noms ont été confirmés par le client, par son mo
 - **VS Code** ouvre une fenêtre temporaire avec un profil et un répertoire d’extensions distincts. Harness ne démarre que `neverd` et lit les noms publiés par `vscode.lm.tools`. Une version de bureau compatible est nécessaire (`code` dans le `PATH` ou l’application à son emplacement habituel sous macOS).
 - **Kiro, Windsurf (Cascade) et Claude Desktop** : actualisez `neverd` dans votre client habituel ou redémarrez le client. Refaites le test sans vous déconnecter. Pour les inscriptions du centre d’outils, Harness vérifie si une connexion active a demandé la même liste via `tools/list`. Cette vérification sert aussi de solution de repli pour VS Code. Aucun identifiant n’est lu ni copié. C’est la liste envoyée par la passerelle qui est confirmée, **pas** le résultat du filtrage ou des autorisations du client. Sans correspondance, seul le résultat de la passerelle apparaît.
 
+**Vérifiez les noms dans le client de bureau.** Connectez-vous dans le client si nécessaire. Dépliez `neverd` dans le panneau des serveurs MCP de Kiro, les paramètres MCP de Cascade dans Windsurf ou le menu des connecteurs de Claude Desktop. Comparez les noms avec le centre d’outils et vérifiez leur activation. Si Harness indique `lab__stamp` et `math__square` mais que le client désactive le second, ne comptez que `lab__stamp`. Un état de connexion ou un nombre ne confirme aucun nom. Ne modifiez pas les autorisations pour faire correspondre les listes.
+
+Pour un test temporaire, sauvegardez la configuration du client **avant de lancer l’application**. Utilisez un profil distinct et vérifiez le répertoire réellement utilisé. Sous macOS, modifier uniquement `HOME` ne suffit pas à isoler Claude Desktop. Le démarrage peut réécrire les préférences avant même la connexion.
+
 Si le client est indisponible ou si le test échoue, la fenêtre signale que la liste provient de la passerelle. Si la connexion réussit mais que la liste est vide, vérifiez l’accès externe puis réessayez. Les règles du projet et les autorisations restent applicables en session réelle.
 
 ### Configuration manuelle

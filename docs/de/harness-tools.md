@@ -69,6 +69,10 @@ Das Ergebnis zeigt, ob der Client, sein MCP-Modul oder nur das Gateway die Namen
 - **VS Code** öffnet ein temporäres Fenster mit eigenem Profil und Erweiterungsverzeichnis. Harness startet nur `neverd` und liest die von `vscode.lm.tools` veröffentlichten Namen. Dafür ist eine kompatible Desktopversion nötig (`code` im `PATH` oder die App am Standardort unter macOS).
 - **Kiro, Windsurf (Cascade) und Claude Desktop**: Aktualisieren Sie `neverd` im gewohnten Client oder starten Sie den Client neu. Testen Sie bei bestehender Verbindung erneut. Bei Registrierungen aus dem Tool-Center prüft Harness, ob eine aktive Verbindung dieselbe Liste per `tools/list` angefordert hat. Das gilt auch als Ersatzprüfung für VS Code. Anmeldedaten werden weder gelesen noch kopiert. Bestätigt wird die vom Gateway gesendete Liste, **nicht** die Auswahl oder Freigabe des Clients. Ohne Treffer erscheint nur das Gateway-Ergebnis.
 
+**Prüfen Sie die Namen im Desktop-Client.** Melden Sie sich dort bei Bedarf an. Klappen Sie `neverd` im MCP-Serverbereich von Kiro, in den MCP-Einstellungen von Windsurf Cascade oder im Konnektormenü von Claude Desktop auf. Vergleichen Sie die Namen mit dem Tool-Center und prüfen Sie, welche Tools aktiviert sind. Zeigt Harness etwa `lab__stamp` und `math__square`, aber der Client hat das zweite Tool deaktiviert, zählt nur `lab__stamp`. Ein Verbindungsstatus oder eine Anzahl bestätigt keine Namen. Ändern Sie nicht die Berechtigungen, um die Listen anzugleichen.
+
+Sichern Sie für einen temporären Test die Client-Konfiguration **vor dem Start der App**. Verwenden Sie ein eigenes Profil und prüfen Sie das tatsächlich verwendete Verzeichnis. Unter macOS reicht eine Änderung von `HOME` nicht aus, um Claude Desktop zu isolieren. Schon vor der Anmeldung kann die App beim Start Einstellungen überschreiben.
+
 Ist die Client-Prüfung nicht verfügbar oder schlägt sie fehl, kennzeichnet das Fenster die Ergebnisse des Gateways. Ist die Liste trotz erfolgreicher Verbindung leer, prüfen Sie den externen Zugriff und testen Sie erneut. Projektrichtlinien und Freigaben gelten in der eigentlichen Sitzung weiterhin.
 
 ### Manuelle Konfiguration
