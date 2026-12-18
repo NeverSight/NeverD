@@ -391,14 +391,14 @@ unavailable during inline editing.
 To **read an earlier answer**, use the history icon next to **+** in a
 longer conversation or press **Ctrl+Shift+O** (**⇧⌘O** on macOS) in either
 composer. Each question appears separately, newest first, with its original
-number. Type to filter, use **↑/↓** and press **Enter** or click a row to
+number. Type to filter, use **↑/↓** or **Page Up/Down**, and press **Enter** or click a row to
 jump. Nothing is inserted or sent. **Back to reading** returns to the same
 line you left, even after several jumps. **Jump to latest** goes to the live
 end instead. In a narrow pane the back arrow appears without its label.
 
 To **reuse a prompt**, press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
-questions in this conversation. Type words in any order. **↑/↓** moves
-between matches; **Enter**, **Tab** or a click appends the original text
+questions in this conversation. Type words in any order. Use **↑/↓** or
+**Page Up/Down** to move between matches. **Enter**, **Tab** or a click appends the original text
 to the draft for editing. To read the answer instead, click the arrow at the
 end of a result or press **Ctrl+Enter** (**⌘Enter**) to jump to the question
 without changing the draft. Identical questions lead to the most recent
@@ -443,9 +443,13 @@ answer to future requests instead of replaying the original tool exchange.
 Edits do not rewrite existing summaries, side-chat snapshots or run history.
 
 In a project's empty composer, type **/** to see local commands. Filter by
-command name or translated label. Use **↑/↓** to move, **Tab** to complete,
+command name or translated label. Use **↑/↓** to wrap through the list,
+**Page Up/Down** to move a page without wrapping, **Tab** to complete,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
-Editing the command reopens the list. These are desktop actions, not shell
+Editing the command reopens the list. Progress updates keep your selection
+and scroll position. If the reply ends while **/stop** is selected, choose
+again with the arrows or edit the filter. Enter and Tab will not switch to a
+different command on their own. These are desktop actions, not shell
 commands or requests to the model.
 
 - **Main chat:** `/history` searches previous questions (optionally followed by

@@ -148,7 +148,7 @@ ColumnLayout {
                          acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
                          run: () => chooser.popup.open()}
-                    ].concat(view.chat && view.chat.running ? [
+                    ].concat(composer.chatRunning ? [
                         {key: "stop", icon: "stop", label: qsTr("Stop and pause the queue"), run: () => view.chat.cancel()}
                     ] : [])
                     font.pointSize: Theme.bodyPointSize

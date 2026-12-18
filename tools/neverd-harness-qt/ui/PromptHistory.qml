@@ -64,7 +64,7 @@ Popup {
     background: Rectangle {
         radius: Theme.radius
         color: Theme.menu
-        border.color: Theme.highContrast ? Theme.focusBorder : Theme.inputLine
+        border.color: Theme.pickerEdge
     }
     contentItem: ColumnLayout {
         spacing: Theme.spaceTiny
@@ -93,13 +93,11 @@ Popup {
                         return
                     }
                     if (modifiers !== Qt.NoModifier) return
-                    if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
-                        if (rows.count) {
-                            const step = event.key === Qt.Key_Up ? -1 : 1
-                            rows.currentIndex = (rows.currentIndex + step + rows.count) % rows.count
-                            rows.positionViewAtIndex(rows.currentIndex, ListView.Contain)
-                        }
-                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
+                    if (history.editor.navigatePicker(rows, event.key)) {
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
                         if (rows.currentIndex >= 0 && !event.isAutoRepeat)
                             history.choose(history.matches[rows.currentIndex])
                     } else return
@@ -122,6 +120,7 @@ Popup {
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         ListView {
             id: rows
+            highlightMoveDuration: 0
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true
             boundsBehavior: Flickable.StopAtBounds
@@ -150,13 +149,15 @@ Popup {
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true
                 highlighted: ListView.isCurrentItem
+                Accessible.selected: highlighted
                 Accessible.name: history.navigating ? modelData.number + ". " + modelData.text : modelData.text
                 onClicked: history.choose(modelData)
                 background: Rectangle {
                     radius: Theme.toolRadius
-                    color: row.highlighted ? Theme.rowSelected : row.hovered ? Theme.toolHover : "transparent"
-                    border.width: Theme.highContrast && row.highlighted ? 1 : 0
-                    border.color: Theme.focusBorder
+                    color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
+                         : row.hovered ? Theme.chip : "transparent"
+                    border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
+                    border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
                 }
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
@@ -177,7 +178,7 @@ Popup {
                         textFormat: Text.PlainText
                         text: row.modelData.text.trim().replace(/\s+/g, " ")
                         elide: Text.ElideRight
-                        color: row.highlighted ? Theme.rowSelectedText : Theme.menuText
+                        color: row.highlighted ? Theme.pickerTitle : Theme.menuText
                         ThemedToolTip { visible: row.hovered && !jumpButton.hovered && parent.truncated; text: row.modelData.text }
                     }
                     Label {

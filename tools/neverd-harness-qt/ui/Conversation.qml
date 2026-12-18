@@ -234,7 +234,7 @@ Surface {
                             {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                              acceptsText: true, run: query => composer.searchPrompts(query)},
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
-                             acceptsText: !conversation.backend.running, run: value => conversation.goalRequested(value)},
+                             acceptsText: !composer.chatRunning, run: value => conversation.goalRequested(value)},
                             {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),
                              run: () => conversation.contextRequested()},
                             {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
@@ -253,7 +253,7 @@ Surface {
                              run: () => conversation.panelRequested("memory")},
                             {key: "settings", aliases: ["config"], icon: "settings", label: qsTranslate("ProjectSidebar", "Workspace settings…"),
                              run: () => conversation.settingsRequested()}
-                        ].concat(conversation.backend.running ? [
+                        ].concat(composer.chatRunning ? [
                             {key: "stop", icon: "stop", label: qsTr("Stop the current task and pause the queue"),
                              run: () => conversation.backend.cancelRun()}
                         ] : [])
@@ -395,7 +395,7 @@ Surface {
             // The key hint gives way first when both do not fit.
             Label {
                 textFormat: Text.PlainText
-                visible: composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
+                visible: !composer.localCommand && composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
                 text: qsTr("Enter to send · Shift+Enter for a new line"); color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }
         }

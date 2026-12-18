@@ -709,7 +709,8 @@ ChatComposer {
         {key: "memory", label: "Notes", icon: "file", run: () => action = "memory"},
         {key: "goal", label: "Objective", icon: "bookmark", acceptsText: true,
          run: value => action = "goal:" + value}
-    ]
+    ].concat(chatRunning ? [{key:"stop", label:"Stop", icon:"stop",
+                             run: () => action = "stop"}] : [])
 }
 )",
         QUrl::fromLocalFile(path).resolved(QUrl("CommandsTest.qml")));
@@ -744,6 +745,37 @@ ChatComposer {
     key(Qt::Key_Return);
     QCOMPARE(editor->property("action").toString(), "memory");
     QVERIFY(text().isEmpty());
+    // Adding Stop must not steal the selection. Removing it must not arm
+    // another command for Enter or Tab.
+    set("/");
+    key(Qt::Key_Down);
+    editor->setProperty("chatRunning", true);
+    key(Qt::Key_Tab);
+    QCOMPARE(text(), "/memory");
+    set("/");
+    key(Qt::Key_Up);
+    editor->setProperty("chatRunning", false);
+    key(Qt::Key_Return);
+    key(Qt::Key_Tab);
+    QCOMPARE(text(), "/");
+    QCOMPARE(editor->property("action").toString(), "memory");
+    QVERIFY(editor->hasActiveFocus());
+    key(Qt::Key_Down);
+    key(Qt::Key_Tab);
+    QCOMPARE(text(), "/model");
+    // Moving the composer up leaves room for fewer rows. Keep the last
+    // command visible, and keep the menu above the input.
+    set("/");
+    key(Qt::Key_Up);
+    auto *list = menu->property("contentItem").value<QQuickItem *>();
+    QVERIFY(list);
+    const auto tall = list->height();
+    editor->setY(130);
+    QTRY_VERIFY(list->height() < tall);
+    QTRY_VERIFY(menu->property("height").toReal() <= editor->y());
+    QCOMPARE(list->property("currentIndex").toInt(), 2);
+    QTRY_VERIFY(list->property("atYEnd").toBool());
+    editor->setY(340);
     set("/NOTES");
     key(Qt::Key_Tab);
     QCOMPARE(text(), "/memory");
@@ -769,10 +801,8 @@ ChatComposer {
     QCoreApplication::sendEvent(editor, &finished);
     set("/mo");
     QTRY_VERIFY(menu->property("visible").toBool());
-    auto *rows = menu->property("contentItem").value<QQuickItem *>();
-    QVERIFY(rows);
-    QTRY_VERIFY(rows->property("currentItem").value<QQuickItem *>());
-    auto *item = rows->property("currentItem").value<QQuickItem *>();
+    QTRY_VERIFY(list->property("currentItem").value<QQuickItem *>());
+    auto *item = list->property("currentItem").value<QQuickItem *>();
     QTest::mouseClick(
         &window, Qt::LeftButton, {},
         item->mapToScene(item->boundingRect().center()).toPoint());
@@ -832,6 +862,9 @@ ChatComposer {
   }
 
   void projectSidebarCanBeResized() { checkMainWindow(WindowCheck::Resize); }
+  void commandSelectionSurvivesProgress() {
+    checkMainWindow(WindowCheck::Commands);
+  }
   void exportCommandsUseTheFocusedConversation() {
     checkMainWindow(WindowCheck::Export);
   }
@@ -848,7 +881,80 @@ ChatComposer {
   }
 
 private:
-  enum class WindowCheck { Resize, Export, Find, Zoom, SideChat };
+  enum class WindowCheck { Resize, Commands, Export, Find, Zoom, SideChat };
+  static void checkCommandSelection(QQuickWindow *window,
+                                    WorkspaceClient &workspace) {
+    for (auto *name : {"requestComposer", "sideChatComposer"}) {
+      auto *editor = visibleItem(window->contentItem(), name);
+      QVERIFY(editor);
+      editor->forceActiveFocus();
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      const auto key = [&](Qt::Key k) { QTest::keyClick(window, k); };
+      key(Qt::Key_Slash);
+      auto *menu = editor->findChild<QObject *>("commandMenu");
+      QVERIFY(menu);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      auto *rows = menu->property("contentItem").value<QQuickItem *>();
+      QVERIFY(rows);
+      const auto index = [&] { return rows->property("currentIndex").toInt(); };
+      const auto offset = [&] { return rows->property("contentY").toReal(); };
+      const bool side = editor->objectName() == "sideChatComposer";
+      // 'running' also notifies for progress and usage, between key presses.
+      const auto progress = [&] {
+        if (side)
+          workspace.sideChat()->runChanged();
+        else
+          workspace.runChanged();
+      };
+      const auto target =
+          side ? QStringLiteral("/prompts") : QStringLiteral("/progress");
+      const int last = rows->property("count").toInt() - 1;
+      for (int i = 1; i <= last; ++i) {
+        key(Qt::Key_Down);
+        QCOMPARE(index(), i);
+        progress();
+        QCOMPARE(index(), i);
+        auto *row = rows->property("currentItem").value<QQuickItem *>();
+        QVERIFY(row);
+        if (row->property("text").toString().startsWith(target + " "))
+          break;
+      }
+      if (!side)
+        QTRY_VERIFY(offset() > 0);
+      const auto y = offset();
+      const auto popupY = menu->property("y");
+      progress();
+      QCOMPARE(offset(), y);
+      QCOMPARE(menu->property("y"), popupY);
+      auto *item = rows->property("currentItem").value<QQuickItem *>();
+      QVERIFY(item);
+      QVERIFY(item->y() >= y &&
+              item->y() + item->height() <= y + rows->height());
+      QCOMPARE(editor->property("text").toString(), "/");
+      QVERIFY(editor->hasActiveFocus());
+      key(Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(),
+               side ? "/prompts " : "/progress");
+      key(Qt::Key_Escape);
+      QVERIFY(!menu->property("visible").toBool());
+      editor->setProperty("text", "/");
+      QTRY_VERIFY(menu->property("opened").toBool());
+      QCOMPARE(index(), 0);
+      key(Qt::Key_Up);
+      QCOMPARE(index(), last);
+      key(Qt::Key_Down);
+      QCOMPARE(index(), 0);
+      key(Qt::Key_PageDown);
+      QVERIFY(index() > 1);
+      key(Qt::Key_PageUp);
+      QCOMPARE(index(), 0);
+      key(Qt::Key_Escape);
+      QCOMPARE(sends.count(), 0);
+      QCOMPARE(editor->property("text").toString(), "/");
+    }
+  }
+
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -915,6 +1021,8 @@ private:
       QVERIFY(workspace.sideChat()->messages().isEmpty());
       return;
     }
+    if (check == WindowCheck::Commands)
+      return checkCommandSelection(window, workspace);
     if (check == WindowCheck::Zoom) {
       auto prefs = appearance.preferences();
       prefs["conversationPx"] = 16;
@@ -2050,6 +2158,12 @@ Item {
     key(Qt::Key_Up);
     QTRY_VERIFY(visible());
     QTRY_COMPARE(history->property("matchCount").toInt(), 2);
+    key(Qt::Key_PageDown);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(draft(), QStringLiteral("旅行 Notes"));
+    editor->setProperty("text", "");
+    key(Qt::Key_Up);
+    QTRY_VERIFY(visible());
     key(Qt::Key_Return);
     QTRY_COMPARE(draft(), "Alpha\nbeta @");
     QTRY_VERIFY(editor->hasActiveFocus());

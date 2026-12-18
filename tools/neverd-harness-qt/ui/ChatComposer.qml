@@ -23,6 +23,8 @@ TextArea {
         }
     })
     property var contextUsage: ({})
+    // Commands depend on this value, not on the backend's shared runChanged
+    // notification, which also fires for progress and token usage.
     property bool chatRunning: false
     readonly property string intent: contextUsage.compactionIntent || ""
     readonly property string preview: contextUsage.backgroundSummary || ""
@@ -51,8 +53,9 @@ TextArea {
     property ChatTranscript transcript: null
     property string conversationKey: ""
     property bool insertingPrompt: false
+    readonly property bool localCommand: commandMenu.local
     readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible
-                                      && !commandMenu.local && text.trim().length > 0
+                                      && !localCommand && text.trim().length > 0
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     PromptHistory { id: history; editor: composer }
@@ -162,6 +165,26 @@ TextArea {
         }
     }
 
+    // The editor (or history search field) keeps focus. Arrows wrap, pages
+    // stop at the ends and only scroll the open picker.
+    function navigatePicker(rows, key) {
+        const page = key === Qt.Key_PageUp || key === Qt.Key_PageDown
+        if (!page && key !== Qt.Key_Up && key !== Qt.Key_Down) return false
+        if (!rows.count) return true
+        const up = key === Qt.Key_Up || key === Qt.Key_PageUp
+        const i = rows.currentIndex
+        if (i < 0) {
+            rows.currentIndex = up ? rows.count - 1 : 0
+        } else if (page) {
+            const rowHeight = rows.currentItem?.height || Theme.rowHeight
+            const step = Math.max(1, Math.floor(rows.height / rowHeight))
+            rows.currentIndex = Math.max(0, Math.min(rows.count - 1, i + (up ? -step : step)))
+        } else {
+            rows.currentIndex = (i + (up ? -1 : 1) + rows.count) % rows.count
+        }
+        rows.positionViewAtIndex(rows.currentIndex, ListView.Contain)
+        return true
+    }
     function browseQuestions() {
         if (!transcript || !enabled || inputMethodComposing || transcript.editingId) return
         history.showPrompts(transcript.promptHistory(true), "", true)

@@ -2029,6 +2029,22 @@ the workbench.
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
+- Separate **typing a filter** from **refreshing results**. A new search
+  starts at the first match. A stream tick must not rebuild the list:
+  the Harness clients notify running, progress and token usage together.
+  Build actions from the composer's boolean running state. When available
+  commands really change, resolve the highlighted key in the current list,
+  never reuse an old row index or callback. If Stop disappears under the
+  keyboard, leave nothing armed until the user navigates or types again.
+- Keep arrow and Page Up/Down handling local to the open picker. Arrows
+  wrap; pages stop at the ends. Leave focus in the input, preserve IME
+  composition and hide an inapplicable send hint. Give slash results whole
+  navigation rows above the input. Recalculate room when the anchor moves;
+  mapping a point alone does not subscribe to its movement. Reserve the
+  trailing Return column so long labels do not change width on every key.
+  Separate shortcuts with a hairline and shorten them before they collide
+  with the count. Test both contrast outlines, a stationary pointer over
+  another row, a two-digit count, a narrow side chat and large RTL text.
 - Prompt recall searches **this chat** only. Take a snapshot on opening,
   newest first, without duplicates, goals, inherited or pending turns.
   Keep lookup separate from navigation between side conversations. Insert

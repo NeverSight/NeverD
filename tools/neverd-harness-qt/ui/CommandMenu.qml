@@ -14,11 +14,17 @@ Popup {
     modal: false
     closePolicy: Popup.CloseOnPressOutsideParent
     padding: Theme.spaceSmall
-    bottomPadding: padding + (keyHints.visible ? keyHints.height + Theme.spaceSmall : 0)
+    bottomPadding: padding + (keyHints.visible ? keyHints.implicitHeight + 2 * Theme.spaceSmall + 1 : 0)
     margins: Theme.spaceSmall
     width: Math.min(parent.width, 520)
-    height: Math.min(Math.max(1, Math.min(6, results.length)) * Theme.rowHeight + topPadding + bottomPadding,
-                     Math.max(Theme.rowHeight + 2 * padding, parent.mapToItem(null, 0, 0).y - 16))
+    readonly property int visibleRows: {
+        // Read the anchor's y explicitly: mapToItem alone does not notify
+        // when resizing moves the composer. Leave room for whole rows.
+        const top = parent.parent?.mapToItem(null, parent.x, parent.y).y ?? parent.y
+        const room = top - 2 * margins - topPadding - bottomPadding
+        return Math.max(1, Math.min(6, results.length, Math.floor(room / Theme.navigationHeight)))
+    }
+    height: visibleRows * Theme.navigationHeight + topPadding + bottomPadding
     y: -height - Theme.spaceSmall
     x: editor.LayoutMirroring.enabled ? parent.width - width : 0
     property bool dismissed: false
@@ -46,10 +52,8 @@ Popup {
         }
         return exact.concat(prefix, other)
     }
-    onResultsChanged: {
-        rows.currentIndex = results.length ? 0 : -1
-        rows.positionViewAtBeginning()
-    }
+    // Keep identity, not the row number or a callback from an earlier run.
+    property var choice: null
     Connections {
         target: menu.editor
         function onTextChanged() { menu.dismissed = false }
@@ -62,21 +66,18 @@ Popup {
     }
     function handleKey(event) {
         if (!visible) return false
+        if (editor.navigatePicker(rows, event.key)) {
+            if (rows.currentIndex >= 0)
+                choice = {query: query, key: results[rows.currentIndex].key}
+            return true
+        }
         switch (event.key) {
         case Qt.Key_Escape:
             dismissed = true
             break
-        case Qt.Key_Up:
-        case Qt.Key_Down:
-            if (rows.count) {
-                const direction = event.key === Qt.Key_Up ? -1 : 1
-                rows.currentIndex = (rows.currentIndex + direction + rows.count) % rows.count
-                rows.positionViewAtIndex(rows.currentIndex, ListView.Contain)
-            }
-            break
         case Qt.Key_Tab:
             if (!rows.count) return false
-            if (!argument) {
+            if (rows.currentIndex >= 0 && !argument) {
                 const command = results[rows.currentIndex]
                 editor.text = "/" + command.key + (command.acceptsText ? " " : "")
                 editor.cursorPosition = editor.length
@@ -84,7 +85,7 @@ Popup {
             break
         case Qt.Key_Return:
         case Qt.Key_Enter:
-            if (rows.count && !event.isAutoRepeat) choose(results[rows.currentIndex])
+            if (rows.currentIndex >= 0 && !event.isAutoRepeat) choose(results[rows.currentIndex])
             break
         default: return false
         }
@@ -94,7 +95,16 @@ Popup {
     background: Rectangle {
         radius: Theme.radius
         color: Theme.menu
-        border.color: Theme.borderStrong
+        border.color: Theme.pickerEdge
+        Rectangle {
+            visible: keyHints.visible
+            anchors.left: keyHints.left
+            anchors.right: keyHints.right
+            anchors.bottom: keyHints.top
+            anchors.bottomMargin: Theme.spaceSmall
+            height: 1
+            color: Theme.softLine
+        }
         RowLayout {
             id: keyHints
             anchors.left: parent.left
@@ -104,32 +114,53 @@ Popup {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.spaceSmall
             spacing: Theme.spaceSmall
-            readonly property bool showCounter: rows.count > 6
-            readonly property bool showKeys: keys.implicitWidth + (showCounter ? counter.implicitWidth + spacing : 0) <= width
-            visible: rows.count > 0 && (showKeys || showCounter)
+            visible: rows.count > 0
             Label {
                 id: keys
-                visible: keyHints.showKeys
+                visible: implicitWidth + (counter.visible ? counterWidth.advanceWidth + keyHints.spacing : 0) <= keyHints.width
                 textFormat: Text.PlainText
                 text: qsTr("↑↓ Select   Tab Complete   Enter Run   Esc Close")
+                font.pointSize: Theme.smallPointSize
+                color: Theme.quiet
+            }
+            Label {
+                visible: !keys.visible
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: "↑↓    Tab    ↵    Esc"
+                Accessible.name: keys.text
                 font.pointSize: Theme.smallPointSize
                 color: Theme.quiet
             }
             Item { Layout.fillWidth: true }
             Label {
                 id: counter
-                visible: keyHints.showCounter
+                visible: rows.count > 1
                 textFormat: Text.PlainText
-                text: (rows.currentIndex + 1) + " / " + rows.count
+                text: (rows.currentIndex < 0 ? "–" : rows.currentIndex + 1) + " / " + rows.count
                 font.pointSize: Theme.smallPointSize
                 color: Theme.quiet
+                TextMetrics { id: counterWidth; font: counter.font; text: rows.count + " / " + rows.count }
             }
         }
     }
     contentItem: ListView {
         id: rows
         clip: true
+        highlightMoveDuration: 0
         model: menu.results
+        onHeightChanged: if (currentIndex >= 0)
+            positionViewAtIndex(currentIndex, ListView.Contain)
+        onModelChanged: {
+            // A different filter starts at the top. If /stop vanished while
+            // selected, wait for another navigation key rather than run /new.
+            if (!menu.local || menu.choice?.query !== menu.query) menu.choice = null
+            currentIndex = menu.choice ? menu.results.findIndex(c => c.key === menu.choice.key)
+                                       : (count ? 0 : -1)
+            if (currentIndex === 0) positionViewAtBeginning()
+            else if (currentIndex > 0) positionViewAtIndex(currentIndex, ListView.Contain)
+        }
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ThemedScrollBar {}
         Label {
@@ -144,20 +175,22 @@ Popup {
             required property var modelData
             required property int index
             width: rows.width - (rows.contentHeight > rows.height ? Theme.spaceSmall : 0)
-            height: Theme.rowHeight
+            height: Theme.navigationHeight
             padding: 0
             horizontalPadding: Theme.spaceSmall
             focusPolicy: Qt.NoFocus
             hoverEnabled: true
             text: "/" + modelData.key + "  " + modelData.label
             Accessible.name: text
+            Accessible.selected: highlighted
             highlighted: ListView.isCurrentItem
             onClicked: menu.choose(modelData)
             background: Rectangle {
                 radius: Theme.toolRadius
-                color: row.highlighted ? Theme.rowSelected : row.hovered ? Theme.toolHover : "transparent"
-                border.width: Theme.highContrast && row.highlighted ? 1 : 0
-                border.color: Theme.focusBorder
+                color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
+                     : row.hovered ? Theme.chip : "transparent"
+                border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
+                border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
             }
             contentItem: RowLayout {
                 // A Qt Quick software shape can paint outside a clipped,
@@ -166,7 +199,7 @@ Popup {
                 spacing: Theme.spaceSmall
                 Icon {
                     name: row.modelData.icon
-                    color: row.highlighted ? Theme.rowSelectedText : Theme.secondary
+                    color: row.highlighted ? Theme.rowSelectedText : Theme.quiet
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {
@@ -174,20 +207,27 @@ Popup {
                     text: "/" + row.modelData.key
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
-                    color: row.highlighted ? Theme.rowSelectedText : Theme.menuText
+                    color: row.highlighted ? Theme.pickerTitle : Theme.menuText
                     font.weight: Font.Medium
-                    Layout.preferredWidth: Math.min(96, row.width * 0.29)
+                    Layout.preferredWidth: Math.min(96, row.width * 0.32)
                 }
                 Label {
                     textFormat: Text.PlainText
                     text: row.modelData.label
+                    font.pointSize: Theme.smallPointSize
+                    verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                     color: row.highlighted ? Theme.rowSelectedText : Theme.secondary
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 0
                     ThemedToolTip { visible: row.hovered && parent.truncated; text: parent.text }
                 }
                 Icon {
-                    visible: row.highlighted && row.width >= 320
+                    // Reserve the marker column so moving never re-elides a label.
+                    visible: row.width >= 320
+                    opacity: row.highlighted ? 1 : 0
                     name: "enter"; color: Theme.rowSelectedText
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }

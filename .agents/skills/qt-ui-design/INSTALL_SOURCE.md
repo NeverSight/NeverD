@@ -157,3 +157,8 @@ actions and bundled Codicons. No external assets or source were added.
 The return-to-reading control, per-question index, quote anchors and reply
 spacing are local Harness refinements. They use the existing Qt renderer,
 theme roles and bundled Codicons without new third-party code or artwork.
+
+The 1.53 composer checks reflect the Qt progress-notification and resize
+regressions in NeverD. [Codex's command picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs)
+was a behavior reference for retaining a choice across refreshes. The Qt
+implementation uses NeverD's own components, theme roles and existing icons.

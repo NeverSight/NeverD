@@ -92,6 +92,8 @@ QtObject {
     // A persistent selection is distinct from a momentary press.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
+    readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
+    readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
     readonly property color selected: chrome("ListSelection")
     readonly property color selectedText: chrome("ListSelectionText")
