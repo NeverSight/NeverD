@@ -20,14 +20,26 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace neverd::fast {
 
-/// Points into a stable listing or the index's own spelling storage.
-using ListedNames = llvm::DenseMap<va_t, const std::string *>;
+/// The address index serves both the complete analysis and name lookups.
+/// Names in entry order point into a stable listing or owned spelling storage.
+struct ListedNames {
+  llvm::DenseMap<va_t, size_t> Index;
+  std::vector<const std::string *> Spellings;
+
+  size_t count(va_t Address) const { return Index.count(Address); }
+
+  const std::string *lookup(va_t Address) const {
+    const auto It = Index.find(Address);
+    return It == Index.end() ? nullptr : Spellings[It->second];
+  }
+};
 
 /// The names an image gives addresses. Built once, read by every worker.
 struct ImageNames {
@@ -52,8 +64,7 @@ struct ImageNames {
   const std::string *functionAt(va_t Address) const {
     if (!isAddressKey(Address))
       return nullptr;
-    const auto Found = Functions.find(Address);
-    return Found == Functions.end() ? nullptr : Found->second;
+    return Functions.lookup(Address);
   }
   /// The stubs of imports, ascending: a jump to one leaves the function
   /// whether or not the stub is one of the functions written.

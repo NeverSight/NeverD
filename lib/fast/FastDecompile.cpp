@@ -2566,7 +2566,7 @@ static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
   DefinitionIndex Definitions;
   Definitions.reserve(Entries.size());
   for (va_t Entry : Entries)
-    Definitions.try_emplace(*Names.find(Entry)->second, Entry);
+    Definitions.try_emplace(*Names.lookup(Entry), Entry);
   for (const Export &Exported : Exports)
     if (!Exported.Name.empty() &&
         std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
@@ -2676,15 +2676,16 @@ void NativeFunctionIndex::indexListedNames(
   // A name that starts with a digit, as a linker gives the code it adds,
   // would read as a number: it is written with an underscore before it,
   // and with its address after it where another function has that name.
-  Names.reserve(Order.size());
+  Names.Index.reserve(Order.size());
+  Names.Spellings.reserve(Order.size());
   llvm::DenseSet<llvm::StringRef> Given;
   for (size_t I : Order) {
+    Names.Index.try_emplace(Functions[I].first, Names.Spellings.size());
     const std::string &Name = Functions[I].second;
     if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
-      Names.try_emplace(Functions[I].first,
-                        Lifetime == NameLifetime::Borrow
-                            ? &Name
-                            : &OwnedNames.emplace_back(Name));
+      Names.Spellings.push_back(Lifetime == NameLifetime::Borrow
+                                    ? &Name
+                                    : &OwnedNames.emplace_back(Name));
       continue;
     }
     // Only a leading digit needs a collision check. Include names at
@@ -2697,8 +2698,7 @@ void NativeFunctionIndex::indexListedNames(
     std::string Spelled = "_" + Name;
     if (Given.count(Spelled))
       Spelled += "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
-    Names.try_emplace(Functions[I].first,
-                      &OwnedNames.emplace_back(std::move(Spelled)));
+    Names.Spellings.push_back(&OwnedNames.emplace_back(std::move(Spelled)));
   }
 }
 
@@ -2896,12 +2896,16 @@ llvm::Error run(const BinaryImage &Image,
     if (!CalledFunctions)
       Entries = llvm::ArrayRef<va_t>(*Only);
   }
-  llvm::DenseMap<va_t, size_t> IndexOf;
-  if (!CalledFunctions) {
-    IndexOf.reserve(Entries.size());
-    for (size_t I = 0; I < Entries.size(); ++I)
-      IndexOf.try_emplace(Entries[I], I);
-  }
+  // A bounded reading numbers its selected entries locally. Whole-image
+  // reads already have exactly this numbering from the name index.
+  llvm::DenseMap<va_t, size_t> SubsetEntryIndex;
+  const auto &IndexOf = Only ? SubsetEntryIndex : Prepared->Names.Index;
+  if (Only && !CalledFunctions)
+    SubsetEntryIndex.try_emplace(*Only, 0);
+  const auto SpellingAtIndex = [&](size_t I) -> const std::string & {
+    return *(Only ? Prepared->Names.lookup(Entries[I])
+                  : Prepared->Names.Spellings[I]);
+  };
   WalkStorage Walks;
   if (!Only)
     Walks.indexUnwind(Image.ExceptionMetadata, Listed);
@@ -3116,9 +3120,9 @@ llvm::Error run(const BinaryImage &Image,
   for (const auto &[Address, Name] : Names.Imports)
     if (isFloatingEnvironmentRoutine(Name))
       Facts.FloatingEnvironment.insert(Address);
-  for (const auto &[Address, Name] : Names.Functions)
-    if (Name && isFloatingEnvironmentRoutine(*Name))
-      Facts.FloatingEnvironment.insert(Address);
+  for (size_t I = 0; I < Listed.size(); ++I)
+    if (isFloatingEnvironmentRoutine(*Names.Functions.Spellings[I]))
+      Facts.FloatingEnvironment.insert(Listed[I]);
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);
@@ -3294,9 +3298,9 @@ llvm::Error run(const BinaryImage &Image,
 
     llvm::sort(Selected);
     Entries = Selected;
-    IndexOf.reserve(Entries.size());
+    SubsetEntryIndex.reserve(Entries.size());
     for (size_t I = 0; I < Entries.size(); ++I)
-      IndexOf.try_emplace(Entries[I], I);
+      SubsetEntryIndex.try_emplace(Entries[I], I);
     const auto AllStubs = std::move(StubsOfOwn);
     StubsOfOwn.clear();
     for (const auto &[Stub, I] : AllStubs) {
@@ -3705,14 +3709,12 @@ llvm::Error run(const BinaryImage &Image,
         Shape[I] = ArgumentShape{Summaries[I].Named, 0,
                                  Summaries[I].Arguments.ResultAddress, 0,
                                  Summaries[I].Arguments.Stack};
-      if (const auto Name = Names.Functions.find(Entries[I]);
-          Name != Names.Functions.end())
-        if (const std::optional<ArgumentShape> Prototype =
-                declaredArguments(Image, Registers, *Name->second)) {
-          Shape[I] = *Prototype;
-          SavesAll[I] = 0;
-          Declared[I] = 1;
-        }
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
       Local += HasArguments(I);
       if (!Declared[I]) {
         Forwards += Summaries[I].Forwards.size();
@@ -4579,7 +4581,7 @@ llvm::Error run(const BinaryImage &Image,
         }
         std::string &Output = Page ? Page->Text : Text[I];
         // As every mention of the function spells it.
-        const std::string &Name = *Names.Functions.find(Entries[I])->second;
+        const std::string &Name = SpellingAtIndex(I);
         const bool Reuse =
             !First && DeferredBodyIndex.load(std::memory_order_relaxed) == I;
         // Longest walks run first. Release their graph, statements and
@@ -4774,8 +4776,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEach(1, [&](auto, size_t) {
       ReadOnlyBytesScope Reads(Fixups);
       FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
-      Saved->print(*Names.Functions.find(Entries[I])->second,
-                   Page ? Page->Text : Text[I], Page,
+      Saved->print(SpellingAtIndex(I), Page ? Page->Text : Text[I], Page,
                    Maps ? &(*Maps)[I] : nullptr);
     });
     Saved.reset();
