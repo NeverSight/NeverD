@@ -3469,9 +3469,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               // Only nested block emission uses the inner layout. Once
               // the braces close, the join must be tested against the
               // enclosing region, which can still have a late side arm.
-              llvm::SaveAndRestore<
-                  const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-                  InRelease(BracedRegion, &ReleaseSet);
+              llvm::SaveAndRestore<BracedLayout> InRelease(BracedRegion,
+                                                           {&ReleaseSet});
               writeBasicBlock(RegionBB, Indent + 1);
               continue;
             }
@@ -3673,9 +3672,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               InlinedFallthroughBlocks.insert(PhiStep);
           }
           {
-            llvm::SaveAndRestore<
-                const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-                InSkip(BracedRegion, &SkipSet);
+            llvm::SaveAndRestore<BracedLayout> InSkip(BracedRegion,
+                                                      {&SkipSet, SkipTarget});
             for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
               if (SkipSet.count(&RegionBB))
                 writeBasicBlock(RegionBB, Indent + 1);
@@ -3727,9 +3725,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         emitIndent(Indent);
         OS << "} else {\n";
         {
-          llvm::SaveAndRestore<
-              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-              InJoin(BracedRegion, &JoinSet);
+          llvm::SaveAndRestore<BracedLayout> InJoin(BracedRegion, {&JoinSet});
           for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
             if (JoinSet.count(&RegionBB))
               writeBasicBlock(RegionBB, Indent + 1);

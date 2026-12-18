@@ -10676,7 +10676,10 @@ a string as the runtime prints one, and ends the process with status 2.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the
-function (`joinPrintsNext`, `BracedRegion`).
+function (`joinPrintsNext`, `BracedRegion`). A forward skip can emit a
+`goto` immediately after the closing brace. Track its target with the
+region so a conditional exit to a different shared block keeps its own
+transfer. Nested regions restore the enclosing layout when they close.
 
 AArch64 hands a callee the storage of a result it returns in memory in X8,
 the indirect result location register, which C passes only for a record wider
