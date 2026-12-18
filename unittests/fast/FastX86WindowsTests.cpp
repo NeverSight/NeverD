@@ -1490,6 +1490,36 @@ TEST(FastX86Windows, KeepsExternalStoresWhenCleanupConflicts) {
   EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
 }
 
+TEST(FastX86Windows, KeepsARegisterTransferWithAnExplicitStackAdjustment) {
+  // PUSH EDI / RET 12 transfers through EDI and moves ESP above its
+  // entry position. The immediate says nothing about a caller's arguments.
+  auto Image = stackFixture({0x57, 0xc2, 12, 0, 0x57, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_344"}, {Text + 4, "nd_fixture_345"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("edi"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\"ret 12\")"), std::string::npos);
+  EXPECT_NE(Page.Text.find("Stack pointer at RET"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("\n    return "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 2u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 1);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("stack pointer at the return"), std::string::npos);
+
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  EXPECT_TRUE(leftOut(fasttest::decompile(Image, Entries), "nd_fixture_344"));
+}
+
 TEST(FastX86Windows, KeepsLiteralWordsBeforeAnImpossibleCleanup) {
   // Two known frame stores precede the call. Neither gives its cleanup.
   const auto Image =
