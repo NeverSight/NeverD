@@ -24,3 +24,15 @@ foreach(_neverd_fp_approx_test IN LISTS NeverDX86FPApprox12AccuracyTests_TESTS)
   endif()
 endforeach()
 unset(_neverd_fp_approx_test)
+
+# These alias and horizontal cases each build several comparison programs.
+foreach(_neverd_fp_case IN LISTS NeverDX86FPArithStateAccuracyTests_TESTS
+                                 NeverDX86FPFmaStateAccuracyTests_TESTS)
+  if(_neverd_fp_case MATCHES "^X86FPArithAliasAccuracy\\." OR
+     _neverd_fp_case STREQUAL "X86FPArithFixture.DiscardedHorizontalResultsRetainMXCSR" OR
+     _neverd_fp_case STREQUAL "X86FPArithFixture.HorizontalSource1SurvivesDestinationRHSAlias" OR
+     _neverd_fp_case STREQUAL "X86FPFmaVectorFixture.PhysicalSourcesRetainDestinationAliases")
+    set_tests_properties("${_neverd_fp_case}" PROPERTIES RUN_SERIAL TRUE)
+  endif()
+endforeach()
+unset(_neverd_fp_case)

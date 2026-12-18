@@ -242,6 +242,19 @@ find() { return 0; }
                     self.assertEqual(properties.get("RUN_SERIAL", False),
                                      test["name"] in serial)
 
+    def test_fp_scheduling_follows_all_its_discovery_files(self):
+        lift = ROOT / "unittests" / "lift"
+        execution = lift / "x86_64" / "X86FPStateTestExecution.cmake"
+        source = (lift / "CMakeLists.txt").read_text(encoding="utf-8")
+        # CTest loads PRE_TEST discovery files in directory insertion order.
+        # A list referenced before discovery is silently empty.
+        policy = source.index(f"/x86_64/{execution.name}")
+        registered = re.findall(r"add_neverd_unittest\(\s*(\w+)", source[:policy])
+        targets = re.findall(r"\b(NeverD\w+)_TESTS\b",
+                             execution.read_text(encoding="utf-8"))
+        self.assertTrue(targets)
+        self.assertEqual(set(targets) - set(registered), set())
+
     def test_large_graph_and_sustained_gpu_test_scheduling(self):
         large = "MedMutableSource.LargeNarrowGraphsKeepExactRuntimeValues"
         gpu = "Backends/LinuxProcess.SustainedGPUCommandsPreserveTimeAndContextOwnership/"
