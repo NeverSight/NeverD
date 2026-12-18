@@ -72,7 +72,10 @@ signals:
 
 private:
   void read();
-  QNetworkAccessManager Network;
+  // Replaced, not cleared, when a server closes the connection of a stream
+  // this client ended: see the reply's finished handler.
+  std::unique_ptr<QNetworkAccessManager> Network =
+      std::make_unique<QNetworkAccessManager>();
   QPointer<QNetworkReply> Reply;
   QTimer Timer, QueueDeadline;
   QTimer RateTimer;

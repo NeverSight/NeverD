@@ -36,6 +36,8 @@ enum {
   Uname = 160,
   FaccessAt = 48,
   Getcwd = 17,
+  NewFstatAt = 79,
+  ReadlinkAt = 78,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -65,6 +67,8 @@ enum {
   Uname = 63,
   FaccessAt = 269,
   Getcwd = 79,
+  NewFstatAt = 262,
+  ReadlinkAt = 267,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
@@ -97,7 +101,12 @@ enum {
   FutexWakeBitset = 10,
   FutexPrivate = 128,
   FutexClockRealtime = 256,
-  TryAgain = 11
+  TryAgain = 11,
+  // st_ino and st_size in both architectures' struct stat, and the size of
+  // /fixture/map in mode R.
+  InodeOffset = 8,
+  SizeOffset = 48,
+  RelativeMapBytes = 4096
 };
 
 static U64 raw(U64 Number, U64 A, U64 B, U64 C, U64 D) {
@@ -364,6 +373,20 @@ void process_main(U64 *Stack) {
     CHECK(raw(OpenAt, Here, (U64) "missing", 0, 0), -NoEntry);
     CHECK(raw(FaccessAt, Here, (U64) "map", 0, 0), 0);
     CHECK(raw(FaccessAt, Here, (U64) "missing", 0, 0), -NoEntry);
+    // So do the status and link reads glibc's stat and readlink make, which
+    // join a plain name to it like access.
+    CHECK(raw(NewFstatAt, Here, (U64) "map", (U64)Status, 0), 0);
+    CHECK(*(U64 *)(Status + SizeOffset), RelativeMapBytes);
+    const U64 Inode = *(U64 *)(Status + InodeOffset);
+    CHECK(raw(NewFstatAt, Here, (U64)MapPath, (U64)Status, 0), 0);
+    CHECK(*(U64 *)(Status + InodeOffset), Inode);
+    CHECK(raw(NewFstatAt, Here, (U64) "missing", (U64)Status, 0), -NoEntry);
+    CHECK(raw(ReadlinkAt, Here, (U64) "map", (U64)WorkingDirectory,
+              sizeof WorkingDirectory),
+          -InvalidArgument);
+    CHECK(raw(ReadlinkAt, Here, (U64) "missing", (U64)WorkingDirectory,
+              sizeof WorkingDirectory),
+          -NoEntry);
     CHECK(raw(Getcwd, (U64)WorkingDirectory, sizeof WorkingDirectory, 0, 0),
           sizeof "/fixture");
     finish(0);

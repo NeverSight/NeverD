@@ -195,6 +195,17 @@ if(BUILD_TESTING)
     endif()
   endforeach()
   add_test(NAME NeverDHarness.Models COMMAND NeverDHarnessModelTests)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # On one CPU, Qt's HTTP thread nearly always waits for this thread as a
+    # stream the server closes ends, so a client that then waited for the
+    # HTTP thread would stall its follow-up for Qt's five-second limit.
+    add_test(NAME NeverDHarness.ModelsOnOneCPU COMMAND NeverDHarnessModelTests
+      closingStreamDoesNotDelayTheNextTurn closingStreamsHandOffWithoutWaiting
+      streamConnectionHandoff toolTurnsPublishProgressAndOnlyPublicText)
+    set_tests_properties(NeverDHarness.ModelsOnOneCPU PROPERTIES
+      ENVIRONMENT NEVERD_HARNESS_TEST_ONE_CPU=1 LABELS "NeverDHarness"
+      TIMEOUT 60)
+  endif()
   add_dependencies(NeverDHarnessModelTests NeverDHarnessFixtureMcp neverd-harness-python-runtime)
   add_test(NAME NeverDHarness.Interactions COMMAND NeverDHarnessInteractionTests)
   add_test(NAME NeverDHarness.Memories COMMAND NeverDHarnessMemoryTests)

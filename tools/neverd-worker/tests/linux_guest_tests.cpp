@@ -6,7 +6,8 @@
 ///
 /// \file
 /// Declares Linux guests over a temporary library root with merged-/usr
-/// symbolic links, a 32-bit library beside a 64-bit one, and a link loop,
+/// symbolic links, a 32-bit library beside a 64-bit one, a link loop, a file
+/// outside the library directories and sparse libraries at the size limit,
 /// reading dependencies from a table instead of an engine.
 ///
 //===----------------------------------------------------------------------===//
@@ -18,11 +19,14 @@ int main() { return 77; }
 #include "LinuxGuest.h"
 #include "ResourceLimits.h"
 
+#include "neverd/emulation/Limits.h"
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdlib.h>
 #include <string>
 #include <unistd.h>
@@ -33,6 +37,7 @@ namespace fs = std::filesystem;
 using neverd::transport::Error;
 using neverd::worker::Json;
 using namespace neverd::limits::worker;
+using neverd::limits::emulation::kMaxLinuxFileBytes;
 
 int Failures = 0;
 void expect(bool Condition, const std::string &What) {
@@ -51,8 +56,10 @@ std::string hex(const std::string &Bytes) {
   return neverd::worker::hexOf(Bytes);
 }
 
-// The library root: /lib is /usr/lib, /lib64 holds only the interpreter's
-// link, /usr/lib keeps a 32-bit libz and /usr/lib64 the 64-bit one.
+// The library root: /lib is /usr/lib, /lib64 holds the interpreter's link
+// and two files no interpreter can be, /usr/lib keeps a 32-bit libz and
+// /usr/lib64 the 64-bit one, and /home holds an ELF file of the program's
+// architecture that is no library.
 struct Root {
   fs::path Path;
   Root() {
@@ -72,6 +79,10 @@ struct Root {
     write(Path / "usr/lib/libz.so.1", "32-bit zlib");
     write(Path / "usr/lib64/libz.so.1", "64-bit zlib");
     fs::create_symlink("libloop.so.1", Multiarch / "libloop.so.1");
+    write(Path / "lib64/ld-text.so.1", "no ELF file");
+    write(Path / "lib64/ld-x86.so.1", "32-bit interpreter");
+    write(Path / "home/user/private.so", "private");
+    write(Path / "usr/lib64/libedge.so.1", "");
   }
   ~Root() { fs::remove_all(Path); }
 };
@@ -110,6 +121,29 @@ int main() {
       {"looping",
        report("x86_64", "/lib64/ld-linux-x86-64.so.2", {"libloop.so.1"})},
       {"riscv", report("riscv64", "/lib/ld-linux-riscv64-lp64d.so.1", {})},
+#if defined(__aarch64__)
+      {"foreign", report("x86_64", "/lib64/ld-linux-x86-64.so.2", {})},
+#else
+      {"foreign", report("aarch64", "/lib/ld-linux-aarch64.so.1", {})},
+#endif
+      // A program names its interpreter and a library path as it likes.
+      {"private interpreter", report("x86_64", "/home/user/private.so", {})},
+      {"climbing interpreter",
+       report("x86_64", "/lib64/../home/user/private.so", {})},
+      {"text interpreter", report("x86_64", "/lib64/ld-text.so.1", {})},
+      {"x86 interpreter", report("x86_64", "/lib64/ld-x86.so.1", {})},
+      {"private library", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
+                                 {"/home/user/private.so"})},
+      {"climbing library", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
+                                  {"/usr/lib64/../../home/user/private.so"})},
+      {"library path", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
+                              {"/usr/lib64/libz.so.1"})},
+      {"edge",
+       report("x86_64", "/lib64/ld-linux-x86-64.so.2", {"libedge.so.1"})},
+      {Multiarch / "ld-linux-x86-64.so.2", report("x86_64", nullptr, {})},
+      {R.Path / "lib64/ld-x86.so.1", report("x86", nullptr, {})},
+      {R.Path / "home/user/private.so", report("x86_64", nullptr, {})},
+      {R.Path / "usr/lib64/libedge.so.1", report("x86_64", nullptr, {})},
       {Multiarch / "libstdc++.so.6.0.33",
        report("x86_64", nullptr, {"libm.so.6", "libc.so.6"})},
       {Multiarch / "libc.so.6",
@@ -117,7 +151,9 @@ int main() {
       {Multiarch / "libm.so.6", report("x86_64", nullptr, {"libz.so.1"})},
       {R.Path / "usr/lib/libz.so.1", report("x86", nullptr, {})},
       {R.Path / "usr/lib64/libz.so.1", report("x86_64", nullptr, {})}};
+  std::set<fs::path> Opened;
   const neverd::worker::DependencyReader Read = [&](const fs::path &File) {
+    Opened.insert(File);
     const auto Found = Reports.find(File);
     if (Found == Reports.end())
       throw Error("engine_error", "no report for " + File.string());
@@ -206,10 +242,60 @@ int main() {
   expect(Declare("looping", Refused).find("libloop.so.1") != std::string::npos,
          "a link loop ends the search");
 
+  // The program names its interpreter and any library path, so neither is
+  // read unless it is directly in a library directory, and the interpreter
+  // must be an ELF file of the program's architecture.
+  for (const char *Program : {"private interpreter", "climbing interpreter",
+                              "private library", "climbing library"}) {
+    const auto Problem = Declare(Program, Refused);
+    expect(Problem.find("is not in a directory") != std::string::npos &&
+               Problem.find("/usr/lib64") != std::string::npos,
+           std::string(Program) +
+               " is refused with the directories: " + Problem);
+  }
+  expect(!Opened.contains(R.Path / "home/user/private.so"),
+         "a file outside the library directories is never read");
+  expect(Declare("text interpreter", Refused).find("not an x86_64 ELF") !=
+             std::string::npos,
+         "an interpreter that is no ELF file is refused");
+  expect(Declare("x86 interpreter", Refused).find("not an x86_64 ELF") !=
+             std::string::npos,
+         "another architecture's interpreter is refused");
+  Json ByPath = Json::object();
+  expect(Declare("library path", ByPath).empty() &&
+             paths(ByPath).back() == "/usr/lib64/libz.so.1",
+         "a library named by a path in a library directory is supplied");
+
+  // The interpreter, every library and standard input share the engine's
+  // file catalogue, paths and terminators included, and a library past it is
+  // refused before it is read.
+  const std::uint64_t Fixed =
+      std::string("hi").size() +
+      std::string("/lib64/ld-linux-x86-64.so.2").size() + 1 +
+      std::string("interpreter").size() +
+      std::string("/usr/lib64/libedge.so.1").size() + 1;
+  fs::resize_file(R.Path / "usr/lib64/libedge.so.1",
+                  kMaxLinuxFileBytes - Fixed);
+  Json Edge = Json::object();
+  expect(Declare("edge", Edge).empty() && paths(Edge).size() == 2,
+         "libraries that fill the catalogue exactly are supplied");
+  fs::resize_file(R.Path / "usr/lib64/libedge.so.1",
+                  kMaxLinuxFileBytes - Fixed + 1);
+  Opened.clear();
+  expect(Declare("edge", Refused).find(std::to_string(kMaxLinuxFileBytes)) !=
+             std::string::npos,
+         "a library one byte past the catalogue is refused");
+  expect(!Opened.contains(R.Path / "usr/lib64/libedge.so.1"),
+         "a library past the catalogue is refused before it is read");
+
+  // Only the architectures with library directories have libraries.
+  expect(Declare("riscv", Refused).find("x86_64, aarch64") != std::string::npos,
+         "an architecture without library directories is refused by name");
+
   // Without a configured root, only a program of the host's own
   // architecture on a Linux host has one.
   setRoot(nullptr);
-  expect(Declare("riscv", Refused).find("NEVERD_LINUX_LIBRARY_ROOT") !=
+  expect(Declare("foreign", Refused).find("NEVERD_LINUX_LIBRARY_ROOT") !=
              std::string::npos,
          "another architecture needs a configured root");
 

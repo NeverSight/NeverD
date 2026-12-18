@@ -312,6 +312,18 @@ TEST_P(LinuxStartup, TracedTasksStopWhereTheirTracerWouldWait) {
 TEST_P(LinuxStartup, RelativeNamesStartAtTheWorkingDirectory) {
   std::vector<uint8_t> Bytes(MapPage, MapHead);
   Options.LinuxFiles->Files[MapPath] = Bytes;
+  Options.LinuxFiles->Metadata[MapPath] = {LibraryDevice,
+                                           LibraryInode,
+                                           LibraryMode,
+                                           1,
+                                           0,
+                                           0,
+                                           Bytes.size(),
+                                           PipeBlockSize,
+                                           (Bytes.size() + 511) / 512,
+                                           {1, 2},
+                                           {1, 2},
+                                           {1, 2}};
   Options.LinuxFiles->Directories.push_back(MapDirectory);
   Options.LinuxFiles->WorkingDirectory = MapDirectory;
   for (const char *Optimization : {"O0", "O2"}) {

@@ -76,7 +76,8 @@ NEVERD_LINUX_VALUE(DeviceMappingPageSize, 4096)
 // Explicit residency observations currently select the 4 KiB LP64 contract.
 NEVERD_LINUX_VALUE(ResidencyPageSize, 4096)
 NEVERD_LINUX_VALUE(DeviceMemoryLimit, 16)
-NEVERD_LINUX_VALUE(FileByteLimit, 16 * 1024 * 1024)
+NEVERD_LINUX_VALUE(FileByteLimit,
+                  ::neverd::limits::emulation::kMaxLinuxFileBytes)
 NEVERD_LINUX_VALUE(ProcBlockSize, 1024)
 NEVERD_LINUX_VALUE(FilePathLimit, 4096)
 NEVERD_LINUX_VALUE(FileNameLimit, 255)

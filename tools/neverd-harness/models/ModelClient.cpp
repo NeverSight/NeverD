@@ -209,8 +209,8 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
   RequestClock.start();
-  Reply = Network.post(*request,
-                       QJsonDocument(body).toJson(QJsonDocument::Compact));
+  Reply = Network->post(*request,
+                        QJsonDocument(body).toJson(QJsonDocument::Compact));
   const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
@@ -242,15 +242,24 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn = Codec->finish(true, {});
       // abort() can deliver finished() before Qt's HTTP worker has retired
       // the closing socket. A follow-up started by our finished() signal
-      // would then inherit its RemoteHostClosedError before sending a byte.
-      // This manager serves one request at a time. Keep reusable connections.
+      // would then inherit its RemoteHostClosedError before sending a byte,
+      // so it goes out through a fresh manager on a fresh connection.
+      // Clearing this manager's cache instead would wait here for its HTTP
+      // thread, which can itself be waiting for this thread to reset the
+      // aborted reply's upload: both stall until Qt gives up after five
+      // seconds. The retired manager is deleted later, and deletes its
+      // replies before it waits for its thread, which ends any such wait.
+      // Otherwise this manager serves one request at a time. Keep reusable
+      // connections.
       const auto closing = [](const QByteArray &token) {
         return token.trimmed().compare("close", Qt::CaseInsensitive) == 0;
       };
       if (Reply->error() == QNetworkReply::OperationCanceledError &&
           std::ranges::any_of(Reply->rawHeader("Connection").split(','),
-                              closing))
-        Network.clearConnectionCache();
+                              closing)) {
+        Network.release()->deleteLater();
+        Network = std::make_unique<QNetworkAccessManager>();
+      }
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
