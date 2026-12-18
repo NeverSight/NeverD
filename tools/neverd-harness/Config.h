@@ -90,8 +90,12 @@ inline constexpr int kChatTitleCharacters = 24;
 inline constexpr int kTitleQuestionCharacters = 4096;
 inline constexpr int kTitleOutputTokens = 1024;
 inline constexpr int kTitleTimeoutSeconds = 20;
-inline constexpr qint64 kDefaultGoalTokens = 100000;
+// Zero keeps metering without a cumulative cap. Each goal still has a
+// positive round limit, independent of the model's per-request limits.
+inline constexpr qint64 kDefaultGoalTokens = 0;
 inline constexpr int kDefaultGoalRounds = 20;
+// Goal counters must round-trip through the JSON state and QML numbers.
+inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.
 inline constexpr int kMemoryIdleDelayMs = 15000;
 // Retrieval is a compact index. Complete records are fetched with read_memory.

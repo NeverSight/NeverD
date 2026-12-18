@@ -17,6 +17,9 @@ struct GoalState {
   qint64 TokenBudget = 0, UsedTokens = 0, PendingTokens = 0;
   int Rounds = 0, RoundLimit = 0;
   bool Estimated = false;
+  bool tokenBudgetReached() const {
+    return TokenBudget > 0 && UsedTokens >= TokenBudget;
+  }
   QJsonObject toJson() const;
   bool save(const Project &project, QString &error,
             const QString &sessionId = {});

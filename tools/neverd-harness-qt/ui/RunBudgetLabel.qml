@@ -14,6 +14,8 @@ Label {
     text: {
         if (!run) return ""
         const used = (run.estimated ? "≈" : "") + count(run.tokens)
+        if (run.goal && !run.limit)
+            return qsTr("Goal usage · %1 tokens, including cached input").arg(used)
         if (!run.limit)
             return qsTr("Question usage · %1 tokens, including cached input").arg(used)
         return qsTr("Goal budget · %1 / %2 tokens, including cached input")

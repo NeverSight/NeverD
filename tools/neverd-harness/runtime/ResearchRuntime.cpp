@@ -1617,7 +1617,7 @@ QVariantMap ResearchRuntime::contextUsage() const {
                            {"steps", Budget->Steps},
                            {"tokens", Budget->Tokens},
                            {"limit", Budget->TokenLimit},
-                           {"goal", Budget->TokenLimit > 0},
+                           {"goal", !Goal.isEmpty()},
                            {"estimated", Budget->Estimated},
                            {"revision", TraceRevision},
                            {"activeTools", ActiveTools.size()},

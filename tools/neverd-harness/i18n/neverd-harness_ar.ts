@@ -887,6 +887,10 @@ Analysis revision %3 · %4</source>
         <translation>الهدف المستمر</translation>
     </message>
     <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>الاستهلاك حتى الآن: %1 رمز · الجولات: %2</translation>
+    </message>
+    <message>
         <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
         <translation>يواصل NeverD Harness العمل على هدف واحد حتى يكتمل أو يُوقَف مؤقتًا أو يبلغ حدًّا.</translation>
     </message>
@@ -901,6 +905,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>الحد الأقصى للجولات</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>بلا حد</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>إزالة حد الرموز</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>اترك الميزانية فارغة لعدم تقييد إجمالي الرموز. قد تشمل الجولة عدة طلبات. تظل حدود مزوّد الخدمة ورسومه سارية.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -988,6 +1004,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  الجولة %2 من %3  ·  %4%5 / %6 رمز مميز</translation>
+    </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  الجولة %2 من %3  ·  %4%5 رمز مميز</translation>
     </message>
 </context>
 <context>
@@ -1941,6 +1961,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>ميزانية الهدف · %1 / %2 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>استهلاك الهدف · %1 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>استهلاك السؤال · %1 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
     </message>
@@ -2380,10 +2404,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>تعذر العثور على عملية NeverD أو خادم MCP الخارجي المحدد.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>أدخل هدفًا وعيّن قيمتين موجبتين لميزانية الرموز المميزة وحد الجولات.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>

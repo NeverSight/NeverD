@@ -6612,7 +6612,13 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 1);
     QCOMPARE(server.Requests.size(), 2);
   }
+  void persistentGoalContinuesAndCompletes_data() {
+    QTest::addColumn<qint64>("budget");
+    QTest::newRow("finite") << qint64(100000);
+    QTest::newRow("unlimited") << qint64(0);
+  }
   void persistentGoalContinuesAndCompletes() {
+    QFETCH(qint64, budget);
     // Goal rounds have no user message to follow, so their English
     // instructions name the interface language for the reply.
     installTranslations("ja");
@@ -6629,7 +6635,7 @@ private slots:
     QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
                                            false, ""));
     controller.setDraft("unrelated draft");
-    QVERIFY(controller.startGoal("Verify both steps", 100000, 4));
+    QVERIFY(controller.startGoal("Verify both steps", budget, 4));
     QTRY_VERIFY(!server.Requests.isEmpty() || !controller.running());
     QVERIFY2(controller.running(),
              qPrintable(controller.goal()["error"].toString()));
@@ -6651,21 +6657,27 @@ private slots:
                QString::fromUtf8(QJsonDocument(parameters)
                                      .toJson(QJsonDocument::Compact))}}}));
       QTRY_COMPARE(server.Requests.size(), request + 2);
-      server.respond(request + 1,
-                     response(answer(round ? "Completed with evidence"
-                                           : "First step done")));
+      auto result = response(
+          answer(round ? "Completed with evidence" : "First step done"));
+      // Across both rounds the uncapped goal exceeds the old 100k default.
+      if (!budget)
+        result["usage"] =
+            QJsonObject{{"input_tokens", 51000}, {"output_tokens", 7}};
+      server.respond(request + 1, result);
     }
     QTRY_COMPARE(controller.goal()["status"].toString(), "completed");
     for (const int request : {0, 2})
       QVERIFY(server.Requests[request]["instructions"].toString().contains(
           "Japanese"));
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
-    QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 76);
+    const qint64 inputPerRound = budget ? 24 : 51012;
+    QCOMPARE(controller.goal()["usedTokens"].toLongLong(),
+             2 * (inputPerRound + 14));
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     for (int round : {1, 2}) {
       const auto usage =
           controller.messages().at(round).toMap()["turnUsage"].toMap();
-      QCOMPARE(usage["input"].toLongLong(), 24);
+      QCOMPARE(usage["input"].toLongLong(), inputPerRound);
       QCOMPARE(usage["output"].toLongLong(), 14);
     }
     QCOMPARE(controller.draft(), "unrelated draft");
@@ -6707,6 +6719,10 @@ private slots:
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     QCOMPARE(server.Requests.size(), 1);
     QVERIFY(controller.updateGoal("Test pause", 120000, 6));
+    QCOMPARE(controller.goal()["tokenBudget"].toLongLong(), 120000);
+    QVERIFY(!controller.updateGoal("Test pause", -1, 6));
+    QVERIFY(!controller.updateGoal("Test pause", 0, 0));
+    QVERIFY(controller.updateGoal("Test pause", 0, 6));
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), spent);
     QVERIFY(controller.resumeGoal());
     QTRY_COMPARE(server.Requests.size(), 2);
@@ -6738,36 +6754,59 @@ private slots:
     QCOMPARE(server.Requests.size(), 0);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 0);
   }
+  void goalRoundLimitStopsAutomaticContinuation_data() {
+    persistentGoalContinuesAndCompletes_data();
+  }
   void goalRoundLimitStopsAutomaticContinuation() {
+    QFETCH(qint64, budget);
     Server server;
     QTemporaryDir directory;
-    HarnessController controller(directory.filePath("global"));
     QString error;
-    QVERIFY(controller.initialize(error));
-    QVERIFY(controller.createProject("project", directory.filePath("project")));
-    ModelProfile profile;
-    profile.Model = "mock";
-    profile.BaseUrl = server.url();
-    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
-                                           false, ""));
-    QVERIFY(controller.startGoal("Bounded exploration", 100000, 1));
-    QTRY_COMPARE(server.Requests.size(), 1);
-    server.respond(
-        0,
-        response({QJsonObject{
-            {"type", "function_call"},
-            {"call_id", "progress"},
-            {"name", "report_goal_progress"},
-            {"arguments",
-             R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
-    QTRY_COMPARE(server.Requests.size(), 2);
-    server.respond(1, response(answer("More work remains")));
-    QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
-    QVERIFY(!controller.running());
-    QVERIFY(!controller.resumeGoal());
-    QCoreApplication::processEvents();
-    QCOMPARE(server.Requests.size(), 2);
-    QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+    {
+      HarnessController controller(directory.filePath("global"));
+      QVERIFY(controller.initialize(error));
+      QVERIFY(
+          controller.createProject("project", directory.filePath("project")));
+      ModelProfile profile;
+      profile.Model = "mock";
+      profile.BaseUrl = server.url();
+      QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
+                                             "", false, ""));
+      QCOMPARE(controller.goal()["defaultTokenBudget"].toLongLong(), 0);
+      QCOMPARE(controller.goal()["defaultRoundLimit"].toInt(), 20);
+      QVERIFY(!controller.startGoal("Invalid budget", -1, 1));
+      QVERIFY(!controller.startGoal("Overflow", qint64{1} << 53, 1));
+      QVERIFY(!controller.startGoal("Invalid rounds", budget, 0));
+      QVERIFY(controller.startGoal("Bounded exploration", budget, 1));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto usage = controller.contextUsage()["run"].toMap();
+      QVERIFY(usage["goal"].toBool());
+      QCOMPARE(usage["limit"].toLongLong(), budget);
+      server.respond(
+          0,
+          response({QJsonObject{
+              {"type", "function_call"},
+              {"call_id", "progress"},
+              {"name", "report_goal_progress"},
+              {"arguments",
+               R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, response(answer("More work remains")));
+      QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
+      QVERIFY(!controller.running());
+      QVERIFY(!controller.resumeGoal());
+      QCoreApplication::processEvents();
+      QCOMPARE(server.Requests.size(), 2);
+      QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 38);
+      QVERIFY(controller.flush(error));
+    }
+    HarnessController reopened(directory.filePath("global"));
+    QVERIFY(reopened.initialize(error));
+    QCOMPARE(reopened.goal()["status"].toString(), "round_limit");
+    QCOMPARE(reopened.goal()["tokenBudget"].toLongLong(), budget);
+    QCOMPARE(reopened.goal()["usedTokens"].toLongLong(), 38);
+    QVERIFY(!reopened.resumeGoal());
   }
   void interruptedGoalNeedsExplicitResume() {
     QTemporaryDir directory;
@@ -6794,9 +6833,12 @@ private slots:
     QCOMPARE(resumed.PendingTokens, 0);
     QVERIFY(resumed.Estimated);
     QJsonObject malformed = resumed.toJson();
-    malformed["tokenBudget"] = -1;
     const auto path =
         directory.filePath("project/.nd-harness/router/goal.json");
+    malformed.remove("tokenBudget");
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(!GoalState::load(*project, resumed, error));
+    malformed["tokenBudget"] = -1;
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
     QJsonObject untouched;

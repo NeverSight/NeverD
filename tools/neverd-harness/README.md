@@ -1505,12 +1505,17 @@ or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
 
 In **Model and analysis settings**, enter the API URL and any required key,
-then select **Fetch models** beside **Model name**. The CLI queries the
+then open the arrow in **Model name** or press **Down** or **Alt+Down** in
+the field. The arrow is present even when a saved ID is the only known
+value. Opening an empty list fetches candidates; reopening reuses them
+until you change the server settings or close the dialog. **Fetch models**
+forces a refresh. The CLI queries the
 server's `models` endpoint with the current form settings. You can leave the
 model name blank while fetching. Search by the server ID or the family name
 shown beside it (for example, **DeepSeek** finds `morph-dsv41flash-1214`).
-Click a result or use the arrow keys and Enter. The arrow in the field
-reopens the list. Selecting a model never changes the protocol. For example,
+You can start filtering while the list loads. Click a result or use the
+arrow keys and Enter. **Esc** dismisses the picker and cancels a pending
+list request without changing the ID. Selecting a model never changes the protocol. For example,
 Morph documents [Chat Completions](https://docs.morphllm.com/endpoints) for
 general use and [Responses](https://docs.morphllm.com/guides/coding-agents)
 for Codex. A model list does not establish protocol support.
@@ -2378,8 +2383,17 @@ include the session ID, and the copied transcript records its fork timestamp.
 ## Persistent goals
 
 Choose the bookmark in the title bar or type `/goal` in the main input to
-enter an objective, cumulative token budget and maximum number of rounds.
-Each round uses the existing project analysis runtime and main context.
+enter an objective. New goals default to **20 rounds** and **no cumulative
+token limit**. Leave the budget blank for **Unlimited**, or enter a positive
+whole number to cap usage. Clear the field to remove an existing cap.
+The desktop passes and saves an explicit zero for Unlimited; a missing,
+negative or malformed budget is not a valid saved goal.
+
+The positive round limit counts rounds from the start of the goal, including
+the first round. Each uses the project runtime and main context and can
+make several model requests. This is not a polling interval or a limit on
+individual requests. Unlimited goals still record usage, and model context,
+output, provider limits and charges still apply.
 Before the final answer, the model reports progress through `report_goal_progress`:
 `continue` requires a concrete next step, `completed` requires evidence for the
 whole objective, and `blocked` records why progress needs attention. A successful
@@ -2396,7 +2410,7 @@ reopen. No background scheduler is installed.
 The goal's usage is cumulative input plus output across the main task, delegated
 tasks and compaction requests. It differs from the ring's current-context size.
 Before a request, the runtime reserves estimated input plus permitted output
-from the shared goal budget. It settles with provider usage when available.
+and checks the remaining budget if capped. It settles with provider usage when available.
 Missing usage is labelled estimated; interrupted requests conservatively retain
 their reservations rather than resetting the allowance. Actual tokenizer counts
 can differ from the admission estimate, so this is not an exact billing cap.

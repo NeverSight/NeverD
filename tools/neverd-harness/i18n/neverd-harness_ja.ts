@@ -887,6 +887,10 @@ Analysis revision %3 · %4</source>
         <translation>継続目標</translation>
     </message>
     <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>累計使用量：%1 トークン · ラウンド数：%2</translation>
+    </message>
+    <message>
         <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
         <translation>NeverD Harness は、目標が完了するか、一時停止されるか、上限に達するまで、1 つの目標に取り組み続けます。</translation>
     </message>
@@ -901,6 +905,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>最大ラウンド数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>無制限</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>トークン上限を解除</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>予算を空欄にすると累計トークン数は無制限です。1 ラウンドで複数のリクエストが発生する場合があります。プロバイダーの制限と料金は引き続き適用されます。</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -988,6 +1004,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  ラウンド %2 / %3  ·  %4%5 / %6 トークン</translation>
+    </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  ラウンド %2 / %3  ·  %4%5 トークン</translation>
     </message>
 </context>
 <context>
@@ -1941,6 +1961,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>目標の累計 · %1 / %2 トークン（キャッシュ入力を含む）</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>目標の累計 · %1 トークン（キャッシュ入力を含む）</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>この質問の累計 · %1 トークン（キャッシュ入力を含む）</translation>
     </message>
@@ -2380,10 +2404,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>NeverD ワーカーまたは設定済みの外部 MCP サーバーが見つかりません。</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>目標を入力し、トークン予算とラウンド上限に正の値を設定してください。</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
