@@ -142,10 +142,10 @@ llvm::Expected<uint64_t> KernelModel::cancelIRP(uint64_t IRP) {
   CancelLock.Callback = true;
   CancelLock.Owner = 0;
   CancelLock.CallbackExecution = 0;
+  CancelLock.CallbackToken = Token;
   CancelLock.IRP = IRP;
   CancelLock.OldIRQL = OldIRQL;
   CancelLock.CallbackIRQL = OldIRQL;
-  CurrentIRQL = scheduler::DispatchLevel;
   return 0;
 }
 

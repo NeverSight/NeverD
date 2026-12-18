@@ -71,6 +71,13 @@ llvm::Expected<uint64_t> KernelModel::synchronizeInterrupt(uint64_t Object,
 llvm::Error KernelModel::beginGuestCall(GuestCallToken Token) {
   if (!Token.ID)
     return apiError("guest callback has no continuation identity");
+  // DriverSession saves the caller's model context before beginning the
+  // child, just as it saves the caller's CPU before entering the callback.
+  // Raising IRQL when IoCancelIrp queues the call would save two different
+  // levels for the same parent.
+  if (Token.Owner == GuestCallOwner::WDM && CancelLock.Held &&
+      CancelLock.Callback && Token.ID == CancelLock.CallbackToken)
+    CurrentIRQL = scheduler::DispatchLevel;
   if (Token.Owner == GuestCallOwner::PoFx) {
     const auto *Call = PoFx.callback(Token.ID);
     if (Call && Call->Thread && Call->Thread != CurrentThreadKey)

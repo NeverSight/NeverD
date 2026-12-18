@@ -279,7 +279,12 @@ public:
             KernelScheduler::CallbackKind::SystemThread &&
         CurrentThreadKey == Scheduler.active()->ID)
       ApcStates.try_emplace(CurrentThreadKey, ApcState{1, 0});
-    if (CancelLock.Held && CancelLock.Callback && !CancelLock.Owner) {
+    // IoCancelIrp queues the child before the session re-enters the
+    // caller to save its context. Only the pending WDM callback can take
+    // ownership. Scheduler-delivered cancellations have no guest token.
+    if (CancelLock.Held && CancelLock.Callback && !CancelLock.Owner &&
+        (!CancelLock.CallbackToken || (Call.Owner == GuestCallOwner::WDM &&
+                                       Call.ID == CancelLock.CallbackToken))) {
       CancelLock.Owner = Identity;
       CancelLock.CallbackExecution = Identity;
     }
@@ -1098,6 +1103,7 @@ private:
     bool Callback = false;
     uint64_t Owner = 0;
     uint64_t CallbackExecution = 0;
+    uint64_t CallbackToken = 0;
     uint64_t IRP = 0;
     uint8_t OldIRQL = 0;
     uint8_t CallbackIRQL = 0;
