@@ -48,9 +48,9 @@ Altri file utente predefiniti:
 - VS Code: `Code/User/mcp.json`
 - Claude Desktop: `Claude/claude_desktop_config.json`
 
-I file JSON con commenti o non validi non vengono riscritti. Controlla il percorso mostrato.
+La connessione, il test e la disconnessione usano il percorso mostrato nella riga. Se cambia, aggiorna l’elenco e verificalo. Se per OpenCode esistono sia `opencode.json` sia `opencode.jsonc`, il centro strumenti non sceglie automaticamente. Indica il percorso assoluto del file desiderato in `OPENCODE_CONFIG`.
 
-Usa le stesse variabili d’ambiente per Qt e il client. Ripetere la registrazione non modifica il file, gli strumenti disattivati o le regole di approvazione. Se `neverd` punta altrove, il file non è valido o è un collegamento simbolico, non viene sovrascritto nulla. Se il nome è già in uso, aggiungi manualmente il gateway con un altro nome.
+Usa le stesse variabili d’ambiente per Qt e il client. Il centro strumenti non modifica file non validi (compresi i JSON vuoti o con commenti), file o cartelle raggiunti tramite collegamenti simbolici o file con più collegamenti fisici. Ripetere la registrazione conserva gli strumenti disattivati e le regole di approvazione. Se `neverd` punta altrove, aggiungi manualmente il gateway con un altro nome.
 
 **Disconnetti** appare solo per un gateway registrato dal centro strumenti e non modificato. Prima di rimuoverlo, Harness rilegge il file e verifica il contrassegno `NEVERD_HARNESS_REGISTRATION`, il comando e la directory dei dati. L’altro client, gli altri server e le autorizzazioni degli strumenti restano invariati. Riavvia il client interessato.
 
@@ -66,8 +66,12 @@ Il risultato indica se i nomi sono stati confermati dal client, dal suo modulo M
 - **OpenCode** passa le definizioni degli strumenti a un provider locale temporaneo che restituisce solo i nomi. Se non sono disponibili nomi, Harness verifica la connessione con `mcp list`.
 - **OMP (Oh My Pi)** usa il modulo MCP ufficiale. Sia `bun` che `omp` devono essere in `PATH` e `omp` deve puntare al pacchetto installato `@oh-my-pi/pi-coding-agent`. Con il solo eseguibile autonomo senza modulo si vedono i risultati del gateway.
 - **Gemini CLI** usa Node.js e `@google/gemini-cli-core` installato accanto alla CLI. Senza il modulo, `mcp list` verifica solo la connessione.
-- **VS Code** apre una finestra temporanea con un profilo e una cartella delle estensioni separati. Harness avvia solo `neverd` e legge i nomi pubblicati da `vscode.lm.tools`. Serve una versione desktop compatibile (`code` nel `PATH` o l’app nella posizione predefinita di macOS).
+- **VS Code** apre una finestra temporanea con un profilo e una cartella delle estensioni separati. Harness avvia solo `neverd` e legge i nomi pubblicati da `vscode.lm.tools`. Serve una versione desktop compatibile (`code` nel `PATH` o l’app nella posizione predefinita di macOS). Anche la versione portatile usa un profilo temporaneo separato.
 - **Kiro, Windsurf (Cascade) e Claude Desktop**: aggiorna `neverd` nel client abituale o riavvia il client. Ripeti il test senza disconnetterti. Per le registrazioni del centro strumenti, Harness controlla se una connessione attiva ha richiesto lo stesso elenco tramite `tools/list`. Il controllo funge anche da alternativa per VS Code. I dati di accesso non vengono letti né copiati. Si conferma l’elenco inviato dal gateway, **non** quali strumenti il client abbia selezionato o approvato. In assenza di corrispondenze si vede solo il risultato del gateway.
+
+**Verifica i nomi nel client desktop.** Accedi dal client se richiesto. Espandi `neverd` nel pannello dei server MCP di Kiro, nelle impostazioni MCP di Cascade in Windsurf o nel menu dei connettori di Claude Desktop. Confronta i nomi con il centro strumenti e verifica quali sono abilitati. Se Harness elenca `lab__stamp` e `math__square` ma il client disabilita il secondo, conta solo `lab__stamp`. Lo stato della connessione o il numero di strumenti non confermano i nomi. Non cambiare i permessi per far coincidere gli elenchi.
+
+Per un test temporaneo, salva una copia della configurazione del client **prima di avviare l’app**. Usa un profilo separato e verifica la directory effettivamente utilizzata. Su macOS, modificare solo `HOME` non isola Claude Desktop. All’avvio l’app può riscrivere le preferenze anche prima dell’accesso.
 
 Se non è possibile verificare il client o il test non riesce, la finestra indica che i risultati provengono dal gateway. Se la connessione riesce ma l’elenco è vuoto, controlla l’accesso esterno e ripeti il test. Nella sessione effettiva restano valide le regole del progetto e le approvazioni.
 

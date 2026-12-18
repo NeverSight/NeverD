@@ -48,9 +48,9 @@ Autres fichiers utilisateur par défaut :
 - VS Code: `Code/User/mcp.json`
 - Claude Desktop: `Claude/claude_desktop_config.json`
 
-Le JSON avec commentaires et les fichiers invalides ne sont pas réécrits. Vérifiez le chemin affiché.
+La connexion, le test et la déconnexion visent le chemin affiché. S’il change, actualisez la liste et vérifiez-le. Si OpenCode possède à la fois `opencode.json` et `opencode.jsonc`, le centre d’outils ne choisit pas à votre place. Indiquez le chemin absolu du fichier voulu dans `OPENCODE_CONFIG`.
 
-Utilisez les mêmes variables d’environnement pour Qt et le client. Un nouvel enregistrement identique ne modifie rien, ni les outils désactivés ni les règles d’approbation. Si `neverd` désigne un autre serveur, si le fichier est invalide ou s’il s’agit d’un lien symbolique, rien n’est écrasé. En cas de conflit de nom, ajoutez la passerelle manuellement sous un autre nom.
+Utilisez les mêmes variables d’environnement pour Qt et le client. Le centre d’outils ne modifie ni les fichiers invalides (dont le JSON vide ou commenté), ni les fichiers ou dossiers accessibles par lien symbolique, ni les fichiers ayant plusieurs liens physiques. Un nouvel enregistrement conserve les outils désactivés et les règles d’approbation. Si `neverd` désigne un autre serveur, ajoutez la passerelle manuellement sous un autre nom.
 
 **Déconnecter** n’apparaît que pour une passerelle enregistrée par le centre d’outils et restée intacte. Avant de la supprimer, Harness relit le fichier et vérifie le marqueur `NEVERD_HARNESS_REGISTRATION`, la commande et le répertoire de données. L’autre client, les autres serveurs et les autorisations des outils restent inchangés. Redémarrez le client concerné.
 
@@ -66,8 +66,12 @@ Le résultat précise si les noms ont été confirmés par le client, par son mo
 - **OpenCode** transmet les définitions des outils à un fournisseur local temporaire qui ne renvoie que les noms. Si aucun nom n’est disponible, Harness vérifie la connexion avec `mcp list`.
 - **OMP (Oh My Pi)** utilise le module MCP officiel. Les exécutables `bun` et `omp` doivent être dans le `PATH`, et `omp` doit pointer vers le paquet installé `@oh-my-pi/pi-coding-agent`. Avec le seul binaire autonome sans module, les résultats viennent de la passerelle.
 - **Gemini CLI** utilise Node.js et le paquet `@google/gemini-cli-core` installé à côté de la CLI. Sans ce module, `mcp list` vérifie uniquement la connexion.
-- **VS Code** ouvre une fenêtre temporaire avec un profil et un répertoire d’extensions distincts. Harness ne démarre que `neverd` et lit les noms publiés par `vscode.lm.tools`. Une version de bureau compatible est nécessaire (`code` dans le `PATH` ou l’application à son emplacement habituel sous macOS).
+- **VS Code** ouvre une fenêtre temporaire avec un profil et un répertoire d’extensions distincts. Harness ne démarre que `neverd` et lit les noms publiés par `vscode.lm.tools`. Une version de bureau compatible est nécessaire (`code` dans le `PATH` ou l’application à son emplacement habituel sous macOS). La version portable utilise elle aussi un profil temporaire distinct.
 - **Kiro, Windsurf (Cascade) et Claude Desktop** : actualisez `neverd` dans votre client habituel ou redémarrez le client. Refaites le test sans vous déconnecter. Pour les inscriptions du centre d’outils, Harness vérifie si une connexion active a demandé la même liste via `tools/list`. Cette vérification sert aussi de solution de repli pour VS Code. Aucun identifiant n’est lu ni copié. C’est la liste envoyée par la passerelle qui est confirmée, **pas** le résultat du filtrage ou des autorisations du client. Sans correspondance, seul le résultat de la passerelle apparaît.
+
+**Vérifiez les noms dans le client de bureau.** Connectez-vous dans le client si nécessaire. Dépliez `neverd` dans le panneau des serveurs MCP de Kiro, les paramètres MCP de Cascade dans Windsurf ou le menu des connecteurs de Claude Desktop. Comparez les noms avec le centre d’outils et vérifiez leur activation. Si Harness indique `lab__stamp` et `math__square` mais que le client désactive le second, ne comptez que `lab__stamp`. Un état de connexion ou un nombre ne confirme aucun nom. Ne modifiez pas les autorisations pour faire correspondre les listes.
+
+Pour un test temporaire, sauvegardez la configuration du client **avant de lancer l’application**. Utilisez un profil distinct et vérifiez le répertoire réellement utilisé. Sous macOS, modifier uniquement `HOME` ne suffit pas à isoler Claude Desktop. Le démarrage peut réécrire les préférences avant même la connexion.
 
 Si le client est indisponible ou si le test échoue, la fenêtre signale que la liste provient de la passerelle. Si la connexion réussit mais que la liste est vide, vérifiez l’accès externe puis réessayez. Les règles du projet et les autorisations restent applicables en session réelle.
 

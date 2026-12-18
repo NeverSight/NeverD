@@ -26,9 +26,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <toml++/toml.hpp>
 #include <vector>
 
@@ -77,9 +79,15 @@ QString userConfig(const Client &client) {
     auto folder = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (folder.isEmpty())
       folder = QDir(home).filePath(".config");
-    const auto path = QDir(folder).filePath("opencode/opencode.json");
-    // Do not create a second file to shadow an existing JSONC config.
-    return QFileInfo::exists(path + "c") ? path + "c" : path;
+    const QFileInfo json(QDir(folder).filePath("opencode/opencode.json"));
+    const QFileInfo jsonc(json.filePath() + "c");
+    // Neither a second default file nor a dangling link is permission
+    // to shadow a user's server in the other file.
+    if (!jsonc.exists() && !jsonc.isSymLink())
+      return json.filePath();
+    if (json.exists() || json.isSymLink())
+      return {};
+    return jsonc.filePath();
   }
   if (id == "omp" && !qEnvironmentVariableIsEmpty("PI_CODING_AGENT_DIR"))
     return QDir(qEnvironmentVariable("PI_CODING_AGENT_DIR"))
@@ -220,8 +228,7 @@ ObjectSpan jsonObject(const std::string &text, const std::string &groupKey,
   return span;
 }
 
-QString Registration::json(const std::string &original, const Client &client) {
-  const std::string text = original.empty() ? "{}\n" : original;
+QString Registration::json(const std::string &text, const Client &client) {
   auto root = transport::parseJson(text, kMaxStateBytes);
   if (!root.is_object())
     return "invalid";
@@ -331,19 +338,46 @@ QString Registration::json(const std::string &original, const Client &client) {
   return adding ? "missing" : "connected";
 }
 
-std::optional<QByteArray> readConfig(const QString &path) {
+// Check before creating any directories. For example, .codeium may be
+// linked even when the windsurf subdirectory does not exist yet.
+bool linkedDirectory(const QString &path) {
+  const auto home = QDir::homePath();
+  auto directory = QFileInfo(path).absolutePath();
+  for (;;) {
+    const QFileInfo info(directory);
+    if (info.isSymLink() || info.isJunction())
+      return true;
+    if (directory == home || info.isRoot())
+      return false;
+    directory = info.absolutePath();
+  }
+}
+
+struct ConfigFile {
+  std::string Text;
+  bool Exists = false;
+  bool operator==(const ConfigFile &) const = default;
+};
+
+std::optional<ConfigFile> readConfig(const QString &path, Syntax format) {
   const QFileInfo info(path);
-  if (info.isSymLink())
+  if (info.isSymLink() || info.isJunction())
     return std::nullopt;
   if (!info.exists())
-    return QByteArray{};
+    return ConfigFile{format == Syntax::Toml ? "" : "{}\n"};
+  // An atomic replacement would silently sever a shared dotfile.
+  std::error_code error;
   QFile file(path);
-  if (!info.isFile() || !file.open(QIODevice::ReadOnly))
+  if (!info.isFile() ||
+      std::filesystem::hard_link_count(info.filesystemFilePath(), error) != 1 ||
+      !file.open(QIODevice::ReadOnly))
     return std::nullopt;
   auto bytes = file.read(kMaxStateBytes + 1);
-  if (file.error() != QFileDevice::NoError || bytes.size() > kMaxStateBytes)
+  // A literal NUL can make a JSON reader accept only a valid prefix.
+  if (file.error() != QFileDevice::NoError || bytes.size() > kMaxStateBytes ||
+      bytes.contains('\0'))
     return std::nullopt;
-  return bytes;
+  return ConfigFile{bytes.toStdString(), true};
 }
 } // namespace
 
@@ -369,8 +403,8 @@ QByteArray desktopRegistration() {
 
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
-                                const QStringList &arguments,
-                                QByteArray *probe) {
+                                const QStringList &arguments, QByteArray *probe,
+                                const QString &expectedPath) {
   const auto *target =
       std::find_if(std::begin(Clients), std::end(Clients),
                    [&](const Client &item) { return client == item.Id; });
@@ -382,16 +416,21 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
   };
   try {
     path = userConfig(*target);
-    if (!QDir::isAbsolutePath(path) || isRemotePath(path))
+    if (!QDir::isAbsolutePath(path) || isRemotePath(path) ||
+        (!expectedPath.isEmpty() && path != expectedPath) ||
+        linkedDirectory(path))
       return result("invalid");
     QLockFile lock(path + ".neverd.lock");
+    // Age alone cannot establish that an existing sidecar is our lock.
+    lock.setStaleLockTime(0);
     if (action == "connect" && !QDir().mkpath(QFileInfo(path).absolutePath()))
       return result("unavailable");
     if (action == "disconnect" && !QFileInfo(path).dir().exists())
       return result("missing");
-    if (action != "status" && !lock.tryLock())
+    if (action != "status" &&
+        (QFileInfo(lock.fileName()).isSymLink() || !lock.tryLock()))
       return result("unavailable");
-    const auto original = readConfig(path);
+    const auto original = readConfig(path, target->Format);
     if (!original)
       return result("invalid");
     Registration entry;
@@ -402,8 +441,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     entry.Label =
         registrationLabel(client, path, command, arguments).toStdString();
     const auto state = target->Format == Syntax::Toml
-                           ? entry.tomlEntry(original->toStdString())
-                           : entry.json(original->toStdString(), *target);
+                           ? entry.tomlEntry(original->Text)
+                           : entry.json(original->Text, *target);
     if (state == "invalid")
       return result(state);
     if (probe)
@@ -420,11 +459,11 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     const auto &updated = *entry.Update;
     const auto size = static_cast<qint64>(updated.size());
     if (size > kMaxStateBytes || !file.open(QIODevice::WriteOnly) ||
-        (!QFileInfo::exists(path) &&
-         !file.setPermissions(QFileDevice::ReadOwner |
-                              QFileDevice::WriteOwner)) ||
+        (!original->Exists && !file.setPermissions(QFileDevice::ReadOwner |
+                                                   QFileDevice::WriteOwner)) ||
         file.write(updated.data(), size) != size ||
-        readConfig(path) != original || !file.commit())
+        userConfig(*target) != path || linkedDirectory(path) ||
+        readConfig(path, target->Format) != original || !file.commit())
       return result("unavailable");
     return result(action == "disconnect" ? "removed" : "added");
   } catch (const std::exception &) {

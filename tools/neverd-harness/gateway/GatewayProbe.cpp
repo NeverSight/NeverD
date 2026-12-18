@@ -74,7 +74,7 @@ QString codeExecutable() {
 bool prepareEditor(const QTemporaryDir &home, QStringList &args) {
   const auto probe = home.filePath("probe");
   const auto script = probe + "/vscode.js";
-  QFile settings(home.filePath("data/User/settings.json"));
+  QFile settings(home.filePath("user-data/User/settings.json"));
   const QByteArray options = R"({
     "workbench.startupEditor":"none", "update.mode":"none",
     "telemetry.telemetryLevel":"off", "extensions.autoCheckUpdates":false,
@@ -88,7 +88,7 @@ bool prepareEditor(const QTemporaryDir &home, QStringList &args) {
       !settings.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
       settings.write(options) != options.size() || !settings.flush())
     return false;
-  args = {"--user-data-dir", home.filePath("data"), "--extensions-dir",
+  args = {"--user-data-dir", home.filePath("user-data"), "--extensions-dir",
           home.filePath("extensions"), "--new-window", "--skip-welcome",
           "--skip-release-notes", "--disable-extensions",
           "--use-inmemory-secretstorage",
@@ -232,7 +232,7 @@ void GatewayProbe::checkClient() {
     if (Client != "vscode" || Tools.isEmpty())
       return finish("gateway");
     Check = Mode::Editor;
-    relative = "data/User/mcp.json";
+    relative = "user-data/User/mcp.json";
     // The temporary editor must not impersonate a user's open registration.
     auto isolated = server;
     isolated.remove("env");
@@ -281,6 +281,9 @@ void GatewayProbe::checkClient() {
   if (Check == Mode::Editor) {
     if (!QDir().mkpath(profile.path()) || !prepareEditor(*Home, args))
       return finish("client-failed");
+    // Portable installations can prefer their adjacent data directory to
+    // --user-data-dir. Point both modes at the same disposable profile.
+    env.insert("VSCODE_PORTABLE", Home->path());
 #ifdef Q_OS_LINUX
     for (const auto *key :
          {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"})

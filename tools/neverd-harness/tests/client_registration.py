@@ -166,6 +166,16 @@ def check_disconnect(cli, root):
                 assert path.stat().st_mode & 0o777 == 0o640
         assert not (home / "tools.json").exists()
 
+        # An unrelated sidecar is not an abandoned registration lock merely
+        # because it is old. Do not delete it or write through it.
+        lock = codex.with_name(codex.name + ".neverd.lock")
+        lock.write_bytes(b"keep this file\n")
+        os.utime(lock, (100, 100))
+        previous = codex.read_bytes()
+        assert manage("connect", "codex")["registration"] == "unavailable"
+        assert lock.read_bytes() == b"keep this file\n" and codex.read_bytes() == previous
+        lock.unlink()
+
         def protected(name, text, status):
             target = clients[name]
             target.write_bytes(text)
@@ -272,6 +282,11 @@ def read():
 def emit(**frame):
     print(json.dumps(frame), flush=True)
 assert Path.home() != Path.cwd()
+assert Path.home().resolve().parent == Path.cwd()
+for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
+            "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "COPILOT_HOME"):
+    if key in os.environ:
+        assert Path(os.environ[key]).resolve().is_relative_to(Path.home().resolve())
 """ + body, encoding="utf-8")
         path.chmod(0o700)
 
@@ -279,6 +294,8 @@ assert Path.home() != Path.cwd()
 data = Path(sys.argv[sys.argv.index("--user-data-dir") + 1])
 extensions = Path(sys.argv[sys.argv.index("--extensions-dir") + 1])
 assert data.parent.resolve() == extensions.parent.resolve() == Path.cwd()
+portable = Path(os.environ["VSCODE_PORTABLE"])
+assert data == portable/"user-data" and extensions == portable/"extensions"
 assert "--disable-extensions" in sys.argv and "--use-inmemory-secretstorage" in sys.argv
 script = Path(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--extensionTestsPath=")))
 assert script.is_file() and (script.parent/"package.json").is_file()
@@ -450,6 +467,35 @@ write(id=receive("session.destroy")["id"], result={"success":True})
     assert manage("test", "copilot") == {"scope": "client-failed", "tools": tools}
 
 
+def check_opencode_paths(manage, path):
+    # Never guess which of the user's two default files to update, or
+    # silently retarget a button drawn before the second file appeared.
+    path.parent.mkdir(parents=True)
+    alternate = path.with_suffix(".jsonc")
+    prefs = b'{"theme":"dark"}'
+    alternate.write_bytes(prefs)
+    assert manage("connect", "opencode", path.as_posix())["registration"] == "invalid"
+    assert alternate.read_bytes() == prefs and not path.exists()
+    assert manage("connect", "opencode", alternate.as_posix())["registration"] == "added"
+    saved = alternate.read_bytes()
+    for action in ("test", "disconnect"):
+        assert manage(action, "opencode", path.as_posix())["registration"] == "invalid"
+        assert alternate.read_bytes() == saved
+    assert manage("disconnect", "opencode", alternate.as_posix())["registration"] == "removed"
+    other = b'{"mcp":{"neverd":{"type":"local","command":["keep"],"enabled":false}}}'
+    path.write_bytes(other)
+    for action in ("status", "connect", "test", "disconnect"):
+        assert manage(action, "opencode")["registration"] == "invalid"
+        assert path.read_bytes() == other and alternate.read_bytes() == prefs
+    path.unlink()
+    alternate.unlink()
+    if os.name != "nt":
+        alternate.symlink_to(path.parent / "absent")
+        assert manage("connect", "opencode")["registration"] == "invalid"
+        assert alternate.is_symlink() and not path.exists()
+        alternate.unlink()
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -468,17 +514,55 @@ def check_clients(cli, root):
     with workspace(cli, home, env) as manage:
         initial = {row["id"]: row for row in manage("clients")["clients"]}
         assert set(initial) == set(groups)
+        assert all(Path(row["path"]).is_relative_to(root) for row in initial.values())
         assert "error" in manage("test", "unknown")
         assert "error" in manage("test", "codex", "extra")
+        check_opencode_paths(manage, Path(initial["opencode"]["path"]))
+        omp = Path(initial["omp"]["path"])
+        omp.parent.mkdir(parents=True)
+        disabled = b'{"disabledServers":["neverd"],"mcpServers":{}}'
+        omp.write_bytes(disabled)
+        assert manage("connect", "omp")["registration"] == "existing"
+        for action in ("test", "disconnect"):
+            assert manage(action, "omp")["registration"] == "disabled"
+            assert omp.read_bytes() == disabled
+        omp.unlink()
+        if os.name != "nt":
+            shared = root / "shared"
+            shared.mkdir()
+            (root / ".codeium").symlink_to(shared, target_is_directory=True)
+            assert manage("connect", "windsurf")["registration"] == "invalid"
+            assert not list(shared.iterdir())
+            (root / ".codeium").unlink()
+
+        registered = {}
         for name, group in groups.items():
             path = Path(initial[name]["path"])
-            assert path.is_relative_to(root) and not path.exists()
+            assert not path.exists()
             assert manage("test", name)["registration"] == "missing"
             assert not path.exists()
             path.parent.mkdir(parents=True, exist_ok=True)
+            if group:
+                for invalid in (b"", b'{}\x00{"settings":true}'):
+                    path.write_bytes(invalid)
+                    for action in ("status", "connect", "test", "disconnect"):
+                        assert manage(action, name)["registration"] == "invalid", name
+                        assert path.read_bytes() == invalid
             before = b'# custom\r\n[ui]\r\nname = "Keep"' if not group else (
                 '{ "theme": "dark", "' + group + '": {"other":{"command":"keep"}} }').encode()
+            conflict = (before.replace(b'"other"', b'"neverd"') if group else
+                        b'[mcp_servers.neverd]\ncommand = "keep"\n')
+            path.write_bytes(conflict)
+            for action in ("connect", "test", "disconnect"):
+                assert manage(action, name)["registration"] == "conflict", name
+                assert path.read_bytes() == conflict
             path.write_bytes(before)
+            if os.name != "nt":
+                shared = path.with_suffix(".shared")
+                os.link(path, shared)
+                assert manage("connect", name)["registration"] == "invalid", name
+                assert path.samefile(shared) and path.read_bytes() == before
+                shared.unlink()
             assert manage("connect", name)["registration"] == "added"
             original = path.read_bytes()
             assert manage("connect", name)["registration"] == "existing"
@@ -500,9 +584,16 @@ def check_clients(cli, root):
                 assert manage(action, name)["registration"] == ("modified" if group else "disabled")
                 assert path.read_bytes() == modified
             path.write_bytes(original)
+            if os.name != "nt":
+                os.link(path, shared)
+                for action in ("test", "disconnect"):
+                    assert manage(action, name)["registration"] == "invalid", name
+                    assert path.samefile(shared) and path.read_bytes() == original
+                shared.unlink()
             assert manage("disconnect", name)["registration"] == "removed"
             assert path.read_bytes() == before
             assert manage("connect", name)["registration"] == "added"
+            registered[path] = path.read_bytes()
 
         assert all(row["testable"] for row in manage("clients")["clients"])
         # The action must return a request id before discovery finishes. Back
@@ -581,6 +672,21 @@ def check_clients(cli, root):
         add("add-mcp", "bad", "--", sys.executable, "-B", tool_hub.SCRIPT, "--mcp", "invalid", root / "bad")
         add("grant", "bad", "external")
         assert manage("test", "omp") == {"scope": "failed", "tools": []}
+        for path, original in registered.items():
+            assert path.read_bytes() == original, path
+            assert not path.with_name(path.name + ".neverd.lock").exists()
+
+    # An explicit selection must not edit either default file.
+    default = Path(initial["opencode"]["path"])
+    alternate = default.with_suffix(".jsonc")
+    alternate.write_bytes(b"// user settings\n{}")
+    chosen = root / "custom" / "opencode.json"
+    with workspace(cli, home, dict(env, OPENCODE_CONFIG=chosen.as_posix())) as manage:
+        assert manage("connect", "opencode")["registration"] == "added"
+        assert manage("disconnect", "opencode")["registration"] == "removed"
+        assert chosen.read_bytes() == b"{}\n"
+        assert default.read_bytes() == registered[default]
+        assert alternate.read_bytes() == b"// user settings\n{}"
 
 
 if __name__ == "__main__":

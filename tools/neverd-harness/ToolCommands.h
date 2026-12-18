@@ -24,12 +24,14 @@ QVariantMap toolCommand(const QString &home, const QStringList &arguments);
 QVariantList gatewayClients(const QString &command,
                             const QStringList &arguments);
 /// Inspect, add or withdraw this workspace's own gateway registration.
+/// A displayed path is a precondition, never a caller-selected write target.
 /// Never expose client settings on the wire. An optional local-only probe
 /// receives a single isolated, verified registration; no grants or approvals.
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
                                 const QStringList &arguments,
-                                QByteArray *probe = nullptr);
+                                QByteArray *probe = nullptr,
+                                const QString &expectedPath = {});
 int runToolCommand(const QString &home, const QStringList &arguments);
 } // namespace neverd::harness
 

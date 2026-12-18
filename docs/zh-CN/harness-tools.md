@@ -48,9 +48,9 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 - VS Code: `Code/User/mcp.json`
 - Claude Desktop: `Claude/claude_desktop_config.json`
 
-含注释的 JSON 或格式无效的文件不会改写。实际路径以界面显示为准。
+接入、测试连接和断开都以该行显示的路径为准。路径有变时，先刷新再核对。如果 OpenCode 的 `opencode.json` 和 `opencode.jsonc` 同时存在，工具中心不会自行选择。请用 `OPENCODE_CONFIG` 指定目标文件的绝对路径。
 
-请确保 Qt 和客户端使用相同的环境变量。重复接入不会改写文件，已禁用的工具和审批规则也会保留。如果 `neverd` 已指向别处、配置格式无效或目标文件是符号链接，工具中心会停止写入。遇到同名冲突时，可按下面的手动方式另取名称。
+请确保 Qt 和客户端使用相同的环境变量。工具中心不会改写无效配置（包括空的 JSON 文件和带注释的 JSON）、符号链接指向的文件或目录，也不会拆开硬链接。重复接入会保留已禁用的工具和审批规则。如果 `neverd` 已指向别处，请另取名称手动添加网关。
 
 只有工具中心登记且未被改动的网关才会显示**断开**。点击后，Harness 会重新读取文件，核对 `NEVERD_HARNESS_REGISTRATION` 标记、命令和数据目录，只移除该客户端的网关。另一个客户端、其他服务器和工具授权不变。请重启刚断开的客户端。
 
@@ -66,8 +66,12 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 - **OpenCode** 把准备好的工具清单交给临时的本地适配器，适配器只返回工具名。未取得名称时，改用 `mcp list` 确认连接。
 - **OMP（Oh My Pi）** 使用官方 MCP 模块。请确保 `PATH` 中有 `bun` 和 `omp`，且 `omp` 指向已安装的 `@oh-my-pi/pi-coding-agent` 包。只有独立可执行文件而没有模块时，仅显示网关结果。
 - **Gemini CLI** 使用 Node.js 和与 CLI 安装在一起的 `@google/gemini-cli-core`。缺少模块时，`mcp list` 只验证连接，不确认工具名。
-- **VS Code** 会打开临时窗口，使用独立的配置和扩展目录。Harness 只启动 `neverd`，读取 `vscode.lm.tools` 实际公布的工具名。需要兼容的桌面版（`PATH` 上的 `code` 或 macOS 默认位置的应用）。
+- **VS Code** 会打开临时窗口，使用独立的配置和扩展目录。Harness 只启动 `neverd`，读取 `vscode.lm.tools` 实际公布的工具名。需要兼容的桌面版（`PATH` 上的 `code` 或 macOS 默认位置的应用）。便携版也会使用独立的临时配置。
 - **Kiro、Windsurf（Cascade）和 Claude Desktop**：在你平时使用的客户端里刷新 `neverd` 或重启客户端，保持连接后重新测试。对于工具中心注册的网关，Harness 会检查是否有仍在线的连接请求过与当前一致的 `tools/list`，VS Code 无法枚举时也会这样检查。无需读取或复制登录信息。这只能确认网关发出的清单，**不代表**客户端筛选或批准后的工具列表。没有匹配的连接时，仅显示网关结果。
+
+**在桌面客户端核对工具名。** 如需登录，直接在客户端完成。在 Kiro 的 MCP 服务器面板、Windsurf 的 Cascade MCP 设置或 Claude Desktop 的连接器菜单中展开 `neverd`，逐项核对工具中心列出的名称和客户端启用状态。例如，若 Harness 列出 `lab__stamp` 和 `math__square`，但客户端禁用了后者，则只计入 `lab__stamp`。若只能看到连接状态或数量，工具名仍未验证。不要为了让两边一致而更改权限。
+
+临时测试时，请在**启动应用前**备份客户端配置，使用独立配置，并确认应用实际使用的目录。在 macOS 上，仅修改 `HOME` 不能隔离 Claude Desktop。即使尚未登录，应用启动也可能改写偏好设置。
 
 客户端验证不可用或失败时，界面会标明工具名来自网关。如果连接成功但列表为空，请检查外部访问授权后重测。实际会话仍受项目策略和客户端审批限制。
 

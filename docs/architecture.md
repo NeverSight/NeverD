@@ -16323,10 +16323,15 @@ since the jump may be a tail call, and so does a frame prologue right after a
 call that may not return. An int3 byte inside an instruction, a `jne` whose
 displacement is 0xcc or `mov eax, [ebp-34h]`, reads as padding to the loader;
 the descent decodes that instruction whole and falls into the guess, while
-real padding stops it at the int3. Off the 16-byte grid the scan takes only
-the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC or 55 89 E5): a
-byte 0x55 followed by any move opcode starts no function inside an
-instruction. Code no function reaches is not rechecked this way, so the
+real padding stops it at the int3. A computed jump in the owner's code keeps
+that walk from ruling on it, as another instruction stream may begin there.
+The straight-line instructions an x64 entry with other evidence begins with
+still own a padding guess they run across, as `movss xmm0, [rip+X]` holds an
+int3 byte in its displacement: nothing before them decodes them differently
+(`FuncDetector`, within `kMaxVerifyInsns` instructions). Off the 16-byte grid
+the scan takes only the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC
+or 55 89 E5): a byte 0x55 followed by any move opcode starts no function inside
+an instruction. Code no function reaches is not rechecked this way, so the
 padding scan itself takes no byte 0x40-0x4F after an int3 in a 32-bit image
 (`isPrologueAt`): those are REX prefixes only in 64-bit code, and IA-32 decodes
 them as INC/DEC, as in the operand of `mov [0x4048cc], eax`.
@@ -17539,6 +17544,13 @@ The function is then walked again with that said. Otherwise the summary
 retains the refusal and the listing may show a partial path. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
+Where no one guard bounds a table's index, each way into the jump is read on
+its own: the branch that ends the block a way comes from bounds the index on
+that edge, also where the edge closes a loop the table's cases go back to. No
+block before such a branch is read, since the walk would go around the loop.
+Without that, a table read before its cases were known would no longer be once
+they were, and its function would never settle.
+
 A computed jump whose destination has none of the forms a jump table has,
 while the frame is still in place, may be computed from a constant the
 evaluation did not follow. A register may hold one around a loop that
@@ -17553,11 +17565,16 @@ and for a slot to which every store of a constant is of the same one. Where it
 finds any, the function is evaluated again with them taken to hold the
 constant (`Assumptions`): the register where a loop starts with an address of
 the image in it, which is all a jump asks for, so that a count the register
-holds in another loop does not give it up; the slot in every block that every
+holds in another loop gives it up only where that loop starts. So does a loop
+whose call loses a volatile register the code after it sets again. Another
+register that holds an address so taken where a loop starts is taken to keep
+it too, as code saves the jump's base in a register where the loop needs the
+one it is read from, and puts it back. The slot in every block that every
 path reaches past a block storing that constant to it, one store or another. Both are checked against the
 values the function then has. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
-dropped and the function evaluated without it. A slot has to pass
+dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
+and the function evaluated again. A slot has to pass
 `FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
 whole slot and of that constant; a block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
