@@ -4935,6 +4935,34 @@ TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
         Other);
 }
 
+TEST(X86LinuxKernelSource, I386PathFlagSurvivesSelectionOfTheWrapper) {
+  // The wrapper consumes DL before clearing EDX. It forwards the flag
+  // on the stack, but its own callers must still pass it in EDX.
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0xba, 1,    0,    0,    0,    0xe8, 1,    0,    0,    0,    0xc3,
+             0x53, 0x0f, 0xb6, 0xda, 0x53, 0x31, 0xc9, 0x31, 0xd2, 0xe8, 3,
+             0,    0,    0,    0x5a, 0x5b, 0xc3, 0x8b, 0x44, 0x24, 4,    0xc3});
+  I.Symbols.front().Size = 11;
+  I.addSymbol("acpi_ns_get_normalized_pathname", Entry + 11, 17, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("acpi_ns_build_normalized_path", Entry + 28, 5, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 11})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Args = F.CallInfos.front().Args;
+          ASSERT_EQ(Args.size(), 2u) << C.str();
+          ASSERT_TRUE(Args.back().isConst()) << C.str();
+          EXPECT_EQ(Args.back().ConstVal, 1u);
+          EXPECT_FALSE(C.contains("%%edx")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Other);
+}
+
 TEST(X86LinuxKernelSource, I386ForwardedHighWordIsNotCallScratch) {
   // Consume the high word directly, even when the producer is unselected.
   for (const char *Name :

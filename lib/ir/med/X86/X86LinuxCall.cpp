@@ -794,6 +794,15 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
+    // The pathname wrapper receives no_trailing in DL and forwards it
+    // as the fourth word of both path-builder calls. It is an argument
+    // of the wrapper, not ambient machine state.
+    if (Name == "acpi_ns_get_normalized_pathname") {
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      Call.Arguments.Parameters.back().Bytes = 1;
+      Call.BindDefinition = true;
+      return Call;
+    }
     // drivers/base/devres.c: dev, release, match, match_data.
     if (Name == "devres_release")
       return fourRegparmWords();

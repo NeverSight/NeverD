@@ -18419,6 +18419,12 @@ register. For `tnum_subreg`, EAX points to the result and the complete
 input record follows on the stack even though only its first and third
 words are read. Do not infer this layout from a gap in a register read set.
 
+In i386 ACPICA, `acpi_ns_get_normalized_pathname` receives `no_trailing`
+in DL and forwards it as the fourth, stacked word of both calls to
+`acpi_ns_build_normalized_path`. Keep the byte parameter at the wrapper
+boundary: reading an ambient EDX in its definition would let selected
+callers omit the flag.
+
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
 Bind both halves before SSA. A second 64-bit operand that does not fit
