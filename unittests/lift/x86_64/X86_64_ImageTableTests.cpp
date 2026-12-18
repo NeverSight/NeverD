@@ -12,6 +12,9 @@
 
 #include "HighCHostExecution.h"
 
+#include <fstream>
+#include <iterator>
+
 class X86_64_ImageTable : public HighCHostExecutionTest {
 protected:
   void expectRunsLikeSource(const std::string &Kernel, const std::string &Entry,
@@ -312,6 +315,16 @@ int entry(int a) { return pf(a) + pf(a + 1) * 3; }
 )C",
                                                  "entry",
                                                  {"entry", "gp", "pf", "G"}));
+    if (Route && !IsSkipped()) {
+      // The function entry does not use the POSIX search table record.
+      // A host with that record in <search.h> would hide the mistake.
+      std::ifstream Input(tmpFile("decompiled.c"));
+      ASSERT_TRUE(Input.good());
+      const std::string Source(std::istreambuf_iterator<char>(Input), {});
+      EXPECT_NE(Source.find("entry("), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("struct entry"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("<search.h>"), std::string::npos) << Source;
+    }
   }
 }
 

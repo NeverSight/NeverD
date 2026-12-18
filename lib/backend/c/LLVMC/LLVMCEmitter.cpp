@@ -873,8 +873,17 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   std::set<std::string> Words;
   if (auto Error =
           csyntax::forEachToken(Plain, [&](const csyntax::Token &Token) {
-            if (Token.Kind == csyntax::TokenKind::Identifier)
-              Words.insert(Token.Text.str());
+            if (Token.Kind != csyntax::TokenKind::Identifier)
+              return;
+            // A function's declarator or direct call does not name a
+            // record (entry() beside POSIX struct entry). Other uses of
+            // the same word can still request the tag.
+            std::string Word = Token.Text.str();
+            const size_t End = Token.Offset + Token.Text.size();
+            if (End < Plain.size() && Plain[End] == '(' &&
+                FunctionIdentifierNames.count(Word))
+              return;
+            Words.insert(std::move(Word));
           }))
     throw std::runtime_error(llvm::toString(std::move(Error)));
   // Whole-parameter typedefs can survive even when no library call
