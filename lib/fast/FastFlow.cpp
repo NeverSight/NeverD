@@ -1406,8 +1406,17 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   };
 
   CallWrites.assign(Blocks, 0);
-  for (uint32_t Id : Graph.Order)
+  Last.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
     CallWrites[Id] = LeftByCalls(Body.Blocks[Id]);
+    bool Followed = false;
+    Graph.forEachSuccessor(Graph.Blocks[Id],
+                           [&](uint32_t) { Followed = true; });
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    Last[Id] = !Followed && !(!Statements.empty() &&
+                              Statements.back().hasUnknownSuccessor());
+  }
   WrittenOut.assign(Blocks, 0);
   WrittenIn.assign(Blocks, 0);
   // Written on some path: forward, to a fixed point. A call writes the
@@ -1478,16 +1487,6 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
 
   UnreadStore.clear();
   Revised = false;
-  Last.assign(Blocks, 0);
-  for (uint32_t Id : Graph.Order) {
-    bool Followed = false;
-    Graph.forEachSuccessor(Graph.Blocks[Id],
-                           [&](uint32_t) { Followed = true; });
-    const llvm::ArrayRef<Statement> Statements =
-        Body.statements(Body.Blocks[Id]);
-    Last[Id] = !Followed && !(!Statements.empty() &&
-                              Statements.back().hasUnknownSuccessor());
-  }
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.

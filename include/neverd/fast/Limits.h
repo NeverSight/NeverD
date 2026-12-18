@@ -97,7 +97,7 @@ inline constexpr size_t kMaxIndependentViewFunctions = 16;
 
 /// Slots the index of a function's values starts with; a power of two. The
 /// index doubles as a function needs more.
-inline constexpr size_t kInitialValueIndexSlots = 1024;
+inline constexpr size_t kInitialValueIndexSlots = 128;
 
 /// Keep a worker's usual value storage across functions. A small walk
 /// following a large one can give back both the nodes and their index.

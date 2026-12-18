@@ -30,6 +30,7 @@
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 #include "X86/FastWin64Arguments.h"
+#include "X86/FastX86Gaps.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
@@ -385,7 +386,7 @@ public:
     uint64_t Cells = 0;
     llvm::SmallVector<int64_t, 4> Slots;
   };
-  enum class Purpose { Summary, Listing, Walk };
+  enum class Purpose { Summary, Listing, Walk, EntryCall };
   /// Reads the function at \p Entry: its instructions, its computed jumps
   /// and the code they name, its values, with what \p Facts says of its
   /// callees. False with refusal() set when the route does not take it.
@@ -511,6 +512,7 @@ private:
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
                           const Refused *Known,
                           const std::string *FloatingFailure = nullptr);
+  bool keepEntryCall();
   bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                               const Refused *Known,
                               const std::string *FloatingFailure,
@@ -619,6 +621,44 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   return true;
 }
 
+// A contradictory cleanup can belong to the first instruction itself.
+// Keep a fully decoded indirect call as machine bytes, never its guessed
+// arguments, a successor or any of the rejected stack equations.
+bool Worker::keepEntryCall() {
+  const va_t Entry = Function.Entry;
+  const uint32_t I = Function.indexOf(Entry);
+  if (I == UINT32_MAX || !Function.ExceptionEntries.empty() ||
+      Function.OverlappingStreams)
+    return false;
+  const auto &First = Function.Instructions[I];
+  if (!First.Calls || First.Size < 2 || First.CallNeverReturns ||
+      First.FallsIntoEntry || First.Leaves != Transfer::None)
+    return false;
+  const auto Ops = Function.Ops[First];
+  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
+    return false;
+  // Only an unprefixed near FF /2 has the operand form accepted here.
+  // An instruction-relative call cannot be quoted at a different PC.
+  const auto Bytes = readImmutableCodeBytes(Image, Entry, First.Size);
+  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
+    return false;
+
+  auto Why = std::move(Function.Refusal);
+  Function.clear();
+  Function.Entry = Entry;
+  auto &Stop = Function.Instructions.emplace_back();
+  Stop.Address = Entry;
+  Stop.Size = static_cast<uint16_t>(Bytes->size());
+  Stop.Gap = true;
+  Stop.Leaves = Transfer::Stop;
+  Function.Ops.append(Stop, {});
+  Function.RuntimeNotes[Entry] = x86AssemblyBytes(*Bytes) +
+                                 " // Indirect call. Incomplete path, " + Why +
+                                 ".";
+  Function.Gaps[Entry].Reason = std::move(Why);
+  return true;
+}
+
 bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                                     const Refused *Known,
                                     const std::string *FloatingFailure,
@@ -626,6 +666,8 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
       Function.UnprovedStackAt == InvalidVA)
     return false;
+  if (Function.UnprovedStackAt == Entry && !FailedFloating && !FloatingFailure)
+    return readBody(Entry, Facts, Purpose::EntryCall, Known);
   const bool IntegerStack = !FailedFloating;
   const bool Large =
       Function.Instructions.size() >= fast::limits::kLargeListingInstructions;
@@ -722,7 +764,13 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   AssumptionRounds = 0;
   Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
-  Explorer.explore(Entry, Function);
+  if (Use == Purpose::EntryCall) {
+    if (!keepEntryCall())
+      return false;
+    Use = Purpose::Listing;
+  } else {
+    Explorer.explore(Entry, Function);
+  }
   WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed &&
       !Registers.RebaseStack)
