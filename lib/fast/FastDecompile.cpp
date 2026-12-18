@@ -680,6 +680,27 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   const auto HasIndependentWork = [&] {
     if (IntegerStack && Body.hasIndependentEffect(Values, KeepStackWork))
       return true;
+    const auto LiteralWord = [&](const Statement &S, int64_t Offset) {
+      return S.Kind == StatementKind::Store && !S.Space &&
+             S.Size == Registers.AddressBytes && Values.isStack(S.A) &&
+             Values.stackOffset(S.A) == Offset && Values.isConstant(S.B);
+    };
+    // A lone pushed word can be the entire disputed cleanup. Keep an
+    // adjacent pair of literal stores immediately before the boundary
+    // without assuming that the call consumes either of them.
+    if (IntegerStack && !CutReturn) {
+      const int64_t Slot = -int64_t(Registers.AddressBytes);
+      for (size_t I = 2; I < Body.Statements.size(); ++I) {
+        const auto &Stop = Body.Statements[I];
+        const auto &First = Body.Statements[I - 2];
+        const auto &Second = Body.Statements[I - 1];
+        if (Stop.Kind == StatementKind::Gap &&
+            llvm::is_contained(StackCutPoints, Stop.Address) &&
+            First.Block == Stop.Block && Second.Block == Stop.Block &&
+            LiteralWord(First, Slot) && LiteralWord(Second, 2 * Slot))
+          return true;
+      }
+    }
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap &&
           llvm::is_contained(StackCutPoints, S.Address))

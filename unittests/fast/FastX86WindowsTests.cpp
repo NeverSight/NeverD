@@ -1490,6 +1490,26 @@ TEST(FastX86Windows, KeepsExternalStoresWhenCleanupConflicts) {
   EXPECT_NE(Out.find("Partial listings: 1"), std::string::npos) << Out;
 }
 
+TEST(FastX86Windows, KeepsLiteralWordsBeforeAnImpossibleCleanup) {
+  // Two known frame stores precede the call. Neither gives its cleanup.
+  const auto Image =
+      stackFixture({0x6a, 7, 0x6a, 9, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3, 0x53,
+                    0x57, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_346"}, {Text + 10, "nd_fixture_347"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find(" = 7;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find(" = 9;"), std::string::npos);
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("(*ecx)"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 2u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 2);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
 TEST(FastX86Windows, KeepsASavedRegisterCalculationBeforeConflictingCleanup) {
   // MOV ESI,[ECX] / CALL EDX / ADD ESP,2 / RET. A copy of the
   // incoming ECX in the same saved register has no independent effect.
