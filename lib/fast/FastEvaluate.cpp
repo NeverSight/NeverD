@@ -1503,14 +1503,43 @@ bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
   });
 }
 
+// A whole, ordinary load of the incoming return slot. A location
+// relative to an unresolved cleanup has no such interpretation.
+static bool readsReturnSlot(const ValueGraph &Values, const ValueNode &N,
+                            unsigned Width) {
+  return N.Kind == ValueKind::Load && !N.Aux && N.Size == Width &&
+         Values.isStack(N.A) && Values.stackOffset(N.A) == 0;
+}
+
 // At a runtime exit the flow keeps written registers live. Require a
 // complete value from this block that survives up to the transfer.
 uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
   const auto Prepared = [&](uint32_t Cell) {
     const CellState &S = Cells[Cell];
-    return S.Stamp > lostTick(Cell) && !S.Part && S.Low == NoValue &&
-           S.V != NoValue && isPreparedValue(Values, S.V) &&
-           Values.node(S.V).Size == Registers.cellBytes(Cell);
+    if (S.Stamp <= lostTick(Cell) || S.Part || S.Low != NoValue ||
+        S.V == NoValue || Values.node(S.V).Size != Registers.cellBytes(Cell))
+      return false;
+    if (isPreparedValue(Values, S.V))
+      return true;
+    if (!IncludeSaved)
+      return false;
+    // The old word must still be saved when a register takes the
+    // incoming return word, or an argument register takes a different
+    // preserved register. A register copy by itself is insufficient.
+    const auto &N = Values.node(S.V);
+    if (!readsReturnSlot(Values, N, Registers.AddressBytes) &&
+        !(N.Kind == ValueKind::Entry && N.B == Current && N.A != Cell &&
+          Registers.CallPreserved[N.A] && N.A != Registers.StackPointer &&
+          llvm::is_contained(Registers.IntegerArguments, Cell)))
+      return false;
+    const CellState &Stack = Cells[Registers.StackPointer];
+    const int64_t Slot = -int64_t(Registers.AddressBytes);
+    if (Stack.Part || Stack.Low != NoValue || !Values.isStack(Stack.V) ||
+        Values.stackOffset(Stack.V) > Slot)
+      return false;
+    const ValueNode &Saved = Values.node(storedInFrame(Slot, 0));
+    return Saved.Kind == ValueKind::Entry && Saved.A == Cell &&
+           Saved.B == Current && Saved.Size == N.Size;
   };
   for (uint32_t Cell : Registers.IntegerArguments)
     if (Prepared(Cell))
@@ -1593,8 +1622,38 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
         Values.asConstant(Add.B) != Registers.AddressBytes)
       return false;
     const ValueNode &Frame = Values.node(Add.A);
-    return Frame.Kind == ValueKind::Entry && Frame.B == Graph->Entry &&
-           Frame.A == Registers.FramePointer;
+    if (Frame.Kind != ValueKind::Entry || Frame.B != Graph->Entry)
+      return false;
+    if (Frame.A == Registers.FramePointer)
+      return true;
+    // Another saved register can supply the frame. Require that it
+    // actually reloads its own word from that same incoming address.
+    if (Frame.A >= Cells.size() || !Registers.CallPreserved[Frame.A])
+      return false;
+    const auto &State = Cells[Frame.A];
+    if (State.Stamp <= lostTick(Frame.A) || State.Part || State.Low != NoValue)
+      return false;
+    const auto &Restored = Values.node(State.V);
+    return Restored.Kind == ValueKind::Load && Restored.Aux == 0 &&
+           Restored.Size == Registers.AddressBytes && Restored.A == Add.A;
+  };
+  // A copy of the return word can sit below a register save. The
+  // saved register must again hold that word and the copy
+  // must still occupy the exact word consumed by RET.
+  const auto CopiedReturn = [&] {
+    const int64_t Slot = -int64_t(Registers.AddressBytes);
+    if (Values.stackOffset(Top) != 2 * Slot ||
+        !readsReturnSlot(Values, Values.node(storedInFrame(2 * Slot, 0)),
+                         Registers.AddressBytes))
+      return false;
+    const Value SavedCellValue = storedInFrame(Slot, 0);
+    const auto &Saved = Values.node(SavedCellValue);
+    if (Saved.Kind != ValueKind::Entry || Saved.B != Current ||
+        Saved.Size != Registers.AddressBytes)
+      return false;
+    const CellState &S = Cells[Saved.A];
+    return S.Stamp > lostTick(Saved.A) && !S.Part && S.Low == NoValue &&
+           S.V == SavedCellValue;
   };
   // ESP above the incoming address has already passed it. Below
   // it, require an independent effect or register value beyond frame setup.
@@ -1611,7 +1670,7 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
-           ? Values.stackOffset(Top) > 0 ||
+           ? Values.stackOffset(Top) > 0 || CopiedReturn() ||
                  preparedRegister(true) != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||

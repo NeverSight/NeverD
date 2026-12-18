@@ -17359,8 +17359,12 @@ local code never reads them. A full integer argument register can also
 carry a constant, computation or non-frame load up to the cutoff. The
 printer anchors that assignment to its last write in the block. The
 missing call supplies no instruction position and no evidence for a
-parameter. Saving incoming registers below the entry stack alone does
-not suffice. When the caller constrains a continuation but the callee
+parameter. When the register's own incoming word is still saved directly
+below the return slot, the listing can retain a load of the return word
+or the assignment of a different preserved register to an argument
+register. A save alone is insufficient.
+
+When the caller constrains a continuation but the callee
 has a displaced return, the listing marks the continuation conditional.
 That local requirement supplies no callee cleanup fact. A feasible but ambiguous
 system may produce a partial listing. Each unresolved call gets a note,
@@ -17399,8 +17403,12 @@ The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
 assignment. An unplaced stack can retain the machine return after an
-independent store. This terminates the path without supplying a C return
-value or a cleanup amount. If a displaced return cannot be quoted, the
+independent store. A preserved register can supply the incoming frame
+when it reloads its own word from that frame. A copy of the incoming
+return word can also occupy the exact slot consumed by a displaced RET
+below a saved and restored register. These cases end the path without
+supplying a C return value or a cleanup amount.
+If a displaced return cannot be quoted, the
 evaluator checks for a surviving register assignment before clearing the
 block. It rebuilds the prefix and verifies the assignment again before
 showing it. The omitted return has no instruction position.
