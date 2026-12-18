@@ -175,6 +175,14 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
     error = "Invalid attached context reference.";
     return false;
   }
+  if (value.contains("passage")) {
+    const auto passage = value["passage"].toObject();
+    if (kind != "selection" || !identity(passage["messageId"].toString()) ||
+        passage["start"].toInt(-1) < 0) {
+      error = "Invalid conversation passage.";
+      return false;
+    }
+  }
   if (kind != "file" && kind != "selection") {
     static const QRegularExpression hash("^[a-f0-9]{64}$");
     if (!identity(value["objectId"].toString()) ||

@@ -197,6 +197,10 @@ HARNESS_ACTION(void, attachObjectReference,
 HARNESS_ACTION(void, attachSelection,
                (const QString &text, const QString &title, bool side),
                (text, title, side))
+HARNESS_ACTION(void, attachPassage,
+               (const QString &text, const QString &title, bool side,
+                const QString &messageId, int start),
+               (text, title, side, messageId, start))
 HARNESS_ACTION(void, attachEvidence, (const QString &id, bool side), (id, side))
 HARNESS_ACTION(void, attachPreview, (bool side), (side))
 HARNESS_ACTION(void, removeContext, (int index, bool side), (index, side))

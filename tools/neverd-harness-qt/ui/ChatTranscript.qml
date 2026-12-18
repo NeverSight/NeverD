@@ -103,26 +103,143 @@ ListView {
                && entry.status !== "pending" && entry.text.trim().length > 0
     }
     // Take a snapshot only on opening the picker, not on every stream update.
-    function promptHistory() {
+    function promptHistory(navigating = false) {
         const result = [], seen = new Set()
         const items = messages
         for (let i = items.length - 1; i >= 0; --i) {
             const entry = items[i]
-            if (!isPrompt(entry) || seen.has(entry.text)) continue
-            seen.add(entry.text)
+            if (!isPrompt(entry) || (!navigating && seen.has(entry.text))) continue
+            if (!navigating) seen.add(entry.text)
             result.push({id: entry.id, text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
         }
+        if (navigating)
+            result.forEach((prompt, index) => prompt.number = result.length - index)
         return result
     }
-    function jumpToPrompt(messageId) {
-        // The picker is a snapshot; the visible rows can change while open.
-        const row = messages.findIndex(entry => entry.id === messageId)
+    // Keep a single departure point through a series of jumps. Delegates
+    // can be recycled, and originY depends on estimated heights, so retain
+    // a message ID, a text position and its offset in this viewport.
+    property string sessionKey: ""
+    property var readingPoint: null
+    property var destination: null
+    // A virtualized delegate starts with a single line. Align only after
+    // Qt has measured the full column and updated the ListView's extents.
+    Connections {
+        target: messageList.destination ? messageList.Window.window : null
+        function onFrameSwapped() { messageList.settleJump() }
+    }
+    onSessionKeyChanged: {
+        readingPoint = null
+        destination = null
+        flash.clear()
+    }
+    function visibleLine() {
+        if (count === 0 || !visible) return null
+        const y = Math.min(bodyMetrics.lineSpacing, height / 2)
+        const row = itemAt(width / 2, contentY + y) || itemAt(width / 2, contentY + y + spacing)
+        if (!row) return null
+        const body = row.messageBody
+        const start = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, y).y))
+        return {id: row.entry.id, row: row.index, start: start, y: lineY(body, start)}
+    }
+    function rememberReading() {
+        if (!readingPoint) readingPoint = visibleLine()
+    }
+    function lineY(body, start) {
+        return body.mapToItem(messageList, 0, body.positionToRectangle(start).y).y
+    }
+    function alignLine(body, start, y) {
+        const top = originY
+        const end = top + Math.max(0, contentHeight - height)
+        contentY = Math.max(top, Math.min(end, contentY + lineY(body, start) - y))
+    }
+    function jumpToPrompt(id) {
+        const row = messages.findIndex(entry => entry.id === id)
         if (row < 0) return
+        rememberReading()
+        moveToRow(row)
+        followTail = atYEnd
+    }
+    function moveToRow(row) {
+        flash.clear()
+        selection.dismiss()
+        destination = null
         cancelFlick()
         followTail = false
         positionViewAtIndex(row, ListView.Beginning)
-        followTail = atYEnd
     }
+    function returnToReading() {
+        const point = readingPoint
+        if (!point) return
+        readingPoint = null
+        const row = messages.findIndex(entry => entry.id === point.id)
+        if (row < 0) return
+        moveToRow(row)
+        destination = {row: row, point: point, returning: true}
+    }
+
+    // Compare the rendered range, not a substring search of raw Markdown.
+    // Old snapshots and edits must never redirect to a similar sentence.
+    Component { id: reader; MarkdownView { visible: false } }
+    function matchesPassage(body, start, text) {
+        const end = start + text.length
+        return start >= 0 && end <= body.length && body.getText(start, end).replace(/\u2029/g, "\n") === text
+    }
+    function goToPassage(reference) {
+        const id = reference.passage.messageId
+        const row = messages.findIndex(entry => entry.id === id)
+        if (row < 0) return false
+        const cached = itemAtIndex(row)?.messageBody
+        const probe = cached || reader.createObject(messageList, {source: messages[row].text})
+        const matches = matchesPassage(probe, reference.passage.start, reference.text)
+        if (!cached) probe.destroy()
+        if (!matches) return false
+        const start = reference.passage.start
+        const text = reference.text
+        rememberReading()
+        moveToRow(row)
+        destination = {row: row, point: {id: id, start: start, y: height / 3}, text: text}
+        if (cached) settleJump()
+        return true
+    }
+    function settleJump() {
+        const target = destination
+        destination = null
+        if (!target || messages[target.row]?.id !== target.point.id) return
+        forceLayout()
+        const body = itemAtIndex(target.row)?.messageBody
+        if (!body) return
+        const start = Math.min(body.length, target.point.start)
+        followTail = false
+        alignLine(body, start, target.point.y)
+        if (target.text && matchesPassage(body, start, target.text))
+            flash.show(body, start, start + target.text.length)
+        else if (target.returning) followTail = atYEnd
+    }
+    Timer {
+        id: flash
+        interval: 1800
+        property var body: null
+        property int first: 0
+        property int last: 0
+        readonly property bool marked: !!body && body.selectionStart === first && body.selectionEnd === last
+        function show(item, start, end) {
+            body = item
+            first = start
+            last = end
+            item.select(start, end)
+            restart()
+        }
+        function clear() {
+            stop()
+            if (marked) body.deselect()
+            body = null
+        }
+        onTriggered: clear()
+    }
+    Binding { target: flash.body; when: flash.marked; property: "selectionColor"; value: Theme.findMark }
+    Binding { target: flash.body; when: flash.marked; property: "selectedTextColor"; value: Theme.findText }
+
     ListModel { id: messageModel }
     function refreshMessages() {
         const items = messages
@@ -130,6 +247,9 @@ ListView {
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
         if (reset) {
+            destination = null
+            flash.clear()
+            if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
             if (editingId && !items.some(item => item.id === editingId)) closeEditor()
             tailMotion.stop()
             messageList.followTail = true
@@ -175,7 +295,7 @@ ListView {
     onFollowTailChanged: {
         if (followTail) {
             newReply = false
-            restoreReadingPosition = null
+            destination = null
         } else {
             followTimer.stop()
             tailMotion.stop()
@@ -210,40 +330,13 @@ ListView {
         }
     }
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
-    // Wait for the layout pass: a text document reflows before the
-    // delegates above it have reported their new heights to the view.
-    property var restoreReadingPosition: null
-    Connections {
-        target: messageList.restoreReadingPosition ? messageList.Window.window : null
-        function onFrameSwapped() {
-            const restore = messageList.restoreReadingPosition
-            messageList.restoreReadingPosition = null
-            if (restore) restore()
-        }
-    }
-    // When reading history, keep the line near the top under the eye
-    // rather than preserving a pixel offset through a Markdown reflow.
+    // Zoom keeps the same reading line without changing the back target.
     Connections {
         target: appearance
         function onReadingSizeAboutToChange() {
-            if (!messageList.visible || messageList.followTail || messageList.editingId
-                    || messageList.restoreReadingPosition) return
-            const y = bodyMetrics.lineSpacing
-            const x = messageList.width / 2
-            const row = messageList.itemAt(x, messageList.contentY + y)
-                     || messageList.itemAt(x, messageList.contentY + y + messageList.spacing)
-            const body = row?.messageBody
-            if (!body) return
-            const pos = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, y).y))
-            const lineY = () => body.mapToItem(messageList, 0, body.positionToRectangle(pos).y).y
-            const before = lineY()
-            messageList.restoreReadingPosition = () => {
-                messageList.forceLayout()
-                if (!body) return
-                const top = messageList.originY
-                const end = top + Math.max(0, messageList.contentHeight - messageList.height)
-                messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + lineY() - before))
-            }
+            if (messageList.followTail || messageList.editingId || messageList.destination) return
+            const point = messageList.visibleLine()
+            if (point) messageList.destination = {row: point.row, point: point}
         }
     }
     // Mouse wheels can send a tiny pixel hint alongside an angle. A
@@ -267,6 +360,7 @@ ListView {
             const dy = precise ? pixels : angle / 120 * step
             if (!dy) return
             event.accepted = true
+            messageList.destination = null
             messageList.cancelFlick()
             const top = messageList.originY
             const end = top + Math.max(0, messageList.contentHeight - messageList.height)
@@ -275,24 +369,51 @@ ListView {
             messageList.followTail = messageList.atYEnd
         }
     }
-    onMovementStarted: followTail = false
-    onMovementEnded: followTail = atYEnd
+    onMovementStarted: { destination = null; followTail = false }
+    onMovementEnded: if (!destination) followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
     onWidthChanged: { selection.dismiss(); scheduleFollow() }
     model: messageModel
     ScrollBar.vertical: ThemedScrollBar {
         active: readingWheel.active || pressed || hovered || messageList.moving
-        onPressedChanged: messageList.followTail = !pressed && messageList.atYEnd
+        onPressedChanged: {
+            if (pressed) messageList.destination = null
+            messageList.followTail = !pressed && messageList.atYEnd
+        }
     }
     ActionButton {
-        id: latest
-        objectName: "jumpToLatest"
+        id: backButton
         parent: messageList
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: latest.visible ? -(latest.width + Theme.spaceSmall) / 2 : 0
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spaceSmall
         z: 2
+        objectName: "returnToReading"
+        visible: !messageList.editingId && !!messageList.readingPoint
+        glyph: "back"
+        round: true
+        text: messageList.width >= 400 ? qsTr("Back to reading") : ""
+        hint: qsTr("Back to reading")
+        font.pointSize: Theme.smallPointSize
+        width: Math.min(implicitWidth, Math.max(height, messageList.width / 2 - Theme.spaceSmall))
+        focusPolicy: Qt.TabFocus
+        onClicked: {
+            messageList.returnToReading()
+            messageList.focusComposerRequested()
+        }
+        background: JumpFace {}
+    }
+    ActionButton {
+        id: latest
+        parent: messageList
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: backButton.visible ? (backButton.width + Theme.spaceSmall) / 2 : 0
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.spaceSmall
+        z: 2
+        objectName: "jumpToLatest"
         visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
         glyph: "latest"
         round: true
@@ -300,22 +421,25 @@ ListView {
         text: messageList.newReply ? qsTr("New reply") : ""
         leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
         rightPadding: labelled ? Theme.spaceMedium : 7
-        width: Math.min(implicitWidth, Math.max(0, messageList.width - 2 * Theme.spaceSmall))
+        width: Math.min(implicitWidth, Math.max(height, messageList.width - (messageList.readingPoint ? messageList.width / 2 : 0) - 2 * Theme.spaceSmall))
         hint: qsTr("Jump to latest")
         Accessible.description: text
         onClicked: {
+            messageList.destination = null
+            messageList.readingPoint = null
             messageList.cancelFlick()
             messageList.followTail = true
             messageList.positionViewAtEnd()
             messageList.scheduleFollow()
         }
-        background: Rectangle {
-            radius: height / 2
-            color: latest.down ? Qt.tint(Theme.menu, Theme.pressed)
-                 : latest.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
-            border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder
-                        : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
-        }
+        background: JumpFace {}
+    }
+    component JumpFace: Rectangle {
+        radius: height / 2
+        color: parent.down ? Qt.tint(Theme.menu, Theme.pressed)
+             : parent.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
+        border.color: parent.visualFocus || (parent.hovered && Theme.highContrast) ? Theme.focusBorder
+                    : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
     }
     SelectionActions {
         id: selection
@@ -367,6 +491,21 @@ ListView {
                 Layout.alignment: messageRow.fromUser ? Qt.AlignRight : Qt.AlignLeft
                 Layout.leftMargin: messageRow.fromUser ? 0 : 2
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
+            }
+            Loader {
+                id: sentQuotes
+                Layout.fillWidth: true
+                // Only instantiate a strip for messages with anchored quotes.
+                // Read the immutable snapshot rather than an item delegate.
+                readonly property var quotes: messageRow.fromUser && messageRow.entry.context
+                    ? messageRow.entry.context.filter(ref => ref.kind === "selection" && ref.passage) : []
+                active: quotes.length > 0
+                visible: active
+                sourceComponent: ContextChips {
+                    removable: false
+                    transcript: messageList
+                    references: sentQuotes.quotes
+                }
             }
             Loader {
                 Layout.fillWidth: true
@@ -535,7 +674,8 @@ ListView {
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
                         onReferenceRequested: text => {
-                            messageList.backend.attachSelection(text, qsTr("Conversation selection"), messageList.sideContext)
+                            messageList.backend.attachPassage(text, qsTr("Conversation selection"), messageList.sideContext,
+                                                              messageRow.entry.id, selectionStart)
                             messageList.focusComposerRequested()
                         }
                         // TextEdit finalizes the selection on release. Wait for it,
@@ -543,7 +683,7 @@ ListView {
                         PointHandler {
                             acceptedButtons: Qt.LeftButton
                             onActiveChanged: {
-                                if (active) selection.dismiss()
+                                if (active) { flash.clear(); selection.dismiss() }
                                 else Qt.callLater(selection.showFor, messageText)
                             }
                         }

@@ -1506,7 +1506,7 @@ ChatTranscript {
     backend: QtObject {
         property bool running: false
         property bool reviewBusy: false
-        function attachSelection(text, title, side) { list.attached = (side ? "side:" : "main:") + text }
+        function attachPassage(text, title, side, id, start) { list.attached = (side ? "side:" : "main:") + id + ":" + start + ":" + text }
         function createSideChatFromSelection(text) { list.followUp = text }
     }
     messages: [
@@ -1587,7 +1587,7 @@ ChatTranscript {
     QTRY_VERIFY(find("quoteSelected") &&
                 find("quoteSelected")->hasActiveFocus());
     QTest::keyClick(&window, Qt::Key_Space);
-    QTRY_COMPARE(list->property("attached").toString(), "main:passage");
+    QTRY_COMPARE(list->property("attached").toString(), "main:a:6:passage");
     QVERIFY(!bar->isVisible());
     list->setProperty("sideContext", true);
     list->setWidth(224);
@@ -1597,11 +1597,127 @@ ChatTranscript {
     QVERIFY(!find("askSelected"));
     QTRY_VERIFY(bar->x() >= 0 && bar->x() + bar->width() <= list->width());
     click("quoteSelected");
-    QTRY_COMPARE(list->property("attached").toString(), "side:passage");
+    QTRY_COMPARE(list->property("attached").toString(), "side:a:6:passage");
     drag(start, end);
     QTRY_VERIFY(bar->isVisible());
     eval("contentY += 20");
     QTRY_VERIFY(!bar->isVisible());
+  }
+
+  void quotedPassageAndReadingReturn() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(440, 240);
+    list->setSize(window.size());
+    list->setProperty("cacheBuffer", 1200);
+    list->setParentItem(window.contentItem());
+    QVariantList messages;
+    for (int i = 0; i < 32; ++i)
+      messages.append(QVariantMap{
+          {"id", QString::number(i)},
+          {"role", "assistant"},
+          {"text", "Same **word** and same word.\n\n" +
+                       QString("Long response, several lines of text.\n\n")
+                           .repeated(10)}});
+    list->setProperty("messages", messages);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto eval = [&](const QString &expr) {
+      return QQmlExpression(qmlContext(list), list, expr).evaluate();
+    };
+    QTRY_VERIFY(
+        eval("atYEnd && count == 32 && itemAtIndex(31)?.height > height + 105")
+            .toBool());
+    QTRY_VERIFY(!eval("!!itemAtIndex(0)").toBool());
+    eval("followTail = false; contentY -= 105");
+    QTRY_VERIFY(eval("!atYEnd").toBool());
+    // Anchor by a line in the last reply, not by the list's estimated height.
+    const auto line =
+        QStringLiteral("itemAtIndex(31).messageBody.mapToItem(null, 0, 0).y");
+    const auto before = eval(line).toReal();
+    const QString quote =
+        QStringLiteral("goToPassage({kind:'selection',text:'word',passage:{"
+                       "messageId:'0',start:19}})");
+    QVERIFY(eval(quote).toBool());
+    QTRY_COMPARE(eval("itemAtIndex(0)?.messageBody.selectionStart").toInt(),
+                 19);
+    QCOMPARE(eval("itemAtIndex(0).messageBody.selectedText").toString(),
+             "word");
+    QVERIFY(!visibleItem(list, "selectionActions"));
+    QTRY_VERIFY(visibleItem(list, "returnToReading"));
+    eval("returnToReading()");
+    QTRY_VERIFY(eval("!!itemAtIndex(31)").toBool());
+    QTRY_VERIFY(qAbs(eval(line).toReal() - before) < 2);
+    QVERIFY(!visibleItem(list, "returnToReading"));
+    // A stale quote must not jump to the other occurrence or to another turn.
+    QVERIFY(
+        !eval("goToPassage({text:'word', passage:{messageId:'0', start:6}})")
+             .toBool());
+    QVERIFY(
+        !eval("goToPassage({text:'word', passage:{messageId:'gone', start:5}})")
+             .toBool());
+    QVERIFY(qAbs(eval(line).toReal() - before) < 2);
+    QVERIFY(eval(quote).toBool());
+    QTRY_VERIFY(visibleItem(list, "returnToReading"));
+    list->setProperty("sessionKey", "another");
+    QVERIFY(!visibleItem(list, "returnToReading"));
+
+    // Sent chips are read-only. A changed source opens the saved quote;
+    // a valid one selects the exact rendered range, not the Markdown.
+    const QVariantMap anchor{{"messageId", "answer"}, {"start", 5}};
+    const QVariantMap saved{{"kind", "selection"},
+                            {"title", "Passage"},
+                            {"text", "word"},
+                            {"passage", anchor}};
+    auto stale = saved;
+    stale["text"] = "lost";
+    const QVariantMap user{{"id", "reply"},
+                           {"role", "user"},
+                           {"text", "Question"},
+                           {"context", QVariantList{stale, saved}}};
+    list->setProperty("messages",
+                      QVariantList{QVariantMap{{"id", "answer"},
+                                               {"role", "assistant"},
+                                               {"text", "Same **word**."}},
+                                   user});
+    QTRY_VERIFY(visibleItem(list, "quotedPassage:1"));
+    QVERIFY(!visibleItem(list, "removeReference:0"));
+    QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "quotedPassage:0"),
+                                      "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "referenceText"));
+    QCOMPARE(visibleItem(window.contentItem(), "referenceText")
+                 ->property("text")
+                 .toString(),
+             "lost");
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!visibleItem(window.contentItem(), "referenceText"));
+    auto *quoteButton = visibleItem(list, "quotedPassage:1");
+    QVERIFY(quoteButton);
+    quoteButton->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_F10, Qt::ShiftModifier);
+    QTRY_VERIFY(visibleItem(window.contentItem(), "referenceText"));
+    QCOMPARE(visibleItem(window.contentItem(), "referenceText")
+                 ->property("text")
+                 .toString(),
+             "word");
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!visibleItem(window.contentItem(), "referenceText"));
+    QVERIFY(QMetaObject::invokeMethod(quoteButton, "click"));
+    QTRY_COMPARE(eval("itemAtIndex(0)?.messageBody.selectedText").toString(),
+                 "word");
+    QTRY_VERIFY(
+        eval("itemAtIndex(0).messageBody.selectedText === ''").toBool());
   }
 
   void referencePreviewKeepsOriginalText() {
@@ -1891,6 +2007,7 @@ Item {
     ChatTranscript {
         id: thread
         objectName: "thread"
+        onFocusComposerRequested: input.forceActiveFocus()
         width: 360; height: 310
         messages: [
             {id:"1", role:"user", text:"Alpha\nbeta @"},
@@ -1964,6 +2081,25 @@ Item {
                          "indexAt(10, contentY + 10)");
     QTRY_COMPARE(first.evaluate().toInt(), 1);
     QVERIFY(!thread->property("followTail").toBool());
+    QCOMPARE(draft(), "Alpha\nbeta @");
+    QCOMPARE(sends.count(), 0);
+
+    auto *back = visibleItem(thread, "returnToReading");
+    QVERIFY(back);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        back->mapToScene(back->boundingRect().center()).toPoint());
+    QTRY_VERIFY(thread->property("atYEnd").toBool());
+    // The question index keeps both occurrences; Enter jumps, never inserts.
+    QTest::keyClick(&window, Qt::Key_O,
+                    Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(visible());
+    QTRY_COMPARE(history->property("matchCount").toInt(), 3);
+    key(Qt::Key_Down);
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    QTRY_VERIFY(!visible());
+    QTRY_COMPARE(first.evaluate().toInt(), 0);
     QCOMPARE(draft(), "Alpha\nbeta @");
     QCOMPARE(sends.count(), 0);
 

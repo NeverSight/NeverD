@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>Aller à une question</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>Rechercher mes questions dans cette discussion</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>Reprendre la lecture</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>Nouvelle réponse</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>Voir la source · Clic droit pour un aperçu</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>Le passage d’origine a changé ou est indisponible. Voici la citation enregistrée.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>Voir la référence à envoyer</translation>

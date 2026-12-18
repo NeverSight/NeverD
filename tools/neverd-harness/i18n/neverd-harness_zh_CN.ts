@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>跳转到问题</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>搜索本次对话中提过的问题</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>返回原处</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>有新回复</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>定位原文 · 右键预览</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>原文已更改或无法定位。以下是引用时的内容。</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>查看将要发送的引用</translation>

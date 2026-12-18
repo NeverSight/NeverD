@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>질문으로 이동</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>이 채팅에서 내가 한 질문 검색</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>읽던 곳으로</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>새 답변</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>원문으로 이동 · 우클릭하여 미리 보기</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>원문이 변경되었거나 찾을 수 없습니다. 저장한 인용문을 표시합니다.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>보낼 참조 보기</translation>

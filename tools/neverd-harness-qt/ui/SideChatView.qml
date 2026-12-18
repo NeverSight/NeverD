@@ -78,6 +78,7 @@ ColumnLayout {
     }
     ChatTranscript {
         id: messageList
+        sessionKey: composer.conversationKey
         onReuseRequested: prompt => composer.insertPrompt(prompt)
         onFocusComposerRequested: composer.forceActiveFocus()
         backend: view.backend
@@ -106,6 +107,7 @@ ColumnLayout {
     }
     ContextChips {
         Layout.fillWidth: true
+        transcript: messageList
         references: view.chat ? view.chat.draftContext : []
         onRemoveRequested: index => view.backend.removeContext(index, true)
     }
@@ -171,6 +173,14 @@ ColumnLayout {
                 id: composerActions
                 Layout.fillWidth: true
                 ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                ActionButton {
+                    visible: messageList.count > 2
+                    objectName: "browseQuestions"
+                    glyph: "clock"
+                    hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                    enabled: !messageList.editingId && composer.enabled
+                    onClicked: composer.browseQuestions()
+                }
                 Label {
                     textFormat: Text.PlainText
                     text: view.objectApproval ? qsTr("Waiting for approval")

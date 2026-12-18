@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>Перейти к вопросу</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>Поиск по моим вопросам в этом чате</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>Продолжить чтение</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>Новый ответ</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>К источнику · Правый щелчок для просмотра</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>Исходный фрагмент изменён или недоступен. Показана сохранённая цитата.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>Просмотреть отправляемую ссылку</translation>

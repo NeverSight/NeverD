@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>الانتقال إلى سؤال</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>البحث في أسئلتي في هذه المحادثة</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>العودة إلى القراءة</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>رد جديد</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>الانتقال إلى المصدر · انقر بزر الماوس الأيمن للمعاينة</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>تغيّر النص الأصلي أو لم يعد متاحًا. هذا هو الاقتباس المحفوظ.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>عرض المرجع المراد إرساله</translation>

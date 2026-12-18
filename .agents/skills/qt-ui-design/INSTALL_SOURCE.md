@@ -153,3 +153,7 @@ The passage actions and draft reference previews are local Harness designs.
 The comparison used the [desktop commands](https://learn.chatgpt.com/docs/app/commands)
 for side chat and find. The strip reuses NeverD's existing context-menu
 actions and bundled Codicons. No external assets or source were added.
+
+The return-to-reading control, per-question index, quote anchors and reply
+spacing are local Harness refinements. They use the existing Qt renderer,
+theme roles and bundled Codicons without new third-party code or artwork.

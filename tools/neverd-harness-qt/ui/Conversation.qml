@@ -151,6 +151,7 @@ Surface {
         }
         ChatTranscript {
             id: messageList
+            sessionKey: composer.conversationKey
             readingInset: parent.anchors.leftMargin
             Layout.leftMargin: -readingInset
             Layout.rightMargin: -readingInset
@@ -173,6 +174,7 @@ Surface {
         }
         ContextChips {
             Layout.fillWidth: true
+            transcript: messageList
             references: conversation.backend.draftContext
             onRemoveRequested: index => conversation.backend.removeContext(index)
         }
@@ -289,6 +291,14 @@ Surface {
                     Layout.fillWidth: true
                     spacing: 7
                     ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                    ActionButton {
+                        visible: messageList.count > 2
+                        objectName: "browseQuestions"
+                        glyph: "clock"
+                        hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                        enabled: !messageList.editingId && composer.enabled
+                        onClicked: composer.browseQuestions()
+                    }
                     ChoiceField {
                         id: scope
                         quiet: true

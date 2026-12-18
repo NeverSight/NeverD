@@ -82,6 +82,10 @@
 <context>
     <name>PromptHistory</name>
     <message>
+        <source>Jump to question</source>
+        <translation>質問に移動</translation>
+    </message>
+    <message>
         <source>Search prompts in this chat</source>
         <translation>このチャットでの質問を検索</translation>
     </message>
@@ -210,6 +214,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Back to reading</source>
+        <translation>元の位置に戻る</translation>
+    </message>
+    <message>
         <source>New reply</source>
         <translation>新しい返信</translation>
     </message>
@@ -332,6 +340,14 @@
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>引用元へ移動 · 右クリックでプレビュー</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>原文が変更されたか、見つかりません。保存した引用を表示しています。</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>送信する参照を表示</translation>

@@ -189,6 +189,8 @@ public:
                              bool side = false);
   void attachSelection(const QString &text, const QString &title,
                        bool side = false);
+  void attachPassage(const QString &text, const QString &title, bool side,
+                     const QString &messageId, int start);
   void attachEvidence(const QString &id, bool side = false);
   void attachPreview(bool side = false);
   void removeContext(int index, bool side = false);

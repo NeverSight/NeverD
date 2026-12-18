@@ -68,6 +68,7 @@ QtObject {
     readonly property color prose: highContrast ? text : ink(0.92)
     readonly property color inlineCode: highContrast ? content : ink(light ? 0.07 : 0.105)
     readonly property color proseLink: chrome("Link")
+    readonly property color replyHeader: highContrast ? code : ink(light ? 0.065 : 0.075)
     readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
 
     // Code uses the workbench token roles. Bring the quieter colors a

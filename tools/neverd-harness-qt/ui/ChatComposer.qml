@@ -162,6 +162,10 @@ TextArea {
         }
     }
 
+    function browseQuestions() {
+        if (!transcript || !enabled || inputMethodComposing || transcript.editingId) return
+        history.showPrompts(transcript.promptHistory(true), "", true)
+    }
     function searchPrompts(query = "") {
         if (!transcript || !enabled || inputMethodComposing) return
         history.showPrompts(transcript.promptHistory(), query)
@@ -208,6 +212,11 @@ TextArea {
 
     Keys.onPressed: event => {
         if (inputMethodComposing) return
+        if (transcript && event.key === Qt.Key_O && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) browseQuestions()
+            return
+        }
         if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
             searchPrompts()
             event.accepted = true

@@ -239,6 +239,9 @@ public:
                                          bool side = false);
   Q_INVOKABLE void attachSelection(const QString &text, const QString &title,
                                    bool side = false);
+  Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
+                                 bool side, const QString &messageId,
+                                 int start);
   Q_INVOKABLE void attachEvidence(const QString &id, bool side = false);
   Q_INVOKABLE void attachPreview(bool side = false);
   Q_INVOKABLE void removeContext(int index, bool side = false);

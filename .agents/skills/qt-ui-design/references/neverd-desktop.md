@@ -2056,6 +2056,21 @@ the workbench.
   and line breaks in the plain-text preview, the original JSON toggle,
   removal by index and the unchanged draft in both chats. Do not render
   captured markup. Quoting or opening a side draft must not submit it.
+- A quote is a way back to the source. Carry the message ID and start in
+  the displayed text, never offsets into raw Markdown. Keep that metadata
+  out of model prompts. Check the exact range before moving; if it changed
+  or disappeared, open the saved text rather than finding a similar line.
+  Right-click and Shift+F10 still preview it. Sent chips are read-only.
+  Test a duplicate phrase, a multiline selection and a reopened chat.
+  Let the highlight expire without removing the reader's next selection.
+- Separate **Jump to question** from **Add to draft**. The question index
+  (Ctrl/⌘+Shift+O in the composer) numbers occurrences and keeps duplicates;
+  recall groups identical prompts. Test Enter, pointer, Escape and an unsent
+  draft. Keep one return point per pane through successive jumps. Capture
+  message, character and viewport offset before leaving. After layout, check
+  the same line, not a raw scroll value: a virtual list revises its height
+  estimates. Test both directions across the delegate cache and a session
+  switch. Back means the departure point, not necessarily the latest reply.
 - Use the paired passage-selection roles for conversation text, its editors
   and the reference preview. Test them over code and bubbles. Preserve the
   high-contrast highlight pair and the independent find marker.
@@ -2115,9 +2130,13 @@ the workbench.
   cells, original Markdown copy and per-block copy. Color recognized fences
   and inline code using the workbench's token roles. Leave unrecognized
   languages plain. Keep selection and copy controls alive through reflow.
-  Quick insets cell backgrounds inside padding: use header weight and column
-  alignment instead of a strip behind every heading. No network-loaded art
-  or HTML in the transcript. Exercise all four theme roles and RTL.
+  Leave more space above a heading than below it. Scale paragraph spacing
+  and cell insets from the reading font and keep list siblings close.
+  Keep headings on the page ground. A table gets one quiet header surface,
+  shared with code headers, not a separate box per cell. Derive its top and
+  dividers from laid-out cell blocks minus cell padding: Qt Quick insets
+  cell backgrounds. Check wrapped headings and rules in all four themes and
+  RTL. No network-loaded art or HTML in the transcript.
 
 The standalone Agent window was first shaped as the workbench is: a title
 band, panes parted by hairlines, corners of 2, 3 and 6, one text size, a

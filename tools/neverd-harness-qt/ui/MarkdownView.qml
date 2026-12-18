@@ -33,6 +33,7 @@ TextEdit {
         panelData = renderer.codePanels()
         quoteBars.model = renderer.quoteBars()
         inlineBackgrounds.model = renderer.inlineCodeRects()
+        headers.model = renderer.tableHeaders()
         rules.model = renderer.tableRules()
     }
     function refresh(growing = false) {
@@ -79,6 +80,23 @@ TextEdit {
         }
     }
     Repeater {
+        id: headers
+        delegate: Rectangle {
+            required property rect modelData
+            x: Math.round(modelData.x)
+            y: Math.round(modelData.y)
+            width: Math.round(modelData.width)
+            // Meet the first divider without doubling its contrast line.
+            height: Math.round(modelData.height) + border.width
+            topLeftRadius: Theme.toolRadius
+            topRightRadius: Theme.toolRadius
+            color: Theme.replyHeader
+            border.width: Theme.highContrast ? 1 : 0
+            border.color: Theme.tableRule
+            z: -1
+        }
+    }
+    Repeater {
         id: rules
         delegate: Rectangle {
             required property rect modelData
@@ -122,6 +140,14 @@ TextEdit {
                 color: Theme.code
                 border.width: 1
                 border.color: Theme.softLine
+            }
+            Rectangle {
+                x: 1; y: 1
+                width: Math.max(0, parent.width - 2)
+                height: panel.modelData.headerHeight - 1
+                topLeftRadius: Theme.radius - 1
+                topRightRadius: Theme.radius - 1
+                color: Theme.replyHeader
             }
             // Software Shapes can escape an empty ancestor clip as a
             // code header scrolls out of view. Isolate just its two small

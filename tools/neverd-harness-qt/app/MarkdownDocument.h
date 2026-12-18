@@ -36,6 +36,7 @@ public:
   Q_INVOKABLE QVariantList codePanels() const;
   Q_INVOKABLE QVariantList quoteBars() const;
   Q_INVOKABLE QVariantList inlineCodeRects() const;
+  Q_INVOKABLE QVariantList tableHeaders() const;
   Q_INVOKABLE QVariantList tableRules() const;
   Q_INVOKABLE bool hasCodeAt(int position) const;
   Q_INVOKABLE void copyCodeAt(int position) const;

@@ -356,8 +356,10 @@ focus a message to see its time and actions. The input grows from two lines
 to eight and groups the current scope and model beside the send button.
 The copy button above a code block copies only that block. The message's
 copy button preserves the original Markdown. Inline code and recognized code
-fences use the current theme's code colors. A mouse wheel scrolls in steps
-scaled to the conversation font and system settings. Precision gestures keep
+fences use the current theme's code colors. Headings sit closer to the text
+they introduce. Paragraph gaps and cell padding follow the reading size.
+Tables have a single header band; code blocks share its tint. A mouse wheel
+scrolls in steps scaled to the conversation font and system settings. Precision gestures keep
 their pixel distances. Scroll up to pause following a reply, then scroll to
 the end or choose **Jump to latest** to resume. While paused, the arrow
 says **New reply** when new answer text arrives. A status or usage update
@@ -386,7 +388,15 @@ moves to the next match; hold **Shift** to go back. Navigation wraps.
 anything. Inherited messages are searchable when expanded. Searching is
 unavailable during inline editing.
 
-Press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
+To **read an earlier answer**, use the history icon next to **+** in a
+longer conversation or press **Ctrl+Shift+O** (**⇧⌘O** on macOS) in either
+composer. Each question appears separately, newest first, with its original
+number. Type to filter, use **↑/↓** and press **Enter** or click a row to
+jump. Nothing is inserted or sent. **Back to reading** returns to the same
+line you left, even after several jumps. **Jump to latest** goes to the live
+end instead. In a narrow pane the back arrow appears without its label.
+
+To **reuse a prompt**, press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
 questions in this conversation. Type words in any order. **↑/↓** moves
 between matches; **Enter**, **Tab** or a click appends the original text
 to the draft for editing. To read the answer instead, click the arrow at the
@@ -404,11 +414,17 @@ In a side chat, you can quote or copy, not open a nested chat. Nothing is
 sent until you send the draft. **Tab** moves to the actions and **Esc**
 dismisses them. If the selection fills the pane, use the right-click menu.
 
-The chips above the composer show a snippet of each selection. Click a chip
-to read the captured text, including its original spacing and line breaks.
-**JSON** switches to the full reference and back. File references also
-open as text. Other references show their full records. The **×** on a chip
-removes only that reference. Scroll the chips if there are more than two rows.
+Click a new quoted passage above the composer or a sent question to see the
+original words briefly highlighted. **Back to reading** takes you back.
+If the original is unavailable or no longer matches, the saved text opens
+instead. Right-click a quote (or focus it and press **Shift+F10**) to read
+the saved text directly. Older selections without a location still open as
+text. The model receives the excerpt, not its local navigation coordinates.
+
+**JSON** switches between a readable excerpt and its full reference. File
+references also open as text. Other references show their full records.
+**×** removes only that reference from the draft. Scroll the chips if there
+are more than two rows. Sent quotes have no remove button.
 
 In the main or a side chat, hover or tab to **Edit message** under a question
 or answer. Edit the original Markdown in place. **Enter** adds a line;

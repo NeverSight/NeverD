@@ -21,6 +21,9 @@ Popup {
                                         + 2 * Theme.spaceTiny + (hint.visible ? hint.implicitHeight + Theme.spaceTiny : 0)
     height: chromeHeight + Math.min(Math.max(1, Math.min(5, matchCount)) * Theme.rowHeight,
                                     Math.max(Theme.rowHeight, parent.mapToItem(null, 0, 0).y - chromeHeight - 16))
+    // Recall is deduplicated and inserts. The index lists occurrences and
+    // treats the whole row, including Enter, as a jump.
+    property bool navigating: false
     property var prompts: []
     readonly property var matches: {
         const query = search.text.trim().toLowerCase()
@@ -30,7 +33,8 @@ Popup {
     }
     readonly property int matchCount: matches.length
 
-    function showPrompts(items, query) {
+    function showPrompts(items, query, navigate = false) {
+        navigating = navigate
         prompts = items
         search.text = query
         open()
@@ -49,9 +53,13 @@ Popup {
         editor.forceActiveFocus()
         editor.transcript.jumpToPrompt(prompt.id)
     }
-    function choose(text) {
+    function choose(prompt) {
+        if (navigating) {
+            jump(prompt)
+            return
+        }
         close()
-        editor.insertPrompt(text)
+        editor.insertPrompt(prompt.text)
     }
     background: Rectangle {
         radius: Theme.radius
@@ -73,7 +81,7 @@ Popup {
                 Layout.minimumWidth: 0
                 leftPadding: 0; rightPadding: 0
                 background: null
-                placeholderText: qsTr("Search prompts in this chat")
+                placeholderText: history.navigating ? qsTr("Jump to question") : qsTr("Search prompts in this chat")
                 Accessible.name: placeholderText
                 Keys.onPressed: event => {
                     if (inputMethodComposing) return
@@ -93,7 +101,7 @@ Popup {
                         }
                     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
                         if (rows.currentIndex >= 0 && !event.isAutoRepeat)
-                            history.choose(history.matches[rows.currentIndex].text)
+                            history.choose(history.matches[rows.currentIndex])
                     } else return
                     event.accepted = true
                 }
@@ -142,8 +150,8 @@ Popup {
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true
                 highlighted: ListView.isCurrentItem
-                Accessible.name: modelData.text
-                onClicked: history.choose(modelData.text)
+                Accessible.name: history.navigating ? modelData.number + ". " + modelData.text : modelData.text
+                onClicked: history.choose(modelData)
                 background: Rectangle {
                     radius: Theme.toolRadius
                     color: row.highlighted ? Theme.rowSelected : row.hovered ? Theme.toolHover : "transparent"
@@ -152,6 +160,17 @@ Popup {
                 }
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
+                    Label {
+                        id: ordinal
+                        visible: history.navigating
+                        textFormat: Text.PlainText
+                        text: String(row.modelData.number || "")
+                        color: row.highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.quiet
+                        font.pointSize: Theme.smallPointSize
+                        horizontalAlignment: Text.AlignRight
+                        Layout.minimumWidth: Math.max(Theme.iconSize, questionWidth.advanceWidth)
+                        TextMetrics { id: questionWidth; font: ordinal.font; text: String(history.prompts.length) }
+                    }
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
@@ -176,6 +195,7 @@ Popup {
                     }
                     ActionButton {
                         id: jumpButton
+                        visible: !history.navigating
                         clipGlyph: true
                         objectName: "jumpToPrompt:" + row.modelData.id
                         glyph: "forward"
@@ -190,7 +210,7 @@ Popup {
         }
         Label {
             id: hint
-            visible: history.matchCount > 0 && implicitWidth + Theme.spaceMedium <= history.availableWidth
+            visible: !history.navigating && history.matchCount > 0 && implicitWidth + Theme.spaceMedium <= history.availableWidth
             Layout.leftMargin: Theme.spaceSmall
             textFormat: Text.PlainText
             text: qsTr("Enter  Add to draft     %1  Go to question").arg(history.jumpShortcut)

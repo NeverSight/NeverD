@@ -538,6 +538,8 @@ private slots:
         expected["edited"] = true;
         QCOMPARE(messages().at(i).toMap(), expected);
       }
+      workspace.attachPassage("reply", "Quoted excerpt", side,
+                              original[3].toMap()["id"].toString(), 6);
       QCOMPARE(messages().mid(2), original.mid(2));
       QCOMPARE(chat ? chat->draft() : workspace.draft(), "Keep this draft");
       QCOMPARE(server.Requests.size(), 2);
@@ -551,6 +553,11 @@ private slots:
     QCOMPARE(restored.size(), 4);
     QCOMPARE(restored[0].toMap()["text"].toString(), question);
     QCOMPARE(restored[1].toMap()["text"].toString(), reply);
+    const auto context = chat ? chat->draftContext() : reopened.draftContext();
+    QCOMPARE(context.size(), 1);
+    const auto anchor = context.front().toMap()["passage"].toMap();
+    QCOMPARE(anchor["messageId"], restored[3].toMap()["id"]);
+    QCOMPARE(anchor["start"].toInt(), 6);
     QVERIFY(restored[1].toMap()["edited"].toBool());
     QVERIFY(side ? reopened.sendSideRequest() : reopened.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 3);
@@ -558,11 +565,17 @@ private slots:
     QVERIFY(input.contains(ProviderCodec::message("user", question)));
     QVERIFY(input.contains(ProviderCodec::message("assistant", reply)));
     const auto serialized = QJsonDocument(input).toJson();
+    QVERIFY(serialized.contains("Quoted excerpt"));
+    QVERIFY(!serialized.contains("messageId"));
+    QVERIFY(!serialized.contains("passage"));
     QVERIFY(!serialized.contains("Old question"));
     QVERIFY(!serialized.contains("Old reply"));
     QVERIFY(serialized.contains("Later reply"));
     server.respond(2, protocol, "Done");
     QTRY_VERIFY(!(chat ? chat->running() : reopened.running()));
+    const auto sent = chat ? chat->messages() : reopened.messages();
+    QCOMPARE(sent.size(), 6);
+    QCOMPARE(sent[4].toMap()["context"].toList(), context);
     QVERIFY(reopened.prepareClose());
   }
 

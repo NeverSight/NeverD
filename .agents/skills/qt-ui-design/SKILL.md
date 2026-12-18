@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.51"
+  version: "1.52"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Surface actions at a deliberate text selection and make draft references recognizable before sending."
+  changelog: "Return to the line you left, distinguish question navigation from prompt recall, and scale reply spacing with the reading font."
 ---
 # Qt UI Design
 
@@ -34,7 +34,10 @@ focus after editing and when reopening a side draft. Keep finding text and
 recalling a prompt separate. Select real text with the pointer in both
 transcripts. Compare quoting it, asking in a side chat and copying it with
 finding the same words. Preview two references with the same title and
-confirm which one will be removed before clicking.
+confirm which one will be removed before clicking. Follow a sent quote back
+to the second of two identical phrases. Verify the saved text after an edit.
+Jump through repeated questions, then return to the same line in a long
+reply. Check headings, wrapped tables and code at two reading sizes.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

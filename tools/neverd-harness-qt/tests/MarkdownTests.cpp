@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 #include "app/MarkdownDocument.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QTextBlock>
@@ -56,14 +57,33 @@ private slots:
            "data |");
     const auto lines = document.tableRules();
     QCOMPARE(lines.size(), 2);
+    const auto headers = document.tableHeaders();
+    QCOMPARE(headers.size(), 1);
+    const auto header = headers.first().toRectF();
+    const auto title =
+        text->documentLayout()->blockBoundingRect(text->find("Name").block());
+    QVERIFY(header.top() < title.top());
+    QVERIFY(header.bottom() > title.bottom());
+    QCOMPARE(header.bottom(), lines.first().toRectF().top());
+    QCOMPARE(header.left(), lines.first().toRectF().left());
+    QVERIFY(header.left() >= 0 && header.right() <= text->textWidth() + 1);
     const auto chips = document.inlineCodeRects();
     QCOMPARE(chips.size(), 1);
     const auto pill = chips.first().toRectF();
     QVERIFY(pill.top() > lines.first().toRectF().top());
     QVERIFY(pill.bottom() < lines.last().toRectF().top());
+    text->setTextWidth(125);
+    render("| Name | A longer label that wraps |\n| --- | --- |");
+    QCOMPARE(document.tableHeaders().size(), 1);
+    const auto single = document.tableHeaders().first().toRectF();
+    const auto wrapped =
+        text->documentLayout()->blockBoundingRect(text->find("longer").block());
+    QVERIFY(single.top() < wrapped.top());
+    QVERIFY(single.bottom() > wrapped.bottom());
     render("Only prose\n\n```\ncode\n```");
     QVERIFY(document.inlineCodeRects().isEmpty());
     QVERIFY(document.tableRules().isEmpty());
+    QVERIFY(document.tableHeaders().isEmpty());
   }
 
   void markdownUsesTheExplicitUiFont() {
@@ -270,6 +290,28 @@ private slots:
     QCOMPARE(QGuiApplication::clipboard()->text(), source);
     document.render(source, false, Qt::white, Qt::black, Qt::cyan, Qt::gray);
     QVERIFY(document.quoteBars().isEmpty());
+  }
+
+  void readingRhythmScalesWithProse() {
+    MarkdownDocument document;
+    auto font = QGuiApplication::font();
+    qreal margin = 0;
+    for (int size : {12, 20}) {
+      font.setPointSize(size);
+      document.render(
+          "Opening.\n\n## Section\n\nFollowing.\n\nParagraph.\n\n- One\n- Two",
+          true, Qt::white, Qt::black, Qt::cyan, Qt::gray, font);
+      const auto &text = document.textDocument();
+      const auto top = [&](const QString &word) {
+        return text.find(word).blockFormat().topMargin();
+      };
+      QCOMPARE(top("Opening"), 0);
+      QVERIFY(top("Section") > top("Paragraph"));
+      QVERIFY(top("Paragraph") > top("Following"));
+      QVERIFY(top("Following") > top("Two"));
+      QVERIFY(top("Section") > margin);
+      margin = top("Section");
+    }
   }
 
   void headingsUseTheConversationScale() {

@@ -119,6 +119,13 @@ void colorCode(const QTextBlock &block, const QString &language,
       break;
   }
 }
+// Qt Quick insets frame geometry by the first cell's padding. Derive
+// both the header band and dividers from the actual laid-out rows.
+qreal rowTop(const QAbstractTextDocumentLayout &layout, const QTextTable &table,
+             int row) {
+  const auto block = table.cellAt(row, 0).firstCursorPosition().block();
+  return layout.blockBoundingRect(block).top() - table.format().cellPadding();
+}
 } // namespace
 MarkdownDocument::MarkdownDocument(QObject *parent) : QObject(parent) {
   Document.setUndoRedoEnabled(false);
@@ -191,6 +198,8 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       QFontDatabase::hasFamily("JetBrains Mono NL")
           ? QString("JetBrains Mono NL")
           : QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+  // Scale the vertical rhythm with the reader's font, not the chrome.
+  const qreal line = QFontMetricsF(font).height();
   const auto isCode = [markdown](const QTextBlockFormat &format) {
     return markdown && (format.hasProperty(QTextFormat::BlockCodeFence) ||
                         format.hasProperty(QTextFormat::BlockCodeLanguage) ||
@@ -225,7 +234,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     const auto language = Document.findBlock(it->first).blockFormat().property(
         QTextFormat::BlockCodeLanguage);
     format.setProperty(kCodeLanguageProperty, language.toString());
-    format.setPadding(14);
+    format.setPadding(std::clamp(qRound(line * 0.7), 10, 18));
     format.setTopMargin(std::max(32, QFontMetrics(font).height() + 12));
     format.setBottomMargin(6);
     format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
@@ -257,10 +266,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       const auto body = table->cellAt(1, table->cellAt(cursor).column());
       format.setAlignment(body.firstCursorPosition().blockFormat().alignment());
     }
-    const bool compact = heading > 0 || table;
-    format.setLineHeight(fenced    ? 124
-                         : compact ? 120
-                                   : 134,
+    format.setLineHeight(fenced             ? 128
+                         : heading || table ? 120
+                         : block.textList() ? 132
+                                            : 140,
                          QTextBlockFormat::ProportionalHeight);
     if (!markdown) {
       // Plain text is code or a file: its lines follow one another as in an
@@ -284,11 +293,20 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
                            block.text()});
     } else {
       // Cell padding owns the table's rhythm, not paragraph margins.
-      format.setTopMargin(table || block.blockNumber() == 0 ? 0
-                          : heading                         ? 16
-                          : block.textList()                ? 2
-                                                            : 8);
-      format.setBottomMargin(table ? 0 : block.textList() ? 2 : 4);
+      const auto previous = block.previous();
+      const bool followsHeading =
+          previous.isValid() && previous.blockFormat().headingLevel();
+      // A heading introduces the paragraph below it. Keep list siblings
+      // close, without collapsing the start of a new list into the prose.
+      const bool sameList = block.textList() && previous.isValid() &&
+                            previous.textList() == block.textList();
+      const qreal gap = table || !previous.isValid() ? 0
+                        : heading        ? (heading <= 2 ? 1.15 : 0.95)
+                        : sameList       ? 0.12
+                        : followsHeading ? 0.3
+                                         : 0.58;
+      format.setTopMargin(qRound(line * gap));
+      format.setBottomMargin(0);
       if (!table && format.intProperty(QTextFormat::BlockQuoteLevel) > 0) {
         format.setLeftMargin(14);
         format.setRightMargin(14);
@@ -323,8 +341,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         else if (font.pointSizeF() > 0)
           character.setFontPointSize(font.pointSizeF() * 0.94);
         character.setFontWeight(
-            std::max(character.fontWeight(),
-                     int(inlined ? QFont::Bold : QFont::Medium)));
+            std::max(character.fontWeight(), int(QFont::Medium)));
         character.clearBackground();
         if (inlined) {
           if (!character.isAnchor() && syntax.contains("inlineCode"))
@@ -340,7 +357,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         // Preserve the parsed heading level for selection and accessibility.
         if (heading && font.pointSizeF() > 0) {
           character.clearProperty(QTextFormat::FontSizeAdjustment);
-          const qreal scale = heading == 1 ? 1.4 : heading == 2 ? 1.22 : 1.09;
+          const qreal scale = heading == 1   ? 1.36
+                              : heading == 2 ? 1.21
+                              : heading == 3 ? 1.1
+                                             : 1.0;
           character.setFontPointSize(font.pointSizeF() * scale);
         }
       }
@@ -376,10 +396,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     for (auto *child : frame->childFrames()) {
       if (auto *table = qobject_cast<QTextTable *>(child)) {
         auto format = table->format();
-        format.setTopMargin(10);
-        format.setBottomMargin(6);
+        format.setTopMargin(qRound(line * 0.5));
+        format.setBottomMargin(qRound(line * 0.3));
         format.setBorder(0);
-        format.setCellPadding(7);
+        format.setCellPadding(std::clamp(qRound(line * 0.4), 6, 12));
         format.setHeaderRowCount(1);
         format.setCellSpacing(0);
         format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
@@ -494,6 +514,26 @@ QVariantList MarkdownDocument::inlineCodeRects() const {
   return result;
 }
 
+// Derive the header from actual cells, including wrapped labels. The
+// frame rectangle also contains the margins separating it from prose.
+QVariantList MarkdownDocument::tableHeaders() const {
+  QVariantList result;
+  const auto *layout = Document.documentLayout();
+  for (int position : TableStarts) {
+    auto *table = QTextCursor(Document.findBlock(position)).currentTable();
+    const auto bounds = layout->frameBoundingRect(table);
+    const auto format = table->format();
+    const auto top = rowTop(*layout, *table, 0);
+    const auto bottom = table->rows() > 1
+                            ? rowTop(*layout, *table, 1)
+                            : top + bounds.height() - format.topMargin() -
+                                  format.bottomMargin();
+    result.append(QRectF(bounds.left() - format.cellPadding(), top,
+                         bounds.width(), bottom - top));
+  }
+  return result;
+}
+
 // Qt Quick omits individual QTextTableCell borders. Locate each divider from
 // the following row, so cells with wrapped content stay aligned.
 QVariantList MarkdownDocument::tableRules() const {
@@ -503,10 +543,8 @@ QVariantList MarkdownDocument::tableRules() const {
     auto *table = QTextCursor(Document.findBlock(position)).currentTable();
     const auto bounds = layout->frameBoundingRect(table);
     for (int row = 1; row < table->rows(); ++row) {
-      const auto block = table->cellAt(row, 0).firstCursorPosition().block();
-      const auto y = layout->blockBoundingRect(block).top() -
-                     table->format().cellPadding();
-      result.append(QRectF(bounds.left(), y, bounds.width(), 1));
+      result.append(QRectF(bounds.left() - table->format().cellPadding(),
+                           rowTop(*layout, *table, row), bounds.width(), 1));
     }
   }
   return result;

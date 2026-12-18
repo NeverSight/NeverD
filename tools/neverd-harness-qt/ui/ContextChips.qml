@@ -8,6 +8,13 @@ import NeverD.Harness
 Flickable {
     id: chips
     property var references: []
+    property var transcript: null
+    property bool removable: true
+    function previewReference(reference, stale = false) {
+        details.reference = reference
+        details.stale = stale
+        details.open()
+    }
     signal removeRequested(int index)
     readonly property int rowHeight: Theme.navigationHeight
     visible: references.length > 0
@@ -23,7 +30,8 @@ Flickable {
     }
     Flow {
         id: strip
-        width: Math.max(0, chips.width - 12)
+        width: Math.max(0, chips.width - (chips.removable || chips.contentHeight > chips.height ? 12 : 0))
+        layoutDirection: chips.removable ? Qt.LeftToRight : Qt.RightToLeft
         spacing: 6
         property int previousCount: 0
         onPositioningComplete: {
@@ -38,6 +46,7 @@ Flickable {
                 required property var modelData
                 required property int index
                 readonly property bool excerpt: modelData.kind === "selection"
+                readonly property bool anchored: excerpt && !!modelData.passage && !!chips.transcript
                 readonly property string caption: excerpt && modelData.text.trim()
                     ? modelData.text.trim().replace(/\s+/g, " ") : modelData.title
                 height: chips.rowHeight
@@ -47,7 +56,7 @@ Flickable {
                 border.color: Theme.highContrast ? Theme.borderStrong : Theme.softLine
                 ActionButton {
                     id: preview
-                    objectName: "reference:" + chip.index
+                    objectName: (chips.removable ? "reference:" : "quotedPassage:") + chip.index
                     anchors.left: parent.left
                     anchors.right: remove.left
                     height: parent.height
@@ -55,13 +64,25 @@ Flickable {
                     clipGlyph: true
                     font.pointSize: Theme.smallPointSize
                     text: chip.caption
-                    rightPadding: Theme.spaceTiny
-                    hint: qsTr("View the reference to be sent")
+                    rightPadding: chips.removable ? Theme.spaceTiny : Theme.spaceSmall
+                    hint: chip.anchored ? qsTr("Go to source · Right-click to preview") : qsTr("View the reference to be sent")
                     Accessible.description: text
                     onActiveFocusChanged: if (activeFocus) chips.reveal(chip)
                     onClicked: {
-                        details.reference = chip.modelData
-                        details.open()
+                        if (!chip.anchored || !chips.transcript.goToPassage(chip.modelData))
+                            chips.previewReference(chip.modelData, chip.anchored)
+                    }
+                    TapHandler {
+                        enabled: chip.anchored
+                        acceptedButtons: Qt.RightButton
+                        onTapped: chips.previewReference(chip.modelData)
+                    }
+                    Keys.onPressed: event => {
+                        if (chip.anchored && (event.key === Qt.Key_Menu ||
+                                (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
+                            chips.previewReference(chip.modelData)
+                            event.accepted = true
+                        }
                     }
                 }
                 ActionButton {
@@ -69,7 +90,8 @@ Flickable {
                     objectName: "removeReference:" + chip.index
                     anchors.right: parent.right
                     anchors.rightMargin: 2
-                    width: height
+                    visible: chips.removable
+                    width: visible ? height : 0
                     height: parent.height
                     glyph: "close_small"
                     clipGlyph: true
@@ -84,6 +106,7 @@ Flickable {
     Popup {
         id: details
         property var reference: null
+        property bool stale: false
         readonly property bool readable: reference?.kind === "selection" || reference?.kind === "file"
         readonly property bool plain: readable && !raw.checked
         parent: Overlay.overlay
@@ -125,6 +148,15 @@ Flickable {
                     hint: qsTranslate("ContextPicker", "Close")
                     onClicked: details.close()
                 }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: details.stale
+                textFormat: Text.PlainText
+                text: qsTr("The original passage has changed or is unavailable. Showing the saved quote.")
+                wrapMode: Text.Wrap
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
             }
             ScrollView {
                 Layout.fillWidth: true
