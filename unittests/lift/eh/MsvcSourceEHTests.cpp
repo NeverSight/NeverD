@@ -473,6 +473,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
                                          "/MD",
                                          "/Zi",
                                          "/Fd" + Dir.file("fixture.pdb"),
+                                         "/DNEVERD_NATIVE_CRT",
                                          "/DmainCRTStartup=neverd_wine_entry"};
   // printf of the legacy C library, and the C++ library's
   // std::uncaught_exceptions, which the fixtures declare themselves.
@@ -688,6 +689,9 @@ TEST(MsvcSourceEH, AScalarCatchRunsAsTheOriginalDoes) {
 /// translated frame's unwind action, run by the support library, throws
 /// out of it.
 constexpr const char *ThrowingCleanupFixture = R"cpp(
+#ifdef NEVERD_NATIVE_CRT
+#include <eh.h>
+#endif
 extern "C" int printf(const char *, ...);
 extern "C" int fflush(void *);
 extern "C" void exit(int);
@@ -722,6 +726,15 @@ extern "C" __declspec(noinline) int unwind_into(int value) {
 #endif
 
 int main() {
+#ifdef NEVERD_NATIVE_CRT
+    // Observe terminate itself. The UCRT's default abort can fail fast
+    // instead of exiting with status 3.
+    set_terminate([] {
+        printf("terminated\n");
+        fflush(0);
+        exit(3);
+    });
+#endif
     printf("normal %d\n", unwind_into(0));
     fflush(0);
     printf("unwound %d\n", unwind_into(1));
@@ -736,7 +749,7 @@ TEST(MsvcSourceEH, ADestructorThrowingDuringUnwindEndsTheProgram) {
       {ThrowingCleanupFixture,
        {"unwind_into"},
        "~bad 0\nnormal 0\n~bad 1\n",
-       {},
+       "~bad 0\nnormal 0\n~bad 1\nterminated\n",
        3,
        "Wine's runtime runs the throwing destructor's unwind action again "
        "instead of ending the program"});
