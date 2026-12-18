@@ -308,7 +308,7 @@ def dynamic(session, server, image):
         for name, data in (
             ("lib64/ld-fixture.so.1", interpreter(b"interpreter\n")),
             ("lib64/ld-text.so.1", b"no ELF file"),
-            ("home/ld-fixture.so.1", interpreter(b"private\n")),
+            ("srv/ld-fixture.so.1", interpreter(b"private\n")),
         ):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes(data)
@@ -317,8 +317,8 @@ def dynamic(session, server, image):
         try:
             for path, refusal in (
                 ("/lib64/ld-fixture.so.1", None),
-                ("/home/ld-fixture.so.1", "is not in a directory"),
-                ("/lib64/../home/ld-fixture.so.1", "is not in a directory"),
+                ("/srv/ld-fixture.so.1", "is not in a directory"),
+                ("/lib64/../srv/ld-fixture.so.1", "is not in a directory"),
                 ("/lib64/ld-text.so.1", "is not an x86_64 ELF file"),
             ):
                 image.write_bytes(elf(exit_code, interpreter=path))
