@@ -654,6 +654,27 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
   };
   // A real NOP may be followed by different bytes at either occurrence.
   Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // These stores have identical first eight bytes. The tail contains
+  // part or all of the literal and must match as well.
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0,   0x48,
+           0xc7, 0x84, 0x24, 0,    1, 0, 0, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 1, 0xc3},
+          false);
+  // A long scalar load can still bind its own signed displacement.
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x10, 0x84, 0x24, 4, 1, 0, 0, 0xf3, 0x0f, 0x10, 0x84,
+           0x24, 0xfc, 0xfe, 0xff, 0xff, 0xc3});
+  // A long store relative to RIP has a different destination at each
+  // site. The displacement is followed by an immediate.
+  Compare(Arch::X64, false, {0x48, 0xc7, 5, 4, 1, 0, 0, 7, 0, 0, 0,   0x48,
+                             0xc7, 5,    4, 1, 0, 0, 7, 0, 0, 0, 0xc3},
+          false);
   // A short segment tail has no readable bytes beyond the return.
   Compare(Arch::X64, false, {0x59, 0x59, 0xc3});
   Compare(Arch::X64, false, {0xff, 0xd0, 0xff, 0xd0, 0xc3});
@@ -700,6 +721,18 @@ TEST(FastDecompile, ShortLookupDoesNotCompleteATruncatedOperandWithZeroes) {
   const auto Key = fast::X64Templates::word(Tail, std::size(Tail));
   EXPECT_EQ(Key, Slot.Bytes);
   EXPECT_FALSE(Slot.matches(Key, Tail, std::size(Tail), Delta));
+
+  // An exact long store differs only in the final byte. The key may
+  // match even when the entire trailing literal lies outside the range.
+  constexpr uint8_t Store[] = {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0};
+  Slot.Size = sizeof(Store);
+  Slot.Bytes = fast::X64Templates::word(Store, sizeof(Store));
+  Slot.Tail = 7;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Slot.Bytes), Delta));
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store) - 1, Delta));
+  EXPECT_TRUE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
+  Slot.Tail |= 1u << 24;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {

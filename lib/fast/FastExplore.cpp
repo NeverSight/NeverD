@@ -1657,8 +1657,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           Unrelocated(Cur, Insn.Size))
-        Templates.remember(*Vacant, Word, DI, Function.Ops[Insn], Floating,
-                           Insn.Calls, Insn.Intrinsic);
+        Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
+                           Floating, Insn.Calls, Insn.Intrinsic);
       Instructions.push_back(Insn);
       if (!Continues)
         break;
