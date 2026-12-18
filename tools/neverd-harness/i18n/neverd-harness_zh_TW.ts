@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>側邊聊天</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>收合專案欄 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>展開專案欄 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>顯示或隱藏側邊欄 · %1</translation>
     </message>

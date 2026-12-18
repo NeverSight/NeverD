@@ -288,89 +288,110 @@ Surface {
                         onSubmitRequested: conversation.backend.sendRequest(scope.currentIndex > 0 ? scope.currentValue : "")
                     }
                 }
-                RowLayout {
+                GridLayout {
                     id: composerActions
+                    objectName: "requestActions"
                     Layout.fillWidth: true
-                    spacing: 7
-                    ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
-                    ActionButton {
-                        visible: messageList.count > 2
-                        objectName: "browseQuestions"
-                        glyph: "clock"
-                        hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
-                        enabled: !messageList.editingId && composer.enabled
-                        onClicked: composer.browseQuestions()
-                    }
-                    ChoiceField {
-                        id: scope
-                        quiet: true
-                        font.pointSize: Theme.smallPointSize
-                        // As wide as the chosen scope's name, so a longer
-                        // language does not cut it, within a third of the row.
-                        TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
-                        Layout.preferredWidth: Math.min(Math.ceil(scopeText.width) + scope.leftPadding + scope.rightPadding + 4,
-                                                        conversation.width / 3)
-                        textRole: "name"
-                        valueRole: "id"
-                        model: [{id: "", name: qsTr("Whole project")}].concat(conversation.backend.activeProject.objects || [])
-                        // Sidebar titles and run status also refresh the workspace.
-                        // Keep the user's scope with its own conversation.
-                        property var selections: ({})
-                        function sessionKey() {
-                            const project = conversation.backend.activeProject
-                            return project.id + "/" + project.sessionId
+                    // Keep the send group together when the two groups no longer fit.
+                    columns: inputTools.implicitWidth + columnSpacing + sendTools.implicitWidth <= composerColumn.width ? 2 : 1
+                    columnSpacing: 7
+                    rowSpacing: Theme.spaceTiny
+                    RowLayout {
+                        id: inputTools
+                        Layout.fillWidth: true
+                        spacing: composerActions.columnSpacing
+                        ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                        ActionButton {
+                            visible: messageList.count > 2
+                            objectName: "browseQuestions"
+                            glyph: "clock"
+                            hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                            enabled: !messageList.editingId && composer.enabled
+                            onClicked: composer.browseQuestions()
                         }
-                        onActivated: selections[sessionKey()] = currentValue
-                        onModelChanged: {
-                            const id = selections[sessionKey()]
-                            currentIndex = id ? Math.max(0, model.findIndex(item => item.id === id)) : 0
+                        ChoiceField {
+                            id: scope
+                            quiet: true
+                            font.pointSize: Theme.smallPointSize
+                            // As wide as the chosen scope's name, so a longer
+                            // language does not cut it, within a third of the row.
+                            TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
+                            Layout.preferredWidth: Math.min(Math.ceil(scopeText.width) + scope.leftPadding + scope.rightPadding + 4,
+                                                            composerColumn.width / 3)
+                            textRole: "name"
+                            valueRole: "id"
+                            model: [{id: "", name: qsTr("Whole project")}].concat(conversation.backend.activeProject.objects || [])
+                            // Sidebar titles and run status also refresh the workspace.
+                            // Keep the user's scope with its own conversation.
+                            property var selections: ({})
+                            function sessionKey() {
+                                const project = conversation.backend.activeProject
+                                return project.id + "/" + project.sessionId
+                            }
+                            onActivated: selections[sessionKey()] = currentValue
+                            onModelChanged: {
+                                const id = selections[sessionKey()]
+                                currentIndex = id ? Math.max(0, model.findIndex(item => item.id === id)) : 0
+                            }
+                            palette.text: Theme.text
+                            palette.buttonText: Theme.text
+                            palette.button: Theme.raised
+                            palette.base: Theme.raised
+                            Accessible.name: qsTr("Analysis scope for this request")
                         }
-                        palette.text: Theme.text
-                        palette.buttonText: Theme.text
-                        palette.button: Theme.raised
-                        palette.base: Theme.raised
-                        Accessible.name: qsTr("Analysis scope for this request")
+                        ActionButton {
+                            chip: text.length > 0
+                            font.pointSize: Theme.smallPointSize
+                            text: conversation.width >= 660 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
+                            glyph: "options"
+                            hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
+                            Layout.maximumWidth: 200
+                            onClicked: conversation.modelSettingsRequested()
+                        }
+                        Item { Layout.fillWidth: true }
                     }
-                    ActionButton {
-                        chip: text.length > 0
-                        font.pointSize: Theme.smallPointSize
-                        text: conversation.width >= 660 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
-                        glyph: "options"
-                        hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
-                        Layout.maximumWidth: 200
-                        onClicked: conversation.modelSettingsRequested()
-                    }
-                    Item { Layout.fillWidth: true }
-                    OutputRateLabel { session: conversation.backend }
-ContextMeter {
-                        usage: conversation.backend.contextUsage
-                        sessionBackend: conversation.backend
-                        compact: conversation.width < 660
-                        onBranchRequested: id => messageList.previewBranch(id)
-                    }
-                    ActionButton {
-                        visible: conversation.backend.running
-                        glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
-                        onClicked: conversation.backend.cancelRun()
-                    }
-                    ActionButton {
-                        glyph: inputQueue.queueing ? "clock" : "send"
-                        hint: inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
-                        primary: true
-                        round: true
-                        enabled: composer.canSubmit
-                        onClicked: composer.submitRequested()
-                    }
-                    ActionButton {
-                        visible: conversation.backend.running
-                        glyph: "chevron_down"; hint: qsTr("Send options")
-                        enabled: composer.canSubmit
-                        onClicked: sendMode.open()
-                        ThemedMenu {
-                            id: sendMode
-                            y: -height - 8
-                            ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "steer") }
-                            ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "queue") }
+                    RowLayout {
+                        id: sendTools
+                        Layout.alignment: Qt.AlignRight
+                        Layout.fillWidth: false
+                        Layout.maximumWidth: composerColumn.width
+                        spacing: composerActions.columnSpacing
+                        OutputRateLabel {
+                            session: conversation.backend
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        ContextMeter {
+                            usage: conversation.backend.contextUsage
+                            sessionBackend: conversation.backend
+                            compact: conversation.width < 660
+                            onBranchRequested: id => messageList.previewBranch(id)
+                        }
+                        ActionButton {
+                            visible: conversation.backend.running
+                            glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
+                            onClicked: conversation.backend.cancelRun()
+                        }
+                        ActionButton {
+                            objectName: "requestSend"
+                            glyph: inputQueue.queueing ? "clock" : "send"
+                            hint: inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
+                            primary: true
+                            round: true
+                            enabled: composer.canSubmit
+                            onClicked: composer.submitRequested()
+                        }
+                        ActionButton {
+                            visible: conversation.backend.running
+                            glyph: "chevron_down"; hint: qsTr("Send options")
+                            enabled: composer.canSubmit
+                            onClicked: sendMode.open()
+                            ThemedMenu {
+                                id: sendMode
+                                y: -height - 8
+                                ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "steer") }
+                                ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "queue") }
+                            }
                         }
                     }
                 }

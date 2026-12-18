@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>侧边聊天</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>收起项目栏 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>展开项目栏 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>显示或隐藏右侧面板 · %1</translation>
     </message>

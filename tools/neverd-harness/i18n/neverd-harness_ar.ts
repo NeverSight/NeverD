@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>الدردشة الجانبية</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>إخفاء المشاريع · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>إظهار المشاريع · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>إظهار الشريط الجانبي أو إخفاؤه · %1</translation>
     </message>

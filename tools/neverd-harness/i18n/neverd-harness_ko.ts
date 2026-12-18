@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>사이드 채팅</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>프로젝트 숨기기 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>프로젝트 표시 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>사이드바 표시/숨기기 · %1</translation>
     </message>

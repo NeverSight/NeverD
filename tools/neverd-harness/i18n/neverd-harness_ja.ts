@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>サイドチャット</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>プロジェクトを非表示 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>プロジェクトを表示 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>サイドバーの表示/非表示 · %1</translation>
     </message>

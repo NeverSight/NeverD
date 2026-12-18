@@ -380,7 +380,11 @@ keyboard focus outlines.
 Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
 its input. This creates a side chat only if there isn't one yet. Press it
 again to return to the same draft, not to start another thread. **Ctrl+B**
-(**⌘B**) still shows or hides the right pane.
+(**⌘B**) still shows or hides the right pane. To make more room for a
+conversation, click the projects toggle at the start of the title bar or
+press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
+project list and width. This leaves the side chat and your draft alone.
+If only the conversation title fits, hover over it to see the project too.
 
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
@@ -1166,8 +1170,9 @@ grant; revocation does not undo work that has already started. See the
 
 Project and object menus are available through right click, the visible `···`
 button, and the menu key. `Ctrl+N` creates a project, `Ctrl+O` opens one,
-`Ctrl+,` opens settings, and `Ctrl+B` toggles the right sidebar. Shortcut hints
-use Qt's native display format, including Command symbols on macOS.
+`Ctrl+,` opens settings, `Ctrl+Shift+B` toggles projects, and `Ctrl+B` toggles
+the right sidebar. Shortcut hints use Qt's native display format, including
+Command symbols on macOS.
 
 File and folder selection uses the operating system's native dialogs where
 available, including project directories, analysis objects, executable selection,

@@ -124,7 +124,8 @@ ColumnLayout {
     }
     Surface {
         id: composerBox
-        Layout.fillWidth: true; Layout.preferredHeight: 124
+        Layout.fillWidth: true
+        Layout.preferredHeight: 124 + Math.max(0, composerActions.implicitHeight - Theme.rowHeight)
         // In the panel's card the composer is a well of the conversation's
         // ground, inside a floating surface's outline.
         color: Theme.composer
@@ -173,53 +174,74 @@ ColumnLayout {
                     onSubmitRequested: view.backend.sendSideRequest()
                 }
             }
-            RowLayout {
+            GridLayout {
                 id: composerActions
                 Layout.fillWidth: true
-                ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
-                ActionButton {
-                    visible: messageList.count > 2
-                    objectName: "browseQuestions"
-                    glyph: "clock"
-                    hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
-                    enabled: !messageList.editingId && composer.enabled
-                    onClicked: composer.browseQuestions()
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    text: view.objectApproval ? qsTr("Waiting for approval")
-                          : view.chat && view.chat.running && view.chat.contextUsage.run?.revision > 0
-                            ? qsTr("Analyzing…") : qsTr("Side chat")
-                    color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                // Keep the send group together when the two groups no longer fit.
+                columns: inputTools.implicitWidth + columnSpacing + sendTools.implicitWidth <= composerColumn.width ? 2 : 1
+                columnSpacing: 5
+                rowSpacing: Theme.spaceTiny
+                RowLayout {
+                    id: inputTools
                     Layout.fillWidth: true
-                    elide: Text.ElideRight
+                    spacing: composerActions.columnSpacing
+                    ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                    ActionButton {
+                        visible: messageList.count > 2
+                        objectName: "browseQuestions"
+                        glyph: "clock"
+                        hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                        enabled: !messageList.editingId && composer.enabled
+                        onClicked: composer.browseQuestions()
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        text: view.objectApproval ? qsTr("Waiting for approval")
+                              : view.chat && view.chat.running && view.chat.contextUsage.run?.revision > 0
+                                ? qsTr("Analyzing…") : qsTr("Side chat")
+                        color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: Math.min(implicitWidth, composerColumn.width / 3)
+                        elide: Text.ElideRight
+                    }
                 }
-                OutputRateLabel { session: view.chat }
-ContextMeter {
-                    usage: view.chat ? view.chat.contextUsage : ({})
-                    sessionBackend: view.backend
-                    sideContext: true
-                    onBranchRequested: id => messageList.previewBranch(id)
-                }
-                ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
-                ActionButton {
-                    primary: true
-                    round: true
-                    glyph: inputQueue.queueing ? "clock" : "send"
-                    hint: inputQueue.queueing
-                          ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
-                          : qsTr("Enter to send · Shift+Enter for a new line")
-                    enabled: composer.canSubmit
-                    onClicked: composer.submitRequested()
-                }
-                ActionButton {
-                    visible: view.chat && view.chat.running
-                    glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
-                    onClicked: sideSendMode.open()
-                    ThemedMenu {
-                        id: sideSendMode; y: -height - 8
-                        ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: view.backend.submitSideRequest("steer") }
-                        ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: view.backend.submitSideRequest("queue") }
+                RowLayout {
+                    id: sendTools
+                    Layout.alignment: Qt.AlignRight
+                    Layout.fillWidth: false
+                    Layout.maximumWidth: composerColumn.width
+                    spacing: composerActions.columnSpacing
+                    OutputRateLabel {
+                        session: view.chat
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                    ContextMeter {
+                        usage: view.chat ? view.chat.contextUsage : ({})
+                        sessionBackend: view.backend
+                        sideContext: true
+                        onBranchRequested: id => messageList.previewBranch(id)
+                    }
+                    ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
+                    ActionButton {
+                        primary: true
+                        round: true
+                        glyph: inputQueue.queueing ? "clock" : "send"
+                        hint: inputQueue.queueing
+                              ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
+                              : qsTr("Enter to send · Shift+Enter for a new line")
+                        enabled: composer.canSubmit
+                        onClicked: composer.submitRequested()
+                    }
+                    ActionButton {
+                        visible: view.chat && view.chat.running
+                        glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
+                        onClicked: sideSendMode.open()
+                        ThemedMenu {
+                            id: sideSendMode; y: -height - 8
+                            ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: view.backend.submitSideRequest("steer") }
+                            ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: view.backend.submitSideRequest("queue") }
+                        }
                     }
                 }
             }

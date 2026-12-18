@@ -1044,6 +1044,14 @@ Analyserevision %3 · %4</translation>
         <translation>Nebenchat</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Projekte ausblenden · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Projekte einblenden · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Seitenleiste ein- oder ausblenden · %1</translation>
     </message>

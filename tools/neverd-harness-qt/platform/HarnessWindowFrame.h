@@ -25,8 +25,6 @@ namespace neverd::harness {
 class HarnessWindowFrame final : public QObject {
   Q_OBJECT
   Q_PROPERTY(int shadowMargin READ shadowMargin NOTIFY stateChanged)
-  Q_PROPERTY(int titleHeight READ titleHeight CONSTANT)
-  Q_PROPERTY(int buttonWidth READ buttonWidth CONSTANT)
   Q_PROPERTY(bool maximized READ maximized NOTIFY stateChanged)
 
 public:
@@ -34,8 +32,6 @@ public:
   ~HarnessWindowFrame() override;
   void attach(QWindow &window);
   int shadowMargin() const;
-  int titleHeight() const;
-  int buttonWidth() const;
   bool maximized() const;
   Q_INVOKABLE void minimize();
   Q_INVOKABLE void toggleMaximized();

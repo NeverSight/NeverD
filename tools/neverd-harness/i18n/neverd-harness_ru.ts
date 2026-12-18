@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>Побочный чат</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Скрыть проекты · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Показать проекты · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Показать или скрыть боковую панель · %1</translation>
     </message>

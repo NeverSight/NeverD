@@ -176,3 +176,7 @@ The 1.56 follow-up checks use [Codex's queuing guidance](https://learn.chatgpt.c
 as a reference for editing and rearranging pending messages. The pause,
 resume and captured-context behavior belongs to Harness. No external code
 or assets were used.
+
+The 1.57 caption review compares user-supplied Codex and Harness screenshots.
+The Quick layout, project toggle and checks are local work; no code or assets
+were taken from Codex.

@@ -1044,6 +1044,14 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Discussion parallèle</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Masquer les projets · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Afficher les projets · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Afficher ou masquer la barre latérale · %1</translation>
     </message>

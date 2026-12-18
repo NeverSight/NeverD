@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</translation>
         <translation>Side chat</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Hide projects · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Show projects · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Show or hide the sidebar · %1</translation>
     </message>

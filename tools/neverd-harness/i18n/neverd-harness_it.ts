@@ -1044,6 +1044,14 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Chat laterale</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Nascondi progetti · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Mostra progetti · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Mostra o nascondi la barra laterale · %1</translation>
     </message>
