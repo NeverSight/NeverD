@@ -342,7 +342,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
            A.Provenance == B.Provenance &&
            A.AddressOwnerVA == B.AddressOwnerVA && A.RenameTag == B.RenameTag;
   };
-  // At an i386 split call, each direct predecessor's final ESP is the
+  // At a split x86 call, each direct predecessor's final SP is the
   // incoming value of the same PHI. Earlier calls or a loop can obscure
   // the absolute depth. Use this equivalence only on that edge, never
   // as a global SP relation. The join below still needs every path.
@@ -352,8 +352,9 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
   };
   llvm::SmallDenseMap<int, const MedVar *, 4> EdgeSP;
   int64_t JoinOffset = 0;
-  if (Joins && C.TheArch == Arch::X86 && C.Blk.Preds.size() > 1 &&
-      C.Blk.ExceptionalPreds.empty()) {
+  if (Joins &&
+      (C.TheArch == Arch::X86 || (C.TheArch == Arch::X64 && Base == 0)) &&
+      C.Blk.Preds.size() > 1 && C.Blk.ExceptionalPreds.empty()) {
     for (const auto &Phi : C.Blk.Phis) {
       if (!IsSP(Phi.Output))
         continue;

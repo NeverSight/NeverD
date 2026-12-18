@@ -365,6 +365,21 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
     if (Family == VectorCountFamily)
       VectorCount = Value && LowByte ? std::optional<uint8_t>(*Value & 0xFF)
                                      : std::nullopt;
+    // A loop can keep alternative format pointers in a saved register
+    // and copy it into the argument bank on each iteration. ValueOf
+    // intentionally accepts only singletons for arithmetic. A full
+    // register copy preserves the entire bounded set, not just one arm.
+    if (!Value && !Constants.empty() && Op.Opcode == NdOp::COPY &&
+        Op.NumInputs == 1 && LowByte && Op.Output.Size == 8 &&
+        Op.Inputs[0].isReg() && Op.Inputs[0].Size == 8 &&
+        Op.Inputs[0].Offset % 8 == 0 && Family != VectorCountFamily) {
+      if (const auto Source = formatRegister(Img.Arch, Op.Inputs[0].Offset))
+        if (const auto It = Constants.find(*Source); It != Constants.end()) {
+          if (*Source != *Family)
+            Constants.insert_or_assign(*Family, It->second);
+          continue;
+        }
+    }
     // CMOV chooses between two live addresses in a single block. Read both
     // before replacing the destination: it is normally also the false arm.
     // Bind uses the same carrier agreement check as a CFG join.

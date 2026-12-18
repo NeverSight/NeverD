@@ -3097,8 +3097,8 @@ void recoverCallAbi(
           }
       }
       // A branch or EH boundary may split the setup from the call on any
-      // architecture. Fixed Win64 and AAPCS32 scalar stack slots can also
-      // take different values from the incoming edges of a join.
+      // architecture. A fixed stack slot can also take different values
+      // from the incoming edges of a join.
       CallSetupStackJoins StackJoins;
       const bool NeedsStackBoundary =
           Convention && Convention->PairAlignedWideArguments &&
@@ -3119,10 +3119,19 @@ void recoverCallAbi(
                                 CalleeArgs > CalleeRegArgs;
       const int StackPrefix =
           RegparmStack ? CalleeRegArgs : int(IntParamRegs.size());
+      // A linked amd64 kernel can share the call after pushing different
+      // seventh arguments. Require a fixed stack tail, not a logger's
+      // register save area or a caller spill at the top of the stack.
+      const bool KernelStackTail =
+          TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+          CalleeArgs > StackPrefix && !CI.IsIndirect && !IsRelocExtern &&
+          !IsDirectImport && !PatchedCallee && !Logger && !GoArgumentLayout &&
+          Img && isLinuxKernelTypeImage(*Img) &&
+          Img->isCodeAddress(CI.TargetAddr);
       const bool RecoverStackJoins =
-          (RegparmStack ||
-           ((Win64Stack || (TheArch == Arch::ARM && NeedsStackBoundary)) &&
-            !CI.ArgumentsInCalleeRegisterOrder)) &&
+          (RegparmStack || ((Win64Stack || KernelStackTail ||
+                             (TheArch == Arch::ARM && NeedsStackBoundary)) &&
+                            !CI.ArgumentsInCalleeRegisterOrder)) &&
           !CI.IsIndirect && !Op.SourceCallHint &&
           (!Op.IsTailCall || (TheArch == Arch::ARM && IsTailJump)) &&
           (KernelStackPrefix || (!HeaderVariadic && !OpenVariadicArity)) &&
@@ -3206,7 +3215,7 @@ void recoverCallAbi(
             StackPrefix +
             (Item.first - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         return Slot >= RequiredWords || Slot >= MaxArgs ||
-               ((NeedsStackBoundary || RegparmStack) &&
+               ((NeedsStackBoundary || RegparmStack || KernelStackTail) &&
                 StackJoins.Nodes[Item.second].Bytes != CallLayout.SlotBytes);
       });
       if (!StackJoins.Slots.empty()) {

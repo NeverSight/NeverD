@@ -79,6 +79,7 @@
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -4791,7 +4792,8 @@ TEST(X86LinuxKernelSource,
 TEST(X86LinuxKernelSource, I386WholeRecordsKeepTheirRegisterPrefix) {
   // Reserve an outgoing area and copy a complete by-value record (or
   // two). Read the arguments from that area after REP, not from ECX.
-  for (const char *Name : {"tnum_in", "tnum_strn", "tnum_sbin"}) {
+  for (const char *Name :
+       {"tnum_in", "tnum_strn", "tnum_sbin", "tnum_subreg"}) {
     SCOPED_TRACE(Name);
     const bool Pair = llvm::StringRef(Name) == "tnum_in";
     const uint8_t Words = Pair ? 8 : 4;
@@ -4810,14 +4812,16 @@ TEST(X86LinuxKernelSource, I386WholeRecordsKeepTheirRegisterPrefix) {
           const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
           ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
           const auto &Args = Op.IntegerCallSignature->Parameters;
-          const unsigned Prefix = Pair ? 0 : 2;
+          const unsigned Prefix = Pair                                     ? 0
+                                  : llvm::StringRef(Name) == "tnum_subreg" ? 1
+                                                                           : 2;
           ASSERT_EQ(Args.size(), Prefix + Words);
           EXPECT_FALSE(C.contains("void " + std::string(Name) + "("))
               << C.str();
-          if (!Pair) {
+          if (Prefix)
             EXPECT_EQ(Args[0].Register, x86reg::RAX);
+          if (Prefix == 2)
             EXPECT_EQ(Args[1].Register, x86reg::RDX);
-          }
           for (unsigned N = 0; N < Words; ++N) {
             EXPECT_EQ(Args[Prefix + N].Kind, SourceABICarrierKind::Stack);
             EXPECT_EQ(Args[Prefix + N].StackOffset, 4 * (N + 1));
@@ -4873,6 +4877,99 @@ TEST(X86LinuxKernelSource, I386PairToSequenceWriterUsesTheStack) {
     I.Symbols.back().Name += ".other";
     EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 34));
   }
+}
+
+TEST(X86LinuxKernelSource, I386PredicateDoesNotReadTheRestOfECX) {
+  // A full-register copy transports SETNE CL; only AL is returned.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0xe8, 4, 0, 0, 0, 0x0f, 0xb6, 0xc0, 0xc3, 0x85, 0xc0, 0x0f,
+                  0x95, 0xc1, 0x89, 0xc8, 0xc3});
+  I.Symbols.front().Size = 9;
+  I.addSymbol("kprobe_disarmed", Entry + 9, 8, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 9})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          EXPECT_EQ(F.CallInfos.front().Args.size(), 1u) << C.str();
+          EXPECT_TRUE(C.contains("kprobe_disarmed(")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Other);
+  // At a shared epilogue do not search predecessors for a stale full
+  // result when the current block already transfers the low byte.
+  auto B = image(Arch::X86, BinaryFormat::ELF,
+                 {0x85, 0xc0, 0x74, 5, 0x0f, 0x95, 0xc1, 0xeb, 2, 0x31, 0xc9,
+                  0x89, 0xc8, 0xc3});
+  B.Symbols.front().Name = "kprobe_disarmed";
+  B.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(B, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
+  // ECX plus a saved EBX and the stack argument. A callee-save spill
+  // does not add a fourth argument register to the selected definition.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x6a, 5,    0xe8, 2,    0,    0,    0,    0x5a, 0xc3,
+                  0x55, 0x89, 0xe5, 0x53, 0x89, 0xc3, 0x8b, 0x45, 8,
+                  0x01, 0xd8, 0x01, 0xd0, 0x01, 0xc8, 0x5b, 0x5d, 0xc3});
+  I.Symbols.front().Size = 9;
+  I.addSymbol("acpi_walk_resources", Entry + 9, 18, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 9})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Args = F.CallInfos.front().Args;
+          ASSERT_EQ(Args.size(), 4u) << C.str();
+          EXPECT_TRUE(Args.back().isConst());
+          EXPECT_EQ(Args.back().ConstVal, 5u);
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Other);
+}
+
+TEST(X86LinuxKernelSource, I386ForwardedHighWordIsNotCallScratch) {
+  // Consume the high word directly, even when the producer is unselected.
+  for (const char *Name :
+       {"stable_page_flags", "acpi_os_get_timer", "secure_ipv4_port_ephemeral",
+        "secure_ipv6_port_ephemeral", "__siphash_unaligned"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xe8, 3, 0, 0, 0, 0x89, 0xd0, 0xc3, 0xb8, 3, 0, 0, 0, 0xba,
+                    9, 0, 0, 0, 0xc3});
+    I.Symbols.front().Size = 8;
+    I.addSymbol(Name, Entry + 8, 11, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(F.Blocks[CI.BlockId].Ops[CI.OpIdx].Output.Size, 8u);
+      EXPECT_TRUE(C.contains(Name));
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+    I.Symbols.back().Name += ".other";
+    EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 8));
+  }
+  // A selected wrapper still forwards both words without a consumer.
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0xe8, 1, 0, 0, 0, 0xc3, 0xb8, 3, 0, 0, 0, 0xba, 9, 0, 0, 0, 0xc3});
+  I.Symbols.front().Name = "secure_ipv6_port_ephemeral";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 6;
+  I.addSymbol("__siphash_unaligned", Entry + 6, 11, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, I386PairForwardsFirstAndStacksSecondOperand) {
@@ -5430,6 +5527,57 @@ TEST(X86LinuxKernelSource, InheritedFrameKeepsPushedLoadAddresses) {
     EXPECT_TRUE(Text.contains("log_words("));
     EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, SysVStackWordJoinsAtTheCall) {
+  // Both incoming edges push the seventh argument. Neither value
+  // dominates the call. The callee reads all six registers and [rsp+8].
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x85, 0xff, 0x74, 4,    0x6a, 0,    0xeb, 2,    0x6a,
+                  1,    0xe8, 2,    0,    0,    0,    0x59, 0xc3, 0x8b,
+                  0x44, 0x24, 8,    0x01, 0xf8, 0x01, 0xf0, 0x01, 0xd0,
+                  0x01, 0xc8, 0x44, 0x01, 0xc0, 0x44, 0x01, 0xc8, 0xc3});
+  I.Symbols.front().Size = 17;
+  I.addSymbol("consume_seven", Entry + 17, 19, true).Origin =
+      NameOrigin::Stated;
+  // A template at zero must not relocate either flag to a pointer.
+  I.LoadsAtLinkAddress = true;
+  Segment Area;
+  Area.VA = 0;
+  Area.Size = Area.FileSz = 16;
+  Area.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Area.Data.resize(Area.Size);
+  Section Template;
+  Template.Name = ".data..percpu";
+  Template.VA = Area.VA;
+  Template.Size = Template.FileSz = Area.Size;
+  Template.Flags = Area.Flags;
+  I.Segments.insert(I.Segments.begin(), std::move(Area));
+  I.Sections.push_back(Template);
+  for (va_t Other : {InvalidVA, Entry + 17})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Args = F.CallInfos.front().Args;
+          ASSERT_EQ(Args.size(), 7u) << C.str();
+          EXPECT_NE(Args.back().Kind, MedVar::Unspecified);
+          EXPECT_FALSE(Args.back().isConst());
+          std::set<uint64_t> Incoming;
+          for (const auto &Block : F.Blocks)
+            for (const auto &Phi : Block.Phis)
+              if (Phi.Output == Args.back())
+                for (const auto &[Pred, Value] : Phi.Args)
+                  if (Value.isConst()) {
+                    EXPECT_EQ(Value.Provenance,
+                              ConstantAddressProvenance::Scalar);
+                    Incoming.insert(Value.ConstVal);
+                  }
+          EXPECT_EQ(Incoming, (std::set<uint64_t>{0, 1})) << C.str();
+          EXPECT_TRUE(C.contains("consume_seven("));
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Other);
 }
 
 TEST(X86LinuxKernelSource, RegparmStackTailJoinsBeforeSharedPush) {
@@ -8704,7 +8852,10 @@ TEST(X86LinuxKernelSource, ByteStoreAfterSetccDoesNotReadUpperRegister) {
 }
 
 TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
-  for (bool Match : {true, false}) {
+  for (auto [Match, Forward] :
+       {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
+    SCOPED_TRACE(Match);
+    SCOPED_TRACE(Forward);
     // Two read-only formats selected by CMOV, followed by a live conversion
     // and a spare argument. A second conversion on one path needs the spare.
     std::vector<uint8_t> B = {
@@ -8713,6 +8864,9 @@ TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
         0,    0,    0,    0xe8, 1,    0,    0, 0, 0xc3, 0xc3};
     llvm::support::endian::write32le(B.data() + 1, SiteTable);
     llvm::support::endian::write32le(B.data() + 6, SiteTable + 4);
+    // Forward the conditional format through R10 before the call.
+    if (Forward)
+      B.insert(B.begin() + 16, {0x49, 0x89, 0xd2, 0x4c, 0x89, 0xd2});
     const auto Target = B.size() - 1;
     auto I = linkedSiteImage(Arch::X64, std::move(B), ".rodata", 12);
     I.Symbols.front().Size = Target;
@@ -8720,6 +8874,9 @@ TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
         NameOrigin::Stated;
     auto &RO = I.Segments.back();
     RO.Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
     RO.Data[0] = RO.Data[4] = '%';
     RO.Data[1] = 'u';
     RO.Data[5] = 'x';
@@ -8734,6 +8891,10 @@ TEST(X86LinuxKernelSource, ConditionalFormatsRequireMatchingCarriers) {
         const auto &Call = F.CallInfos.front();
         EXPECT_EQ(Call.VarArgFixedCount, 3);
         EXPECT_EQ(Call.Args.size(), 4u) << Text.str();
+      }
+      if (Match) {
+        EXPECT_TRUE(Text.contains("\"%u\"")) << Text.str();
+        EXPECT_TRUE(Text.contains("\"%x\"")) << Text.str();
       }
       unsigned Seen = 0;
       for (const auto &Block : F.Blocks)
