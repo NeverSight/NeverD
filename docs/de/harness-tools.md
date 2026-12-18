@@ -56,6 +56,14 @@ Verwenden Sie für Qt und den Client dieselben Umgebungsvariablen. Ungültige Da
 
 Manuelle und ältere Einträge ohne Markierung werden auch bei gleichem Ziel nicht verwaltet. Angepasste oder deaktivierte Einträge und Namenskonflikte sind ebenfalls geschützt. Verwenden Sie `codex mcp remove neverd` oder `claude mcp remove --scope user neverd` nur, wenn Sie den Eintrag geprüft haben und ihn manuell entfernen möchten.
 
+### Registrierung sichern und wiederherstellen
+
+Vor einer Änderung durch **Verbinden** oder **Trennen** sichert Harness die gesamte Datei oder vermerkt, dass sie nicht existierte. Pro Registrierung bleibt eine Sicherung unter `client-backups` im Harness-Datenverzeichnis. Schlägt die Sicherung fehl, bleibt die Client-Datei unverändert. Aktualisieren, Verbindungstests und Wiederholungen ohne Änderung ersetzen die Sicherung nicht.
+
+Klicken Sie in der Zeile auf **Wiederherstellen**, um die letzte Änderung rückgängig zu machen, und starten Sie den Client neu. Ohne weitere Änderungen stellt Harness die ursprünglichen Bytes wieder her oder entfernt die neu erstellte Datei. Andernfalls ändert es nur `neverd`. Später hinzugefügte Server bleiben etwa erhalten. Bei einem geänderten Gateway, belegtem Namen, gelöschter Datei oder unpassender Sicherung bricht Harness ab. Nach erfolgreicher Wiederherstellung wird die Sicherung gelöscht.
+
+**Halten Sie Sicherungen privat.** Die Datei kann Zugangsdaten enthalten. Base64 ist keine Verschlüsselung. Laden Sie die Sicherung nicht hoch und überschreiben Sie damit nicht Ihre aktuellen Einstellungen.
+
 ### Verbindung testen
 
 Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.

@@ -3215,6 +3215,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>복원</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>%1의 마지막 연결 실행 취소</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>%1에서 연결을 해제한 게이트웨이 복원</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: 이전 게이트웨이 설정을 복원했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: 게이트웨이 설정을 복원했지만 백업을 삭제하지 못했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: 백업 또는 게이트웨이가 변경되어 복원하지 않았습니다. 새로 고침 후 설정을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: 백업에 실패했습니다. Harness 데이터 디렉터리의 client-backups를 확인하세요. 클라이언트 설정은 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>연결 및 연결 해제 전에 전체 설정 파일을 로컬에 백업합니다. 복원 시 게이트웨이 항목만 변경합니다.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>MCP 서버 추가</translation>
     </message>

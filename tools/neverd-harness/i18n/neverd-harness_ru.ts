@@ -3215,6 +3215,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Restore</source>
+        <translation>Восстановить</translation>
+    </message>
+    <message>
+        <source>Undo the last connection to %1</source>
+        <translation>Отменить последнее подключение к %1</translation>
+    </message>
+    <message>
+        <source>Restore the gateway disconnected from %1</source>
+        <translation>Восстановить шлюз, отключённый от %1</translation>
+    </message>
+    <message>
+        <source>%1: previous gateway setting restored. Restart the client.</source>
+        <translation>%1: прежняя настройка шлюза восстановлена. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
+        <translation>%1: настройка шлюза восстановлена, но удалить резервную копию не удалось. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: резервная копия или шлюз изменились. Восстановление отменено. Обновите список и проверьте настройки.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: не удалось создать резервную копию. Проверьте папку client-backups в каталоге данных Harness. Настройки клиента не изменены.</translation>
+    </message>
+    <message>
+        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
+        <translation>Перед подключением и отключением весь файл копируется локально. Восстановление меняет только запись шлюза.</translation>
+    </message>
+    <message>
         <source>Add MCP server</source>
         <translation>Добавить сервер MCP</translation>
     </message>
