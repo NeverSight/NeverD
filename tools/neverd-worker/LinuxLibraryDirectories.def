@@ -1,0 +1,28 @@
+//===- LinuxLibraryDirectories.def - Where a C library's loader looks -----===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+// Where a library is supplied, in the order tried: the first of these
+// directories that holds a file of the needed name and the program's
+// architecture under the library root. Each is the first directory its
+// distribution's own dynamic linker searches without a cache: Debian's
+// multiarch directory, Arch's /usr/lib, then Fedora's lib64. A 32-bit library
+// in /usr/lib is passed over for its architecture. A layout that splits
+// libraries between /lib and /usr/lib without merging them can leave one
+// outside the directory the linker tries first, where its search stops at a
+// directory status the catalogue does not declare.
+#ifdef NEVERD_LINUX_LIBRARY_DIRECTORY
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/lib/x86_64-linux-gnu")
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/usr/lib/x86_64-linux-gnu")
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/usr/lib")
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/lib64")
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/usr/lib64")
+NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/lib")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/lib/aarch64-linux-gnu")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/usr/lib/aarch64-linux-gnu")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/usr/lib")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/lib64")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/usr/lib64")
+NEVERD_LINUX_LIBRARY_DIRECTORY("aarch64", "/lib")
+#endif

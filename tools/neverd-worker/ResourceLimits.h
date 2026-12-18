@@ -52,6 +52,22 @@ inline constexpr std::uint64_t kGuestPipeFirstInode = 41;
 inline constexpr std::uint32_t kGuestPipeMode = 010600;
 inline constexpr std::uint32_t kGuestPipeBlockSize = 4096;
 inline constexpr std::uint32_t kGuestIdentity = 1000;
+// tools/neverd-worker/LinuxLibraries.cpp
+// The status a guest sees for the interpreter and libraries supplied from the
+// Linux library root: root-owned regular files with their own permission bits
+// and size, on one fixed device with sequential inodes and epoch times, so a
+// run does not depend on the host's file system. Path resolution under the
+// root follows at most as many symbolic links as Linux's MAXSYMLINKS.
+inline constexpr std::uint32_t kGuestLibraryDevice = 2049;
+inline constexpr std::uint64_t kGuestLibraryFirstInode = 1000;
+inline constexpr std::uint32_t kGuestLibraryBlockSize = 4096;
+inline constexpr std::uint32_t kGuestLibraryStatBlock = 512;
+inline constexpr std::uint32_t kGuestRegularFile = 0100000;
+inline constexpr std::uint32_t kGuestPermissionBits = 0777;
+inline constexpr unsigned kGuestLibraryLinkLimit = 40;
+// The Linux signals a guest starts with, all at their default disposition
+// with nothing blocked, as a program a shell starts has them.
+inline constexpr int kGuestSignalCount = 64;
 
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.

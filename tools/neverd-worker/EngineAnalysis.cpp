@@ -12,6 +12,7 @@
 
 #include "Engine.h"
 #include "EngineSymbols.h"
+#include "LinuxGuest.h"
 #include "ResourceLimits.h"
 #include "common/binary/Tools.h"
 
@@ -22,6 +23,7 @@
 #include "neverd/sdk/NeverDCAPISimplify.h"
 #include "neverd/sdk/NeverDCAPISymbolic.h"
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -34,50 +36,6 @@ namespace {
 int requestCancelled(void *Context) {
   const auto &Cancelled = *static_cast<const std::function<bool()> *>(Context);
   return Cancelled && Cancelled();
-}
-
-/// The environment `printf input | guest` declares for a Linux guest: its
-/// standard streams are pipes, stdin holding the input and then end of file;
-/// the file catalogue is empty, so every open is ENOENT; and the kernel has no
-/// rseq, as one built without CONFIG_RSEQ. Without input, reading stdin stops.
-void declareLinuxEnvironment(Json &Options,
-                             const std::optional<std::string> &InputHex) {
-  using namespace limits::worker;
-  const auto Pipe = [](std::uint64_t Inode) {
-    const Json Epoch{{"seconds", 0}, {"nanoseconds", 0}};
-    return Json{{"device", kGuestPipeDevice},
-                {"inode", Inode},
-                {"mode", kGuestPipeMode},
-                {"link_count", 1},
-                {"uid", kGuestIdentity},
-                {"gid", kGuestIdentity},
-                {"size", 0},
-                {"block_size", kGuestPipeBlockSize},
-                {"blocks", 0},
-                {"access_time", Epoch},
-                {"modification_time", Epoch},
-                {"change_time", Epoch}};
-  };
-  Json Files{{"files", Json::array()},
-             {"stream_metadata",
-              {{"stdin", Pipe(kGuestPipeFirstInode)},
-               {"stdout", Pipe(kGuestPipeFirstInode + 1)},
-               {"stderr", Pipe(kGuestPipeFirstInode + 2)}}}};
-  if (InputHex)
-    Files["stdin_hex"] = *InputHex;
-  Options["linux_files"] = std::move(Files);
-  Options["linux_kernel"] = {{"unavailable_syscalls", {"rseq"}}};
-}
-
-std::string hexOf(std::string_view Bytes) {
-  static constexpr char Digits[] = "0123456789abcdef";
-  std::string Hex;
-  Hex.reserve(Bytes.size() * 2);
-  for (unsigned char Byte : Bytes) {
-    Hex += Digits[Byte >> 4];
-    Hex += Digits[Byte & 15];
-  }
-  return Hex;
 }
 
 template <typename Function>
@@ -217,9 +175,21 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
       Input = Hex->get<std::string>();
       Options.erase(Hex);
     }
-    if (Profile == "linux-elf64-v1")
-      declareLinuxEnvironment(Options, Input);
-    else if (Input)
+    if (Profile == "linux-elf64-v1") {
+      const auto Dependencies =
+          engineSymbol<decltype(&neverd_elf_dependencies_json)>(
+              "neverd_elf_dependencies_json");
+      DependencyReader Read;
+      if (Dependencies)
+        Read = [&](const std::filesystem::path &File) {
+          const auto Text = File.u8string();
+          const std::string UTF8(Text.begin(), Text.end());
+          return Report(Dependencies(session_, UTF8.c_str()));
+        };
+      declareLinuxGuest(
+          Options, Input,
+          std::filesystem::path(std::u8string(Path.begin(), Path.end())), Read);
+    } else if (Input)
       throw Error("invalid", "stdin applies to linux-elf64-v1 guests only");
     return Report(Emulate(session_, Path.c_str(), Profile.c_str(),
                           Options.dump().c_str()));
