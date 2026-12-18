@@ -1245,6 +1245,17 @@ const LocalType *systemsOwn(const TypeLibrary &Library, const LocalType &Type,
     if (!Type.Record || !Their->Record || !Type.Record->Defined ||
         !Their->Record->Defined || Type.Record->Size != Their->Record->Size)
       return nullptr;
+    // stdio owns FILE's tag. Its private members change between libc
+    // revisions even when its size and public identity stay the same.
+    // Keep the input's layout checks against the compilation header.
+    const auto IsFileTag = [&](const TypeLibrary &Types) {
+      const LocalType *File = Types.find("FILE");
+      return File && File->Kind == TypeKind::Typedef && File->Target &&
+             File->Target->Kind == TypeExprKind::Named &&
+             File->Target->Name == Type.Name;
+    };
+    if (IsFileTag(*System) && IsFileTag(Library))
+      return Their;
     std::set<std::pair<uint64_t, std::string>> Members;
     for (const FlatMember &Flat : flattenMembers(*Their->Record))
       if (!Flat.BitWidth && !Flat.Name.empty())

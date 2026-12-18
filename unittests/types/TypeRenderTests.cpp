@@ -1707,3 +1707,30 @@ TEST(TypeRender, UnitsTakeTheSystemsOwnTypesFromItsHeaders) {
   EXPECT_FALSE(contains(Kept.Text, "#include <" + Header + ">")) << Kept.Text;
   EXPECT_TRUE(contains(Kept.Text, "mine;")) << Kept.Text;
 }
+
+TEST(TypeRender, StdioOwnsTheFileTagAcrossPrivateLayoutChanges) {
+  TypeLibrary Library(DataModel::LP64);
+  // The target's stdio.h and the bundled copy can be different revisions
+  // of libc. Keep checking the layout that the input actually used.
+  ASSERT_TRUE(
+      parseCTypes("struct _IO_FILE { int _flags; char _rest[180]; "
+                  "unsigned long __pad5; int _mode; char _unused2[20]; };"
+                  "typedef struct _IO_FILE FILE;",
+                  Library)
+          .ok());
+  RenderOptions Options = in(Language::C);
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  Options.Asserts = true;
+  const auto Render = [&](const TypeLibrary &Types) {
+    return renderEmbeddedC(Types, {Types.find("_IO_FILE")}, Options).Text;
+  };
+  const auto File = Render(Library);
+  EXPECT_TRUE(contains(File, "#include <stdio.h>")) << File;
+  EXPECT_FALSE(contains(File, "NEVERD_TYPE__IO_FILE")) << File;
+  EXPECT_TRUE(contains(File, "offsetof(struct _IO_FILE, __pad5) == 0xB8"))
+      << File;
+
+  TypeLibrary Own(DataModel::LP64);
+  ASSERT_TRUE(parseCTypes("struct _IO_FILE { char mine[216]; };", Own).ok());
+  EXPECT_TRUE(contains(Render(Own), "mine[216]"));
+}

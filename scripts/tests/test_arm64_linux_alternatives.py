@@ -1442,8 +1442,9 @@ def check_legacy_bug(neverd, folder):
     struct.pack_into("<II", data, entry, NOP, 0xE7F001F2)
     struct.pack_into("<QQII", data, table, link + entry + 4, link + BANNER_OFFSET, 39, 0)
     path.write_bytes(data)
-    cmd = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
-           f"--load-base={base:#x}", f"--func={base + entry:#x}", "-o", str(output)]
+    unit = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
+            f"--load-base={base:#x}"]
+    cmd = [*unit, f"--func={base + entry:#x}", "-o", str(output)]
     for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
         subprocess.run([*cmd, *route], check=True)
         source = output.read_text()
@@ -1453,8 +1454,18 @@ def check_legacy_bug(neverd, folder):
         bad = bytearray(data)
         bad[at] ^= 1
         path.write_bytes(bad)
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        assert result.returncode and "decode failure" in result.stderr, result
+        # A single-function C view keeps the rejected instruction visible.
+        # Neither the native LLVM route nor the full audit may accept it.
+        failure = f"decode failure at {base + entry + 4:#x}"
+        output.unlink(missing_ok=True)
+        subprocess.run(cmd, check=True)
+        partial = output.read_text()
+        assert "Partial pseudocode" in partial, partial
+        assert f"{failure}; effects unknown" in partial, partial
+        assert "__builtin_unreachable()" not in partial, partial
+        for strict in ([*cmd, "--llvm"], [*unit, "--check-all"]):
+            result = subprocess.run(strict, capture_output=True, text=True)
+            assert result.returncode and failure in result.stderr, result
 
 
 def check_text_only_contracts(neverd, folder):
