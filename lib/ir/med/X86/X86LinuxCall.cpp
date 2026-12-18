@@ -1640,6 +1640,11 @@ struct X86LinuxCalls::CallbackIndex {
   std::shared_ptr<const types::BTFIntegerCallIndex> Types;
   llvm::DenseMap<va_t, llvm::StringRef> Names;
 
+  llvm::StringRef lookup(const BinaryImage &Image, va_t Address) {
+    std::call_once(Once, [&] { initialize(Image); });
+    return Names.lookup(Address);
+  }
+
   void initialize(const BinaryImage &Image) {
     // PipelineLowIR diagnoses invalid kernel type metadata. A failed
     // optional lookup here cannot grant a carrier or a return type.
@@ -1681,6 +1686,202 @@ struct CallbackPath {
   llvm::SmallVector<uint32_t, 4> Offsets;
   bool operator==(const CallbackPath &) const = default;
 };
+
+// A receiver reloaded from a local slot need not be a caller parameter.
+// For a guarded dispatch, prove that the call forwards the exact receiver
+// from which it loaded the compared function. The comparison alone, or
+// the displacement alone, cannot determine an indirect call's type.
+struct MemberAddress {
+  NdVar Base;
+  uint32_t Offset;
+};
+
+std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops) {
+  const auto &Op = Ops.back();
+  const auto Memory = lowMemoryOperands(Op);
+  if (!Memory.Complete ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Memory.Address->isTemp() || Memory.Address->Size != 8 || Ops.size() < 2)
+    return std::nullopt;
+  auto Address = *Memory.Address;
+  Ops = Ops.drop_back();
+  uint32_t Offset = 0;
+  const auto &Add = Ops.back();
+  if (Add.Opcode == NdOp::INT_ADD && Add.Addr == Op.Addr &&
+      Add.Output == Address && Add.NumInputs == 2 && Add.Inputs[1].isConst() &&
+      Add.Inputs[1].Offset <= INT32_MAX) {
+    Offset = static_cast<uint32_t>(Add.Inputs[1].Offset);
+    Address = Add.Inputs[0];
+    Ops = Ops.drop_back();
+  }
+  if (Ops.empty())
+    return std::nullopt;
+  const auto &Copy = Ops.back();
+  if (Copy.Addr != Op.Addr || Copy.Opcode != NdOp::COPY ||
+      Copy.Output != Address || Copy.NumInputs != 1 ||
+      !Copy.Inputs[0].isReg() || Copy.Inputs[0].Size != 8)
+    return std::nullopt;
+  return MemberAddress{Copy.Inputs[0], Offset};
+}
+
+// CMP dispatch,implementation; JE specialized. The indirect alternative
+// must take the other edge of this exact equality, not a stale flag.
+bool guardsDispatch(llvm::ArrayRef<LowOp> Ops, size_t I, va_t Next) {
+  const auto &Sub = Ops[I];
+  const auto &Branch = Ops.back();
+  if (Ops.size() - I < 4 || Branch.Opcode != NdOp::COND_BR ||
+      Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
+      Branch.Inputs[0].Offset == Next)
+    return false;
+  const auto &Test = Ops[I + 1];
+  const auto &Flag = Ops[Ops.size() - 2];
+  return Test.Addr == Sub.Addr && Test.Opcode == NdOp::INT_EQUAL &&
+         Test.Output == NdVar::reg(ZF, 1) && Test.NumInputs == 2 &&
+         Test.Inputs[0] == Sub.Output && Test.Inputs[1].isConst() &&
+         !Test.Inputs[1].Offset && Flag.Opcode == NdOp::COPY &&
+         Flag.Addr == Branch.Addr && Flag.Output == Branch.Inputs[1] &&
+         Flag.NumInputs == 1 && Flag.Inputs[0] == Test.Output &&
+         llvm::all_of(Ops.slice(I + 2, Ops.size() - I - 4),
+                      [&](const LowOp &Op) {
+                        return Op.Addr == Sub.Addr && Op.Output != Test.Output;
+                      });
+}
+
+std::optional<types::BTFIntegerCallback>
+guardedSelfCallback(const BinaryImage &Image,
+                    X86LinuxCalls::CallbackIndex &Index, const LowFunc &Func,
+                    const LowBlock &Block, size_t End, NdVar Target,
+                    llvm::ArrayRef<uint64_t> Registers, size_t &Work) {
+  if (!Work || !Target.isReg() || Target.Size != 8 || Target.Offset == RSP ||
+      Target.Offset > R15 || Target.Offset % 8 || Block.Preds.size() != 1 ||
+      !Image.isCodeAddress(Func.Entry) ||
+      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+    return std::nullopt;
+  // Walk a single chain of dominating predecessors. Track only full
+  // register copies from a base plus displacement. Spill stores below
+  // the receiver can coexist with it, but cannot supply its value.
+  std::optional<uint32_t> Slot, Member;
+  unsigned Receiver = 0;
+  uint64_t StoreEnd = 0;
+  uint32_t Written = 0, Setup = 0;
+  va_t Next = InvalidVA;
+  llvm::StringRef Guard;
+  const auto SP = NdVar::reg(RSP, 8);
+  auto *B = &Block;
+  for (;;) {
+    if (!B->ExceptionalPreds.empty() || !End)
+      return std::nullopt;
+    const auto Ops = llvm::ArrayRef(B->Ops).take_front(End);
+    while (End) {
+      if (!Work)
+        return std::nullopt;
+      --Work;
+      const auto &Op = Ops[--End];
+      if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::CALL ||
+          Op.Opcode == NdOp::INDIR_CALL)
+        return std::nullopt;
+      if (Op.Opcode == NdOp::STORE) {
+        const auto At = memberAddress(Ops.take_front(End + 1));
+        if (!At || At->Base != SP)
+          return std::nullopt;
+        StoreEnd = std::max<uint64_t>(
+            StoreEnd, At->Offset + lowMemoryOperands(Op).AccessSize);
+      } else if (Op.Opcode != NdOp::LOAD &&
+                 opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        return std::nullopt;
+      if (Next != InvalidVA && Next == B->EndAddr && Guard.empty() &&
+          Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
+          Op.Inputs[0] == Target && Op.Inputs[1].isConst() &&
+          guardsDispatch(Ops, End, Next)) {
+        const auto Addr = Op.Inputs[1].Offset;
+        Guard = Index.lookup(Image, Addr);
+        if (Guard.empty() || helperName(Image, Addr) != Guard)
+          return std::nullopt;
+      }
+      const auto &Out = Op.Output;
+      if (!Out.isReg() || Out.Offset > R15 + 7)
+        continue;
+      const auto Reg = Out.Offset / 8 * 8;
+      if (Reg == RSP)
+        return std::nullopt;
+      const auto Mask = 1u << (Reg / 8);
+      const bool First = !(Written & Mask);
+      Written |= Mask;
+      if (First && B == &Block && Reg == Out.Offset && Out.Size == 8)
+        Setup |= Mask;
+      const bool Dispatch = Reg == Target.Offset;
+      if (!Dispatch && (!First || Slot || B != &Block))
+        continue;
+      if (!End || Out.Size != 8 || Op.Opcode != NdOp::COPY ||
+          Op.NumInputs != 1 || Ops[End - 1].Opcode != NdOp::LOAD ||
+          Ops[End - 1].Output.Size != 8 || Ops[End - 1].Addr != Op.Addr ||
+          Ops[End - 1].Output != Op.Inputs[0]) {
+        if (Dispatch)
+          return std::nullopt;
+        continue;
+      }
+      const auto At = memberAddress(Ops.take_front(End));
+      if (!Dispatch) {
+        if (At && At->Base == SP) {
+          auto It = llvm::find(Registers, Reg);
+          if (It != Registers.end()) {
+            Receiver = It - Registers.begin();
+            Slot = At->Offset;
+          }
+        }
+        continue;
+      }
+      if (!At || !Slot || Guard.empty())
+        return std::nullopt;
+      if (!Member) {
+        Member = At->Offset;
+        Target = At->Base;
+        continue;
+      }
+      if (At->Base != SP || At->Offset != *Slot || StoreEnd > *Slot)
+        return std::nullopt;
+      auto ABI = types::btfGuardedSelfCallback(*Index.Types, Guard, Receiver,
+                                               *Member, Registers.size());
+      if (!ABI)
+        return std::nullopt;
+      for (auto R : Registers.take_front(ABI->Widths.size()))
+        if (!(Setup & (1u << (R / 8))))
+          return std::nullopt;
+      return ABI;
+    }
+    if (!Slot || B->StartAddr == Func.Entry || B->Preds.size() != 1 ||
+        unsigned(B->Preds.front()) >= Func.Blocks.size())
+      return std::nullopt;
+    Next = B->StartAddr;
+    B = &Func.Blocks[B->Preds.front()];
+    End = B->Ops.size();
+  }
+}
+
+// STORE [rsp],rdi; CALL observer; LOAD ..., [rsp]. The observer takes
+// just that record pointer, not a stack argument. The immediately adjacent
+// operations exclude changes of SP and intervening (even partial) stores.
+// Continue proving the original pointer, including every incoming CFG edge.
+bool reloadsReceiver(const BinaryImage &Image,
+                     X86LinuxCalls::CallbackIndex &Index,
+                     llvm::ArrayRef<LowOp> Ops) {
+  const auto &Store = Ops[1];
+  const auto &Call = Ops[2];
+  if (Store.Opcode != NdOp::STORE || Store.NumInputs != 2 ||
+      Store.Inputs[1] != NdVar::reg(RDI, 8) || Call.Opcode != NdOp::CALL ||
+      Call.NumInputs != 1 || !Call.Inputs[0].isConst())
+    return false;
+  const auto SP = NdVar::reg(RSP, 8);
+  auto Saved = memberAddress(Ops.take_front(2));
+  auto Reload = memberAddress(Ops.take_back(2));
+  if (!Saved || Saved->Base != SP || Saved->Offset || !Reload ||
+      Reload->Base != SP || Reload->Offset)
+    return false;
+  const auto Address = Call.Inputs[0].Offset;
+  const auto Name = Index.lookup(Image, Address);
+  return !Name.empty() && helperName(Image, Address) == Name &&
+         types::btfHasRecordReceiver(*Index.Types, Name, /*RegisterCount=*/1);
+}
 
 bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
                 const LowFunc &Func, const LowBlock &B, size_t End,
@@ -1761,11 +1962,19 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         return false;
     } else if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
                Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-               Offsets.size() < limits::types::kBTFMaxDepth)
+               Offsets.size() < limits::types::kBTFMaxDepth) {
+      if (Calls.Callbacks && End >= 4 && Work >= 4 &&
+          reloadsReceiver(Image, *Calls.Callbacks,
+                          llvm::ArrayRef(B.Ops).slice(End - 4, 5))) {
+        End -= 4;
+        Work -= 4;
+        V = NdVar::reg(RDI, 8);
+        continue;
+      }
       Offsets.push_back(0);
-    else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
-             !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-             Op.Inputs[1].Offset <= UINT32_MAX)
+    } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
+               !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+               Op.Inputs[1].Offset <= UINT32_MAX)
       Offsets.back() = static_cast<uint32_t>(Op.Inputs[1].Offset);
     else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
       return false;
@@ -1819,6 +2028,52 @@ std::optional<CallbackPath> parameterPath(const BinaryImage &Image,
     Index = B->Ops.size();
   }
 }
+
+// A compiler clone may have no BTF declaration. Require a second use
+// of the exact same incoming pointer as a typed receiver, not a guess
+// from the clone's spelling or from a common method displacement.
+std::optional<types::BTFIntegerCallback>
+forwardedCallback(const BinaryImage &Image, const X86LinuxCalls &Calls,
+                  llvm::StringRef Name, const LowFunc &Func,
+                  const LowBlock &Block, size_t End, const CallbackPath &Path,
+                  unsigned RegisterCount, size_t &Work) {
+  const auto Receiver = NdVar::reg(RDI, 8);
+  if (Path.Offsets.empty() || Path.Value != Receiver)
+    return std::nullopt;
+  const auto Arg =
+      parameterPath(Image, Calls, Func, Block, End, Receiver, Work);
+  if (!Arg || Arg->Value != Receiver || !Arg->Offsets.empty())
+    return std::nullopt;
+  auto &Index = *Calls.Callbacks;
+  llvm::StringRef Peer;
+  for (const auto &B : Func.Blocks) {
+    for (auto [I, Op] : llvm::enumerate(B.Ops)) {
+      if (!Work)
+        return std::nullopt;
+      --Work;
+      if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst())
+        continue;
+      const auto Address = Op.Inputs[0].Offset;
+      const auto Callee = Index.lookup(Image, Address);
+      if (Callee.empty() || Callee == Peer || Callee == Name ||
+          !types::btfHasRecordReceiver(*Index.Types, Callee, RegisterCount) ||
+          helperName(Image, Address) != Callee)
+        continue;
+      const auto Other =
+          parameterPath(Image, Calls, Func, B, I, Receiver, Work);
+      if (!Other || *Other != *Arg)
+        continue;
+      if (!Peer.empty())
+        return std::nullopt;
+      Peer = Callee;
+    }
+  }
+  if (Peer.empty())
+    return std::nullopt;
+  return types::btfForwardedCallback(*Index.Types, Name, Peer, Path.Offsets,
+                                     RegisterCount);
+}
 } // namespace
 
 std::optional<X86LinuxCall>
@@ -1847,24 +2102,28 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
       return std::nullopt;
     return registers({RAX, RDX}, RAX, Volatile);
   }
-  auto Path = parameterPath(Image, *this, Func, Block, Index, Target, Work);
-  if (!Path)
-    return std::nullopt;
-  const auto &V = Path->Value;
-  auto &Offsets = Path->Offsets;
   const auto Layout =
       getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
-  auto Reg = llvm::find(Layout.Registers, V.Offset);
-  if (Reg == Layout.Registers.end())
-    return std::nullopt;
-  std::call_once(Callbacks->Once, [&] { Callbacks->initialize(Image); });
-  const auto Name = Callbacks->Names.lookup(Func.Entry);
-  if (Name.empty())
-    return std::nullopt;
-  std::reverse(Offsets.begin(), Offsets.end());
-  const auto Signature = types::btfIntegerCallback(
-      *Callbacks->Types, Name, Reg - Layout.Registers.begin(), Offsets,
-      Layout.Registers.size());
+  std::optional<types::BTFIntegerCallback> Signature;
+  if (auto Path =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work)) {
+    auto Reg = llvm::find(Layout.Registers, Path->Value.Offset);
+    if (Reg == Layout.Registers.end())
+      return std::nullopt;
+    const auto Name = Callbacks->lookup(Image, Func.Entry);
+    if (Name.empty())
+      return std::nullopt;
+    std::reverse(Path->Offsets.begin(), Path->Offsets.end());
+    Signature = types::btfIntegerCallback(
+        *Callbacks->Types, Name, Reg - Layout.Registers.begin(), Path->Offsets,
+        Layout.Registers.size());
+    if (!Signature)
+      Signature = forwardedCallback(Image, *this, Name, Func, Block, Index,
+                                    *Path, Layout.Registers.size(), Work);
+  } else {
+    Signature = guardedSelfCallback(Image, *Callbacks, Func, Block, Index,
+                                    Target, Layout.Registers, Work);
+  }
   if (!Signature)
     return std::nullopt;
   X86LinuxCall Call;

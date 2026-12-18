@@ -4370,6 +4370,42 @@ TEST(X86LinuxKernelSource,
   }
 }
 
+TEST(X86LinuxKernelSource, I386ShiftedByteDoesNotConsumeOldUpperLanes) {
+  // setne cl preserves ECX[31:8]. Shift it into bit 7, OR into EDX,
+  // and store only DL. A full store (or observing the carry) does use
+  // the incoming ECX and must keep all three regparm positions.
+  for (unsigned K : {0u, 1u, 2u}) {
+    SCOPED_TRACE(K);
+    std::vector<uint8_t> Code = {0x0f, 0xb6, 0x10,  // movzx edx,byte ptr [eax]
+                                 0x80, 0xfa, 1,     // cmp dl,1
+                                 0x0f, 0x95, 0xc1,  // setne cl
+                                 0xc1, 0xe1, 7,     // shl ecx,7
+                                 0x83, 0xe2, 0x7f,  // and edx,127
+                                 0x09, 0xca,        // or edx,ecx
+                                 0x8b, 0x48, 4,     // mov ecx,[eax+4]
+                                 0x88, 0x10,        // mov [eax],dl
+                                 0x0f, 0xb7, 0x11,  // movzx edx,word ptr [ecx]
+                                 0x01, 0xd0, 0xc3}; // add eax,edx; ret
+    if (K == 1)
+      Code[20] = 0x89; // mov [eax],edx
+    if (K == 2)
+      Code.insert(Code.begin() + 12, {0x0f, 0x92, 0x40, 8}); // setc [eax+8]
+    auto Body = image(Arch::X86, BinaryFormat::ELF, Code);
+    checkKernelProjection(Body, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.Params.size(), K ? 3u : 1u) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+    Code.insert(Code.begin(), {0xe8, 1, 0, 0, 0, 0xc3});
+    auto Caller = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    Caller.Symbols.front().Size = 6;
+    Caller.addSymbol("pack", Entry + 6, Caller.Segments.front().Size - 6, true);
+    checkKernelProjection(Caller, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      EXPECT_EQ(F.CallInfos.front().Args.size(), K ? 3u : 1u) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, TimeResultKeepsI386HighWord) {
   // The selected caller reads only the high half. There is no selected
   // definition from which to infer a pair, or argument setup for ktime_get.
@@ -9308,7 +9344,7 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
   Data.VA = Entry + 0x1000;
   Data.Flags = SegmentFlags::Readable;
   // int apply(struct ops *); struct ops { ...; int (*fn)(int); };
-  constexpr char Names[] = "\0int\0ops\0fn\0apply";
+  constexpr char Names[] = "\0int\0ops\0fn\0apply\0peek";
   constexpr uint32_t Types[] = {
       1,  0x01000000, 4,  0x01000020,        // 1: int
       0,  0x0d000001, 1,  0,          1,     // 2: callback prototype
@@ -9316,7 +9352,8 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
       5,  0x04000001, 16, 9,          3, 64, // 4: ops
       0,  0x02000000, 4,                     // 5: ops *
       0,  0x0d000001, 1,  0,          5,     // 6: apply prototype
-      12, 0x0c000001, 6};                    // 7: apply
+      12, 0x0c000001, 6,                     // 7: apply
+      18, 0x0c000001, 6};                    // 8: peek
   auto Word = [&](uint32_t W) {
     for (unsigned Shift = 0; Shift != 32; Shift += 8)
       Data.Data.push_back(static_cast<uint8_t>(W >> Shift));
@@ -9365,6 +9402,73 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
   Alias.Name = "alias";
   Aliased.Symbols.push_back(Alias);
   Check(Aliased, false);
+
+  // One branch saves the receiver across a unary helper. This is a spill,
+  // not another field load. A different carrier or an intervening store
+  // must still make the join fail.
+  for (unsigned K : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(K);
+    auto Spill = I;
+    auto &S = Spill.Segments.front();
+    S.Data = {0x48, 0x83, 0xec, 8,                // sub rsp,8
+              0x85, 0xd2, 0x74, 13,               // test edx,edx; jz join
+              0x48, 0x89, 0x3c, 0x24,             // [rsp]=rdi
+              0xe8, 15,   0,    0,    0,          // call peek
+              0x48, 0x8b, 0x3c, 0x24,             // rdi=[rsp]
+              0x48, 0x8b, 0x47, 8,    0xff, 0xd0, // join: call [rdi+8]
+              0x48, 0x83, 0xc4, 8,    0xc3,       // add rsp,8; ret
+              0x31, 0xc0, 0xc3};                  // peek
+    if (K == 1)
+      S.Data[10] = 0x34; // spill rsi
+    if (K == 2) {
+      S.Data.insert(S.Data.begin() + 17, {0x89, 0x04, 0x24});
+      S.Data[7] += 3;
+      S.Data[13] += 3;
+    }
+    S.Size = S.FileSz = S.Data.size();
+    const auto Size = S.Size - 3;
+    Spill.Symbols.front().Size = Size;
+    Spill.addSymbol(K == 3 ? "untyped" : "peek", Entry + Size, 3, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(Spill, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u);
+      const auto &CI = F.CallInfos.back();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), K == 0) << C.str();
+    });
+  }
+
+  // A clone absent from BTF forwards the identical incoming receiver to a
+  // linked helper and to its member. A different receiver or a method
+  // taking int rather than ops * cannot establish that contract.
+  for (unsigned K : {0u, 1u, 2u}) {
+    SCOPED_TRACE(K);
+    auto Clone = I;
+    auto &S = Clone.Segments.front();
+    S.Data = {0x53, 0x48, 0x89, 0xfb,        // push rbx; rbx=rdi
+              0xe8, 11,   0,    0,    0,     // call apply
+              0x48, 0x8b, 0x43, 8,           // rax=[rbx+8]
+              0x48, 0x89, 0xdf, 0xff, 0xd0,  // rdi=rbx; call rax
+              0x5b, 0xc3, 0x31, 0xc0, 0xc3}; // pop rbx; ret; apply
+    if (K == 1)
+      S.Data[15] = 0xf7; // rdi=rsi
+    S.Size = S.FileSz = S.Data.size();
+    const auto Size = S.Size - 3;
+    Clone.Symbols.front().Name = "clone";
+    Clone.Symbols.front().Size = Size;
+    Clone.addSymbol("apply", Entry + Size, 3, true).Origin = NameOrigin::Stated;
+    if (K != 2) // callback takes ops * in place of int
+      llvm::support::endian::write32le(
+          Clone.Segments.back().Data.data() + 24 + 8 * 4, 5);
+    checkKernelProjection(Clone, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u);
+      const auto &CI = F.CallInfos.back();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), K == 0) << C.str();
+    });
+  }
 
   // A resumed WARN and a locked bit update keep a live GPR, not the
   // contents of memory. Track the ops pointer in RDI across both. A
@@ -9500,6 +9604,83 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
       if (!Variadic) {
         EXPECT_TRUE(CI.Args.empty()) << Text.str();
         ASSERT_TRUE(CI.SourceCalleeType) << Text.str();
+        EXPECT_EQ(CI.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+        EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksGuardedSelfDispatch) {
+  // The handler lives in the first field of the receiver. Compare it with
+  // a linked implementation before calling the other implementations. A
+  // scratch ECX is not part of that prototype.
+  enum Case { Match, OtherSlot, Alias, OtherPrototype, DifferentPredicate };
+  for (Case K : {Match, OtherSlot, Alias, OtherPrototype, DifferentPredicate}) {
+    SCOPED_TRACE(K);
+    const uint8_t Branch = K == DifferentPredicate ? 0x72 : 0x74;
+    const uint8_t Store = K == Alias ? 20 : 8;
+    const uint8_t Reload = K == OtherSlot ? 16 : 24;
+    std::vector<uint8_t> Bytes = {
+        0x48,   0x83, 0xec, 32,                       // sub rsp,32
+        0x48,   0x89, 0x7c, 0x24, 24,                 // save receiver
+        0x48,   0x8b, 0x44, 0x24, 24,                 // reload into rax
+        0x48,   0x85, 0xc0, 0x74, 35,                 // test rax,rax; jz done
+        0x48,   0x8b, 0,                              // mov rax,[rax]
+        0x48,   0x3d, 0,    0,    0,      0,          // cmp rax,handler
+        Branch, 24,                                   // je done
+        0x48,   0x89, 0x7c, 0x24, Store,              // spill
+        0x48,   0x8b, 0x74, 0x24, Reload,             // reload rsi
+        0xba,   1,    0,    0,    0,      0x31, 0xff, // edx=1; edi=0
+        0xb9,   7,    0,    0,    0,      0xff, 0xd0, // ecx=7; call rax
+        0x48,   0x83, 0xc4, 32,   0xc3};              // add rsp,32; ret
+    const auto Handler = Entry + Bytes.size();
+    llvm::support::endian::write32le(Bytes.data() + 24, Handler);
+    Bytes.push_back(0xc3);
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Bytes));
+    I.Symbols.front().Size = Handler - Entry;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("handler", Handler, 1, true).Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0int\0handler";
+    const uint32_t Types[] = {
+        1, 0x01000000, 4, 0x01000020,                // 1 int
+        0, 0x0d000003, 0, 0,          1, 0, 5, 0, 1, // 2 void(int,node *,int)
+        0, 0x02000000, 2,                            // 3 pointer to callback
+        0, 0x04000001, 8, 0,          3, 0,          // 4 node
+        0, 0x02000000, 4,                            // 5 node *
+        0, 0x0d000003, 0, 0,          1, 0, 5, 0, K == OtherPrototype ? 5u : 1u,
+        5, 0x0c000001, 6};
+    Segment Data;
+    Data.VA = Entry + 0x1000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(24 + sizeof(Types));
+    uint8_t *Ptr = Data.Data.data();
+    for (uint32_t W : {0x1eb9fu, 24u, 0u, unsigned(sizeof(Types)),
+                       unsigned(sizeof(Types)), unsigned(sizeof(Names))}) {
+      llvm::support::endian::write32le(Ptr, W);
+      Ptr += 4;
+    }
+    for (uint32_t W : Types) {
+      llvm::support::endian::write32le(Ptr, W);
+      Ptr += 4;
+    }
+    llvm::append_range(Data.Data, Names);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Section BTF;
+    BTF.Name = ".BTF";
+    BTF.VA = Data.VA;
+    BTF.Size = BTF.FileSz = Data.Size;
+    I.Segments.push_back(std::move(Data));
+    I.Sections.push_back(BTF);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_TRUE(CI.IsIndirect);
+      ASSERT_EQ(bool(Op.IntegerCallSignature), K == Match) << Text.str();
+      if (K == Match) {
+        ASSERT_EQ(CI.Args.size(), 3u);
+        ASSERT_TRUE(CI.SourceCalleeType);
         EXPECT_EQ(CI.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
         EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
       }
