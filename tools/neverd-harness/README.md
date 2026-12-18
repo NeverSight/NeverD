@@ -616,6 +616,8 @@ Harness data directory.
 
 Run a question in an existing Harness project using the configured model profile.
 An optional `--object ID` restricts the analysis scope.
+If the active conversation has paused requests, resume or remove them in
+the desktop app first. A one-shot run will not send them or wait for input.
 
 ```sh
 neverd-harness run --project /path/to/research --prompt "Summarize the entry points"
@@ -2164,6 +2166,14 @@ and **Change review**, in addition to files, object progress, memory and side ch
   Accepted corrections are retained through compression. Switching object scope
   requires a queued turn. Stop pauses dispatch; reopening never sends pending
   requests automatically. Main and side drafts/queues remain independent.
+- **Manage the queue:** collapse the count above the composer or hover over
+  a request to move it up or down. With the row focused, use Alt+↑/↓
+  (Option+↑/↓ on macOS) to move it and Enter to edit. Clicking a request
+  pauses the queue, not the current answer. **Pause queue** does the same
+  without opening an editor. The editor keeps the original
+  attachments and scope separate from the composer. Save with Ctrl+Enter
+  (⌘+Enter on macOS) or cancel with Esc. Both leave the queue paused.
+  Further questions join the queue until you choose **Resume queue**.
 - **Context references:** use **+** or `@` to attach a registered object or
   function/address. File previews, evidence and selected text can be captured
   too. Chips show the exact captured data and can be removed. Enqueue freezes

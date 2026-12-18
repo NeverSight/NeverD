@@ -1004,6 +1004,30 @@ Analysis revision %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Remove from queue</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Edit queued message</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Pause queue and edit</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Move up</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Move down</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Queue paused. Resume when ready.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Pause queue</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

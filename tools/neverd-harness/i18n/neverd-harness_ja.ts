@@ -1004,6 +1004,30 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>キューから削除</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>送信待ちのメッセージを編集</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>キューを一時停止して編集</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上へ移動</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下へ移動</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>キューは一時停止中です。準備ができたら再開してください。</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>キューを一時停止</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

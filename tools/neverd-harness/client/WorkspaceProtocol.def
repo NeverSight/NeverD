@@ -184,6 +184,10 @@ HARNESS_ACTION(bool, submitRequest,
                (objectId, mode, false))
 HARNESS_ACTION(void, discardQueuedInput, (const QString &id), (id))
 HARNESS_ACTION(bool, resumeInputQueue, (), ())
+HARNESS_ACTION(bool, updateQueuedInput,
+               (const QString &id, const QString &action, const QString &text,
+                bool side),
+               (id, action, text, side))
 HARNESS_ACTION(QVariantList, execution, (const QString &runId), (runId))
 HARNESS_ACTION(bool, openEvidence, (const QString &id, qint64 offset),
                (id, offset))

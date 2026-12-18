@@ -230,6 +230,8 @@ public:
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();
+  Q_INVOKABLE bool updateQueuedInput(const QString &id, const QString &action,
+                                     const QString &text, bool side);
   Q_INVOKABLE QVariantList execution(const QString &runId);
   Q_INVOKABLE bool openEvidence(const QString &id, qint64 offset = 0);
   Q_INVOKABLE void inspectObject(const QString &objectId, const QString &query,

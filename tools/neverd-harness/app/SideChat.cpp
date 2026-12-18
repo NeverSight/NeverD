@@ -246,10 +246,7 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
     messages.append(message);
     Conversation["messages"] = messages;
   } else {
-    auto pending = Conversation["pendingInputs"].toArray();
-    pending.append(input.toJson());
-    Conversation["pendingInputs"] = pending;
-    Conversation["queuePaused"] = false;
+    input.enqueue(Conversation);
   }
   Dirty = true;
   if (!flush(error)) {
@@ -261,8 +258,8 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   if (running())
     return mode != "steer" ||
            Runtime.steer(input.Id, input.prompt(), error, input.Text);
-  return startNext(profile, std::move(key), std::move(mcp),
-                   std::move(sharedMemory), error);
+  return queuePaused() || startNext(profile, std::move(key), std::move(mcp),
+                                    std::move(sharedMemory), error);
 }
 bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
                          QJsonArray sharedMemory, QString &error) {
@@ -359,17 +356,20 @@ void SideChat::cancel() {
   Runtime.cancel();
 }
 void SideChat::resumeQueue() {
-  if (running())
+  if (Conversation["pendingInputs"].toArray().isEmpty())
     return;
+  const bool paused = queuePaused();
   Conversation["queuePaused"] = false;
   Dirty = true;
   QString error;
   if (!flush(error)) {
+    Conversation["queuePaused"] = paused;
     emit operationError(error);
     return;
   }
   emit draftChanged();
-  emit nextInputRequested();
+  if (!running())
+    emit nextInputRequested();
 }
 void SideChat::discardQueuedInput(const QString &id) {
   auto pending = Conversation["pendingInputs"].toArray();

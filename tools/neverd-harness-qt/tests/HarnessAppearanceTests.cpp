@@ -2644,6 +2644,124 @@ Item {
     QCOMPARE(sends.count(), 0);
   }
 
+  void queuedFollowUpsKeepTheirIdentityWhileEditing() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/InputQueue.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+InputQueue {
+    id: queue
+    width: 338; height: implicitHeight
+    active: true
+    side: true
+    inputs: [{id: "one", text: "First"}, {id: "two", text: "Second\n<b>line</b>"}]
+    property string lastAction
+    property string saved
+    property bool writable: false
+    backend: QtObject {
+        function updateQueuedInput(key, action, text, side) {
+            if (!side) return false
+            queue.lastAction = key + ":" + action
+            if (action === "up" || action === "down") queue.inputs = [queue.inputs[1], queue.inputs[0]]
+            if (action === "pause") queue.paused = true
+            if (action === "edit") {
+                if (!queue.writable) return false
+                queue.saved = text
+            }
+            return true
+        }
+    }
+    onResumeRequested: paused = false
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("QueueTest.qml")));
+    QQuickWindow window;
+    window.resize(420, 700);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *panel = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(panel);
+    panel->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto item = [&](const QString &name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto click = [&](const QString &name) {
+      auto *button = item(name);
+      QVERIFY(button);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    QTRY_VERIFY(item("queuedPreview-1"));
+    QCOMPARE(item("queuedPreview-1")->property("text"), "Second <b>line</b>");
+    panel->setWidth(180);
+    QTRY_VERIFY(item("queuedInputs")->width() <= panel->width());
+    const auto *toggle = item("toggleQueueDispatch");
+    QVERIFY(toggle);
+    QVERIFY(toggle->mapRectToScene(toggle->boundingRect()).right() <=
+            panel->width());
+    panel->setWidth(338);
+    QTRY_VERIFY(item("queuedInputs")->width() > 300);
+    click("foldQueuedInputs");
+    QTRY_VERIFY(!item("queuedInputs"));
+    click("foldQueuedInputs");
+    QTRY_VERIFY(item("queuedInput-1"));
+    item("queuedInput-1")->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Up, Qt::AltModifier);
+    QTRY_COMPARE(panel->property("lastAction"), "two:up");
+    QTRY_VERIFY(item("queuedInput-0") &&
+                item("queuedInput-0")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(panel->property("lastAction"), "two:pause");
+    QTRY_VERIFY(item("queuedInputEditor"));
+    auto *body = item("queuedInputEditor");
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(body->property("text"), "Second\n<b>line</b>");
+    body->setProperty("text", "  \n");
+    QVERIFY(!item("saveQueuedInput")->isEnabled());
+    body->setProperty("text", "Revised\nquestion");
+    panel->setProperty("active", false);
+    QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
+    QTRY_COMPARE(panel->property("lastAction"), "two:edit");
+    QVERIFY(body->isVisible());
+    QCOMPARE(body->property("text"), "Revised\nquestion");
+    panel->setProperty("writable", true);
+    click("saveQueuedInput");
+    QTRY_COMPARE(panel->property("saved"), "Revised\nquestion");
+    QTRY_VERIFY(!item("queuedInputEditor"));
+    QVERIFY(panel->property("paused").toBool());
+    click("queuedInput-1");
+    QTRY_VERIFY(item("queuedInputEditor"));
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!item("queuedInputEditor"));
+    QCOMPARE(panel->property("lastAction"), "one:pause");
+    click("toggleQueueDispatch");
+    QTRY_VERIFY(!panel->property("paused").toBool());
+    panel->setProperty("active", true);
+    click("toggleQueueDispatch");
+    QTRY_VERIFY(panel->property("paused").toBool());
+    QCOMPARE(panel->property("lastAction"), "two:pause");
+    auto *row = item("queuedInput-0");
+    QVERIFY(row);
+    QTest::mouseMove(&window,
+                     row->mapToScene(row->boundingRect().center()).toPoint());
+    QTRY_VERIFY(item("moveQueuedDown-0"));
+    click("moveQueuedDown-0");
+    QTRY_COMPARE(panel->property("lastAction"), "two:down");
+    QTRY_VERIFY(item("queuedInput-1") &&
+                item("queuedInput-1")->hasActiveFocus());
+  }
+
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

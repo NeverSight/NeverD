@@ -998,11 +998,35 @@ Analysis revision %3 · %4</source>
     </message>
     <message>
         <source>Resume queue</source>
-        <translation>继续队列</translation>
+        <translation>继续发送</translation>
     </message>
     <message>
         <source>Remove from queue</source>
         <translation>移出队列</translation>
+    </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>编辑待发送消息</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>暂停队列并编辑</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>队列已暂停，确认后再点「继续发送」。</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>暂停队列</translation>
     </message>
 </context>
 <context>

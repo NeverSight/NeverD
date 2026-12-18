@@ -2030,6 +2030,18 @@ the workbench.
   the padding target behind text and input-method preedit. Drag in both
   directions in main and side drafts. Verify the selected substring and
   copy it with an isolated clipboard, not the user's desktop clipboard.
+- Keep queued follow-ups in a collapsible strip above their own composer.
+  Give each a numbered, single-line preview; preserve line breaks in the
+  editor. Keep reorder controls local to hover or keyboard focus. Show
+  fewer whole rows in a short window, not a clipped last question.
+- Reorder and edit by **request ID**, not a visual index. Pause pending
+  dispatch before editing, not the answer in progress. Keep the buffer
+  outside a recycled row. Test finishing a reply mid-edit, a failed save,
+  Escape and a new draft. None should send the queue, replace the captured
+  references or change the other chat. Keep Pause and Resume reachable
+  while busy and match the composer's send icon and key hint to the actual
+  action. In a German side chat, shorten the action to its verb before
+  the header can push the row tools out of view. Keep its full hint.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus. Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels

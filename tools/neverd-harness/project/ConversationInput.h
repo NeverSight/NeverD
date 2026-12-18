@@ -21,6 +21,7 @@ struct ConversationInput {
   static std::optional<ConversationInput> fromJson(const QJsonObject &value,
                                                    QString &error);
   QJsonObject toJson() const;
+  void enqueue(QJsonObject &conversation) const;
   QJsonObject message(const QString &status = "saved") const;
   QString prompt() const;
 };

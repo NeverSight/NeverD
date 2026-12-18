@@ -1004,6 +1004,30 @@ Analyserevision %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Aus Warteschlange entfernen</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Nachricht in der Warteschlange bearbeiten</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Warteschlange pausieren und bearbeiten</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Nach oben</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Nach unten</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Warteschlange pausiert. Setze sie fort, wenn du bereit bist.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Warteschlange pausieren</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

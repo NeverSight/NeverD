@@ -1004,6 +1004,30 @@ Révision de l’analyse %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Retirer de la file d’attente</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Modifier le message en attente</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Suspendre la file et modifier</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Monter</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Descendre</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>File en pause. Reprenez l’envoi quand vous le souhaitez.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Suspendre la file</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

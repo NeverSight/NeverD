@@ -99,6 +99,9 @@ ColumnLayout {
         }
     }
     InputQueue {
+        id: inputQueue
+        backend: view.backend
+        side: true
         Layout.fillWidth: true
         inputs: view.chat ? view.chat.pendingInputs : []
         active: view.chat && view.chat.running
@@ -202,8 +205,8 @@ ContextMeter {
                 ActionButton {
                     primary: true
                     round: true
-                    glyph: view.chat && view.chat.running ? "clock" : "send"
-                    hint: view.chat && view.chat.running
+                    glyph: inputQueue.queueing ? "clock" : "send"
+                    hint: inputQueue.queueing
                           ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
                           : qsTr("Enter to send · Shift+Enter for a new line")
                     enabled: composer.canSubmit

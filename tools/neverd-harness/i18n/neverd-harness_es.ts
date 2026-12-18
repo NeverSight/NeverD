@@ -1004,6 +1004,30 @@ Revisión del análisis %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Quitar de la cola</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Editar mensaje en cola</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Pausar la cola y editar</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Subir</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Bajar</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Cola en pausa. Reanúdala cuando quieras.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Pausar cola</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

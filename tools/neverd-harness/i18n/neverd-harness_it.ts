@@ -1004,6 +1004,30 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Rimuovi dalla coda</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Modifica messaggio in coda</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Sospendi la coda e modifica</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Sposta su</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Sposta giù</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Coda in pausa. Riprendi quando vuoi.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Sospendi coda</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>

@@ -1004,6 +1004,30 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>Удалить из очереди</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Изменить сообщение в очереди</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Приостановить очередь и изменить</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Переместить вверх</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Переместить вниз</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Очередь приостановлена. Возобновите её, когда будете готовы.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Приостановить очередь</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
