@@ -475,6 +475,36 @@ private slots:
     QVERIFY(label->property("text").toString().contains('/'));
   }
 
+  void sessionTotalsDoNotInventUsage() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ContextMeter.qml")));
+    std::unique_ptr<QObject> meter(component.create());
+    QVERIFY2(meter, qPrintable(component.errorString()));
+    auto *label = meter->findChild<QObject *>("sessionTotals");
+    QVERIFY(label);
+    auto text = [&] { return label->property("text").toString(); };
+    QCOMPARE(text(), QString{});
+    QVariantMap totals{{"requests", 2}, {"titles", 1}, {"unknown", 2}};
+    meter->setProperty("usage", QVariantMap{{"sessionTotals", totals}});
+    QCOMPARE(text(), "Session requests: 2 · For titles: 1\nUnknown usage: 2");
+    totals["input"] = 224;
+    totals["output"] = 60;
+    totals["unknown"] = 0;
+    meter->setProperty("usage",
+                       QVariantMap{{"sessionTotals", totals}, {"output", 30}});
+    QCOMPARE(text(),
+             "Session requests: 2 · For titles: 1\nReported: 224 in / 60 out");
+    meter->setProperty(
+        "usage",
+        QVariantMap{{"sessionTotals", QVariantMap{{"unavailable", true}}}});
+    QCOMPARE(text(), "Session usage unavailable");
+  }
+
   void turnUsageDistinguishesEstimatesAndUnreportedCalls() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

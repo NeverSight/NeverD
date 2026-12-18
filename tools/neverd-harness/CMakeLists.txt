@@ -46,6 +46,7 @@ set(NEVERD_HARNESS_SOURCES
   gateway/ClientRegistration.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
+  runtime/SessionUsage.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
@@ -125,17 +126,23 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
   endforeach()
-  add_test(NAME NeverDHarness.ChatReplay
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
-            "$<TARGET_FILE:neverd-harness>")
-  set_tests_properties(NeverDHarness.ChatReplay PROPERTIES
-    LABELS "NeverDHarness" TIMEOUT 360)
+  foreach(suite Replay Continuity)
+    string(TOLOWER "${suite}" selection)
+    add_test(NAME NeverDHarness.Chat${suite}
+      COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
+              "$<TARGET_FILE:neverd-harness>" --suite "${selection}")
+    set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
+      LABELS "NeverDHarness" TIMEOUT 360)
+  endforeach()
   add_test(NAME NeverDHarness.ChatScore
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScore.py"
             --replay "$<TARGET_FILE:neverd-harness>")
   add_test(NAME NeverDHarness.ChatScoreAccounting
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScoreTests.py")
-  set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting
+  add_test(NAME NeverDHarness.ChatQuality
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatLive.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting NeverDHarness.ChatQuality
     PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES

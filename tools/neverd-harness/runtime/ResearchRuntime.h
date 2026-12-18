@@ -11,6 +11,7 @@
 #include "AnalysisSession.h"
 #include "ExecutionTrace.h"
 #include "HarnessLoop.h"
+#include "SessionUsage.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -63,9 +64,8 @@ public:
   bool prepareSummary(const ModelProfile &profile, const QString &key);
   bool discardCompaction();
   static QVariantMap savedPreviewTotals(const QString &directory);
-  QString rejectedPrompt() const {
-    return Root ? Root->RejectedPrompt : QString{};
-  }
+  SessionUsage &sessionUsage() { return SessionTotals; }
+  void restoreRejectedInput(QJsonObject &conversation) const;
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,
@@ -193,6 +193,7 @@ private:
   PreparedChat Prepared;
   QJsonObject BackgroundUsage;
   QVariantMap PreviewTotals;
+  SessionUsage SessionTotals;
   bool recordPreview(const QString &id, const QString &state,
                      const QJsonObject &phases = {});
   bool canPrepare() const;

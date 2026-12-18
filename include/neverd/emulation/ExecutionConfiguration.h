@@ -101,6 +101,9 @@ struct ExecutionBackendProbe {
   ResolvedExecutionConfiguration Resolved;
   BackendAvailability Availability;
   std::string Reason;
+  /// The backend the probe created: the resolved one, or Unicorn when Auto
+  /// found the host's hypervisor unavailable (portableFallback).
+  ExecutionBackendKind Selected = ExecutionBackendKind::Auto;
 };
 
 /// Build and compiled host ABI compatibility only; no device or host API calls.
@@ -128,6 +131,15 @@ llvm::Expected<ResolvedExecutionConfiguration>
 resolveExecutionConfiguration(const ExecutionConfiguration &Configuration);
 llvm::Expected<ExecutionBackendProbe>
 probeExecutionBackend(const ExecutionConfiguration &Configuration);
+/// Auto prefers the host's hypervisor (KVM, WHP or HVF). When \p Native, the
+/// resolution of \p Configuration, names one the host cannot provide, this
+/// is the configuration Unicorn runs the same request with: the privilege,
+/// virtual address width, page size and required features Native resolved.
+/// An error when the request was not Auto or Unicorn does not admit it
+/// unchanged, as for a supervisor driver profile Unicorn runs flat.
+llvm::Expected<ResolvedExecutionConfiguration>
+portableFallback(const ExecutionConfiguration &Configuration,
+                 const ResolvedExecutionConfiguration &Native);
 
 const char *executionPrivilegeName(ExecutionPrivilege Privilege);
 const char *executionAddressModelName(ExecutionAddressModel Model);

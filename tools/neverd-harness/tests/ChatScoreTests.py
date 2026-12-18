@@ -6,6 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatLive as quality  # noqa: E402
 import ChatScore as score  # noqa: E402
 
 
@@ -43,6 +44,59 @@ def cell(*samples):
 
 
 class Scores(unittest.TestCase):
+    def test_quality_route_never_substitutes_another_service(self):
+        model = dict(
+            protocol="responses",
+            model=quality.replay.MORPH_FLASH,
+            url="https://api.morphllm.com/v1",
+        )
+        self.assertEqual(quality.route(model, "morph"), model["url"] + "/responses")
+        for wrong in (
+            "http://api.morphllm.com",
+            "https://api.morphllm.com.example",
+            "https://api.deepseek.com",
+            "https://api.morphllm.com/v1?override",
+        ):
+            with self.assertRaises(ValueError):
+                quality.route(dict(model, url=wrong), "morph")
+        with self.assertRaises(ValueError):
+            quality.route(model, "deepseek")
+
+    def test_live_accounting_omits_unverified_costs_and_content(self):
+        request = dict(kind="model_request", request=dict(model="fixture", input="PRIVATE"))
+        usage = dict(
+            prompt_tokens=100,
+            completion_tokens=22,
+            prompt_cache_hit_tokens=75,
+            prompt_cache_miss_tokens=25,
+            completion_tokens_details=dict(reasoning_tokens=20),
+        )
+        response = dict(kind="model_response", output=["PRIVATE"], usage=usage)
+
+        def post(answer, rates=(1, 10, 20)):
+            (result,) = quality.posts([request, answer], "fixture", rates)
+            self.assertNotIn("PRIVATE", str(result))
+            return result
+
+        self.assertEqual(post(response)["cost"], 0.000765)
+        self.assertEqual(post(response)["reasoning"], 20)
+        self.assertIsNone(post(response, None)["cost"])
+        self.assertIsNone(
+            post(dict(response, usage=dict(usage, prompt_cache_miss_tokens=10)))["cost"]
+        )
+        self.assertFalse(post(dict(response, usageIncomplete=True))["receipt"])
+        self.assertFalse(post(dict(response, usage={}))["receipt"])
+
+    def test_only_unassisted_answers_contribute_to_qualified_latency(self):
+        got = cell(
+            trial(),
+            trial(case="aborted", passed=False, elapsedMs=900),
+            trial(case="manual", manual=True, elapsedMs=800),
+        )
+        self.assertEqual(got["qualifiedElapsedP95"], {"n": 1, "ms": 80})
+        self.assertEqual(got["elapsedP95"], {"n": 3, "ms": 900})
+        self.assertEqual(cell(trial(passed=False))["qualifiedElapsedP95"], {"n": 0, "ms": None})
+
     def test_cost_includes_failed_manual_unused_and_retries(self):
         got = cell(
             trial(),

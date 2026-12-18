@@ -432,6 +432,14 @@
         <translation>캐시 적중 / 미스: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>세션 사용량을 확인할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>세션 요청: %1회 · 제목 생성: %2회</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>백그라운드 사용량을 볼 수 없음</translation>
     </message>

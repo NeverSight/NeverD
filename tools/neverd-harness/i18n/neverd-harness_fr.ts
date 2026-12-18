@@ -432,6 +432,14 @@
         <translation>Cache, succès / échecs : %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>Utilisation de la session indisponible</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Requêtes de la session : %1 · Pour les titres : %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>Consommation en arrière-plan indisponible</translation>
     </message>

@@ -474,6 +474,7 @@ bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
       directories.append(root);
     for (const auto &name :
          {"router/conversation.json", "router/context.json", "router/goal.json",
+          "router/preview-usage.json", "router/session-usage.json",
           "research-plan.json", "side-chats.json"})
       files.append(dir.filePath(name));
     const QDir goals(dir.filePath("goals"));

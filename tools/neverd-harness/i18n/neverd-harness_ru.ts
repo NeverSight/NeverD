@@ -432,6 +432,14 @@
         <translation>Кэш, попадания / промахи: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>Данные о расходе за сеанс недоступны</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Запросов за сеанс: %1 · Из них для заголовков: %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>Данные о фоновом расходе недоступны</translation>
     </message>

@@ -11,6 +11,7 @@
 
 #include "Config.h"
 #include "models/ModelClient.h"
+#include "runtime/ResearchRuntime.h"
 
 #include <QTimer>
 #include <algorithm>
@@ -37,7 +38,7 @@ QString conversationTitle(const QJsonObject &conversation) {
   return {};
 }
 
-void requestConversationTitle(QObject &owner, ModelProfile profile,
+void requestConversationTitle(ResearchRuntime &owner, ModelProfile profile,
                               const QString &key, const QString &question,
                               std::function<void(const QString &)> accept) {
   const auto text = prefix(question.trimmed(), kTitleQuestionCharacters);
@@ -51,6 +52,7 @@ void requestConversationTitle(QObject &owner, ModelProfile profile,
   else
     profile.ReasoningEffort.clear();
   auto *client = new ModelClient(&owner);
+  owner.sessionUsage().track(*client, true);
   QObject::connect(
       client, &ModelClient::finished, client,
       [client, accept = std::move(accept)](const ModelTurn &turn) {

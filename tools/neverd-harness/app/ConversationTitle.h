@@ -14,13 +14,13 @@
 #include <functional>
 
 class QJsonObject;
-class QObject;
 
 namespace neverd::harness {
 struct ModelProfile;
+class ResearchRuntime;
 
 QString conversationTitle(const QJsonObject &conversation);
-void requestConversationTitle(QObject &owner, ModelProfile profile,
+void requestConversationTitle(ResearchRuntime &owner, ModelProfile profile,
                               const QString &key, const QString &question,
                               std::function<void(const QString &)> accept);
 } // namespace neverd::harness

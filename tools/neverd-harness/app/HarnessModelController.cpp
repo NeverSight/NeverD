@@ -53,6 +53,9 @@ QVariantMap HarnessController::contextUsage() const {
       ProjectStore::sessionDirectory(*project, activeSession().Id);
   const auto totals = ResearchRuntime::savedPreviewTotals(directory);
   QVariantMap result;
+  const auto session = SessionUsage::saved(directory);
+  if (!session.isEmpty())
+    result["sessionTotals"] = session.toVariantMap();
   if (!totals.isEmpty())
     result["previewTotals"] = totals;
   if (!ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
@@ -707,11 +710,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
               }
             }
             current["messages"] = pendingMessages;
-            if (!runtime->rejectedPrompt().isEmpty() &&
-                current["draft"].toString().isEmpty() &&
-                current["context"].toArray().isEmpty() &&
-                current["pendingInputs"].toArray().isEmpty())
-              current["draft"] = runtime->rejectedPrompt();
+            runtime->restoreRejectedInput(current);
             commitConversation(session, current);
             QString display = text;
             if (!error.isEmpty()) {

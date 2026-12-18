@@ -17,6 +17,7 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QTimer>
+#include <QUuid>
 #include <memory>
 #include <optional>
 
@@ -60,6 +61,10 @@ public:
   }
   double liveTps() const { return LiveTps; }
 signals:
+  // Only actual POSTs have a local ID. Settle before finished() can
+  // start the next request, even on failure or cancellation.
+  void posted(const QUuid &id);
+  void settled(const QUuid &id, ModelProtocol protocol, const ModelTurn &turn);
   void awaitingOutputChanged();
   void outputRateChanged();
   void textDelta(const QString &text);

@@ -432,6 +432,14 @@
         <translation>إصابات ذاكرة التخزين المؤقت / إخفاقاتها: %1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>استهلاك الجلسة غير متاح</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>طلبات الجلسة: %1 · منها للعناوين: %2</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>استهلاك الخلفية غير متاح</translation>
     </message>

@@ -432,6 +432,14 @@
         <translation>快取命中 / 未命中：%1 / %2 → %3 / %4</translation>
     </message>
     <message>
+        <source>Session usage unavailable</source>
+        <translation>無法讀取對話用量</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>本對話共 %1 次請求 · 其中標題 %2 次</translation>
+    </message>
+    <message>
         <source>Background usage unavailable</source>
         <translation>無法讀取背景摘要用量</translation>
     </message>

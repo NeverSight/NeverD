@@ -192,9 +192,12 @@ executionCapabilitiesJSON(const ExecutionConfiguration &Configuration,
     auto Probe = probeExecutionBackend(Configuration);
     if (!Probe)
       return Probe.takeError();
+    // The backend the probe ran, which Auto moves to Unicorn on a host
+    // without its hypervisor.
     Result[field::Host] = llvm::json::Object{
         {field::Availability, backendAvailabilityName(Probe->Availability)},
         {field::Reason, Probe->Reason},
+        {field::Backend, executionBackendName(Probe->Selected)},
         {field::Scope, field::InitializationScope}};
   }
   std::string Text;

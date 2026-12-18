@@ -14,7 +14,11 @@
 #endif
 #include "../core/ExecutionDiagnostics.h"
 
+#include "llvm/ADT/Twine.h"
 #include "llvm/Support/ErrorHandling.h"
+
+#include <atomic>
+#include <optional>
 
 namespace neverd::emulation {
 llvm::Expected<ExecutionBackendKind>
@@ -181,24 +185,33 @@ createCheckedBackend(ExecutionBackendKind Kind,
   return CheckedAArch64Backend::create(std::move(*Memory), std::move(*Machine),
                                        UserMode);
 }
-} // namespace
+
+// The availability a test gave the native backends, or -1 for the host's.
+std::atomic<int> NativeUnavailableForTesting{-1};
+
+bool nativeKind(ExecutionBackendKind Kind) {
+  return Kind == ExecutionBackendKind::KVM ||
+         Kind == ExecutionBackendKind::WHP || Kind == ExecutionBackendKind::HVF;
+}
+
 llvm::Expected<BackendSelection>
-createExecutionBackend(const ExecutionConfiguration &Configuration,
-                       std::shared_ptr<AddressSpace> Space) {
-  auto Resolved = resolveExecutionConfiguration(Configuration);
-  if (!Resolved)
-    return Resolved.takeError();
-  const auto &Config = Resolved->Configuration;
+createResolvedBackend(ResolvedExecutionConfiguration Resolved,
+                      std::shared_ptr<AddressSpace> Space) {
+  const auto &Config = Resolved.Configuration;
   const auto Kind = Config.Backend;
   if (auto E = checkBackendBuild(Kind, Config.Architecture))
     return E;
-  if (!Resolved->Capabilities.SupportsNativeExecution) {
+  if (const int Override = NativeUnavailableForTesting.load();
+      Override >= 0 && nativeKind(Kind))
+    return diagnostic::unavailable(diagnostic::TestUnavailable,
+                                   static_cast<BackendAvailability>(Override));
+  if (!Resolved.Capabilities.SupportsNativeExecution) {
 #ifdef NEVERD_EMULATION_UNICORN
     auto CPU = UnicornBackend::create(std::move(Space), Config.Architecture);
     if (!CPU)
       return CPU.takeError();
     return BackendSelection{std::move(*CPU), Kind,
-                            std::move(Resolved->SelectionReason)};
+                            std::move(Resolved.SelectionReason)};
 #else
     return diagnostic::unavailable(diagnostic::UnicornDisabled,
                                    BackendAvailability::BuildDisabled);
@@ -206,14 +219,66 @@ createExecutionBackend(const ExecutionConfiguration &Configuration,
   }
   auto CPU = createCheckedBackend(
       Kind, std::move(Space), Config.Architecture,
-      Config.Privilege == ExecutionPrivilege::User, Resolved->Capabilities,
+      Config.Privilege == ExecutionPrivilege::User, Resolved.Capabilities,
       (Config.RequiredFeatures & ExecutionFeature::ParallelCPUs) !=
           ExecutionFeature::None);
   if (!CPU)
     return CPU.takeError();
   return BackendSelection{std::move(*CPU), Kind,
-                          std::move(Resolved->SelectionReason)};
+                          std::move(Resolved.SelectionReason)};
 }
+
+} // namespace
+
+void setNativeBackendUnavailabilityForTesting(
+    std::optional<BackendAvailability> Availability) {
+  NativeUnavailableForTesting.store(
+      Availability ? static_cast<int>(*Availability) : -1);
+}
+
+llvm::Expected<BackendSelection>
+createExecutionBackend(const ExecutionConfiguration &Configuration,
+                       std::shared_ptr<AddressSpace> Space) {
+  auto Resolved = resolveExecutionConfiguration(Configuration);
+  if (!Resolved)
+    return Resolved.takeError();
+  const auto Native = Resolved->Configuration.Backend;
+  auto Selection = createResolvedBackend(*Resolved, Space);
+  if (Selection || Configuration.Backend != ExecutionBackendKind::Auto ||
+      !nativeKind(Native))
+    return Selection;
+  // Auto prefers the host's hypervisor. A host that cannot provide it runs
+  // the same request on Unicorn, which a failed native attempt left the
+  // address space for; any other failure, or a request Unicorn does not
+  // admit unchanged, keeps the native error.
+  std::optional<BackendUnavailableError> Unavailable;
+  auto Other = llvm::handleErrors(
+      Selection.takeError(), [&](const BackendUnavailableError &E) {
+        Unavailable.emplace(E.reason(), E.availability());
+      });
+  if (Other)
+    return std::move(Other);
+  const auto NativeError = [&] {
+    return llvm::make_error<BackendUnavailableError>(
+        Unavailable->reason(), Unavailable->availability());
+  };
+  auto Portable = portableFallback(Configuration, *Resolved);
+  if (!Portable) {
+    llvm::consumeError(Portable.takeError());
+    return NativeError();
+  }
+  Portable->SelectionReason =
+      (llvm::Twine(executionBackendName(Native)) + " (" +
+       Unavailable->reason() + ") " + execution::HostUnavailableSelection)
+          .str();
+  auto Fallback = createResolvedBackend(std::move(*Portable), std::move(Space));
+  if (!Fallback) {
+    llvm::consumeError(Fallback.takeError());
+    return NativeError();
+  }
+  return Fallback;
+}
+
 llvm::Expected<BackendSelection>
 createExecutionBackend(const ExecutionConfiguration &Configuration,
                        uint64_t Limit) {

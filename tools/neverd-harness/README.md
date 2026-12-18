@@ -1509,15 +1509,18 @@ Responses instead uses `reasoning.effort=none`. Otherwise Harness follows
 the [protocol-specific thinking settings](https://api-docs.deepseek.com/guides/thinking_mode/)
 and either leaves the main answer at the server default (high) or sends
 low, high or max. Saved medium maps to high.
-Independent chat summaries, short text recovery and generated titles prefer
-low, even with no effort metadata, unless thinking is off. These requests
-do not change the main answer setting.
+Independent chat summaries, empty-answer retries and generated titles prefer
+low, even with no effort metadata, unless thinking is off. After an output
+cutoff, plain-text follow-ups instead use **Off** on the official DeepSeek
+route. These requests do not change the main answer setting.
 
-An alias or a model name containing “DeepSeek” does not opt a gateway into
-that wire format. On other routes, an empty effort leaves normal replies
-at the server default. Text recovery and independent chat summaries request
-low effort only if the service lists it or, without a list, an effort was
-configured. The provider-specific thinking switch is not sent to proxies.
+On Morph's HTTPS `api.morphllm.com/v1/responses` endpoint, the same text
+follow-ups request `reasoning.effort=none` for catalogued DeepSeek models.
+An alias or owner string alone does not opt a gateway into this behavior.
+On other routes, an empty effort leaves normal replies at the server default.
+Text recovery and independent chat summaries request low effort only if the
+service lists it or, without a list, an effort was configured. The native
+`thinking` switch is not sent to proxies.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -1569,9 +1572,13 @@ recent complete exchanges remain in the next input. This can retain several
 recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
 keeps recent earlier user requests verbatim, marked as historical requests.
-In DeepSeek chats an oversized paste can be skipped in that portion so a
-short earlier correction still fits. This does not split the native suffix
-or guarantee that every old request survives. The current request and its
+In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
+Responses and Messages) an oversized paste can be skipped in that portion
+so a short earlier correction still fits even when the summary omits it.
+The newest requests get space first, then go back in chronological order,
+with later corrections taking precedence. This local policy neither enables
+DeepSeek-specific request fields on a gateway nor splits the native suffix.
+It cannot guarantee that every old request survives. The current request and its
 accepted corrections remain exact. Only the older
 prefix and prior checkpoint are sent to the summarizer. Retained native tool
 evidence is not summarized again. The checkpoint
@@ -1708,6 +1715,16 @@ manual retry unless a newer draft, attachment or queued input takes priority.
 If the deadline expires before an HTTP status is available, Harness keeps
 the question for manual retry rather than assuming the server accepted it.
 A remaining server cooldown also keeps the draft and shows the wait in seconds.
+
+When a saved v2 conversation moves to a smaller input allowance, even on
+the same model, the old usage measurement cannot override a larger local
+estimate. Harness checks the new question, instructions, schemas and minimum
+checkpoint against the destination budget after reserving the full output.
+The new checkpoint stays provisional until the destination accepts the turn.
+A rejected summary or first answer with no public progress leaves the source
+history on disk. The question returns to the composer or, if newer work is
+present, to the front of the paused queue. Switching back is a user decision:
+Harness never sends the new question to the previous service as a fallback.
 
 Context format v2 saves checkpoints and usage next to native groups; v1 histories
 remain readable. Original conversation and run JSONL records are not compacted.
@@ -1882,7 +1899,9 @@ ends early, those counts still contribute once to the incomplete subtotal.
 For example, [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
 can report usage on the last choice before `[DONE]`. A valid finish reason
 and that marker settle the reply once, without waiting for the HTTP connection
-to close. The counters alone do not make an incomplete stream successful.
+to close. If the server also sends `Connection: close`, a follow-up starts
+on a fresh connection, without replaying the POST. The counters alone do not
+make an incomplete stream successful.
 Older replies without these records have no usage line.
 
 In either chat, expand **Timing and usage** on a reply (click, or Tab and
@@ -1912,8 +1931,23 @@ reported subtotal as partial and omits the rate. If none report it, the
 cache value is unavailable. The app leaves older usage lines unchanged.
 
 The ring measures the current context against the compaction trigger.
-The separate total counts input (including cached input) and output across
+The per-question total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
+
+**Session requests** in the context ring is a separate conversation counter.
+It includes title requests, the answer, retries, manual and automatic
+summaries, and background attempts even if discarded. Using a prepared
+summary does not make another request. Main and side chats have independent
+`contextUsage.sessionTotals` in `router/session-usage.json`, separate from
+the provider history. Each POST gets a local ID and starts with unknown
+usage. Only its matching completion can add reported input and output.
+Incomplete receipts contribute only the reported part and remain unknown;
+pending or lost receipts are never treated as free. `requests`, `titles`,
+`cutoffs`, `failed` and `unknown` are counts, not extra tokens. Only totals
+are persisted, not prompts, keys or a growing ID list. Counting starts with
+this version; older turns are not retrospectively estimated. Connection tests
+and project-wide memory learning are not conversation requests.
+
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
 503, 504 or 529 is sent again
@@ -2000,14 +2034,22 @@ Markdown exports. If the service repeats the entire draft or its final
 Markdown section starting at a complete heading, the repeated opening is
 shown only once. Section matching is exact, including whitespace, and is
 disabled for drafts containing code fences. Ordinary repeated lines and
-partial matches are not trimmed. All requests count toward usage. Stop
+partial matches are not trimmed. For a DeepSeek continuation ending on a
+word or digit, a gateway may strip the space at the start of a new message.
+Harness can ask the model to repeat a short tail of the current line so the
+join is internal to the reply. Only that exact requested prefix is removed;
+Harness does not synthesize whitespace. Fenced code is excluded.
+All requests count toward usage. Stop
 cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
 the first follow-up asks for a shorter text answer instead. It uses
 the same public history, without a partial assistant message. Neither
 the short-answer instruction nor the continuation instruction becomes a
-user turn in the conversation. If thinking exhausts that request too,
+user turn in the conversation. On supported DeepSeek routes, this attempt
+and subsequent continuations request no thinking so that even a small
+window can carry public text. The first request, output cap, number of
+follow-ups and next user turn are unchanged. If thinking exhausts that request too,
 Harness returns the question to the composer instead of retrying indefinitely.
 
 If the allowance runs out, a cutoff makes no progress or the service is
@@ -2042,7 +2084,7 @@ history. Choose **New conversation** there to start with clean history; the
 original chat remains available.
 
 For other requests that reach the output limit, Harness asks
-once for a shorter reply instead. Both recovery paths use the short-reply
+once for a shorter reply instead. That path uses the short-reply
 policy without switching thinking back on. If the limit is reached again, the chat
 marks the reply **interrupted**, not failed or complete. Public text stays
 visible, but unfinished replies and calls are not used as completed model
@@ -2358,20 +2400,26 @@ protocol. `NeverDHarness.client_registration` covers both user files, including
 conflicting names, invalid input and repeat clicks. `NeverDHarness.Appearance`
 clicks both buttons with isolated client homes.
 
-`NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
-Python 3.10+ (standard library only). It covers 265 prior fault and control
-scenarios, 22 historical forks and 30 background usage and routing cases.
-It checks request contents and counts, visible status, drafts,
+`NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
+CLI and a loopback fixture with Python 3.10+ (standard library only).
+They cover 413 prior fault and control scenarios and 120 checks for retained
+corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
+They check request contents and counts, visible status, drafts,
 exports and subsequent turns. No provider account or live endpoint is needed.
 
 ```sh
-ctest --test-dir build-harness -C Release -R '^NeverDHarness\.ChatReplay$' --output-on-failure
+ctest --test-dir build-harness -C Release -R '^NeverDHarness\.Chat(Replay|Continuity)$' --output-on-failure
 # Focus on one group, for example:
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group prefix_experiment
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group history_branches
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group preview_charges
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group preview_routes
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group smaller_window
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group session_totals
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group correction_routes
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group continuation_join
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group small_output_windows
 ```
 
 ### Reproducible chat comparisons
@@ -2416,6 +2464,49 @@ P95. Cost per qualified answer divides all costs by unassisted successes and
 is null if costs are missing or none qualify. The fixture uses **test units**
 (1 cached input, 10 uncached input, 20 output per million tokens); its scripted
 answers, timings and prices are not evidence of live quality, cost or rank.
+
+### Opt-in text quality trials
+
+`NeverDHarness.ChatQuality` runs 42 loopback checks, including incomplete
+streams, missing usage and correct answers that miss or exceed the limit.
+CTest never reads a live profile for these trials. To make **billable**
+requests on a POSIX host with a saved Harness credential, select the exact
+profile in the app first. Run only a trusted local build:
+
+```sh
+tests=tools/neverd-harness/tests
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --samples morph.jsonl
+python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
+```
+
+`--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
+route at `api.morphllm.com`. `--live deepseek` instead requires the selected
+Flash or Pro profile at `api.deepseek.com` on Responses or Chat Completions.
+It does not switch endpoints. Only the app resolves the opaque credential
+reference. Each case uses an empty temporary project with titles and memory
+off and `NEVERD_HARNESS_CHAT_TEXT_ONLY=1` to omit tools for plain text trials.
+No user project is opened. Use a fresh output file; samples contain numeric
+usage, request hashes and outcome metadata, not messages or audit bodies.
+
+The suite uses a 12,288-token window, 45-second request timeout and 1,024
+output tokens except for two cutoff tests (128 for 100 numbers, 512 for
+300). Each is scored separately and requires a real length stop, a public
+continuation and the entire sequence in order, with no manual assistance.
+Every request records whether it explicitly disabled thinking. The configured
+limit must match the test budget and reported output must not exceed it.
+Reasoning-only exhaustion is a failed trial even if the draft is recovered.
+The other tests check a short marker first,
+recall after restart, and automatic compaction of synthetic public history.
+For the last test the runner also reopens its disposable fixture with a neutral summary,
+no prior answer and only the requests retained by Harness. This checks
+correction recall independently of whether the real summary kept the name.
+A failed marker or HTTP 401/402/403/429 stops the run. A failed trial is
+not retried by the driver. Exit 1 means a quality failure; exit 2 means
+the runner was blocked. A correct answer without complete receipts is not
+qualified. First-text and qualified elapsed P95 measure the scored turn;
+setup requests still count towards cost. With no supplied price or no
+reliable cache split, cost is unknown. Supply `--usd-per-million HIT MISS OUT`
+only for a verified, flat three-rate tariff on the selected route.
 
 ### Other checks
 

@@ -22,7 +22,7 @@ CPU 執行獨立於客體 OS、映像載入器與呼叫慣例。啟用 `NEVERD_E
 | `page_size` | 4096 | 客體對映粒度；拒絕其他值 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def) 中的必要功能名稱 |
 
-`driver-strict` 接受 x64；`software-cpu-v1` 接受 x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 沿用主機選擇。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
+`driver-strict` 接受 x64；`software-cpu-v1` 接受 x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 優先使用符合主機的硬體虛擬化；主機無法提供時，同一請求改由 Unicorn 執行，Unicorn 以相同的特權等級與位址寬度承接這些設定。`driver-strict` 在 Unicorn 上以平坦模式執行，因此不會回退。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
 
 `ExecutionSession::watchMemoryWrites` 在指令效果提交後請求 RAM 記錄失效通知。受檢 CPU 按物理位元組範圍比對；x64 直接執行也可能回報同一物理頁中的其他寫入。通知不證明位元組已變更，也不對下一條指令計費。來賓錯誤和擱置服務仍優先處理。監視跟隨目前映射和別名；不支援的 CPU 會拒絕非空集合。`instructionSize` 使用執行層解碼器檢查已停止的指令，不發布來賓錯誤。
 
@@ -60,7 +60,7 @@ neverd cpu-capabilities \
   --probe-host
 ```
 
-schema 版本為 1。報告分別列出補齊設定前的 `requested_configuration`、正規化後的 `configuration`、靜態語意能力 `capabilities`、adapter 建置與 ABI 相容性 `build`，以及僅在指定 `--probe-host` 時提供的 `host`（未指定為 null）。主機探測會在私有 RAM 上初始化暫存 CPU，只證明該初始化流程成功，不能證明任意工作負載相容性。可用性可能改變；不可用後端不會被靜默替換。合法報告即使後端不可用，CLI 仍回傳 0；組態或查詢無效則回傳 1。
+schema 版本為 1。報告分別列出補齊設定前的 `requested_configuration`、正規化後的 `configuration`、靜態語意能力 `capabilities`、adapter 建置與 ABI 相容性 `build`，以及僅在指定 `--probe-host` 時提供的 `host`（未指定為 null）。主機探測會在私有 RAM 上初始化暫存 CPU，只證明該初始化流程成功，不能證明任意工作負載相容性。可用性可能改變。明確指定的後端不會被替換；使用 `auto` 時，主機無法提供硬體虛擬化且 Unicorn 能承接同一請求時，`host` 回報可用、`backend` 為 `unicorn`，原因寫明哪個虛擬化後端不可用及原因。合法報告即使後端不可用，CLI 仍回傳 0；組態或查詢無效則回傳 1。
 
 ## SDK 與 C++ 邊界
 

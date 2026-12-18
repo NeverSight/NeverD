@@ -211,9 +211,10 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   RequestClock.start();
   Reply = Network.post(*request,
                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+  const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
-  connect(Reply, &QNetworkReply::finished, this, [this, profile] {
+  connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
     Timer.stop();
     QueueDeadline.stop();
     read();
@@ -239,6 +240,17 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       // The protocol finished. Closing an outstanding HTTP read is local
       // cleanup, not a user cancellation or a transport failure.
       turn = Codec->finish(true, {});
+      // abort() can deliver finished() before Qt's HTTP worker has retired
+      // the closing socket. A follow-up started by our finished() signal
+      // would then inherit its RemoteHostClosedError before sending a byte.
+      // This manager serves one request at a time. Keep reusable connections.
+      const auto closing = [](const QByteArray &token) {
+        return token.trimmed().compare("close", Qt::CaseInsensitive) == 0;
+      };
+      if (Reply->error() == QNetworkReply::OperationCanceledError &&
+          std::ranges::any_of(Reply->rawHeader("Connection").split(','),
+                              closing))
+        Network.clearConnectionCache();
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
@@ -304,11 +316,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     Key.clear();
     Reply->deleteLater();
     Reply.clear();
+    emit settled(id, profile.Protocol, turn);
     emit finished(turn);
   });
   Timer.start(profile.TimeoutSeconds * 1000);
-  if (profile.deepSeekQueue())
+  if (profile.deepSeekFamily())
     QueueDeadline.start(model_limits::kDeepSeekQueueMs);
+  emit posted(id);
 }
 void ModelClient::read() {
   if (!Reply || Cancelled || !Failure.isEmpty() || Codec->completed() ||

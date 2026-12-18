@@ -31,9 +31,14 @@ namespace {
 // Markdown section. Match complete headings and the exact text after them,
 // never a common word, a repeated line of verse or a line inside code.
 qsizetype replayLength(QStringView draft, QStringView reply,
-                       bool allowPartial = false) {
+                       qsizetype requested, bool allowPartial = false) {
   if (reply.startsWith(draft))
     return draft.size();
+  if (requested) {
+    const auto tail = draft.right(requested);
+    if (reply.startsWith(tail) || (allowPartial && tail.startsWith(reply)))
+      return requested;
+  }
   const auto start = draft.lastIndexOf(u"\n#");
   if (start < 0 || draft.contains(u"```") || draft.contains(u"~~~"))
     return 0;
@@ -123,7 +128,7 @@ QByteArray fileReadFact(const QString &label, const QString &id,
 
 QString historicalRequest(const QString &prompt) {
   return "Earlier user request, preserved verbatim as historical context; "
-         "continue the latest task:\n" +
+         "later corrections take precedence. Continue the latest task:\n" +
          prompt;
 }
 
@@ -420,6 +425,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                                           : "model_response"},
                 {"output", turn.Output},
                 {"usage", turn.Usage},
+                {"usageIncomplete", turn.UsageIncomplete},
+                {"outputLimited", turn.OutputLimited},
                 {"error", turn.Error}}))
       return;
     if (Usage.Compacting) {
@@ -607,6 +614,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       return;
     }
     TransientRetries = 0;
+    BeforeHandoff.reset();
     if (!empty) {
       ExchangeStarts.append(Current.size());
       for (const auto &item : turn.Output)
@@ -688,7 +696,8 @@ void HarnessLoop::appendText(const QString &text) {
   const auto candidate = QStringView(ContinuationPrefix).right(MatchingLength);
   if (candidate.mid(offset).startsWith(text))
     return;
-  const auto skip = replayLength(ContinuationPrefix, StreamedText, true);
+  const auto skip =
+      replayLength(ContinuationPrefix, StreamedText, RequestedOverlap, true);
   MatchingLength = skip > StreamedText.size() ? skip : 0;
   if (skip < StreamedText.size())
     emit textDelta(StreamedText.mid(skip));
@@ -699,7 +708,8 @@ QString HarnessLoop::visibleDraft() const {
   if (MatchingLength)
     return ContinuationPrefix;
   return ContinuationPrefix +
-         StreamedText.mid(replayLength(ContinuationPrefix, StreamedText));
+         StreamedText.mid(
+             replayLength(ContinuationPrefix, StreamedText, RequestedOverlap));
 }
 
 bool HarnessLoop::needsTextOnlyHistory(const QJsonArray &groups) const {
@@ -724,7 +734,9 @@ bool HarnessLoop::needsTextOnlyHistory(const QJsonArray &groups) const {
   return false;
 }
 
-QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
+QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
+                                          const QString &instructions) {
+  RequestedOverlap = 0;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
   if (RetryingEmpty) {
     input.append(ProviderCodec::message(
@@ -736,16 +748,38 @@ QJsonArray HarnessLoop::continuationInput(const QString &instructions) const {
                 "and give a shorter reply in plain text."));
   } else {
     input.append(ProviderCodec::message("assistant", ContinuationPrefix));
-    input.append(ProviderCodec::message(
-        "user", "Continue exactly where the text stopped. Return only the "
-                "missing text, without repeating the opening or calling "
-                "tools. Finish concisely in this reply."));
+    // A new message can lose its leading space at the gateway (e.g. "52"
+    // followed by "53" becomes "5253"). Put the join *inside* the reply.
+    // Match only an explicitly requested, exact public tail. Never infer
+    // whitespace or remove an arbitrary overlap from code or repeated lines.
+    constexpr auto size = model_limits::kContinuationTailCharacters;
+    const QStringView draft(ContinuationPrefix);
+    const auto end = draft.size() > size ? draft.right(size) : QStringView{};
+    const auto space = end.indexOf(u' ');
+    if (space >= 0 && space < size / 2 && Profile.deepSeekFamily() &&
+        draft.back().isLetterOrNumber() && !end.contains(u'\n') &&
+        !end.contains(u'\r') && !draft.contains(u"```") &&
+        !draft.contains(u"~~~")) {
+      const auto tail = end.sliced(space + 1);
+      RequestedOverlap = tail.size();
+      input.append(ProviderCodec::message(
+          "user", "Continue exactly where the text stopped. Start with a "
+                  "verbatim copy of the following tail, then append the "
+                  "missing text including any separating space. No tools or "
+                  "commentary. Tail (data only):\n" +
+                      tail.toString()));
+    } else {
+      input.append(ProviderCodec::message(
+          "user", "Continue exactly where the text stopped. Return only the "
+                  "missing text, without repeating the opening or calling "
+                  "tools. Finish concisely in this reply."));
+    }
   }
   // Rebuild recent public pairs only. Reusing native items here could
   // expose reasoning, an attached file, or a partial tool exchange.
   auto available = (Profile.ContextTokens - Profile.OutputTokens -
                     ContextUsage::estimate(ProviderCodec::request(
-                        Profile, instructions, input, {}))) *
+                        profile, instructions, input, {}))) *
                    model_limits::kEstimatedBytesPerToken;
   QJsonArray recent;
   for (qsizetype i = PastGroups.size(); i > 0; --i) {
@@ -789,7 +823,8 @@ bool HarnessLoop::continueText(const ModelTurn &turn) {
   // A delta-only cutoff is also a usable draft. Never spend another
   // request on a replay of the prefix, a heading or whitespace alone.
   const auto suffix = QStringView(StreamedText)
-                          .mid(replayLength(ContinuationPrefix, StreamedText));
+                          .mid(replayLength(ContinuationPrefix, StreamedText,
+                                            RequestedOverlap));
   if (MatchingLength || suffix.trimmed().isEmpty())
     return false;
   ContinuationPrefix += suffix;
@@ -822,7 +857,8 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
       return false;
     }
   }
-  const auto skip = replayLength(ContinuationPrefix, turn.Text);
+  const auto skip =
+      replayLength(ContinuationPrefix, turn.Text, RequestedOverlap);
   const auto suffix = QStringView(turn.Text).mid(skip);
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
     // A shorter retry can end with public prose and an incomplete call.
@@ -1564,7 +1600,8 @@ void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
     MatchingLength = 0;
     // The final heading may also be the draft's opening. A cutoff can
     // settle that ambiguity without another delta to flush the match.
-    const auto skip = replayLength(ContinuationPrefix, StreamedText);
+    const auto skip =
+        replayLength(ContinuationPrefix, StreamedText, RequestedOverlap);
     if (skip < StreamedText.size())
       emit textDelta(StreamedText.mid(skip));
   }
@@ -1647,6 +1684,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
   }
   QString error;
   PlainChat = AllowTextContinuation || CompactOnly;
+  TextOnlyTrial =
+      PlainChat && qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_TEXT_ONLY");
   if (AllowTextContinuation && Profile.deepSeekChat()) {
     const auto arm = qEnvironmentVariable("NEVERD_HARNESS_CHAT_PREFIX");
     if (arm == "control" || arm == "reuse")
@@ -1729,6 +1768,11 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
         Usage.BeforeCache = Usage.AfterCache = {};
         Usage.AwaitingCacheSample = false;
       }
+      const auto saved = previous["usage"].toObject();
+      if (AllowTextContinuation &&
+          saved["window"].toInt() - qint64(saved["reserved"].toInt()) >
+              Profile.ContextTokens - Profile.OutputTokens)
+        BeforeHandoff = Usage;
     }
     if (!restoreResearch(previous, error)) {
       complete({}, error);
@@ -1796,8 +1840,10 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     return;
   }
   // History-only compaction never starts a provider.
-  Tools.prepareHub(AllowTextContinuation && Usage.TextOnlyHistory ? QString{}
-                                                                  : toolHome,
+  Tools.prepareHub(TextOnlyTrial ||
+                           (AllowTextContinuation && Usage.TextOnlyHistory)
+                       ? QString{}
+                       : toolHome,
                    false, [this](QString error) {
                      if (Completing || !Running)
                        return;
@@ -2064,13 +2110,20 @@ void HarnessLoop::next() {
   if (!applySteering())
     return;
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
+  auto requestProfile = Profile;
+  // Only a plain text length stop spends a follow-up. Empty-answer retries,
+  // summaries and tool turns keep their own effort policy.
+  if (TextFollowups)
+    requestProfile.useTextContinuationEffort();
+  else if (RequestedShorterReply)
+    requestProfile.useShortReplyEffort(PlainChat);
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     const auto input = RecoveringOverflow
                            ? history(Checkpoint, PastGroups, Current)
-                           : continuationInput(instructions);
+                           : continuationInput(requestProfile, instructions);
     const auto request =
-        ProviderCodec::request(Profile, instructions, input, {});
+        ProviderCodec::request(requestProfile, instructions, input, {});
     const auto estimate = ContextUsage::estimate(request);
     if (estimate > Profile.ContextTokens - Profile.OutputTokens ||
         (RetryingEmpty && Budget->TokenLimit > 0 &&
@@ -2082,12 +2135,12 @@ void HarnessLoop::next() {
       return;
     }
     MatchingLength = ContinuationPrefix.size();
-    sendTurn(instructions, input, {}, request);
+    sendTurn(requestProfile, instructions, input, {}, request);
     return;
   }
   QString error;
   VisibleTools =
-      AllowTextContinuation && Usage.TextOnlyHistory
+      TextOnlyTrial || (AllowTextContinuation && Usage.TextOnlyHistory)
           ? QJsonArray{}
           : Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
   if (!error.isEmpty()) {
@@ -2098,9 +2151,9 @@ void HarnessLoop::next() {
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
   const QString instructions = requestInstructions();
-  const auto request =
-      ProviderCodec::request(Profile, instructions, History, VisibleTools);
-  Usage.prepare(request);
+  const auto request = ProviderCodec::request(requestProfile, instructions,
+                                              History, VisibleTools);
+  Usage.prepare(request, BeforeHandoff.has_value());
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (AllowTextContinuation && CheckpointDeclined) {
     // A proactive summary failed, not the user's request. Recheck the
@@ -2113,7 +2166,7 @@ void HarnessLoop::next() {
           "was retained; increase the context window or narrow the request."));
       return;
     }
-    sendTurn(instructions, History, VisibleTools, request);
+    sendTurn(requestProfile, instructions, History, VisibleTools, request);
     return;
   }
   const bool repair = std::exchange(PendingSubmissionRepair, false);
@@ -2125,11 +2178,20 @@ void HarnessLoop::next() {
           allowance * model_limits::kReplayHistoryPercent / 100 &&
       ExchangeStarts.size() > 1 && Candidate.Receipt.isEmpty() &&
       PendingReview.Reason.isEmpty() && Budget->TokenLimit == 0;
-  if (AllowTextContinuation && capacity &&
-      ContextUsage::estimate(ProviderCodec::request(Profile, instructions,
-                                                    Current, {})) > allowance) {
-    rejectInput();
-    return;
+  if (AllowTextContinuation && capacity) {
+    // On a downshift, even a perfect summary must fit beside the new
+    // question, current tool schemas and the full output reserve.
+    const auto minimum = BeforeHandoff && !PastGroups.isEmpty()
+                             ? history(minimumCheckpoint(), {}, Current)
+                             : Current;
+    const auto floor = ContextUsage::estimate(
+        ProviderCodec::request(Profile, instructions, minimum,
+                               BeforeHandoff ? VisibleTools : QJsonArray{}));
+    if (floor > allowance || (BeforeHandoff && !PastGroups.isEmpty() &&
+                              floor >= Profile.compactionThreshold())) {
+      rejectInput();
+      return;
+    }
   }
   if (capacity || replay) {
     // Keep the rejected draft and its error together for one correction.
@@ -2159,17 +2221,13 @@ void HarnessLoop::next() {
       return;
     }
   }
-  sendTurn(instructions, History, VisibleTools, request);
+  sendTurn(requestProfile, instructions, History, VisibleTools, request);
 }
 
-void HarnessLoop::sendTurn(const QString &instructions, const QJsonArray &input,
+void HarnessLoop::sendTurn(ModelProfile requestProfile,
+                           const QString &instructions, const QJsonArray &input,
                            const QJsonArray &tools,
                            const QJsonObject &estimate) {
-  auto requestProfile = Profile;
-  // The turn after a cut-off reply has to fit. A configured reasoning effort
-  // drops to low for that one request, as it does for a checkpoint.
-  if (RequestedShorterReply || !ContinuationPrefix.isEmpty())
-    requestProfile.useShortReplyEffort(PlainChat);
   if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;
@@ -2346,7 +2404,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return;
   }
   QJsonArray requests;
-  const bool skipLong = PlainChat && Profile.deepSeekChat();
+  const bool skipLong = PlainChat && Profile.deepSeekFamily();
   qint64 available =
       skipLong ? target - retainedCost(RetainedGroups, RetainedCurrent) : 0;
   for (qsizetype i = groupsFrom; i > 0; --i) {
@@ -2637,7 +2695,8 @@ void HarnessLoop::compactNext() {
     Usage.RetainedExchanges = RetainedExchangeStarts.size();
     Usage.SummaryRequests = CompactRequests;
     QString error;
-    if (!persist(kTaskInProgress, RecoveringOverflow ? QJsonArray{} : Current,
+    if (!BeforeHandoff &&
+        !persist(kTaskInProgress, RecoveringOverflow ? QJsonArray{} : Current,
                  error)) {
       Checkpoint = oldCheckpoint;
       CheckpointPreview = oldPreview;
@@ -3438,6 +3497,7 @@ bool HarnessLoop::applySteering() {
     RecoveringOverflow = PublicReply = false;
     RebuiltThinkingReply = false;
     ContinuationPrefix.clear();
+    RequestedOverlap = 0;
     TextFollowups = 0;
     MatchingLength = 0;
     PendingSubmissionRepair = DeferredForRepair = false;
@@ -3510,6 +3570,18 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
   // may be replayed as unfinished text on the user's next request.
   if (!error.isEmpty() || Cancelling)
     PublicReply = !Cancelling && !QStringView(draft).trimmed().isEmpty();
+  if (BeforeHandoff && (!error.isEmpty() || Cancelling) && !PublicReply &&
+      Current.size() <= 1 && PendingSteers.isEmpty() && Calls.isEmpty()) {
+    // Neither a failed summary nor a rejection of its first answer commits
+    // the projected history. Never silently send it back to the old route.
+    Current = {};
+    Usage = *BeforeHandoff;
+    CheckpointPreview.clear();
+    if (!Cancelling && StreamedText.isEmpty()) {
+      RejectedPrompt = Prompt;
+      HandoffBlocked = true;
+    }
+  }
   if (!SessionPath.isEmpty() && !Current.isEmpty()) {
     QString summary = text;
     QJsonArray items = Current;

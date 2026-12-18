@@ -111,7 +111,7 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
 bool ModelProfile::officialDeepSeek() const {
   return isDeepSeekServer(endpoint());
 }
-bool ModelProfile::deepSeekQueue() const {
+bool ModelProfile::deepSeekFamily() const {
   return officialDeepSeek() || deepSeekId(Model) ||
          Capabilities["owned_by"] == "deepseek" ||
          modelDefaults(Model, QUrl(BaseUrl)).DeepSeekFamily;
@@ -143,6 +143,24 @@ void ModelProfile::useShortReplyEffort(bool plainChat) {
                                     : levels.contains("low"))
                 : configured)
     ReasoningEffort = "low";
+}
+
+void ModelProfile::useTextContinuationEffort() {
+  // Low effort still competes with public text for the same output window.
+  // Only opt into a native switch on routes with a known wire contract.
+  if (officialDeepSeek()) {
+    ReasoningEffort = "off";
+    return;
+  }
+  const auto url = endpoint();
+  if (Protocol == ModelProtocol::Responses &&
+      sameServer(BaseUrl, "https://api.morphllm.com") &&
+      url.path() == "/v1/responses" &&
+      modelDefaults(Model, url).DeepSeekFamily) {
+    ReasoningEffort = "none";
+    return;
+  }
+  useShortReplyEffort(true);
 }
 
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
