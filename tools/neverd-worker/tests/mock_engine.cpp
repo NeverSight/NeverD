@@ -10,6 +10,7 @@
 #include "neverd/sdk/NeverDCAPIEmulation.h"
 #include "neverd/sdk/NeverDCAPIFast.h"
 #include "neverd/sdk/NeverDCAPILocalTypes.h"
+#include "neverd/sdk/NeverDCAPIObjectInspector.h"
 #include "neverd/sdk/NeverDCAPIPersist.h"
 #include "neverd/sdk/NeverDCAPIProcess.h"
 #include "neverd/sdk/NeverDCAPIQuery.h"
