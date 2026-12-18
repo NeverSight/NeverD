@@ -686,6 +686,7 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   StackAllocationSizeHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
+  FloatExtremaHelpers.clear();
   LeadingZeroHelpers.clear();
   SaturatingLaneHelpers.clear();
   AArch64MemoryHelpers.clear();
@@ -800,6 +801,20 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
       if (Inserted)
         It->second = GlobalIdentifierAllocator.allocate(
             x86SaturatingLaneHelperName(E.IntrinsicId, *Bits), "nd_saturate");
+    }
+    if (E.Kind == ExprKind::BinOp &&
+        (E.Op == NdOp::FLOAT_MIN || E.Op == NdOp::FLOAT_MAX) && E.Type &&
+        E.Type->Kind == NdTypeKind::Float) {
+      const unsigned Bytes = E.Type->Size;
+      if (Bytes == 2 || Bytes == 4 || Bytes == 8) {
+        auto [It, Inserted] = FloatExtremaHelpers.try_emplace({E.Op, Bytes});
+        if (Inserted) {
+          const char *Base =
+              E.Op == NdOp::FLOAT_MIN ? "neverd_minimum_f" : "neverd_maximum_f";
+          It->second = GlobalIdentifierAllocator.allocate(
+              Base + std::to_string(Bytes * 8), "nd_extremum");
+        }
+      }
     }
     // A float rounded to the nearest integral value, ties to even, which
     // x87's FRNDINT, rounding as its control word says, is not.
@@ -996,6 +1011,26 @@ void HighCWriter::writeMemoryHelpers() {
   }
   for (const auto &[Bits, Name] : RoundEvenHelpers)
     c_float::writeRoundEven(OS, Name, Bits);
+  // Older Clang lacks the IEEE builtins. C's fmin/fmax discard a single
+  // NaN. Even a native minimum may return a signaling NaN unchanged, so
+  // quiet it by addition before either path. Order -0 below +0 on a tie.
+  for (const auto &[Key, Name] : FloatExtremaHelpers) {
+    const auto [Op, Bytes] = Key;
+    const bool Min = Op == NdOp::FLOAT_MIN;
+    const std::string Type = typeToC(NdType::makeFloat(Bytes));
+    const char *Builtin =
+        Min ? "__builtin_elementwise_minimum" : "__builtin_elementwise_maximum";
+    OS << "static inline " << Type << " " << Name << "(" << Type << " a, "
+       << Type << " b) {\n"
+       << "    if (__builtin_isunordered(a, b)) return a + b;\n"
+       << "#if __has_builtin(" << Builtin << ")\n"
+       << "    return " << Builtin << "(a, b);\n"
+       << "#else\n"
+       << "    if (a == b) return __builtin_signbit(a) ? "
+       << (Min ? "a : b" : "b : a") << ";\n"
+       << "    return a " << (Min ? "<" : ">") << " b ? a : b;\n"
+       << "#endif\n}\n\n";
+  }
   // The machine counts a zero's leading zeros as its width; C's builtins
   // leave that count undefined.
   for (const auto &[Bits, Name] : LeadingZeroHelpers) {

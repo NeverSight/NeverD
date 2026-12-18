@@ -1897,6 +1897,8 @@ public:
   /// integral value, ties to even, whatever the rounding mode
   /// (c_float::writeRoundEven), by those bits (16, 32 or 64).
   std::map<unsigned, std::string> RoundEvenHelpers;
+  /// IEEE minimum and maximum by operation and scalar byte width.
+  std::map<std::pair<NdOp, unsigned>, std::string> FloatExtremaHelpers;
   /// The helper counting a zero's leading zeros as its width, by the bits it
   /// counts in (32 or 64).
   std::map<unsigned, std::string> LeadingZeroHelpers;
