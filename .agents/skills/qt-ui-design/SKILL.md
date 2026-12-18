@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.53"
+  version: "1.55"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep command selection and scroll position through live updates. Check paging, disappearing commands and narrow composer menus."
+  changelog: "Test pointer selection and copy in both composers. Distinguish a temporarily hidden slash picker from an explicit dismissal."
 ---
 # Qt UI Design
 
@@ -38,9 +38,14 @@ confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long
 reply. Check headings, wrapped tables and code at two reading sizes.
-During a reply, type **/** in each composer and navigate past the first
-page. Interrupt key presses with progress notifications. Check the selected
-command, visible rows, input focus and draft, not only whether the menu opens.
+Select the third occurrence of a word in code and open **Find**. Check the
+highlight as well as the count. With both searches open, step from each
+draft without moving the other pane or taking focus from the composer.
+Drag to select part of a draft in each composer and copy it. Clear the
+draft and click the padding to type again. During a reply, type **/** and
+hold Down past the first page. Interrupt repeats with progress notifications
+and a menu borrowing focus. Check the selected command, visible rows, input
+focus and draft, not only whether the menu opens.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)

@@ -162,3 +162,12 @@ The 1.53 composer checks reflect the Qt progress-notification and resize
 regressions in NeverD. [Codex's command picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs)
 was a behavior reference for retaining a choice across refreshes. The Qt
 implementation uses NeverD's own components, theme roles and existing icons.
+
+The 1.54 Find checks use the [Codex shortcut list](https://learn.chatgpt.com/docs/reference/commands)
+as a reference for Find, Next and Previous. Starting at the selected
+occurrence, independent pane navigation and returning to the reading line
+are local Harness decisions. No external code or assets were imported.
+
+The 1.55 selection and picker checks come from NeverD's own Qt Quick
+regressions for the main and side composers. No external code or assets
+were added.

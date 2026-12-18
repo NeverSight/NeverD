@@ -354,6 +354,8 @@ Messages share a reading column up to 800 logical pixels wide. Questions sit
 in a bubble on the trailing edge and replies use the full column. Hover or
 focus a message to see its time and actions. The input grows from two lines
 to eight and groups the current scope and model beside the send button.
+In either input, drag to select part of the draft and press **Ctrl+C**
+(**⌘C** on macOS) to copy just that text.
 The copy button above a code block copies only that block. The message's
 copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. Headings sit closer to the text
@@ -381,12 +383,17 @@ again to return to the same draft, not to start another thread. **Ctrl+B**
 (**⌘B**) still shows or hides the right pane.
 
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
-side chat to find text in the displayed questions, replies and code. The
-search is literal and case-insensitive. **Enter** or **Ctrl+G** (**⌘G**)
-moves to the next match; hold **Shift** to go back. Navigation wraps.
-**Esc** returns to the composer without changing the draft or sending
-anything. Inherited messages are searchable when expanded. Searching is
-unavailable during inline editing.
+side chat to find text in the displayed questions, replies and code. Select
+a word or a single-line phrase first to start at **that occurrence**. The
+search is literal and case-insensitive. Inherited messages are searchable
+when expanded. Searching is unavailable during inline editing.
+
+Use **↑/↓** in the search field, or press **Enter** for the next match and
+**Shift+Enter** for the previous one. With Find open, **Ctrl+G** (**⌘G**)
+or **F3** works even from the draft in that pane. Hold **Shift** to go back.
+Navigation wraps. **Esc** closes Find and focuses the unchanged draft without
+sending it. If a match took you away from the middle of a reply, choose
+**Back to reading** to return to the line you left.
 
 To **read an earlier answer**, use the history icon next to **+** in a
 longer conversation or press **Ctrl+Shift+O** (**⇧⌘O** on macOS) in either
@@ -446,11 +453,12 @@ In a project's empty composer, type **/** to see local commands. Filter by
 command name or translated label. Use **↑/↓** to wrap through the list,
 **Page Up/Down** to move a page without wrapping, **Tab** to complete,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
-Editing the command reopens the list. Progress updates keep your selection
-and scroll position. If the reply ends while **/stop** is selected, choose
-again with the arrows or edit the filter. Enter and Tab will not switch to a
-different command on their own. These are desktop actions, not shell
-commands or requests to the model.
+Progress updates keep your selection and scroll position. When the edit menu
+returns focus, you can continue from the same command. After **Esc** or a
+click outside, edit the command to reopen the list. If the reply ends while
+**/stop** is selected, choose again with the arrows or edit the filter.
+Enter and Tab will not switch to a different command on their own. These
+are desktop actions, not shell commands or requests to the model.
 
 - **Main chat:** `/history` searches previous questions (optionally followed by
   search words). Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,

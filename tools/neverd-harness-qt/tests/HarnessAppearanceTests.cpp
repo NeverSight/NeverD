@@ -58,6 +58,18 @@ class HarnessAppearanceTests : public QObject {
     return nullptr;
   }
 
+  // A temporary home directory does not isolate the native clipboard.
+  static bool hasIsolatedClipboard() {
+    return QGuiApplication::platformName() == "offscreen";
+  }
+
+  static QPoint textPoint(QQuickItem *editor, int position) {
+    QRectF rect;
+    QMetaObject::invokeMethod(editor, "positionToRectangle",
+                              Q_RETURN_ARG(QRectF, rect), Q_ARG(int, position));
+    return editor->mapToScene(rect.center()).toPoint();
+  }
+
 private slots:
   void initTestCase() {
     const auto theme = QFINDTESTDATA("../ui/Theme.qml");
@@ -895,6 +907,8 @@ ChatComposer {
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
+  void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
+  void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
     checkMainWindow(WindowCheck::Export);
   }
@@ -911,7 +925,145 @@ ChatComposer {
   }
 
 private:
-  enum class WindowCheck { Resize, Commands, Export, Find, Zoom, SideChat };
+  enum class WindowCheck {
+    Resize,
+    Commands,
+    Export,
+    Find,
+    Zoom,
+    SideChat,
+    Selection,
+    Repeat
+  };
+  static void checkComposerMouseSelection(QQuickWindow *window,
+                                          WorkspaceClient &workspace) {
+    for (auto *name : {"requestComposer", "sideChatComposer"}) {
+      auto *editor = visibleItem(window->contentItem(), name);
+      QVERIFY(editor);
+      const bool side = editor->objectName() == "sideChatComposer";
+      const QString draft = side ? "My side draft" : "My main draft";
+      editor->setProperty("text", draft);
+      QCoreApplication::processEvents();
+      const auto drag = [&](QPoint from, QPoint to) {
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(window, (from + to) / 2);
+        QTest::mouseMove(window, to);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+      };
+      const auto selection = [&] {
+        return editor->property("selectedText").toString();
+      };
+      drag(textPoint(editor, 3), textPoint(editor, 7));
+      QCOMPARE(selection(), draft.mid(3, 4));
+      if (side)
+        workspace.sideChat()->draftChanged();
+      else
+        workspace.conversationChanged();
+      QCOMPARE(selection(), draft.mid(3, 4));
+      if (hasIsolatedClipboard()) {
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), draft.mid(3, 4));
+      }
+      drag(textPoint(editor, draft.size()) + QPoint(40, 0),
+           textPoint(editor, 0));
+      QCOMPARE(selection(), draft);
+      QCOMPARE(editor->property("text").toString(), draft);
+      editor->setProperty("text", draft + "\nSecond line");
+      QCoreApplication::processEvents();
+      drag(textPoint(editor, 3), textPoint(editor, draft.size() + 7));
+      QCOMPARE(editor->property("selectionStart").toInt(), 3);
+      QCOMPARE(editor->property("selectionEnd").toInt(), draft.size() + 7);
+    }
+  }
+
+  static void checkCommandRepeat(QQuickWindow *window,
+                                 WorkspaceClient &workspace) {
+    for (auto *name : {"requestComposer", "sideChatComposer"}) {
+      auto *editor = visibleItem(window->contentItem(), name);
+      QVERIFY(editor);
+      editor->forceActiveFocus();
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Slash);
+      auto *menu = editor->findChild<QObject *>("commandMenu");
+      QVERIFY(menu);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      auto *rows = menu->property("contentItem").value<QQuickItem *>();
+      QVERIFY(rows);
+      const int count = rows->property("count").toInt();
+      QVERIFY(count > 1);
+      const bool side = editor->objectName() == "sideChatComposer";
+      if (!side) {
+        // Hold and drag the thumb past the bottom of the popup.
+        auto *bar = QQmlExpression(qmlContext(rows), rows, "ScrollBar.vertical")
+                        .evaluate()
+                        .value<QQuickItem *>();
+        QVERIFY(bar);
+        QTRY_VERIFY(bar->height() > 0 && bar->property("size").toReal() < 1);
+        const auto p = bar->mapToScene({bar->width() / 2, 10}).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, p);
+        for (int dy = 5; dy < bar->height(); dy += 10) {
+          QTest::mouseMove(window, p + QPoint(0, dy));
+          QVERIFY(menu->property("opened").toBool());
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, {},
+                            p + QPoint(0, bar->height()));
+        QVERIFY(menu->property("opened").toBool());
+        QVERIFY(rows->property("contentY").toReal() > 0);
+      }
+      const auto preedit = [&] {
+        QInputMethodEvent composing("mo", {});
+        QCoreApplication::sendEvent(editor, &composing);
+        QVERIFY(!menu->property("visible").toBool());
+        QInputMethodEvent finished;
+        QCoreApplication::sendEvent(editor, &finished);
+      };
+      QTest::keyPress(window, Qt::Key_Down);
+      for (int i = 2; i < count * 5; ++i) {
+        if (side)
+          workspace.sideChat()->runChanged();
+        else
+          workspace.runChanged();
+        if (i == count + 2)
+          preedit();
+        if (i == count * 2) {
+          // The edit menu borrows focus, but doesn't dismiss the picker.
+          auto *edit =
+              QQmlExpression(qmlContext(editor), editor, "ContextMenu.menu")
+                  .evaluate()
+                  .value<QObject *>();
+          QVERIFY(edit);
+          QVERIFY(QMetaObject::invokeMethod(edit, "open"));
+          QVERIFY(!menu->property("visible").toBool());
+          QVERIFY(QMetaObject::invokeMethod(edit, "close"));
+          QTRY_VERIFY(editor->hasActiveFocus());
+        }
+        QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Down, Qt::KeypadModifier, {},
+                         true);
+        QCoreApplication::sendEvent(window, &repeat);
+        QCoreApplication::processEvents();
+        QVERIFY(menu->property("opened").toBool());
+        QCOMPARE(rows->property("currentIndex").toInt(), i % count);
+      }
+      QTest::keyRelease(window, Qt::Key_Down);
+      QCOMPARE(editor->property("text").toString(), "/");
+      QVERIFY(menu->property("opened").toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      preedit();
+      editor->setFocus(false);
+      editor->forceActiveFocus();
+      QVERIFY(!menu->property("visible").toBool());
+      QTest::keyClick(window, Qt::Key_M);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      auto *other = visibleItem(window->contentItem(),
+                                side ? "requestComposer" : "sideChatComposer");
+      QVERIFY(other);
+      QTest::mouseClick(window, Qt::LeftButton, {}, textPoint(other, 0));
+      QVERIFY(!menu->property("visible").toBool());
+      editor->forceActiveFocus();
+      QVERIFY(!menu->property("visible").toBool());
+    }
+  }
+
   static void checkCommandSelection(QQuickWindow *window,
                                     WorkspaceClient &workspace) {
     for (auto *name : {"requestComposer", "sideChatComposer"}) {
@@ -1021,6 +1173,8 @@ private:
     window->resize(1280, 760);
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
+    // Cocoa can expose a window before it starts routing input to it.
+    QVERIFY(QTest::qWaitForWindowActive(window));
     if (check == WindowCheck::SideChat) {
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       QVERIFY(main);
@@ -1051,6 +1205,10 @@ private:
       QVERIFY(workspace.sideChat()->messages().isEmpty());
       return;
     }
+    if (check == WindowCheck::Selection)
+      return checkComposerMouseSelection(window, workspace);
+    if (check == WindowCheck::Repeat)
+      return checkCommandRepeat(window, workspace);
     if (check == WindowCheck::Commands)
       return checkCommandSelection(window, workspace);
     if (check == WindowCheck::Zoom) {
@@ -1092,6 +1250,10 @@ private:
     if (check == WindowCheck::Find) {
       auto *toggle = visibleItem(window->contentItem(), "toggleInherited");
       QVERIFY(toggle && QMetaObject::invokeMethod(toggle, "click"));
+      const auto findBar = [](QQuickItem *editor) {
+        auto *list = editor->property("transcript").value<QQuickItem *>();
+        return list ? visibleItem(list->parentItem(), "chatFindBar") : nullptr;
+      };
       for (const auto *name : {"requestComposer", "sideChatComposer"}) {
         auto *editor = visibleItem(window->contentItem(), name);
         QVERIFY(editor);
@@ -1099,24 +1261,73 @@ private:
         QTRY_VERIFY(editor->hasActiveFocus());
         editor->setProperty("text", "Keep this draft");
         QSignalSpy sends(editor, SIGNAL(submitRequested()));
+        QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
         const auto query = [&] {
           return visibleItem(window->contentItem(), "findInChat");
         };
         QTRY_VERIFY(query() && query()->hasActiveFocus());
+        auto *bar = findBar(editor);
+        QVERIFY(bar);
+        QVERIFY(query()->property("text").toString().isEmpty());
         query()->setProperty("text", "Only in main");
         const bool side = editor->objectName() == "sideChatComposer";
-        QCOMPARE(query()->parentItem()->property("matchCount").toInt(),
-                 side ? 0 : 1);
+        QCOMPARE(bar->property("matchCount").toInt(), side ? 0 : 1);
         query()->setProperty("text", "Before the fork");
-        QCOMPARE(query()->parentItem()->property("matchCount").toInt(), 1);
+        QCOMPARE(bar->property("matchCount").toInt(), 1);
         QTest::keyClick(window, Qt::Key_Return);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(editor->hasActiveFocus());
         QVERIFY(!query());
+        // A selected word in this pane, including expanded inherited
+        // history, should start a literal search without using the clipboard.
+        auto *list = editor->property("transcript").value<QQuickItem *>();
+        QVERIFY(list);
+        auto *body =
+            QQmlExpression(qmlContext(list), list, "itemAtIndex(0).messageBody")
+                .evaluate()
+                .value<QQuickItem *>();
+        QVERIFY(body);
+        body->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 7),
+                                          Q_ARG(int, 10)));
+        QCOMPARE(body->property("selectedText").toString(), "the");
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(query() && query()->hasActiveFocus());
+        QCOMPARE(query()->property("text").toString(), "the");
+        QCOMPARE(query()->property("selectedText").toString(), "the");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(editor->hasActiveFocus());
         QCOMPARE(editor->property("text").toString(), "Keep this draft");
         QCOMPARE(sends.count(), 0);
       }
+      // Keep both bars open. Only the focused pane owns Next/Previous,
+      // even after the reader clicks back into its draft.
+      for (const auto *name : {"requestComposer", "sideChatComposer"}) {
+        visibleItem(window->contentItem(), name)->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        auto *query = window->activeFocusItem();
+        QVERIFY(query && query->objectName() == "findInChat");
+        QVERIFY(query->property("text").toString().isEmpty());
+        query->setProperty("text", "e");
+      }
+      auto *sideEditor = visibleItem(window->contentItem(), "sideChatComposer");
+      auto *mainEditor = visibleItem(window->contentItem(), "requestComposer");
+      auto *sideBar = findBar(sideEditor);
+      auto *mainBar = findBar(mainEditor);
+      QVERIFY(sideBar && mainBar && mainBar != sideBar);
+      mainEditor->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+      QCOMPARE(sideBar->property("current").toInt(), 0);
+      QCOMPARE(mainBar->property("current").toInt(), 1);
+      QVERIFY(mainEditor->hasActiveFocus());
+      sideEditor->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_G,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QCOMPARE(sideBar->property("current").toInt(), 2);
+      QCOMPARE(mainBar->property("current").toInt(), 1);
+      QVERIFY(sideEditor->hasActiveFocus());
+      QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
       return;
     }
     if (check == WindowCheck::Resize) {
@@ -1206,8 +1417,7 @@ private:
     QVERIFY(!transcript.contains("/export"));
     QCOMPARE(workspace.messages().size(), 2);
     QVERIFY(workspace.sideChat()->messages().isEmpty());
-    // Never replace a developer's real desktop clipboard in a native run.
-    if (QGuiApplication::platformName() == "offscreen") {
+    if (hasIsolatedClipboard()) {
       run("requestComposer", "");
       QCOMPARE(QGuiApplication::clipboard()->text(), transcript);
 
@@ -1289,9 +1499,11 @@ private slots:
     QTRY_VERIFY(renderer->textDocument().toPlainText().contains("return 9"));
     QVERIFY(button && copy() == button);
     QCOMPARE(edit->property("selectedText").toString(), "Summary");
-    renderer->copyCodeAt(
-        renderer->textDocument().find("return").selectionStart());
-    QCOMPARE(QGuiApplication::clipboard()->text(), "print(42)\nreturn 9");
+    if (hasIsolatedClipboard()) {
+      renderer->copyCodeAt(
+          renderer->textDocument().find("return").selectionStart());
+      QCOMPARE(QGuiApplication::clipboard()->text(), "print(42)\nreturn 9");
+    }
     QVERIFY(!changes.isEmpty());
     for (const auto &change : changes)
       QVERIFY(change[0].toInt() >= 7);
@@ -1545,7 +1757,14 @@ Row {
     }
   }
 
-  void findInConversation() {
+  void findInConversation() { checkFind(FindCheck::Literal); }
+  void findFromSelectedCode() { checkFind(FindCheck::SelectedCode); }
+  void findAndReturnToReading() { checkFind(FindCheck::Return); }
+  void findAtEndUsesResizedViewport() { checkFind(FindCheck::Tail); }
+
+private:
+  enum class FindCheck { Literal, SelectedCode, Return, Tail };
+  static void checkFind(FindCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QVERIFY(useEnglish(appearance).isEmpty());
@@ -1597,12 +1816,101 @@ ColumnLayout {
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     const auto query = [&] { return visibleItem(item, "findInChat"); };
+    const auto eval = [item](const QString &exp) {
+      return QQmlExpression(qmlContext(item), item, exp).evaluate();
+    };
     QVERIFY(!query());
+    if (check == FindCheck::Tail) {
+      eval("list.cacheBuffer = 20000; list.positionViewAtEnd()");
+      QTRY_VERIFY(eval("list.atYEnd && !!list.itemAtIndex(2)").toBool());
+      eval("list.itemAtIndex(2).messageBody.forceActiveFocus(); "
+           "list.itemAtIndex(2).messageBody.selectAll()");
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_COMPARE(item->property("selected").toString(), "Working");
+      // Opening the bar takes a row out of the viewport. The end must
+      // still be visible without a floating button over the last reply.
+      QTRY_VERIFY(eval("list.height < 320 && list.atYEnd").toBool());
+      QVERIFY(!visibleItem(item, "jumpToLatest"));
+      QVERIFY(!visibleItem(item, "returnToReading"));
+      return;
+    }
+    if (check == FindCheck::SelectedCode) {
+      eval("list.followTail = false; list.positionViewAtBeginning()");
+      QTRY_VERIFY(eval("!!list.itemAtIndex(1)").toBool());
+      eval(R"(
+        const body = list.itemAtIndex(1).messageBody
+        const offset = body.getText(0, body.length).lastIndexOf("a+b")
+        body.forceActiveFocus()
+        body.select(offset, offset + 3)
+      )");
+      QCOMPARE(window.activeFocusItem()->property("selectedText").toString(),
+               "a+b");
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_VERIFY(query() && query()->hasActiveFocus());
+      QCOMPARE(query()->property("text").toString(), "a+b");
+      QCOMPARE(item->property("position").toInt(), 2);
+      QTRY_COMPARE(item->property("selected").toString(), "a+b");
+      QVERIFY(!visibleItem(item, "returnToReading"));
+      QTest::keyClick(&window, Qt::Key_F3);
+      QTRY_COMPARE(item->property("selected").toString(), "A+B");
+      QTest::keyClick(&window, Qt::Key_F3, Qt::ShiftModifier);
+      QTRY_COMPARE(item->property("selected").toString(), "a+b");
+      QCOMPARE(item->property("position").toInt(), 2);
+      QTest::keyClick(&window, Qt::Key_Up);
+      QCOMPARE(item->property("position").toInt(), 1);
+      QTest::keyClick(&window, Qt::Key_Down);
+      QCOMPARE(item->property("position").toInt(), 2);
+      QTest::keyClick(&window, Qt::Key_Escape);
+      // Don't silently turn a selection spanning paragraphs into a
+      // single-line query with different text.
+      eval("list.itemAtIndex(1).messageBody.forceActiveFocus(); "
+           "list.itemAtIndex(1).messageBody.select(0, 12)");
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_VERIFY(query() && query()->hasActiveFocus());
+      QVERIFY(query()->property("text").toString().isEmpty());
+      QCOMPARE(item->property("draft").toString(), "Keep me");
+      return;
+    }
+    if (check == FindCheck::Return) {
+      eval("list.followTail = false; list.positionViewAtBeginning()");
+      QTRY_VERIFY(eval("list.itemAtIndex(1)?.height > 1000").toBool());
+      eval("list.contentY = list.originY + 680");
+      QTRY_COMPARE(eval("list.visibleLine()?.id").toString(), "a");
+      const int start = eval("list.visibleLine().start").toInt();
+      QVERIFY(start > 100);
+      const auto lineY = [&] {
+        return eval(QString("list.lineY(list.itemAtIndex(1).messageBody, %1)")
+                        .arg(start))
+            .toReal();
+      };
+      const auto before = lineY();
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_VERIFY(query() && query()->hasActiveFocus());
+      query()->setProperty("text", "a+b");
+      QTRY_COMPARE(item->property("selected").toString(), "A+B");
+      QTest::keyClick(&window, Qt::Key_Return);
+      QTRY_COMPARE(item->property("selected").toString(), "a+b");
+      QTest::keyClick(&window, Qt::Key_Escape);
+      auto *back = visibleItem(item, "returnToReading");
+      QVERIFY(back && QMetaObject::invokeMethod(back, "click"));
+      QTRY_VERIFY(eval("!list.destination && !!list.itemAtIndex(1)").toBool());
+      QTRY_VERIFY(qAbs(lineY() - before) < 2);
+      QVERIFY(!visibleItem(item, "returnToReading"));
+      QCOMPARE(item->property("draft").toString(), "Keep me");
+      return;
+    }
     QVERIFY(QMetaObject::invokeMethod(item, "start"));
     QTRY_VERIFY(query() && query()->hasActiveFocus());
     query()->setProperty("text", "a+b");
     QTRY_COMPARE(item->property("count").toInt(), 3);
     QTRY_COMPARE(item->property("selected").toString(), "A+B");
+    QInputMethodEvent preedit("mo", {});
+    QCoreApplication::sendEvent(query(), &preedit);
+    QVERIFY(query()->property("inputMethodComposing").toBool());
+    QTest::keyClick(&window, Qt::Key_G, Qt::ControlModifier);
+    QCOMPARE(item->property("position").toInt(), 0);
+    QInputMethodEvent finished;
+    QCoreApplication::sendEvent(query(), &finished);
     QTest::keyClick(&window, Qt::Key_Return, Qt::ShiftModifier);
     QTRY_COMPARE(item->property("position").toInt(), 2);
     QTRY_COMPARE(item->property("selected").toString(), "a+b");
@@ -1625,6 +1933,7 @@ ColumnLayout {
     QTRY_VERIFY(!query());
   }
 
+private slots:
   void actionsForSelectedText() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -1671,20 +1980,13 @@ ChatTranscript {
     auto *body = eval("itemAtIndex(0).messageBody").value<QQuickItem *>();
     QVERIFY(body);
     const auto find = [&](const char *id) { return visibleItem(list, id); };
-    const auto point = [&](int position) {
-      QRectF rect;
-      QMetaObject::invokeMethod(body, "positionToRectangle",
-                                Q_RETURN_ARG(QRectF, rect),
-                                Q_ARG(int, position));
-      return body->mapToScene(rect.center()).toPoint();
-    };
     // Find also selects a passage. It must not spawn the pointer actions.
     body->forceActiveFocus();
     eval("itemAtIndex(0).messageBody.select(0, 5)");
     QCOMPARE(body->property("selectedText").toString(), "First");
     QVERIFY(!find("selectionActions"));
-    const auto start = point(6);
-    const auto end = point(13);
+    const auto start = textPoint(body, 6);
+    const auto end = textPoint(body, 13);
     QVERIFY(end.x() > start.x());
     const auto drag = [&](QPoint from, QPoint to) {
       QTest::mousePress(&window, Qt::LeftButton, {}, from);
@@ -1707,8 +2009,10 @@ ChatTranscript {
           &window, Qt::LeftButton, {},
           button->mapToScene(button->boundingRect().center()).toPoint());
     };
-    click("copySelected");
-    QTRY_COMPARE(QGuiApplication::clipboard()->text(), "passage");
+    if (hasIsolatedClipboard()) {
+      click("copySelected");
+      QTRY_COMPARE(QGuiApplication::clipboard()->text(), "passage");
+    }
     QVERIFY(body->hasActiveFocus());
     QTest::keyClick(&window, Qt::Key_Escape);
     QTRY_VERIFY(!bar->isVisible());

@@ -41,6 +41,7 @@ ColumnLayout {
             glyph: "search"
             hint: qsTranslate("ChatFindBar", "Find in chat")
             visible: findBar.available
+            focusPolicy: Qt.TabFocus
             onClicked: findBar.open()
         }
         ActionButton {
