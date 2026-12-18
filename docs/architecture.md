@@ -18682,6 +18682,11 @@ When emitting a recovered logger alongside its caller, keep the format
 parameter pointer-typed even if the wrapper merely forwards it. Otherwise
 optimizing the call can turn a relocatable string into an integer literal
 from the original image.
+For an exact call with a single constant format, numeric conversions
+also constrain the opposite direction: an untyped word passed for
+`%lx` must not become a new string literal just because its value
+points at printable data. An intersected pointer mask alone cannot
+prove that at a join of formats.
 An independent cleanup call may follow a guarded consumer. Keep it
 after `va_end`, and reject a second use of the list address, including
 a low-word view. Check all incoming definitions of a guarded address or

@@ -8443,6 +8443,41 @@ TEST(X86LinuxKernelSource, FixedRegisterCallDoesNotConsumeTheSavedStackWord) {
   });
 }
 
+TEST(X86LinuxKernelSource,
+     KernelLogDistinguishesWordFromIdenticalStringAddress) {
+  // mov rdi,fmt; mov rsi,text; mov rdx,text; call log; ret
+  // Only the first occurrence is read as text. The other is a numeric
+  // snapshot of the link address, not the address of a new C literal.
+  auto I = linkedSiteImage(
+      Arch::X64,
+      {0x48, 0xc7, 0xc7, 0, 0, 0, 0, 0x48, 0xc7, 0xc6, 0, 0, 0,    0,
+       0x48, 0xc7, 0xc2, 0, 0, 0, 0, 0xe8, 1,    0,    0, 0, 0xc3, 0xc3},
+      ".rodata", 32);
+  auto *Code = I.Segments.front().Data.data();
+  llvm::support::endian::write32le(Code + 3, SiteTable);
+  llvm::support::endian::write32le(Code + 10, SiteTable + 16);
+  llvm::support::endian::write32le(Code + 17, SiteTable + 16);
+  I.Symbols.front().Size = 27;
+  I.addSymbol("vmcoreinfo_append_str", Entry + 27, 1, true).Origin =
+      NameOrigin::Stated;
+  I.Segments.back().Flags = SegmentFlags::Readable;
+  constexpr char Format[] = "%s=%lx";
+  constexpr char Value[] = "data";
+  auto Data = I.Segments.back().Data.begin();
+  std::copy_n(Format, sizeof(Format), Data);
+  std::copy_n(Value, sizeof(Value), Data + 16);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    const auto At = Text.rfind("vmcoreinfo_append_str(");
+    ASSERT_NE(At, llvm::StringRef::npos) << Text.str();
+    const auto Call = Text.substr(At).split(';').first;
+    EXPECT_EQ(Call.count("\"data\""), 1u) << Text.str();
+    EXPECT_TRUE(Call.contains("0x" + llvm::utohexstr(SiteTable + 16)))
+        << Text.str();
+    EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, StackFormatKeepsTheWholeArgumentList) {
   // One pointer and six conversions: the last is a stack argument.
   auto I = linkedSiteImage(Arch::X64,
