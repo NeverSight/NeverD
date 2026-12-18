@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>サイドチャット</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>プロジェクトを非表示 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>プロジェクトを表示 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>サイドバーの表示/非表示 · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Notes, scripts and reports appear here.</source>
         <translation>設定をコピー</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>利用可能なツール：%1</translation>
+        <source>Tools listed: %1</source>
+        <translation>一覧のツール数：%1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Notes, scripts and reports appear here.</source>
         <translation>ツールを取得できません。有効なソースと権限を確認してください。</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>ゲートウェイのみを確認しました。このクライアントからの一覧取得には未対応です。</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>ゲートウェイのみ確認しました。%1 で「neverd」を更新し、接続したまま再テストしてください。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>ゲートウェイのみ確認しました。この登録はツールセンターの管理外です。</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>この登録を使った接続から一覧の要求があり、現在も接続中です。クライアント側で一部のツールが除外される場合があります。</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>個人のプロファイルや拡張機能を読み込まずに、一時的な VS Code ウィンドウを開きます。</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

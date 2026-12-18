@@ -1044,6 +1044,14 @@ Revisión del análisis %3 · %4</translation>
         <translation>Chat lateral</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Ocultar proyectos · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Mostrar proyectos · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Mostrar u ocultar la barra lateral · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Copiar configuración</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>Herramientas disponibles: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>Herramientas enumeradas: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No se pudo consultar la pasarela. Revisa las fuentes activas y sus permisos.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>Solo se verificó la pasarela. No se ha integrado la consulta directa de este cliente.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Solo se verificó la pasarela. Actualice «neverd» en %1 y repita la prueba sin desconectarse.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Solo se verificó la pasarela. El centro de herramientas no gestiona este registro.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>Una conexión activa con este registro solicitó esta lista. El cliente puede filtrarla.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Abre una ventana temporal de VS Code sin su perfil ni sus extensiones.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

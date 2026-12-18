@@ -1989,21 +1989,32 @@ the workbench.
 - Use Microsoft `chrome-close` on the caption in Widgets and Quick, not two
   intersecting pen strokes. Keep the 16-unit source grid. In Quick size
   all four caption glyphs, including restore, to 14 logical pixels. Center
-  them inside the original hit area on both the main and settings windows.
+  them inside the same hit area on both the main and settings windows.
   Use `close` on compact Quick tabs and chips. Leave hover rose and
   resting ink to the caption roles. Do not color every Harness action like a
   workbench command. Use one quiet foreground and a clear selection, with a
   focus outline in high contrast. Name each upstream SVG in `ui/Codicons.js`
   and ship its CC BY notice with standalone packages.
-- Center the glyph, hover, press and keyboard ring together. In Quick,
-  inset the **background**, not the target. At the default size the title
-  layout stretches a 46 × 35 caption button to 46 × 54; painting that whole
-  area flooded the corner. Share a 24 × 24 face with a 5 px radius between
-  caption controls and icon tools, including Project files (34 × 34 target).
-  Center a lone icon in its layout cell, not just vertically. Keep the
-  labelled Goal wide enough for its text. Don't shrink list rows, chips,
-  Send or Jump to latest. Verify a press in the unpainted margin, contrast
-  outlines, the settings page, a larger UI font and mirrored layout.
+- Measure from the visible edge, excluding the restored window's shadow.
+  Keep the project brand, conversation title, tools and both pages' window
+  controls on one center line. In Quick start with a 36 px strip, not a
+  54 px strip with individually shifted icons. Grow it as a unit for larger
+  fonts. A 36 px caption target centers a 20 px face clear of the 8 px resize
+  band. Inset the **background**, not the hit area. Center the glyph, hover,
+  press and keyboard ring together. Keep 24 px faces for regular icon tools
+  such as Project files. Don't shrink list rows, chips, Send or Jump to latest.
+  Check dragging bare title space, edge resizing, both contrast themes and RTL.
+- Keep the projects switch in the same leading corner when its pane folds.
+  Hide the divider with the list. Preserve the resized width, disclosure
+  state, draft and the opposite pane. Check pointer and keyboard toggling
+  from a focused composer. Give the session priority when the full project
+  path won't fit, with the full title in a plain-text hover hint.
+- Check the smallest window with a saved wide project list and the largest
+  interface font. Search must stay on the conversation side of the grip.
+  Keep the rate, context meter and send controls together. If the input tools
+  and send group no longer fit side by side, move the whole send group to
+  the next line, not just its last button. Check both composers and keep
+  their text and keyboard actions available.
 - In model settings, put the API protocol beside the URL when there is
   room. Keep the context and per-response fields aligned and labelled.
   Selecting or typing a known ID must fill **both** from the CLI's table,

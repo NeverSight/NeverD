@@ -66,7 +66,8 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 - **OpenCode** 把准备好的工具清单交给临时的本地适配器，适配器只返回工具名。未取得名称时，改用 `mcp list` 确认连接。
 - **OMP（Oh My Pi）** 使用官方 MCP 模块。请确保 `PATH` 中有 `bun` 和 `omp`，且 `omp` 指向已安装的 `@oh-my-pi/pi-coding-agent` 包。只有独立可执行文件而没有模块时，仅显示网关结果。
 - **Gemini CLI** 使用 Node.js 和与 CLI 安装在一起的 `@google/gemini-cli-core`。缺少模块时，`mcp list` 只验证连接，不确认工具名。
-- **Kiro、VS Code、Windsurf 和 Claude Desktop** 仅验证网关。
+- **VS Code** 会打开临时窗口，使用独立的配置和扩展目录。Harness 只启动 `neverd`，读取 `vscode.lm.tools` 实际公布的工具名。需要兼容的桌面版（`PATH` 上的 `code` 或 macOS 默认位置的应用）。
+- **Kiro、Windsurf（Cascade）和 Claude Desktop**：在你平时使用的客户端里刷新 `neverd` 或重启客户端，保持连接后重新测试。对于工具中心注册的网关，Harness 会检查是否有仍在线的连接请求过与当前一致的 `tools/list`，VS Code 无法枚举时也会这样检查。无需读取或复制登录信息。这只能确认网关发出的清单，**不代表**客户端筛选或批准后的工具列表。没有匹配的连接时，仅显示网关结果。
 
 客户端验证不可用或失败时，界面会标明工具名来自网关。如果连接成功但列表为空，请检查外部访问授权后重测。实际会话仍受项目策略和客户端审批限制。
 

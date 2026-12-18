@@ -11,7 +11,8 @@ Item {
     implicitHeight: 16
     // Glyphs that point along the reading direction turn around in a
     // right-to-left layout.
-    readonly property bool directional: name === "chevron_right" || name === "forward" || name === "back" || name === "reuse"
+    readonly property bool directional: name === "chevron_right" || name === "forward" || name === "back"
+                                       || name === "reuse" || name === "subviews"
     transform: Scale {
         origin.x: icon.width / 2
         xScale: icon.directional && icon.LayoutMirroring.enabled ? -1 : 1

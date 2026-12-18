@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>사이드 채팅</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>프로젝트 숨기기 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>프로젝트 표시 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>사이드바 표시/숨기기 · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Notes, scripts and reports appear here.</source>
         <translation>구성 복사</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>사용 가능한 도구: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>목록에 표시된 도구: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Notes, scripts and reports appear here.</source>
         <translation>게이트웨이 도구를 가져오지 못했습니다. 활성 소스와 권한을 확인하세요.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>게이트웨이만 확인했습니다. 이 클라이언트는 직접 목록을 가져올 수 없습니다.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>게이트웨이만 확인했습니다. %1에서 ‘neverd’를 새로 고치고 연결을 유지한 채 다시 테스트하세요.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>게이트웨이만 확인했습니다. 도구 센터에서 관리하지 않는 등록입니다.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>이 등록을 사용하는 활성 연결이 목록을 요청했습니다. 클라이언트가 일부 도구를 제외할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>개인 프로필과 확장을 로드하지 않고 임시 VS Code 창을 엽니다.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

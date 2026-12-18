@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>Побочный чат</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Скрыть проекты · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Показать проекты · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Показать или скрыть боковую панель · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Копировать конфигурацию</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>Доступно инструментов: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>Инструментов в списке: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Notes, scripts and reports appear here.</source>
         <translation>Не удалось получить список шлюза. Проверьте включённые источники и права доступа.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>Проверен только шлюз. Прямое получение списка от клиента не поддерживается.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Проверен только шлюз. Обновите «neverd» в %1 и повторите проверку, не разрывая соединение.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Проверен только шлюз. Центр инструментов не управляет этой регистрацией.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>По активному соединению с этой регистрацией запрошен список. Клиент может отфильтровать часть инструментов.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Открывает временное окно VS Code без вашего профиля и расширений.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

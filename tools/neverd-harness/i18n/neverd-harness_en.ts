@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</translation>
         <translation>Side chat</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>Hide projects · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Show projects · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>Show or hide the sidebar · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>Copy configuration</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>Available tools: %1</translation>
+        <source>Tools listed: %1</source>
+        <translation>Tools listed: %1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Notes, scripts and reports appear here.</translation>
         <translation>Gateway discovery failed. Check the enabled sources and their permissions.</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>Gateway only. This client has no integrated tool listing.</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Gateway only. Tool Center does not manage this registration.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>An active connection using this registration requested this list. The client may filter it.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Opens a temporary VS Code window without your profile or extensions.</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

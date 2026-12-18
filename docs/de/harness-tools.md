@@ -66,7 +66,8 @@ Das Ergebnis zeigt, ob der Client, sein MCP-Modul oder nur das Gateway die Namen
 - **OpenCode** übergibt die Werkzeugdefinitionen an einen temporären lokalen Anbieter, der nur die Namen zurückgibt. Sind keine Namen verfügbar, prüft Harness die Verbindung mit `mcp list`.
 - **OMP (Oh My Pi)** nutzt das offizielle MCP-Modul. Dazu müssen `bun` und `omp` im `PATH` liegen und `omp` auf das installierte Paket `@oh-my-pi/pi-coding-agent` verweisen. Bei einer eigenständigen Binärdatei ohne Modul stammen die Ergebnisse nur vom Gateway.
 - **Gemini CLI** benötigt Node.js und das neben der CLI installierte Paket `@google/gemini-cli-core`. Ohne dieses Modul prüft `mcp list` nur die Verbindung.
-- **Kiro, VS Code, Windsurf und Claude Desktop** unterstützen nur die Gateway-Prüfung.
+- **VS Code** öffnet ein temporäres Fenster mit eigenem Profil und Erweiterungsverzeichnis. Harness startet nur `neverd` und liest die von `vscode.lm.tools` veröffentlichten Namen. Dafür ist eine kompatible Desktopversion nötig (`code` im `PATH` oder die App am Standardort unter macOS).
+- **Kiro, Windsurf (Cascade) und Claude Desktop**: Aktualisieren Sie `neverd` im gewohnten Client oder starten Sie den Client neu. Testen Sie bei bestehender Verbindung erneut. Bei Registrierungen aus dem Tool-Center prüft Harness, ob eine aktive Verbindung dieselbe Liste per `tools/list` angefordert hat. Das gilt auch als Ersatzprüfung für VS Code. Anmeldedaten werden weder gelesen noch kopiert. Bestätigt wird die vom Gateway gesendete Liste, **nicht** die Auswahl oder Freigabe des Clients. Ohne Treffer erscheint nur das Gateway-Ergebnis.
 
 Ist die Client-Prüfung nicht verfügbar oder schlägt sie fehl, kennzeichnet das Fenster die Ergebnisse des Gateways. Ist die Liste trotz erfolgreicher Verbindung leer, prüfen Sie den externen Zugriff und testen Sie erneut. Projektrichtlinien und Freigaben gelten in der eigentlichen Sitzung weiterhin.
 

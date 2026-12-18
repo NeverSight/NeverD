@@ -1044,6 +1044,14 @@ Analysis revision %3 · %4</source>
         <translation>侧边聊天</translation>
     </message>
     <message>
+        <source>Hide projects · %1</source>
+        <translation>收起项目栏 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>展开项目栏 · %1</translation>
+    </message>
+    <message>
         <source>Show or hide the sidebar · %1</source>
         <translation>显示或隐藏右侧面板 · %1</translation>
     </message>
@@ -3403,8 +3411,8 @@ Notes, scripts and reports appear here.</source>
         <translation>复制配置</translation>
     </message>
     <message>
-        <source>Available tools: %1</source>
-        <translation>可用工具：%1</translation>
+        <source>Tools listed: %1</source>
+        <translation>列出的工具：%1</translation>
     </message>
     <message>
         <source>Client not found on PATH. Showing gateway tools only.</source>
@@ -3431,8 +3439,20 @@ Notes, scripts and reports appear here.</source>
         <translation>无法获取网关工具。请检查已启用的来源和权限。</translation>
     </message>
     <message>
-        <source>Gateway only. This client has no integrated tool listing.</source>
-        <translation>仅验证了网关。暂不支持从该客户端直接读取工具列表。</translation>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>仅验证了网关。请在 %1 中刷新“neverd”，保持连接后重新测试。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>仅验证了网关。此注册项不由工具中心管理。</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>使用此注册项的连接已请求这份清单，且仍在线。客户端可能会过滤部分工具。</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>将打开临时 VS Code 窗口，不加载你的个人配置和扩展。</translation>
     </message>
     <message>
         <source>No tools listed. Check external access in Tool Center.</source>

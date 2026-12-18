@@ -64,7 +64,8 @@ The results distinguish names confirmed by a client or its MCP module from those
 - **OpenCode** passes its tool declarations to a temporary local provider that returns only names. If no names are available, Harness checks connectivity with `mcp list`.
 - **OMP (Oh My Pi)** uses the official MCP module. Both `bun` and `omp` must be on `PATH`, with `omp` pointing to the installed `@oh-my-pi/pi-coding-agent` package. A standalone binary without the module only gets gateway results.
 - **Gemini CLI** uses Node.js and `@google/gemini-cli-core` installed alongside the CLI. Without that module, `mcp list` checks the connection, not the names.
-- **Kiro, VS Code, Windsurf and Claude Desktop** use gateway discovery only.
+- **VS Code** opens a temporary window with a separate profile and extensions directory. Harness starts only `neverd` and reads the names published by `vscode.lm.tools`. The check needs a compatible desktop build (`code` on `PATH` or the standard macOS app).
+- **Kiro, Windsurf (Cascade) and Claude Desktop**: in the client you already use, refresh `neverd` or restart the client. Keep it connected and test again. For a Tool Center registration, Harness checks whether a live connection requested the same `tools/list`. This also works as a fallback for VS Code. No sign-in data is read or copied. This confirms the list sent by the gateway, **not** which tools the client kept or approved. Without a match, only gateway results are shown.
 
 If client discovery is unavailable or fails, the window labels the gateway results. If a successful test lists no tools, check external access and retest. Project policies and approvals still apply in real sessions.
 

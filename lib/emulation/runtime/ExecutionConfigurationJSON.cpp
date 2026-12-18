@@ -9,6 +9,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <limits>
+#include <optional>
 
 namespace neverd::emulation {
 namespace {
@@ -173,6 +174,22 @@ executionCapabilitiesJSON(const ExecutionConfiguration &Configuration,
   auto Resolved = resolveExecutionConfiguration(Configuration);
   if (!Resolved)
     return Resolved.takeError();
+  std::optional<ExecutionBackendProbe> Probe;
+  if (ProbeHost) {
+    auto Probed = probeExecutionBackend(Configuration);
+    if (!Probed)
+      return Probed.takeError();
+    Probe = std::move(*Probed);
+  }
+  // A probe that ran auto's Unicorn on a host without its hypervisor
+  // describes that backend: its configuration, capabilities and build.
+  if (Probe && Probe->Selected != Resolved->Configuration.Backend) {
+    auto Portable = portableFallback(Configuration, *Resolved);
+    if (!Portable)
+      return Portable.takeError();
+    Resolved = std::move(*Portable);
+    Resolved->SelectionReason = Probe->Reason;
+  }
   auto Build = queryExecutionBackendBuild(Resolved->Configuration.Backend,
                                           Resolved->Configuration.Architecture);
   if (!Build)
@@ -188,18 +205,12 @@ executionCapabilitiesJSON(const ExecutionConfiguration &Configuration,
            {field::Availability, backendAvailabilityName(Build->Availability)},
            {field::Reason, Build->Reason}}},
       {field::Host, nullptr}};
-  if (ProbeHost) {
-    auto Probe = probeExecutionBackend(Configuration);
-    if (!Probe)
-      return Probe.takeError();
-    // The backend the probe ran, which Auto moves to Unicorn on a host
-    // without its hypervisor.
+  if (Probe)
     Result[field::Host] = llvm::json::Object{
         {field::Availability, backendAvailabilityName(Probe->Availability)},
         {field::Reason, Probe->Reason},
         {field::Backend, executionBackendName(Probe->Selected)},
         {field::Scope, field::InitializationScope}};
-  }
   std::string Text;
   llvm::raw_string_ostream OS(Text);
   OS << llvm::json::Value(std::move(Result));

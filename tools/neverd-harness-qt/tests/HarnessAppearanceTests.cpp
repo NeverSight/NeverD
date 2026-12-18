@@ -23,6 +23,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -963,6 +964,9 @@ ChatComposer {
   }
 
   void projectSidebarCanBeResized() { checkMainWindow(WindowCheck::Resize); }
+  void compactCaptionAndProjectToggle() {
+    checkMainWindow(WindowCheck::Caption);
+  }
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
@@ -986,6 +990,7 @@ ChatComposer {
 private:
   enum class WindowCheck {
     Resize,
+    Caption,
     Commands,
     Export,
     Find,
@@ -1217,8 +1222,6 @@ private:
     context->setContextProperty("controller", &workspace);
     context->setContextProperty("windowFrame",
                                 QVariantMap{{"shadowMargin", 0},
-                                            {"titleHeight", 36},
-                                            {"buttonWidth", 42},
                                             {"maximized", false}});
     context->setContextProperty("startupError", QString{});
     context->setContextProperty("initialSidePanel",
@@ -1229,8 +1232,12 @@ private:
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *window = qobject_cast<QQuickWindow *>(root.get());
     QVERIFY(window);
-    window->resize(1280, 760);
+    // The first native screen notification can re-evaluate the desktop
+    // size bindings after show(). Keep the fixture's geometry in charge.
+    QVERIFY(QQmlProperty::write(window, "width", 1280));
+    QVERIFY(QQmlProperty::write(window, "height", 760));
     window->show();
+    window->requestActivate();
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
@@ -1389,6 +1396,77 @@ private:
       QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
       return;
     }
+    if (check == WindowCheck::Caption) {
+      const auto find = [window](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+      };
+      auto *toggle = find("projectSidebarToggle");
+      auto *close = find("windowControl-close");
+      auto *title = find("conversationTitle");
+      auto *editor = find("requestComposer");
+      QVERIFY(toggle && close && title && editor);
+      const QPoint corner(window->width() - 18, 18);
+      QTRY_COMPARE(center(close), corner);
+      QCOMPARE(center(toggle), QPoint(18, 18));
+      QCOMPARE(center(title).y(), corner.y());
+      const auto start = title->mapToScene({0, 0}).x();
+      editor->forceActiveFocus();
+      editor->setProperty("text", "Keep this draft");
+      QTest::mouseClick(window, Qt::LeftButton, {}, center(toggle));
+      QTRY_VERIFY(!find("projectSidebar") && !find("projectSidebarResize"));
+      QTRY_VERIFY(title->mapToScene({0, 0}).x() < start);
+      QVERIFY(title->mapToScene({0, 0}).x() >= toggle->width());
+      QCOMPARE(center(close), corner);
+      QVERIFY(window->property("sideOpen").toBool());
+      QVERIFY(editor->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(find("projectSidebar") && find("projectSidebarResize"));
+      QTRY_COMPARE(title->mapToScene({0, 0}).x(), start);
+      QVERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Keep this draft");
+      QVERIFY(window->property("sideOpen").toBool());
+      QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+      QTRY_VERIFY(find("settingsSearch"));
+      QTRY_VERIFY(find("windowControl-close") != close);
+      auto *settingsClose = find("windowControl-close");
+      QVERIFY(settingsClose);
+      QTRY_COMPARE(center(settingsClose), corner);
+      QVERIFY(!toggle->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("settingsSearch"));
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(!window->property("sideOpen").toBool());
+      window->resize(800, 560);
+      auto prefs = appearance.preferences();
+      prefs["sidebarWidth"] = 350;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      QTRY_COMPARE(title->property("text").toString(),
+                   QString("Before the fork"));
+      // Large UI text and a saved wide sidebar must not push Search into
+      // the projects column or Send beyond the composer.
+      prefs["interfacePx"] = 28;
+      prefs["sidebarWidth"] = 520;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      auto *sidebar = find("projectSidebar");
+      auto *send = find("requestSend");
+      QVERIFY(sidebar && send);
+      QTRY_VERIFY(sidebar->width() > 350);
+      QTRY_VERIFY(close->height() > 36);
+      QCOMPARE(center(close).y(), center(toggle).y());
+      const auto *tools = close->parentItem();
+      QVERIFY(tools->mapToScene({0, 0}).x() > sidebar->width());
+      const auto *actions = find("requestActions");
+      QVERIFY(actions);
+      QTRY_COMPARE(actions->width(), actions->parentItem()->width());
+      QTRY_VERIFY(actions->width() < 360);
+      QVERIFY(send->mapToItem(actions, {send->width(), 0}).x() <=
+              actions->width());
+      return;
+    }
     if (check == WindowCheck::Resize) {
       auto *grip = window->findChild<QQuickItem *>("projectSidebarResize");
       auto *sidebar = window->findChild<QQuickItem *>("projectSidebar");
@@ -1411,6 +1489,13 @@ private:
       QTRY_COMPARE(sidebar->width(), original + 50);
       HarnessAppearance reloaded(directory.path(), QFont("Sans Serif", 11));
       QCOMPARE(reloaded.preferences()["sidebarWidth"].toInt(), original + 50);
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(!sidebar->isVisible());
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(sidebar->isVisible());
+      QTRY_COMPARE(sidebar->width(), original + 50);
       drag(500);
       QTRY_VERIFY(sidebar->width() > original + 50);
       const auto wide = sidebar->width();
@@ -1693,9 +1778,8 @@ private slots:
 import QtQuick
 Row {
   WindowControl {
-    height: 54
     kind: "minimize"
-    frame: ({buttonWidth: 46, titleHeight: 35, shadowMargin: 10, maximized: false})
+    frame: ({shadowMargin: 10, maximized: false})
     appWindow: ({active: true})
   }
   ActionButton { glyph: "folder"; width: 34; height: 34 }
@@ -1713,9 +1797,7 @@ Row {
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto *caption = row->childItems().first();
     auto *tool = row->childItems().last();
-    QCOMPARE(caption->implicitWidth(), 46);
-    QCOMPARE(caption->implicitHeight(), 35);
-    QCOMPARE(caption->size(), QSizeF(46, 54));
+    QCOMPARE(caption->size(), QSizeF(36, 36));
     auto *content = caption->property("contentItem").value<QQuickItem *>();
     QVERIFY(content && !content->childItems().isEmpty());
     const auto *glyph = content->childItems().first();
@@ -1725,8 +1807,10 @@ Row {
       QCOMPARE(glyph->size(), QSizeF(14, 14));
     }
 
-    // A pointer outside the painted face still reaches the original button.
+    // Painting a smaller face must not shrink the QML pointer target.
     for (auto *button : {caption, tool}) {
+      const QSizeF expected =
+          button == caption ? QSizeF(20, 20) : QSizeF(24, 24);
       // The offscreen platform does not always advertise hover support.
       button->setProperty("hoverEnabled", true);
       auto *face = button->property("background").value<QQuickItem *>();
@@ -1734,7 +1818,7 @@ Row {
       const auto edge = button->mapToScene({2, 2}).toPoint();
       QTest::mouseMove(&window, edge);
       QTRY_VERIFY(button->property("hovered").toBool());
-      QCOMPARE(face->size(), QSizeF(24, 24));
+      QCOMPARE(face->size(), expected);
       QCOMPARE(face->mapToItem(button, face->boundingRect().center()),
                button->boundingRect().center());
       auto *body = button->property("contentItem").value<QQuickItem *>();
@@ -1744,7 +1828,7 @@ Row {
                button->boundingRect().center());
       QTest::mousePress(&window, Qt::LeftButton, {}, edge);
       QVERIFY(button->property("down").toBool());
-      QCOMPARE(face->size(), QSizeF(24, 24));
+      QCOMPARE(face->size(), expected);
       QTest::mouseRelease(&window, Qt::LeftButton, {}, {120, 70});
     }
     // A text command still needs its whole row.
@@ -3062,7 +3146,7 @@ ApplicationWindow {
         width: host.width
         height: host.height
         appWindow: host
-        frame: ({buttonWidth: 42, titleHeight: 36, shadowMargin: 10, maximized: false})
+        frame: ({shadowMargin: 10, maximized: false})
         backend: QtObject {
             property bool sharing: false
             property bool useMemory: true

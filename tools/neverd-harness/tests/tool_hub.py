@@ -121,9 +121,9 @@ def install_plugin(root, tools):
 
 
 @contextlib.contextmanager
-def gateway(program, home):
+def gateway(program, home, *, env=None):
     with subprocess.Popen(
-        [program, "gateway", "--stdio", "--data-dir", home],
+        [program, "gateway", "--stdio", "--data-dir", home], env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
     ) as process:
         def request(method, params=None, key=1, wait=True):

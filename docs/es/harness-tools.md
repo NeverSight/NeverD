@@ -66,7 +66,8 @@ El resultado indica si los nombres los confirmó el cliente, su módulo MCP o so
 - **OpenCode** envía las definiciones de herramientas a un proveedor local temporal que solo devuelve los nombres. Si no hay nombres disponibles, Harness comprueba la conexión con `mcp list`.
 - **OMP (Oh My Pi)** utiliza el módulo MCP oficial. Tanto `bun` como `omp` deben estar en `PATH`, y `omp` debe apuntar al paquete instalado `@oh-my-pi/pi-coding-agent`. Con un ejecutable independiente sin el módulo, solo se muestran resultados de la pasarela.
 - **Gemini CLI** usa Node.js y `@google/gemini-cli-core` instalado junto a la CLI. Sin este módulo, `mcp list` solo comprueba la conexión.
-- **Kiro, VS Code, Windsurf y Claude Desktop** solo permiten comprobar la pasarela.
+- **VS Code** abre una ventana temporal con un perfil y un directorio de extensiones independientes. Harness solo inicia `neverd` y lee los nombres publicados por `vscode.lm.tools`. Se necesita una versión de escritorio compatible (`code` en `PATH` o la aplicación en la ubicación predeterminada de macOS).
+- **Kiro, Windsurf (Cascade) y Claude Desktop**: actualice `neverd` en su cliente habitual o reinicie el cliente. Repita la prueba sin desconectarse. Para los registros del centro de herramientas, Harness comprueba si una conexión activa solicitó la misma lista mediante `tools/list`. Esta comprobación también sirve de alternativa para VS Code. No se leen ni copian datos de inicio de sesión. Se confirma la lista enviada por la pasarela, **no** qué herramientas ha filtrado o autorizado el cliente. Si no hay coincidencias, solo se muestra el resultado de la pasarela.
 
 Si no se puede consultar el cliente o la prueba falla, la ventana indica que los resultados proceden de la pasarela. Si la conexión funciona pero la lista está vacía, revisa el acceso externo y repite la prueba. Las políticas del proyecto y las aprobaciones siguen vigentes en las sesiones reales.
 

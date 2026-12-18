@@ -219,6 +219,7 @@ Dialog {
                 objectName: "test" + row.suffix
                 visible: !!row.info.testable
                 text: qsTr("Test connection")
+                hint: row.info.id === "vscode" ? qsTr("Opens a temporary VS Code window without your profile or extensions.") : text
                 onClicked: dialog.testClient(row.info)
             }
             ActionButton {
@@ -503,7 +504,10 @@ Dialog {
                     case "health": return dialog.testing.id === "gemini"
                         ? qsTr("Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.")
                         : qsTr("The client connected. Tool names are from the gateway.")
-                    case "gateway": return qsTr("Gateway only. This client has no integrated tool listing.")
+                    case "observed": return qsTr("An active connection using this registration requested this list. The client may filter it.")
+                    case "gateway": return dialog.testing.registration === "connected"
+                        ? qsTr("Gateway only. Refresh “neverd” in %1, keep it connected and test again.").arg(dialog.testing.title)
+                        : qsTr("Gateway only. Tool Center does not manage this registration.")
                     case "not-installed": return qsTr("Client not found on PATH. Showing gateway tools only.")
                     case "client-failed": return qsTr("Client verification failed. Showing gateway tools only.")
                     case "changed": return qsTr("Settings or tools changed. Refresh and test again.")
@@ -517,7 +521,7 @@ Dialog {
                 visible: dialog.probe.tools !== undefined && !["failed", "timeout", "changed"].includes(dialog.probe.scope)
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: dialog.discovered.length ? qsTr("Available tools: %1").arg(dialog.discovered.length)
+                text: dialog.discovered.length ? qsTr("Tools listed: %1").arg(dialog.discovered.length)
                                               : qsTr("No tools listed. Check external access in Tool Center.")
                 color: Theme.text
                 font.weight: Font.Medium

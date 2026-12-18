@@ -36,9 +36,11 @@ QtObject {
     // The hover and focus face is smaller than a desktop pointer target.
     readonly property int iconFaceSize: iconSize + 2 * spaceTiny
     readonly property int iconFaceRadius: 5
-    // The strip that carries the window's title and controls, the side list,
-    // and the column a conversation is read in.
-    readonly property int topBarHeight: Math.max(54, rowHeight + 14)
+    // Keep the painted caption clear of the frame's 8 px resize band. Grow
+    // the whole strip for larger fonts without moving just the glyphs.
+    readonly property int captionFaceSize: iconSize + spaceTiny
+    readonly property int captionButtonSize: captionFaceSize + 2 * spaceSmall
+    readonly property int topBarHeight: Math.max(captionButtonSize, 2 * Math.ceil(rowHeight / 2))
     readonly property int sidebarWidth: 268
     readonly property int sidebarNarrowWidth: 232
     readonly property int sidebarMinimumWidth: 200

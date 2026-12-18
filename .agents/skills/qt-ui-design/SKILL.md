@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.56"
+  version: "1.57"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check queued follow-ups in both panes. Move and edit by identity, keeping the draft and captured references separate."
+  changelog: "Align the Harness caption on both pages and check project folding without disturbing the active conversation."
 ---
 # Qt UI Design
 
@@ -51,6 +51,9 @@ a replacement. Shrink the window and repeat the check in a contrast theme.
 Queue two follow-ups, move the second up and edit it as the reply ends.
 Check the saved order, unchanged references and separate composer draft.
 Only an explicit resume should dispatch a paused queue.
+Measure the caption from the visible frame, not its shadow. Compare the
+control centers on the conversation and settings pages. Hide and restore
+projects with a draft focused, the other pane open and a long title.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

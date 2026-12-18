@@ -78,18 +78,24 @@ Surface {
             WindowDrag { anchors.fill: parent }
             RowLayout {
                 anchors.left: parent.left
-                anchors.leftMargin: Theme.spaceMedium + Theme.spaceTiny
+                anchors.leftMargin: Theme.captionButtonSize + Theme.spaceSmall
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spaceSmall
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.spaceSmall
                 Image {
                     source: "qrc:/harness/icons/brand.svg"
-                    sourceSize: Qt.size(24, 24)
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 24
+                    sourceSize: Qt.size(Theme.iconSize + Theme.spaceTiny, Theme.iconSize + Theme.spaceTiny)
                 }
                 Label {
+                    id: brandLabel
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText
-                    text: "NeverD Harness"
+                    horizontalAlignment: Text.AlignLeft
+                    TextMetrics { id: brand; text: "NeverD Harness"; font: brandLabel.font }
+                    text: brand.advanceWidth <= width ? brand.text : "Harness"
                     color: sidebar.windowActive ? Theme.text : Theme.secondary
                     font.pointSize: Theme.basePointSize
                     font.weight: Font.Medium
