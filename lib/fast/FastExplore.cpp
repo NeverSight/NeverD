@@ -1677,15 +1677,16 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // The listing can follow separately reached x86 streams. Every
     // fallthrough must land on a recorded start, including when several
     // instructions on one path lie inside a single instruction on another.
-    // A zero-length stop at an interior target owns no bytes. Leave
-    // its diagnostic on that edge without splitting the other instruction.
+    // A zero-length stop at an interior target owns no bytes. This also
+    // holds when the retry stopped before a call with unproved cleanup.
+    // Keep its diagnostic on that edge without splitting the other path.
     // For an interior target in another function, prefer stopping at the
     // shared boundary over absorbing the other function's instruction stream.
     if (Listing && Image.Arch == Arch::X86 &&
         Image.Format == BinaryFormat::COFF && A.Size &&
-        (B.Size ||
-         (B.Gap && B.Leaves == Transfer::Stop &&
-          !stopsBeforeStackUse(B.Address) && inEntryRange(B.Address))) &&
+        (B.Size || (B.Gap && B.Leaves == Transfer::Stop &&
+                    (InteriorStackStops || !stopsBeforeStackUse(B.Address)) &&
+                    inEntryRange(B.Address))) &&
         (!A.fallsThrough() || Function.indexOf(End) != UINT32_MAX) &&
         (!B.fallsThrough() ||
          Function.indexOf(B.Address + B.Size) != UINT32_MAX)) {

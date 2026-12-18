@@ -519,6 +519,56 @@ TEST(FastX86Windows, KeepsTheOtherStreamWhenAnInteriorStartDoesNotDecode) {
   EXPECT_NE(Walk.find("X 401000"), std::string::npos) << Walk;
 }
 
+TEST(FastX86Windows, KeepsALocalInstructionAroundAnInteriorStackStop) {
+  // JZ enters a MOV literal at CALL ECX / ADD ESP,2 / RET. The MOV
+  // itself falls through to ADD AL,BL / RET with an intact stack. The
+  // writable RET cannot be quoted to stand in for the disputed return.
+  auto Image = stackFixture(
+      {0x85, 0xc0, 0x74, 1, 0xb8, 0xff, 0xd1, 0x83, 0xc4, 2, 0xc3, 0xc3});
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_348"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("return "), std::string::npos) << Page.Text;
+  EXPECT_EQ(Page.Text.find("(*ecx)"), std::string::npos);
+  std::vector<va_t> Starts;
+  for (const auto &Position : Page.Instructions)
+    Starts.push_back(Position.first - Text);
+  EXPECT_EQ(Starts, (std::vector<va_t>{0, 2, 4, 9, 11}));
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("overlap"), std::string::npos);
+}
+
+TEST(FastX86Windows, KeepsTheOpaqueFloatingStreamBeforeAnInteriorCut) {
+  // The taken arm runs FXCH ST(1) and a short jump inside the MOV
+  // literal. The integer stream survives even with an opaque x87 bank.
+  const auto Image =
+      stackFixture({0x85, 0xc0, 0x74, 1, 0xb8, 0xd9, 0xc9, 0xeb, 0, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(
+      fast::fastDecompileFunctions(Image, {{Text, "nd_fixture_349"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Floating stack not modeled"), std::string::npos)
+      << Page.Text;
+  std::vector<va_t> Starts;
+  for (const auto &Position : Page.Instructions)
+    Starts.push_back(Position.first - Text);
+  EXPECT_EQ(Starts, (std::vector<va_t>{0, 2, 4, 5, 7, 9}));
+}
+
 TEST(FastX86Windows, KeepsAnUndecodableInteriorTargetInItsOwningRange) {
   // The local arm returns 7. The other jumps across a function entry,
   // into a branch to a truncated CALL inside another MOV immediate.

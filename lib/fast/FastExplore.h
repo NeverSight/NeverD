@@ -515,9 +515,11 @@ public:
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled, bool StopAtSharedBoundary = false,
-                  llvm::ArrayRef<va_t> Before = {}) {
+                  llvm::ArrayRef<va_t> Before = {},
+                  bool AllowInteriorStackStops = false) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
+    InteriorStackStops = AllowInteriorStackStops;
     StackStops.assign(Before.begin(), Before.end());
     ReachedSharedCode = false;
   }
@@ -592,6 +594,7 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
+  bool InteriorStackStops = false;
   /// Boundaries to stop at before executing the disputed instruction.
   llvm::SmallVector<va_t, 2> StackStops;
   bool stopsBeforeStackUse(va_t Address) const;

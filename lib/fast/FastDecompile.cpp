@@ -743,7 +743,10 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
     CutReturn |= FailedReturn != ReturnStackFailure::None;
     StackCutPoints.push_back(Before);
     Reasons.push_back(std::move(Function.Refusal));
-    Explorer.setListing(true, CutShared, StackCutPoints);
+    // An interior cut on an x87 failure would preempt the opaque retry
+    // that can retain the rest of the overlapping instruction stream.
+    Explorer.setListing(true, CutShared, StackCutPoints,
+                        /*AllowInteriorStackStops=*/IntegerStack);
     if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure))
       continue;
     if (!Function.Gaps.contains(Before) || !HasIndependentWork())
