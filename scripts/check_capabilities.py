@@ -193,6 +193,8 @@ class ExecutedTestResult:
     errors: int
     disabled: int
     skipped: int
+    # Skips never enter runtime_names, even when the host cannot run a lane.
+    skipped_cases: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1794,7 +1796,7 @@ def parse_gtest_xml_result(output: str) -> ExecutedTestResult:
         raise ValueError("GoogleTest XML has no valid skipped count")
 
     runtime_names: set[str] = set()
-    skipped_cases = 0
+    skipped_cases: list[tuple[str, str]] = []
     suite_skipped = 0
     for testsuite in document.iter("testsuite"):
         value = testsuite.get("skipped", "0")
@@ -1808,8 +1810,24 @@ def parse_gtest_xml_result(output: str) -> ExecutedTestResult:
             raise ValueError("GoogleTest XML has invalid testsuite skipped count")
         suite_skipped += count
     for testcase in document.iter("testcase"):
-        if testcase.find("skipped") is not None or testcase.get("result") == "skipped":
-            skipped_cases += 1
+        skip = testcase.find("skipped")
+        if skip is not None or testcase.get("result") == "skipped":
+            name = ""
+            reason = ""
+            if (
+                skip is not None
+                and testcase.get("status") == "run"
+                and testcase.get("result") == "skipped"
+                and testcase.get("classname")
+                and testcase.get("name")
+            ):
+                name = f"{testcase.get('classname')}.{testcase.get('name')}"
+                # GoogleTest prepends the source location on a separate line.
+                # SCOPED_TRACE adds a separate diagnostic after the reason.
+                message = skip.get("message", "").replace("\r\n", "\n")
+                reason = message.partition("\n")[2].partition("\nGoogle Test trace:\n")[0].strip()
+            skipped_cases.append((name, reason))
+            continue
         if testcase.get("status") != "run" or testcase.get("result") != "completed":
             continue
         suite = testcase.get("classname")
@@ -1823,7 +1841,8 @@ def parse_gtest_xml_result(output: str) -> ExecutedTestResult:
         failures=counters["failures"],
         errors=counters["errors"],
         disabled=counters["disabled"],
-        skipped=max(skipped, suite_skipped, skipped_cases),
+        skipped=max(skipped, suite_skipped, len(skipped_cases)),
+        skipped_cases=tuple(skipped_cases),
     )
 
 
@@ -2393,6 +2412,88 @@ def build_configured_evidence(
     return []
 
 
+# These optional lanes depend on the runner. An independently audited CTest
+# skip must also name the very same instance and give the very same reason.
+# Missing tools, input errors and unexpected skips remain hard failures.
+_HOST_SKIP_REASONS = {
+    "backend requires a different host platform",
+    "hardware execution requires matching host and guest ISA",
+    "requested execution backend is unavailable on this host",
+    "HVF is not available on this host",
+    "the XRSTOR oracle requires an x64 host",
+    "the bit-string host oracle requires x64",
+    "the independent x64 instruction oracle requires an x64 host",
+    "the string transfer host oracle requires x64",
+}
+_TARGET_SKIP_REASONS = {
+    "NeverDUnpackExecutionTests": {
+        "backend unavailable on this host",
+        "fewer than two backends are available on this host",
+        "the mutated import call is an x86-64 shape",
+    },
+    "NeverDWindowsProcessTests": {"x64 stack return slot"},
+    "NeverDX86LegacySourceTests": {
+        "NEVERD_TEST_NEVERC is required for this compiler lane",
+    },
+}
+
+
+def _verified_host_skips(
+    outcomes: dict[str, Any], inventory: dict[str, list[dict[str, Any]]]
+) -> set[tuple[str, str, str]]:
+    """Index optional CTest instances, never whole parameterized suites."""
+    profile = {
+        "darwin": "macos-patch",
+        "linux": "linux-semantic",
+        "windows": "windows-focused",
+    }.get(current_test_platform())
+    if (
+        not isinstance(outcomes, dict)
+        or outcomes.get("schema") != 1
+        or outcomes.get("ok") is not True
+        or not profile
+        or outcomes.get("profile") != profile
+        or outcomes.get("ctest_exit_status") != 0
+        or not isinstance(outcomes.get("tests"), list)
+    ):
+        raise ValueError("expected a successful CTest audit for this host")
+    verified = set()
+    for row in outcomes["tests"]:
+        if not isinstance(row, dict) or row.get("outcome") != "skipped":
+            continue
+        if (
+            row.get("required") is not False
+            or not isinstance(row.get("name"), str)
+            or not isinstance(row.get("labels"), list)
+        ):
+            continue
+        entries = inventory.get(row["name"], [])
+        if len(entries) != 1 or not isinstance(row.get("output"), str):
+            continue
+        entry = entries[0]
+        filters = _ctest_gtest_filters(entry)
+        if len(filters) != 1:
+            continue
+        output = row["output"].replace("\r\n", "\n")
+        reason = output.partition(": Skipped\n")[2].partition("\n")[0].strip()
+        if f"[  SKIPPED ] {filters[0]} " not in output:
+            continue
+        for target in _ctest_labels(entry):
+            if target not in row["labels"]:
+                continue
+            if (
+                reason in _HOST_SKIP_REASONS
+                or reason in _TARGET_SKIP_REASONS.get(target, ())
+                or (
+                    profile != "linux-semantic"
+                    and target in {"NeverDDriverEmulationTests", "NeverDNativeDriverTests"}
+                    and reason == "original driver fixture is unavailable"
+                )
+            ):
+                verified.add((target, filters[0], reason))
+    return verified
+
+
 def _gtest_evidence_command(
     artifact: Path, base_arguments: tuple[str, ...], filters: list[str], xml_path: Path
 ) -> tuple[str, ...]:
@@ -2422,6 +2523,7 @@ def audit_configured_evidence(
     build_config: str | None = None,
     manifest_path: Path | None = None,
     ctest_inventory_path: Path | None = None,
+    ctest_outcomes_path: Path | None = None,
 ) -> list[str]:
     """Execute active evidence against one fresh configured build snapshot."""
 
@@ -2508,6 +2610,22 @@ def audit_configured_evidence(
         for label in _ctest_labels(entry):
             ctest_by_label.setdefault(label, []).append(entry)
 
+    host_skips: set[tuple[str, str, str]] = set()
+    if ctest_outcomes_path is not None:
+        outcomes = ctest_outcomes_path.resolve(strict=False)
+        if not outcomes.is_relative_to(build_directory):
+            return ["build audit: CTest outcomes are outside the configured build"]
+        try:
+            host_skips = _verified_host_skips(
+                json.loads(_read_utf8_with_limit(
+                    outcomes, limit=CTEST_INVENTORY_OUTPUT_LIMIT,
+                    description="CTest outcomes",
+                )),
+                ctest_by_name,
+            )
+        except (OSError, ValueError) as error:
+            return [f"build audit: invalid CTest outcomes: {error}"]
+
     current_platform = current_test_platform()
     gtest_groups: dict[
         tuple[str, Path, TestExecutionContext, tuple[str, ...]],
@@ -2517,6 +2635,9 @@ def audit_configured_evidence(
         tuple[str, str, tuple[str, ...], TestExecutionContext],
         dict[str, set[str]],
     ] = {}
+    # Parse each CTest command once per target. A single parameterized
+    # driver target can have thousands of instances and hundreds of claims.
+    runtime_index: dict[str, dict[str, list[dict[str, Any]]]] = {}
     freshness_checked: set[tuple[str, Path]] = set()
     for label, test in _iter_manifest_evidence(document):
         platforms = test.get("platforms")
@@ -2609,19 +2730,22 @@ def audit_configured_evidence(
                 f"{label}: configured target {target_name} has no built artifact"
             )
             continue
-        runtime_entries: list[dict[str, Any]] = []
-        for entry in matching_ctest:
-            entry_command = entry.get("command")
-            if not isinstance(entry_command, list) or not all(
-                isinstance(argument, str) for argument in entry_command
-            ):
-                continue
-            runtime_filters = _ctest_gtest_filters(entry)
-            if any(
-                fnmatch.fnmatchcase(runtime_filter, test_filter)
-                for runtime_filter in runtime_filters
-            ):
-                runtime_entries.append(entry)
+        if target_name not in runtime_index:
+            by_filter: dict[str, list[dict[str, Any]]] = {}
+            for entry in matching_ctest:
+                for pattern in _ctest_gtest_filters(entry):
+                    by_filter.setdefault(pattern, []).append(entry)
+            runtime_index[target_name] = by_filter
+        by_filter = runtime_index[target_name]
+        if any(ch in test_filter for ch in "*?["):
+            runtime_entries = [
+                entry
+                for pattern, entries in by_filter.items()
+                if fnmatch.fnmatchcase(pattern, test_filter)
+                for entry in entries
+            ]
+        else:
+            runtime_entries = by_filter.get(test_filter, [])
         if not runtime_entries:
             diagnostics.append(
                 f"{label}: CTest inventory has no runtime test matching "
@@ -2777,21 +2901,31 @@ def audit_configured_evidence(
                 diagnostics.append(
                     f"build audit: {target_name} evidence executed zero tests"
                 )
-            if result.failures or result.errors or result.disabled or result.skipped:
+            unavailable = {
+                name
+                for name, reason in result.skipped_cases
+                if name in selected_inventory and (target_name, name, reason) in host_skips
+            }
+            if unavailable:
+                print(f"capability evidence unavailable on this host: {target_name}: "
+                      f"{len(unavailable)} independently confirmed optional skips")
+            if (result.failures or result.errors or result.disabled
+                    or result.skipped != len(unavailable)):
                 diagnostics.append(
                     f"build audit: {target_name} evidence was not a clean pass "
                     f"(failures={result.failures}, errors={result.errors}, "
                     f"disabled={result.disabled}, skipped={result.skipped})"
                 )
-            if len(result.runtime_names) != result.tests:
+            accounted = result.runtime_names | unavailable
+            if len(accounted) != result.tests or accounted != selected_inventory:
                 diagnostics.append(
                     f"build audit: {target_name} did not identify every executed "
-                    f"test ({len(result.runtime_names)} names for {result.tests} tests)"
+                    f"test ({len(accounted)} names for {result.tests} tests)"
                 )
             for test_filter, labels in claims.items():
                 if not any(
                     fnmatch.fnmatchcase(name, test_filter)
-                    for name in result.runtime_names
+                    for name in accounted
                 ):
                     for label in sorted(labels):
                         diagnostics.append(
@@ -3512,7 +3646,13 @@ def main(argv: list[str] | None = None, *, root: Path = REPO_ROOT) -> int:
         type=Path,
         help="reuse a saved CTest JSON inventory from inside the build directory",
     )
+    parser.add_argument(
+        "--ctest-outcomes", type=Path,
+        help="corroborate optional host skips with the audited CTest profile",
+    )
     arguments = parser.parse_args(argv)
+    if arguments.ctest_outcomes is not None and arguments.ctest_inventory is None:
+        parser.error("--ctest-outcomes requires --ctest-inventory")
 
     if arguments.ctest_inventory is not None and arguments.build_dir is None:
         parser.error("--ctest-inventory requires --build-dir")
@@ -3540,6 +3680,7 @@ def main(argv: list[str] | None = None, *, root: Path = REPO_ROOT) -> int:
                 build_config=arguments.build_config,
                 manifest_path=arguments.manifest.resolve(strict=False),
                 ctest_inventory_path=arguments.ctest_inventory,
+                ctest_outcomes_path=arguments.ctest_outcomes,
             )
         )
     if diagnostics:

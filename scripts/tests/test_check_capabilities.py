@@ -2367,9 +2367,19 @@ int main(int argc, char **argv) {
   FILE *result = fopen(xml, "w");
   if (result == NULL)
     return 3;
+  FILE *force_skip = fopen("force-host-skip", "r");
   FILE *force_large = fopen("force-large-xml", "r");
   FILE *force_zero = fopen("force-zero", "r");
-  if (force_large != NULL) {
+  if (force_skip != NULL) {
+    fclose(force_skip);
+    fputs("<testsuites tests=\"1\" failures=\"0\" disabled=\"0\" errors=\"0\">"
+          "<testsuite name=\"Suite\" tests=\"1\" skipped=\"1\">"
+          "<testcase name=\"Exists\" classname=\"Suite\" status=\"run\" "
+          "result=\"skipped\"><skipped message=\"file.cpp:7&#xA;"
+          "backend requires a different host platform&#xA;Google Test trace:&#xA;"
+          "file.cpp:2: case one\"/></testcase>"
+          "</testsuite></testsuites>", result);
+  } else if (force_large != NULL) {
     fclose(force_large);
     for (int index = 0; index < 2048; ++index)
       fputc('x', result);
@@ -2447,6 +2457,39 @@ int main(int argc, char **argv) {
             )
 
             self.assertEqual(diagnostics, [])
+
+            (build / "force-host-skip").touch()
+            diagnostics = capabilities.audit_configured_evidence(
+                document, root, build, build_config="Release"
+            )
+            self.assertTrue(any("skipped=1" in item for item in diagnostics))
+            outcomes = build / "outcomes.json"
+            reason = "backend requires a different host platform"
+            profile = {
+                "darwin": "macos-patch",
+                "linux": "linux-semantic",
+                "windows": "windows-focused",
+            }[capabilities.current_test_platform()]
+            for observed in ("hardware execution requires matching host and guest ISA", reason):
+                outcomes.write_text(json.dumps({
+                    "schema": 1, "ok": True, "ctest_exit_status": 0, "profile": profile,
+                    "tests": [{
+                        "name": "Suite.Exists", "labels": ["FakeTests"],
+                        "outcome": "skipped", "required": False,
+                        "output": f"file.cpp:7: Skipped\n{observed}\n\n[  SKIPPED ] Suite.Exists (0 ms)\n",
+                    }],
+                }), encoding="utf-8")
+                with redirect_stdout(io.StringIO()) as evidence:
+                    diagnostics = capabilities.audit_configured_evidence(
+                        document, root, build, build_config="Release",
+                        ctest_outcomes_path=outcomes,
+                    )
+                if observed == reason:
+                    self.assertEqual(diagnostics, [])
+                    self.assertIn("unavailable on this host", evidence.getvalue())
+                else:
+                    self.assertTrue(any("skipped=1" in item for item in diagnostics))
+            (build / "force-host-skip").unlink()
 
             (build / "force-zero").touch()
             diagnostics = capabilities.audit_configured_evidence(
@@ -3070,6 +3113,53 @@ int main(int argc, char **argv) {
         self.assertEqual(result.disabled, 1)
         self.assertEqual(result.skipped, 1)
         self.assertEqual(result.runtime_names, frozenset())
+
+    def test_optional_skips_require_two_matching_observations(self) -> None:
+        target = "NeverDThreadPointerTests"
+        name = "Transports/State.Registers/2"
+        reason = "backend requires a different host platform"
+        entry = {
+            "command": ["binary", f"--gtest_filter={name}"],
+            "properties": [{"name": "LABELS", "value": [target]}],
+        }
+        inventory = {"instance": [entry]}
+        record = {
+            "outcome": "skipped",
+            "name": "instance",
+            "labels": [target],
+            "required": False,
+            "output": f"path.cpp:7: Skipped\n{reason}\n\n[  SKIPPED ] {name} (0 ms)\n",
+        }
+        profile = {
+            "schema": 1,
+            "ok": True,
+            "ctest_exit_status": 0,
+            "profile": "linux-semantic",
+            "tests": [record],
+        }
+        with mock.patch.object(capabilities, "current_test_platform", return_value="linux"):
+            matches = capabilities._verified_host_skips(profile, inventory)
+            self.assertEqual(matches, {(target, name, reason)})
+            for overrides in (
+                {"required": True}, {"outcome": "not_run"}, {"labels": ["Other"]},
+                {"output": record["output"].replace(reason, "failed to initialize")},
+                {"output": record["output"].replace(name, "other")},
+            ):
+                self.assertFalse(capabilities._verified_host_skips(
+                    {**profile, "tests": [{**record, **overrides}]}, inventory
+                ))
+            with self.assertRaises(ValueError):
+                capabilities._verified_host_skips({**profile, "ok": False}, inventory)
+        result = capabilities.parse_gtest_xml_result(
+            '<testsuites tests="1" disabled="0" failures="0" errors="0">'
+            '<testsuite name="Transports/State" skipped="1"><testcase '
+            'name="Registers/2" classname="Transports/State" status="run" '
+            f'result="skipped"><skipped message="path.cpp:7&#xA;{reason}"/>'
+            '</testcase></testsuite></testsuites>'
+        )
+        self.assertFalse(result.runtime_names)
+        self.assertEqual(result.skipped_cases, ((name, reason),))
+        self.assertNotIn((target, name, "different reason"), matches)
 
     def test_python_unittest_parser_requires_normal_success(self) -> None:
         result = capabilities.parse_python_unittest_result(
