@@ -31,6 +31,9 @@ BUILD_OUTPUT_LIMIT = 64 * 1024 * 1024
 CTEST_INVENTORY_OUTPUT_LIMIT = 512 * 1024 * 1024
 CTEST_INVENTORY_TIMEOUT = 10 * 60
 GTEST_XML_OUTPUT_LIMIT = EVIDENCE_OUTPUT_LIMIT
+# Keep space in the Windows command line for the artifact, base arguments
+# and output path. Large manifest groups can exceed 46,000 ASCII characters.
+GTEST_INLINE_FILTER_LIMIT = 16 * 1024
 CMAKE_GTEST_SKIP_PATTERNS = frozenset(
     {r"\[  SKIPPED \]", r"\\[  SKIPPED \\]"}
 )
@@ -2147,6 +2150,17 @@ def _ctest_gtest_execution_key(
     return (artifact, context, command.base_arguments), None
 
 
+def _gtest_selection_argument(joined_filter: str, flagfile: Path) -> str:
+    """Replay the same filter once even when it exceeds the host command line."""
+    if any(ch in joined_filter for ch in ("\n", "\r", "\0")):
+        raise ValueError("invalid character in GoogleTest selection")
+    argument = f"--gtest_filter={joined_filter}"
+    if len(argument) <= GTEST_INLINE_FILTER_LIMIT:
+        return argument
+    flagfile.write_bytes((argument + "\n").encode("utf-8"))
+    return f"--gtest_flagfile={flagfile}"
+
+
 def _execution_environment(context: TestExecutionContext) -> dict[str, str]:
     environment = dict(os.environ)
     environment.update(context.environment)
@@ -2836,11 +2850,17 @@ def audit_configured_evidence(
                         )
 
             xml_path = temporary / f"gtest-{group_index}.xml"
-            joined_filter = ":".join(sorted(claims))
+            try:
+                selection = _gtest_selection_argument(
+                    ":".join(sorted(claims)), xml_path.with_suffix(".flags")
+                )
+            except (OSError, ValueError) as error:
+                diagnostics.append(f"build audit: cannot select {target_name}: {error}")
+                continue
             run_command = (
                 str(artifact),
                 *base_arguments,
-                f"--gtest_filter={joined_filter}",
+                selection,
                 "--gtest_color=no",
                 "--gtest_repeat=1",
                 "--gtest_shuffle=0",
