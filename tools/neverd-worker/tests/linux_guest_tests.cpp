@@ -169,6 +169,9 @@ int main() {
          "libraries carry a status independent of the host");
   expect(Options.at("linux_files").at("stdin_hex") == "6869",
          "the input is the standard input pipe");
+  expect(Options.at("linux_files").at("working_directory") ==
+             kGuestWorkingDirectory,
+         "relative names resolve from the root");
   expect(Options.at("linux_files").at("stream_metadata").size() == 3,
          "the three standard streams are pipes");
   const auto &Signals = Options.at("linux_signals");

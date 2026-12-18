@@ -75,6 +75,9 @@ inline constexpr char kGuestNodeName[] = "localhost";
 inline constexpr char kGuestKernelRelease[] = "6.12.0";
 inline constexpr char kGuestKernelVersion[] = "#1 SMP PREEMPT_DYNAMIC";
 inline constexpr char kGuestDomainName[] = "(none)";
+// The working directory a guest starts in, from which its relative names
+// resolve.
+inline constexpr char kGuestWorkingDirectory[] = "/";
 
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.

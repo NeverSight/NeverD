@@ -5,8 +5,9 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Declares the environment `printf input | guest` gives a Linux guest: its
-/// standard streams are pipes, stdin holding the input and then end of file;
+/// Declares the environment `printf input | guest` gives a Linux guest run
+/// from /: its standard streams are pipes, stdin holding the input and then
+/// end of file;
 /// its signals have their default dispositions; the kernel has no rseq, as
 /// one built without CONFIG_RSEQ, and a fixed identity instead of the host's. A
 /// dynamically linked program runs its own interpreter over its own libraries,
@@ -273,6 +274,7 @@ void declareLinuxGuest(Json &Options,
               {{field::StreamInput, pipe(kGuestPipeFirstInode)},
                {field::StreamOutput, pipe(kGuestPipeFirstInode + 1)},
                {field::StreamError, pipe(kGuestPipeFirstInode + 2)}}}};
+  Files[field::LinuxWorkingDirectory] = kGuestWorkingDirectory;
   if (InputHex)
     Files[field::StandardInput] = *InputHex;
   Options[field::LinuxFiles] = std::move(Files);
