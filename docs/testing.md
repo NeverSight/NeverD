@@ -24719,6 +24719,10 @@ unaligned scan took for a frame setup. `AnInt3ByteInsideAnInstructionIsNoPadding
 runs the loader's padding scan over a loop whose `jne` displacement is 0xcc:
 the entry falls into the start guessed after it, which it owns, while the start
 guessed after real padding past the entry's return stays an entry.
+`FunctionAdmission.AnEntrysStraightLineCodeOwnsAGuessInItsOperand` gives a
+named x64 leaf a first instruction with 0xcc in its displacement and a
+computed jump after it: the guess after that byte is dropped, though no walk
+of the leaf's code can rule on it.
 `CallbacksPushedPastTheReturnAreFunctions` pushes a constructor and a
 destructor that sit right after the pushing function's return, with no call,
 prologue or padding to mark them, and recovers both as functions; a catch

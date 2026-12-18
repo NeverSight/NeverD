@@ -362,6 +362,37 @@ TEST(FunctionAdmission, ALeaOfATableAfterItsRoutineTakesData) {
   EXPECT_FALSE(llvm::is_contained(Low->CodeRefTargets, Primary + 0x20));
 }
 
+TEST(FunctionAdmission, AnEntrysStraightLineCodeOwnsAGuessInItsOperand) {
+  // A named leaf begins `movss xmm0, [rip+X]`, whose displacement starts
+  // with 0xcc, and goes on through `jmp rax`: no walk of its code can rule
+  // out another instruction stream. The padding scan reads the 0xcc byte as
+  // padding and the next one as a prologue, and `xor eax, eax; ret` decodes
+  // from there. The leaf's first instruction, which nothing before it can
+  // decode differently, runs across that byte, so it begins no function.
+  constexpr va_t Primary = 0x140001000;
+  constexpr va_t Leaf = Primary + 0x10;
+  constexpr va_t Guess = Leaf + 5;
+  std::vector<uint8_t> Code{0xc3}; // ret
+  Code.resize(0x10, 0xcc);
+  // movss xmm0, [rip-0x3c3fce34]; jmp rax
+  Code.insert(Code.end(), {0xf3, 0x0f, 0x10, 0x05, 0xcc, 0x31, 0xc0, 0xc3, 0xff,
+                           0xe0, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc});
+  BinaryImage Img = makeCodeFixture(Primary, Code);
+  Img.Entry = Primary;
+  Img.Symbols.push_back(Symbol::makeFunc(Primary));
+  Img.Symbols.push_back(Symbol::makeFunc(Leaf));
+  Symbol Padding = Symbol::makeFunc(Guess);
+  Padding.IsBoundaryGuess = true;
+  Img.Symbols.push_back(Padding);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto Functions = FuncDetector().detect(Img, Dec);
+  EXPECT_TRUE(
+      llvm::any_of(Functions, [&](const auto &F) { return F.first == Leaf; }));
+  EXPECT_FALSE(
+      llvm::any_of(Functions, [&](const auto &F) { return F.first == Guess; }));
+}
+
 TEST(FunctionAdmission, UnwindlessEntriesStillRequireCompleteDecoding) {
   constexpr va_t Primary = 0x140001000;
   constexpr va_t Broken = Primary + 0x10;

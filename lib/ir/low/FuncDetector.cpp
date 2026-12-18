@@ -1067,6 +1067,45 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       }
     }
 
+    // A padding scan takes any `int3` byte for padding, even one inside an
+    // instruction: `movss xmm0, [rip+X]` can hold one in its displacement. The
+    // byte after such a byte starts no function when the straight-line
+    // decode of the entry before it, which other evidence names, runs across
+    // it within the probe that verifies an entry (kMaxVerifyInsns). Nothing
+    // before those instructions decodes them differently, so a computed jump
+    // later in that entry, which keeps rejectX86InteriorEntries from ruling
+    // on its code, does not stand in the way.
+    std::vector<va_t> EvidencedStarts;
+    if (!X64BoundaryGuesses.empty())
+      for (va_t Start : ExplicitFunctionStarts)
+        if (!X64BoundaryGuesses.count(Start))
+          EvidencedStarts.push_back(Start);
+    auto InsideEvidencedInstruction = [&](Decoder &Probe, va_t A) {
+      const auto Next =
+          std::lower_bound(EvidencedStarts.begin(), EvidencedStarts.end(), A);
+      if (Next == EvidencedStarts.begin())
+        return false;
+      va_t Cur = *std::prev(Next);
+      const Segment *Seg = Img.getSegmentFor(Cur);
+      if (!Seg || !Seg->contains(A))
+        return false;
+      for (int Step = 0; Step < limits::kMaxVerifyInsns && Cur < A; ++Step) {
+        const size_t Off = static_cast<size_t>(Cur - Seg->VA);
+        if (Off >= Seg->Data.size())
+          return false;
+        DecodedInsn DI;
+        const int Size = Probe.decodeOneLight(Seg->Data.data() + Off,
+                                              Seg->Data.size() - Off, Cur, DI);
+        if (Size <= 0 || !DI.Raw)
+          return false;
+        if (A - Cur < static_cast<va_t>(Size))
+          return true;
+        if (Probe.isFunctionTerminator(DI))
+          return false;
+        Cur += static_cast<va_t>(Size);
+      }
+      return false;
+    };
     // The trial decode dominates only when the scan produced many untrusted
     // candidates; each check is independent and reads only the immutable image,
     // so spread that subset across worker threads with per-thread decoders.  A
@@ -1082,22 +1121,24 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
           !CodePointerTargets.count(Addr) &&
           !(Img.Format == BinaryFormat::COFF &&
             IndependentEntries.count(Addr) && !UntypedCOFFExports.count(Addr));
-      Keep[I] =
-          Preverified.contains(Addr) ||
-                  verifyFunctionDecode(
-                      Img, LocalDec, Addr,
-                      UntypedCOFFExports.count(Addr) != 0 ||
-                          UnsymbolizedX86Entries.count(Addr) != 0 ||
-                          IsX86LinkedCallOrRelocTarget(Addr) ||
-                          CodePointerTargets.count(Addr) != 0 ||
-                          MarkedEntries.count(Addr) != 0 ||
-                          (!IsX64LinkedCodeAddresses &&
-                           CodeNamedTargets.count(Addr) != 0),
-                      ARMUnwindCandidates.count(Addr) || ReferenceOnly, Names,
-                      X64BoundaryGuesses.count(Addr) != 0 &&
-                          !CodeNamedTargets.count(Addr))
-              ? 1
-              : 0;
+      const bool PaddingOnly =
+          X64BoundaryGuesses.count(Addr) != 0 && !CodeNamedTargets.count(Addr);
+      Keep[I] = Preverified.contains(Addr) ||
+                        (!(PaddingOnly &&
+                           InsideEvidencedInstruction(LocalDec, Addr)) &&
+                         verifyFunctionDecode(
+                             Img, LocalDec, Addr,
+                             UntypedCOFFExports.count(Addr) != 0 ||
+                                 UnsymbolizedX86Entries.count(Addr) != 0 ||
+                                 IsX86LinkedCallOrRelocTarget(Addr) ||
+                                 CodePointerTargets.count(Addr) != 0 ||
+                                 MarkedEntries.count(Addr) != 0 ||
+                                 (!IsX64LinkedCodeAddresses &&
+                                  CodeNamedTargets.count(Addr) != 0),
+                             ARMUnwindCandidates.count(Addr) || ReferenceOnly,
+                             Names, PaddingOnly))
+                    ? 1
+                    : 0;
     };
     if (NeedVerify.size() < limits::kMinParallelVerify) {
       // Most targets classify the initial linear probe from the instruction id

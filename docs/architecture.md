@@ -16323,10 +16323,15 @@ since the jump may be a tail call, and so does a frame prologue right after a
 call that may not return. An int3 byte inside an instruction, a `jne` whose
 displacement is 0xcc or `mov eax, [ebp-34h]`, reads as padding to the loader;
 the descent decodes that instruction whole and falls into the guess, while
-real padding stops it at the int3. Off the 16-byte grid the scan takes only
-the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC or 55 89 E5): a
-byte 0x55 followed by any move opcode starts no function inside an
-instruction. Code no function reaches is not rechecked this way, so the
+real padding stops it at the int3. A computed jump in the owner's code keeps
+that walk from ruling on it, as another instruction stream may begin there.
+The straight-line instructions an x64 entry with other evidence begins with
+still own a padding guess they run across, as `movss xmm0, [rip+X]` holds an
+int3 byte in its displacement: nothing before them decodes them differently
+(`FuncDetector`, within `kMaxVerifyInsns` instructions). Off the 16-byte grid
+the scan takes only the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC
+or 55 89 E5): a byte 0x55 followed by any move opcode starts no function inside
+an instruction. Code no function reaches is not rechecked this way, so the
 padding scan itself takes no byte 0x40-0x4F after an int3 in a 32-bit image
 (`isPrologueAt`): those are REX prefixes only in 64-bit code, and IA-32 decodes
 them as INC/DEC, as in the operand of `mov [0x4048cc], eax`.
