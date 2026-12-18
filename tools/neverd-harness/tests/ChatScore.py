@@ -111,12 +111,23 @@ def scoreboard(rows):
     groups = defaultdict(lambda: defaultdict(dict))
     overall = defaultdict(lambda: defaultdict(dict))
     unsupported = []
+    unavailable = set()
+    identities = set()
     for row in rows:
         validate(row)
+        axes = STRATA + PROFILE[2:] if row["track"] == "matched" else STRATA
+        budget_known = all(type(row.get(k)) is int for k in PROFILE[3:6]) and isinstance(row.get("effort"), str)
+        if budget_known:
+            identity = tuple(row[k] for k in (*STRATA, *PROFILE, "case"))
+            if identity in identities:
+                raise ValueError(f"duplicate trial: {row['case']}")
+            identities.add(identity)
         if row.get("unsupported") is True:
             unsupported.append({k: row[k] for k in (*STRATA, *PROFILE[:3], "case")})
+            coverage_axes = axes if budget_known else STRATA
+            unavailable.add(tuple((k, row[k]) for k in coverage_axes))
+            unavailable.add(tuple((k, row[k]) for k in coverage_axes if k not in ("language", "cache", "length")))
             continue
-        axes = STRATA + PROFILE[2:] if row["track"] == "matched" else STRATA
         group = tuple((k, row[k]) for k in axes)
         settings = tuple((k, row[k]) for k in PROFILE)
         cells = groups[group][settings]
@@ -128,16 +139,18 @@ def scoreboard(rows):
         overall[model][settings][trial] = row
     if not groups and not unsupported:
         raise ValueError("no trials")
-    return {"boards": panels(groups), "overall": panels(overall), "unsupported": unsupported}
+    return {"boards": panels(groups, unavailable), "overall": panels(overall, unavailable), "unsupported": unsupported}
 
 
-def panels(groups):
+def panels(groups, unavailable):
     result = []
     for group, products in sorted(groups.items()):
         # Never reward a missing hard case. Unequal panels get descriptive
         # results only; failures in the input stay in the denominator.
         panel = {tuple(sorted(cases)) for cases in products.values()}
-        comparable = len(products) > 1 and len(panel) == 1
+        coarse_group = tuple((k, v) for k, v in group if k in STRATA)
+        complete = group not in unavailable and coarse_group not in unavailable
+        comparable = complete and len(products) > 1 and len(panel) == 1
         board = []
         for settings, cases in sorted(products.items()):
             board.append({**dict(settings), **measure(list(cases.values()))})

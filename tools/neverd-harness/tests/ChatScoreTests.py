@@ -145,6 +145,28 @@ class Scores(unittest.TestCase):
         self.assertEqual(len(b["boards"]), 4)
         self.assertEqual(b["overall"][0]["rows"][0]["qualified"]["n"], 4)
 
+    def test_unsupported_case_prevents_full_scope_ranking(self):
+        unsupported = trial(case="hard", unsupported=True)
+        for key in score.PROFILE[3:]:
+            del unsupported[key]
+        for track in ("matched", "defaults"):
+            with self.subTest(track=track):
+                got = score.scoreboard([
+                    trial(case="easy", track=track),
+                    trial(case="easy", product="two", track=track),
+                    dict(unsupported, track=track),
+                ])
+                self.assertFalse(got["boards"][0]["comparable"])
+                self.assertFalse(got["overall"][0]["comparable"])
+                self.assertEqual([x["case"] for x in got["unsupported"]], ["hard"])
+
+    def test_duplicate_support_claim_rejected_for_exact_profile(self):
+        supported = trial()
+        unsupported = dict(supported, unsupported=True)
+        for rows in ([supported, unsupported], [unsupported, supported]):
+            with self.assertRaisesRegex(ValueError, "duplicate trial"):
+                score.scoreboard(rows)
+
     def test_bad_input(self):
         for rows in (
             [trial(), trial()],
