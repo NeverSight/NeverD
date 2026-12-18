@@ -1445,6 +1445,10 @@ def check_legacy_bug(neverd, folder):
     unit = [neverd, "decompile", str(path), "--loader=binary", "--processor=aarch64",
             f"--load-base={base:#x}"]
     cmd = [*unit, f"--func={base + entry:#x}", "-o", str(output)]
+    # Discovery can discard a provisional boundary when its body stops
+    # decoding. Give the census the same explicit entry as the single view.
+    census = [*unit, f"--load-entry={base + entry:#x}", "--check-all"]
+    subprocess.run(census, check=True)
     for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
         subprocess.run([*cmd, *route], check=True)
         source = output.read_text()
@@ -1463,7 +1467,7 @@ def check_legacy_bug(neverd, folder):
         assert "Partial pseudocode" in partial, partial
         assert f"{failure}; effects unknown" in partial, partial
         assert "__builtin_unreachable()" not in partial, partial
-        for strict in ([*cmd, "--llvm"], [*unit, "--check-all"]):
+        for strict in ([*cmd, "--llvm"], census):
             result = subprocess.run(strict, capture_output=True, text=True)
             assert result.returncode and failure in result.stderr, result
 
