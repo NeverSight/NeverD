@@ -1672,10 +1672,11 @@ TEST(PipelineOutcome, HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress) {
   Segment Data;
   Data.Name = ".rodata";
   Data.VA = Address;
-  // Unsized data this long bounds no object C could declare for the address.
+  // Unsized data this long bounds no object C could declare for the address:
+  // its bytes run past any initializer C is given (zeros would need none).
   Data.Size = Data.FileSz = ::neverd::limits::kMaxSingleGlobalEmbedLen + 1;
   Data.Flags = SegmentFlags::Readable;
-  Data.Data.assign(Data.Size, 0);
+  Data.Data.assign(Data.Size, 0x5A);
   Image.Segments.push_back(std::move(Data));
   std::vector<HighFunc> Functions = {
       convertedIdentity(sourceFunction(0x1200, "unaffected")),
@@ -1725,43 +1726,67 @@ TEST(PipelineOutcome, HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress) {
 TEST(PipelineOutcome, HighCDeclaresStorageTheImageHoldsNoBytesOf) {
   // An uninitialized section holds no bytes, which are zero: C declares
   // the stretch without an initializer, so one longer than any object C
-  // could be given bytes for still backs the address.
+  // could be given bytes for still backs the address.  The PE loader
+  // zero-fills a section's uninitialized tail into its bytes: an
+  // initializer still stops at the last nonzero byte, and only those bytes
+  // count against the bound.
   constexpr va_t Address = 0x100000;
   constexpr uint64_t Length = ::neverd::limits::kMaxSingleGlobalEmbedLen + 1;
-  BinaryImage Image;
-  Image.Arch = Arch::X64;
-  Image.Bits = Bitness::Bits64;
-  Image.Format = BinaryFormat::ELF;
-  Segment Zero;
-  Zero.Name = ".bss";
-  Zero.VA = Address;
-  Zero.Size = Length;
-  Zero.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
-  Image.Segments.push_back(std::move(Zero));
-  std::vector<HighFunc> Functions = {
-      convertedIdentity(sourceFunction(0x1300, "keeps_address"))};
-  HighStmt Return;
-  Return.Kind = StmtKind::Return;
-  Return.RetVal =
-      HighExpr::makeConst(Address, 8, ConstantAddressProvenance::DataAddress);
-  Functions.back().ReturnType = NdType::makeInt(8, false);
-  Functions.back().Body = {Return};
-  const std::map<va_t, std::string> Names = {{Address, "zero_storage"}};
-  CEmitterOptions Options;
-  Options.EmitIncludes = false;
-  Options.TheArch = Arch::X64;
-  Options.StructuredExceptionSyntax = false;
-  Options.Image = &Image;
-  Options.UserNames = &Names;
-  std::vector<CEmitterOptions::RefusedDefinition> Refused;
-  Options.RefusedDefinitions = &Refused;
-  std::string Source;
-  llvm::raw_string_ostream OS(Source);
-  ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
-  EXPECT_TRUE(Refused.empty()) << Source;
-  EXPECT_NE(Source.find("keeps_address(void) {"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("[" + std::to_string(Length) + "];"), std::string::npos)
-      << Source;
+  enum class Shape { NoBytes, ZeroFilledTail, NonzeroPastTheBound };
+  for (const Shape Each :
+       {Shape::NoBytes, Shape::ZeroFilledTail, Shape::NonzeroPastTheBound}) {
+    SCOPED_TRACE(static_cast<int>(Each));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Segment Zero;
+    Zero.Name = ".bss";
+    Zero.VA = Address;
+    Zero.Size = Length;
+    Zero.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    if (Each != Shape::NoBytes) {
+      Zero.Name = ".data";
+      Zero.FileSz = 4;
+      Zero.Data.assign(Length, 0);
+      std::fill_n(Zero.Data.begin(), Zero.FileSz, 0x5A);
+      if (Each == Shape::NonzeroPastTheBound)
+        Zero.Data.back() = 0x5A;
+    }
+    Image.Segments.push_back(std::move(Zero));
+    std::vector<HighFunc> Functions = {
+        convertedIdentity(sourceFunction(0x1300, "keeps_address"))};
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal =
+        HighExpr::makeConst(Address, 8, ConstantAddressProvenance::DataAddress);
+    Functions.back().ReturnType = NdType::makeInt(8, false);
+    Functions.back().Body = {Return};
+    const std::map<va_t, std::string> Names = {{Address, "zero_storage"}};
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.TheArch = Arch::X64;
+    Options.StructuredExceptionSyntax = false;
+    Options.Image = &Image;
+    Options.UserNames = &Names;
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    Options.RefusedDefinitions = &Refused;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+    if (Each == Shape::NonzeroPastTheBound) {
+      EXPECT_FALSE(Refused.empty()) << Source;
+      continue;
+    }
+    EXPECT_TRUE(Refused.empty()) << Source;
+    EXPECT_NE(Source.find("keeps_address(void) {"), std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("[" + std::to_string(Length) + "]"),
+              std::string::npos)
+        << Source;
+    if (Each == Shape::ZeroFilledTail)
+      EXPECT_NE(Source.find("ZZZZ"), std::string::npos) << Source;
+  }
 }
 
 TEST(PipelineOutcome, HighCImageViewPreservesStorageIdentityAcrossAliases) {
@@ -1784,7 +1809,9 @@ TEST(PipelineOutcome, HighCImageViewPreservesStorageIdentityAcrossAliases) {
       Data.VA = Address;
       Data.Size = Data.FileSz = limits::kMaxSingleGlobalEmbedLen + 1;
       Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
-      Data.Data.resize(Data.Size);
+      // Bytes past any object C could be given them for: zeros would need
+      // no initializer at all.
+      Data.Data.assign(Data.Size, 0x5A);
       Image.Segments.push_back(std::move(Data));
       HighFunc Function =
           convertedIdentity(sourceFunction(0x1200, "write_alias"));

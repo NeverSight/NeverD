@@ -2364,8 +2364,8 @@ public:
   /// table a compiler emits under an assembler-local label), cut at the data
   /// symbols around \p Addr, which begin objects even when unsized.
   std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
-  /// The end of the bytes the image holds in [\p Begin, \p End): past it
-  /// every byte reads as zero.  \p Begin when the image holds none.
+  /// The end of the nonzero bytes the image holds in [\p Begin, \p End):
+  /// past it every byte reads as zero.  \p Begin when it holds none.
   va_t imageBytesEnd(va_t Begin, va_t End) const;
   /// The image's data objects, read by collectImageObjects(): those the
   /// emitter prepared for the image when it did (SharedDataObjects), else the

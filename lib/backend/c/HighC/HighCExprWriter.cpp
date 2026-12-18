@@ -10895,11 +10895,11 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
-  // Bytes the image does not hold are zero, for which C writes no
-  // initializer: a stretch of them costs nothing to declare, however long.
+  // C writes an initializer only up to the last nonzero byte: the bound
+  // is on those bytes, however long the zeros after them.
   if (Begin > Addr || End <= Addr ||
       (End - Begin > limits::kMaxSingleGlobalEmbedLen &&
-       imageBytesEnd(Begin, End) != Begin))
+       imageBytesEnd(Begin, End) - Begin > limits::kMaxSingleGlobalEmbedLen))
     return std::nullopt;
   return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
 }
@@ -10909,11 +10909,25 @@ va_t HighCWriter::imageBytesEnd(va_t Begin, va_t End) const {
   if (!Opts.Image)
     return Held;
   for (const Segment &Seg : Opts.Image->Segments) {
-    // What readVA reads: the bytes the segment holds.
+    // What readVA reads: the bytes the segment holds.  A loader zero-fills
+    // a section's uninitialized tail into them, as the PE loader does, and
+    // a zero byte needs no initializer either: the end is past the last
+    // nonzero byte.
     const uint64_t Bytes = Seg.Data.size();
     if (!Bytes || Seg.VA >= End || Seg.VA + Bytes <= Begin)
       continue;
-    Held = std::max(Held, std::min<va_t>(End, Seg.VA + Bytes));
+    // Only a nonzero byte past the end found so far moves it.
+    const va_t From = std::max({Begin, Seg.VA, Held});
+    const va_t To = std::min<va_t>(End, Seg.VA + Bytes);
+    if (To <= From)
+      continue;
+    const auto First = Seg.Data.begin() + (From - Seg.VA);
+    const auto Last = Seg.Data.begin() + (To - Seg.VA);
+    const auto Nonzero = std::find_if(std::make_reverse_iterator(Last),
+                                      std::make_reverse_iterator(First),
+                                      [](uint8_t Byte) { return Byte != 0; });
+    if (Nonzero.base() != First)
+      Held = Seg.VA + (Nonzero.base() - Seg.Data.begin());
   }
   return Held;
 }

@@ -11893,10 +11893,11 @@ TEST_F(SessionCAPITest, ImageViewKeepsUnknownStorageOutOfStandaloneC) {
   for (unsigned I = 0; I < 4; ++I)
     Code += static_cast<char>(Delta >> (8 * I));
   Code += '\xc3';
+  // Its bytes run past any initializer C is given (zeros would need none).
   const auto Path =
       write("image-view.elf",
             makeDataELF(
-                std::string(neverd::limits::kMaxSingleGlobalEmbedLen + 1, '\0'),
+                std::string(neverd::limits::kMaxSingleGlobalEmbedLen + 1, 'Z'),
                 Code, /*Writable=*/true));
   for (bool ViewFirst : {false, true}) {
     ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
