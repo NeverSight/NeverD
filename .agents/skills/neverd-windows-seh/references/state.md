@@ -3,6 +3,26 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## LLVM C single-function views of Win32 xcpt4 (2026-12-18)
+
+In the six no-GS x86 xcpt4 views of the nested cleanup, the source
+registration lowering counts 41 protected calls. The IR check counts 47
+because it includes six invokes on the nested cleanup paths. The native
+rewrite still fails its contract. Increasing the recorded count alone
+changed all six outputs in a trial. Keep the native check strict until the
+complete lowering and its unwind behavior have independent evidence.
+
+`26997ad270` distinguishes a read-only contract refusal from a failure
+after a transform. Only the former can pass the verified input and its
+source observations to the transactional fallback without re-emission.
+`db58233dee` releases the clone map after rebinding the source handles,
+retaining it through any diagnostics that identify omitted definitions.
+
+The optimized and raw sweeps of the 384 images matched all 1,536 files
+from `0dc4bb9725` byte for byte, including the 48 guarded uses in each
+mode. The 457 HighC application bodies still match the second Windows run
+below. This comparison reuses that run's execution records.
+
 ## HighC Win32 application runs (2026-12-18)
 
 [All 300 comparisons](https://github.com/gmh5225/test_mac_intel/actions/runs/50261897882)
