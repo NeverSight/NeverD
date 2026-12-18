@@ -58,9 +58,9 @@ struct X86LinuxCall {
   // putuser.S has two entry points. Only the checked entry uses BX.
   enum class Store : uint8_t { None, Checked, Unchecked };
   Store UserStore = Store::None;
-  // A weak implementation can forward the argument in the result
-  // register without a machine read. Bind the definition as well.
-  bool MayForwardInput = false;
+  // Bind even a nonvoid definition when the reads alone cannot
+  // describe its inputs (weak hooks and stack-passed records).
+  bool BindDefinition = false;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of

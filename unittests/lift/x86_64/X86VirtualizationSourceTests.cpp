@@ -3410,8 +3410,9 @@ TEST(X86LinuxKernelSource, PerformanceCounterUsesTargetHeaderSpelling) {
 
 TEST(X86LinuxKernelSource,
      IntegerVaListNeedsEverySavedRegisterAndBothPointers) {
-  for (unsigned Variant : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
+  for (unsigned Variant : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
     SCOPED_TRACE(Variant);
+    const bool Terminal = Variant == 8;
     // Integer-only SysV va_start. Save all unnamed GPRs, write gp_offset,
     // overflow_arg_area (entry+8) and reg_save_area, and call vprintk.
     // The controls shift one spill or the incoming-stack cursor by a word.
@@ -3490,7 +3491,7 @@ TEST(X86LinuxKernelSource,
       ASSERT_EQ(*GP, 0xc7);
       std::rotate(GP, GP + 7, Code.end() - 7);
     }
-    if (Variant >= 6) {
+    if (!Terminal && Variant >= 6) {
       // A second, independent call follows the list consumer. It
       // cannot receive the list as another argument.
       Code[Code.size() - 6] += Variant == 6 ? 7 : 8;
@@ -3500,7 +3501,7 @@ TEST(X86LinuxKernelSource,
         Code.insert(Code.end() - 2, {0x48, 0x89, 0xe7}); // mov rdi, rsp
       Code.insert(Code.end() - 2, {0xe8, 5, 0, 0, 0});
     }
-    if (Variant >= 4) {
+    if (!Terminal && Variant >= 4) {
       // Bypass initialization and the consumer together when a field
       // of the named argument disables logging. Both arms share LEAVE.
       const size_t AfterSpills = 8 + 5 * 5;
@@ -3514,16 +3515,35 @@ TEST(X86LinuxKernelSource,
                     {0x80, 0x7f, 1, 0, 0x74, 5, 0xba, 1, 0, 0, 0});
       }
     }
+    if (Terminal) {
+      // The final consumer never returns. There is no va_end or
+      // synthetic fallthrough after the call.
+      // Use an actual format literal: no inferred trailing operand
+      // may expose the address of the private register save area.
+      Code.insert(Code.end() - 7, {0xbf, 0, 0, 0, 0}); // mov edi, fmt
+      llvm::support::endian::write32le(Code.data() + Code.size() - 11,
+                                       Entry + 0x1000);
+      Code[Code.size() - 6] = 0;
+      Code.resize(Code.size() - 2);
+    }
     const size_t Wrapper = Code.size();
     Code.insert(Code.end(), {0x8b, 0x06, 0xc3});
     auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
     I.Symbols.front().Origin = NameOrigin::Stated;
-    I.Symbols.front().Name = "_printk";
+    I.Symbols.front().Name = Terminal ? "panic_show_mem" : "_printk";
     I.Symbols.front().Size = Wrapper;
     I.Symbols.push_back(Symbol::makeFunc(Entry + Wrapper, 3));
-    I.Symbols.back().Name = "vprintk";
+    I.Symbols.back().Name = Terminal ? "panic" : "vprintk";
     I.Symbols.back().Origin = NameOrigin::Stated;
-    if (Variant >= 6) {
+    if (Terminal) {
+      Segment RO;
+      RO.VA = Entry + 0x1000;
+      RO.Flags = SegmentFlags::Readable;
+      RO.Data = {'%', 'p', 0};
+      RO.Size = RO.FileSz = RO.Data.size();
+      I.Segments.push_back(std::move(RO));
+    }
+    if (!Terminal && Variant >= 6) {
       auto &Text = I.Segments.front();
       Text.Data.insert(Text.Data.end(), {0x89, 0xf8, 0xc3});
       Text.Size = Text.FileSz = Text.Data.size();
@@ -3541,10 +3561,10 @@ TEST(X86LinuxKernelSource,
       EXPECT_TRUE(F.IsVariadic);
       EXPECT_TRUE(C.contains(", ...)")) << C.str();
       EXPECT_EQ(C.count("__builtin_va_start("), 1u) << C.str();
-      EXPECT_EQ(C.count("__builtin_va_end("), 1u) << C.str();
+      EXPECT_EQ(C.count("__builtin_va_end("), Terminal ? 0u : 1u) << C.str();
       if (Variant == 6)
         EXPECT_LT(C.find("__builtin_va_end("), C.rfind("release_input("));
-      if (Variant >= 4) {
+      if (!Terminal && Variant >= 4) {
         EXPECT_LT(C.find("if ("), C.find("__builtin_va_start(")) << C.str();
         EXPECT_LT(C.find("__builtin_va_start("), C.find("__builtin_va_end("));
       }
@@ -4470,8 +4490,8 @@ TEST(X86LinuxKernelSource, TimeResultKeepsI386HighWord) {
 }
 
 TEST(X86LinuxKernelSource, I386SinglePointerPairUsesProvenPhysicalWidth) {
-  for (const char *Name :
-       {"__sock_gen_cookie", "__percpu_counter_sum", "resource_alignment"}) {
+  for (const char *Name : {"__sock_gen_cookie", "__percpu_counter_sum",
+                           "__delayacct_blkio_ticks", "resource_alignment"}) {
     SCOPED_TRACE(Name);
     // call helper; mov eax,edx; ret. The low half is dead here.
     auto I = image(
@@ -4665,6 +4685,193 @@ TEST(X86LinuxKernelSource, I386PCIIdentityStillTakesADevice) {
           EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
         },
         Extra);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PairResourceCallsRequireWidePhysicalStorage) {
+  for (const char *Name :
+       {"pci_iov_resource_size", "pci_sriov_resource_alignment",
+        "pcibios_iov_resource_alignment", "pcibios_window_alignment",
+        "pcibios_default_alignment"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xe8, 3, 0, 0, 0, 0x89, 0xd0, 0xc3, 0xb8, 1, 0, 0, 0, 0x31,
+                    0xd2, 0xc3});
+    I.Symbols.front().Size = 8;
+    I.addSymbol(Name, Entry + 8, 8, true).Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    auto &Phys = I.addSymbol("phys_initrd_start", Entry + 64, 4, false);
+    Phys.Origin = NameOrigin::Stated;
+    EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 8));
+    Phys.Size = 8;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(F.Blocks[CI.BlockId].Ops[CI.OpIdx].Output.Size, 8u);
+      EXPECT_EQ(CI.Args.size(),
+                llvm::StringRef(Name) == "pcibios_default_alignment" ? 0u : 2u);
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+    I.Symbols[1].Name = "pci_cardbus_resource_alignment";
+    EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 8));
+  }
+}
+
+TEST(X86LinuxKernelSource,
+     StackedAllocatorDescriptorDoesNotConsumeMoreRegisters) {
+  // The three-pointer descriptor is passed by value, not in RSI:RCX.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x6a, 3,    0x6a, 2,    0x6a, 1,  0xe8, 5,    0,
+                  0,    0,    0x48, 0x83, 0xc4, 24, 0xc3, 0x48, 0x8b,
+                  0x44, 0x24, 16,   0x48, 0x89, 7,  0xc3});
+  I.Symbols.front().Size = 16;
+  I.addSymbol("ZSTD_customFree", Entry + 16, 9, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    // A single HighC selection does not need module call summaries.
+    const MedOp *Call = nullptr;
+    for (const auto &Block : F.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL) {
+          ASSERT_EQ(Call, nullptr);
+          Call = &Op;
+        }
+    ASSERT_NE(Call, nullptr) << C.str();
+    EXPECT_EQ(Call->Output.Size, 0u);
+    ASSERT_TRUE(Call->IntegerCallSignature);
+    const auto &Args = Call->IntegerCallSignature->Parameters;
+    ASSERT_EQ(Args.size(), 4u);
+    EXPECT_EQ(Args.front().Register, x86reg::RDI);
+    for (unsigned N = 1; N < Args.size(); ++N) {
+      EXPECT_EQ(Args[N].Kind, SourceABICarrierKind::Stack);
+      EXPECT_EQ(Args[N].StackOffset, N * 8);
+      EXPECT_EQ(Args[N].Bytes, 8u);
+    }
+    EXPECT_TRUE(C.contains("ZSTD_customFree(")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+  // Select the definition too. Reading just the middle member must
+  // neither delete the unused members nor introduce RSI through R9.
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains("arg3")) << C.str();
+        EXPECT_FALSE(C.contains("arg4")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      },
+      Entry + 16);
+  I.BytePatchRanges.emplace_back(Entry + 16, 1);
+  EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 16));
+  I.BytePatchRanges.clear();
+  for (const char *Name :
+       {"ZSTD_customMalloc", "ZSTD_customCalloc", "ZSTD_createDDict_advanced",
+        "ZSTD_createDCtx_advanced", "ZSTD_createDStream_advanced"}) {
+    I.Symbols[1].Name = Name;
+    SCOPED_TRACE(Name);
+    auto Contracts = x86LinuxCalls(I);
+    auto It = Contracts->Direct.find(Entry + 16);
+    ASSERT_NE(It, Contracts->Direct.end());
+    const auto &ABI = It->second;
+    EXPECT_EQ(ABI.Result, x86reg::RAX);
+    EXPECT_EQ(ABI.ResultBytes, 8u);
+    const auto &Args = ABI.Arguments.Parameters;
+    unsigned Prefix = llvm::StringRef(Name).starts_with("ZSTD_custom") ? 1u
+                      : llvm::StringRef(Name) == "ZSTD_createDDict_advanced"
+                          ? 4u
+                          : 0u;
+    ASSERT_EQ(Args.size(), Prefix + 3);
+    for (unsigned N = 0; N < 3; ++N) {
+      EXPECT_EQ(Args[N + Prefix].Kind, SourceABICarrierKind::Stack);
+      EXPECT_EQ(Args[N + Prefix].StackOffset, 8 * (N + 1));
+    }
+    EXPECT_FALSE(x86LinuxVoidParameters(Name, Arch::X64));
+  }
+}
+
+TEST(X86LinuxKernelSource, I386WholeRecordsKeepTheirRegisterPrefix) {
+  // Reserve an outgoing area and copy a complete by-value record (or
+  // two). Read the arguments from that area after REP, not from ECX.
+  for (const char *Name : {"tnum_in", "tnum_strn", "tnum_sbin"}) {
+    SCOPED_TRACE(Name);
+    const bool Pair = llvm::StringRef(Name) == "tnum_in";
+    const uint8_t Words = Pair ? 8 : 4;
+    const uint8_t Size = Words * 4;
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x83, 0xec, Size, 0x89, 0xe7, 0x89, 0xc6, 0xb9, Words, 0,
+                    0,    0,    0xf3, 0xa5, 0xe8, 4,    0,    0,    0,     0x83,
+                    0xc4, Size, 0xc3, 0x8b, 0x44, 0x24, 4,    0xc3});
+    I.Symbols.front().Size = 23;
+    I.addSymbol(Name, Entry + 23, 5, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
+          const auto &Args = Op.IntegerCallSignature->Parameters;
+          const unsigned Prefix = Pair ? 0 : 2;
+          ASSERT_EQ(Args.size(), Prefix + Words);
+          EXPECT_FALSE(C.contains("void " + std::string(Name) + "("))
+              << C.str();
+          if (!Pair) {
+            EXPECT_EQ(Args[0].Register, x86reg::RAX);
+            EXPECT_EQ(Args[1].Register, x86reg::RDX);
+          }
+          for (unsigned N = 0; N < Words; ++N) {
+            EXPECT_EQ(Args[Prefix + N].Kind, SourceABICarrierKind::Stack);
+            EXPECT_EQ(Args[Prefix + N].StackOffset, 4 * (N + 1));
+          }
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Entry + 23);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PairToSequenceWriterUsesTheStack) {
+  for (const char *Name : {"seq_put_decimal_ll", "seq_put_decimal_ull",
+                           "seq_put_hex_ll", "seq_put_decimal_ull_width"}) {
+    SCOPED_TRACE(Name);
+    const bool Width = llvm::StringRef(Name) == "seq_put_hex_ll" ||
+                       llvm::StringRef(Name).ends_with("_width");
+    // call ticks; push width/padding; push edx; push eax; set delimiter
+    // and file; call writer; discard the three stack words. ECX is not
+    // half of a split argument, even when the caller reserves padding.
+    auto I =
+        image(Arch::X86, BinaryFormat::ELF,
+              {0xe8, 23,   0,    0,    0,  0x6a, 9,    0x52, 0x50, 0xba, 11,
+               0,    0,    0,    0xb8, 7,  0,    0,    0,    0xe8, 10,   0,
+               0,    0,    0x83, 0xc4, 12, 0xc3, 0x8b, 0x50, 4,    0x8b, 0,
+               0xc3, 0x8b, 0x4c, 0x24, 8,  0x89, 8,    0xc3});
+    I.Symbols.front().Size = 28;
+    I.addSymbol("__delayacct_blkio_ticks", Entry + 28, 6, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Name, Entry + 34, 7, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u);
+      const auto &Ticks = F.CallInfos.front();
+      EXPECT_EQ(Ticks.Args.size(), 1u);
+      EXPECT_EQ(F.Blocks[Ticks.BlockId].Ops[Ticks.OpIdx].Output.Size, 8u);
+      const auto &Writer = F.CallInfos.back();
+      const auto &Op = F.Blocks[Writer.BlockId].Ops[Writer.OpIdx];
+      EXPECT_EQ(Op.Output.Size, 0u);
+      ASSERT_TRUE(Op.IntegerCallSignature);
+      const auto &Args = Op.IntegerCallSignature->Parameters;
+      ASSERT_EQ(Args.size(), Width ? 5u : 4u);
+      EXPECT_EQ(Writer.Args.size(), Args.size());
+      EXPECT_EQ(Args[0].Register, x86reg::RAX);
+      EXPECT_EQ(Args[1].Register, x86reg::RDX);
+      for (size_t J = 2; J < Args.size(); ++J) {
+        EXPECT_EQ(Args[J].Kind, SourceABICarrierKind::Stack);
+        EXPECT_EQ(Args[J].StackOffset, 4 * (J - 1));
+        EXPECT_EQ(Args[J].Bytes, 4u);
+      }
+      EXPECT_TRUE(C.contains("__delayacct_blkio_ticks(")) << C.str();
+      EXPECT_TRUE(C.contains(std::string(Name) + "(")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+    I.Symbols.back().Name += ".other";
+    EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 34));
   }
 }
 
@@ -8109,6 +8316,7 @@ TEST(X86LinuxKernelSource, DeviceLoggingBindsOnlyTheLiteralFormatInputs) {
     unsigned Prefix;
   };
   constexpr Example Cases[] = {{"__warn_printk", 1},
+                               {"panic_show_mem", 1},
                                {"_dev_info", 2},
                                {"trace_seq_printf", 2},
                                {"_dev_notice", 2},
@@ -9538,12 +9746,14 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
   // Startup code may overwrite the slot. Its declared type, not its
   // initializer or the most recent write to RDI, establishes the ABI.
   constexpr va_t Table = Entry + 0x2000;
-  for (unsigned K = 0; K != 6; ++K) {
+  for (unsigned K = 0; K != 9; ++K) {
     SCOPED_TRACE(K);
     auto I = image(Arch::X64, BinaryFormat::ELF,
                    {0xbf, 17, 0, 0, 0, 0x48, 0x8b, 0x05, 0, 0, 0, 0, 0xff, 0xd0,
                     0x31, 0xc0, 0xc3});
-    const uint32_t Offset = K == 1 ? 24 : 16;
+    const bool PV = K >= 6;
+    const bool Bound = K < 2 || K == 6 || K == 7;
+    const uint32_t Offset = K == 1 || K == 7 ? 24 : 16;
     llvm::support::endian::write32le(I.Segments.front().Data.data() + 8,
                                      Table + Offset - (Entry + 12));
     Segment Data;
@@ -9552,23 +9762,52 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
     Data.Size = Data.FileSz = 32;
     Data.Data.resize(32);
     I.Segments.push_back(std::move(Data));
-    I.addSymbol(K == 2 ? "other_ops" : "x86_init", Table, K == 3 ? 24 : 32,
-                false)
+    I.addSymbol(PV       ? "pv_ops"
+                : K == 2 ? "other_ops"
+                         : "x86_init",
+                Table, K == 3 ? 24 : 32, false)
         .Origin = NameOrigin::Stated;
     if (K == 4)
       I.addSymbol("x86_init", Table + 0x100, 32, false).Origin =
           NameOrigin::Stated;
 
     // A nested ops record with void(void) and void(int) fields.
-    constexpr char Names[] = "\0int\0x86_init_ops";
-    const uint32_t Types[] = {
-        1, 0x01000000, 4,  0x01000020, // int
-        0, 0x0d000000, 0,              // void(void)
-        0, 0x02000000, 2,  0,          0x0d000001, 0,
-        0, 1, // void(int)
-        0, 0x02000000, 4,  0,          0x04000002, 16,
-        0, 3,          0,  0,          5,          64,
-        5, 0x04000001, 32, 0,          6,          K == 5 ? 136u : 128u};
+    // A paravirt_callee_save stores an untyped void *, not an
+    // ordinary callback. No SysV contract may be invented for it.
+    constexpr char Names[] = "\0int\0x86_init_ops\0paravirt_patch_template";
+    const uint32_t Types[] = {1,
+                              0x01000000,
+                              4,
+                              0x01000020, // int
+                              0,
+                              0x0d000000,
+                              0, // void(void)
+                              0,
+                              0x02000000,
+                              K == 8 ? 0u : 2u,
+                              0,
+                              0x0d000001,
+                              0,
+                              0,
+                              1, // void(int)
+                              0,
+                              0x02000000,
+                              4,
+                              0,
+                              0x04000002,
+                              16,
+                              0,
+                              3,
+                              0,
+                              0,
+                              5,
+                              64,
+                              PV ? 18u : 5u,
+                              0x04000001,
+                              32,
+                              0,
+                              6,
+                              K == 5 ? 136u : 128u};
     Segment Meta;
     Meta.VA = Entry + 0x1000;
     Meta.Flags = SegmentFlags::Readable;
@@ -9598,9 +9837,9 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
       const auto &Call = F.CallInfos.front();
       EXPECT_TRUE(Call.IsIndirect);
       const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
-      EXPECT_EQ(bool(Op.IntegerCallSignature), K < 2) << Text.str();
-      if (K < 2) {
-        EXPECT_EQ(Call.Args.size(), K);
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Bound) << Text.str();
+      if (Bound) {
+        EXPECT_EQ(Call.Args.size(), Offset == 24 ? 1u : 0u);
         EXPECT_FALSE(Op.Output.Size);
         ASSERT_TRUE(Call.SourceCalleeType);
         EXPECT_EQ(Call.SourceCalleeType->RetType->Kind, NdTypeKind::Void);

@@ -421,7 +421,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
     return true;
   };
-  bool HasReturn = false;
+  bool HasExit = false;
   for (auto &B : F.Blocks) {
     if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
         (&B != &F.Blocks.front() && B.Preds.empty()))
@@ -474,8 +474,17 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       if (Op.Opcode == NdOp::RETURN) {
         if (&Op != &B.Ops.back() || Before)
           return;
-        HasReturn = true;
+        HasExit = true;
       }
+      // A final non-returning consumer has no following va_end. The
+      // initializer and the complete spill area are still mandatory.
+      if (!Scoped && !Before && Op.Opcode == NdOp::CALL && Op.DoesNotReturn &&
+          &Op == &B.Ops.back() && B.Succs.empty() &&
+          llvm::any_of(llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                       [&](const MedVar &Arg) {
+                         return Offsets.offset(Arg) == V->Base;
+                       }))
+        HasExit = true;
       // No part of the old save area can be read separately or have a
       // second purpose. The compiler will now provide it in its own frame.
       if (isRepStore(Op)) {
@@ -548,7 +557,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (Scoped && Active)
       return;
   }
-  if (!HasReturn || Next != Lists.size())
+  if (!HasExit || Next != Lists.size())
     return;
   // include/linux/fs_context.h: one bit per buffer slot in need_free.
   if (!MessageIndices.empty())

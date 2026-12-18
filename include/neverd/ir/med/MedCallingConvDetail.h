@@ -79,14 +79,18 @@ void composeStackSlots(MedOp &Read, MedVar First, unsigned Slot, unsigned Bytes,
 ValueKey valueKey(const MedVar &V);
 /// Internal register-ABI stack recovery, including a bounded variadic prefix.
 /// A validated MIPS record ABI supplies the bounds of address-taken objects.
+/// BoundStackWords describes a dense suffix after an exact register prefix,
+/// including trailing words the definition itself need not read.
 void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
                        int64_t MaxStackOff = 0,
                        const BinaryImage *Image = nullptr,
                        const SourceFunctionTypeHint *RecordABI = nullptr,
                        bool InterruptFrame = false,
-                       const X86LinuxCalls *LinuxCalls = nullptr);
+                       const X86LinuxCalls *LinuxCalls = nullptr,
+                       unsigned BoundStackWords = 0);
 void detectCdeclStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
-                            const BinaryImage *Image = nullptr);
+                            const BinaryImage *Image = nullptr,
+                            unsigned BoundStackWords = 0);
 bool containsValue(const ValueSet &Values, const MedVar &V);
 
 ValueSet computeForwardValueClosure(
