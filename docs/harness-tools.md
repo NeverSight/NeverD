@@ -25,6 +25,17 @@ neverd-harness tools list
 
 ## Connect an external client
 
+Open **Connect external clients** in Tool Center, select **Connect Codex CLI** or **Connect Claude Code**, then restart that client. Each button registers just `neverd` for your user account. It does not install a CLI, launch a server or approve calls. In particular, `codex exec` can still require client-side approval.
+
+- Codex CLI: `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Check with `codex mcp get neverd`.
+- Claude Code: `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), not the project's `.mcp.json`. Check with `claude mcp get neverd`.
+
+Use the same environment for Qt and the client. The result shows the file path. Repeating a registration leaves the file unchanged, including disabled tools and approval rules. If `neverd` points elsewhere, the file is invalid or the target is a symbolic link, registration stops without replacing it. For a name conflict, add the gateway manually under a different name.
+
+To disconnect, first verify the command and data directory belong to this gateway. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`. This does not remove sources from Harness.
+
+### Manual configuration
+
 Choose **Connect external clients → Copy configuration**. The generated entry uses the actual CLI path and data directory. For a client that reads `mcpServers`, this is the equivalent with the default home:
 
 ```json
@@ -85,5 +96,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

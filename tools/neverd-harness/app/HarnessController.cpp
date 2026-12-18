@@ -67,13 +67,17 @@ bool sameDirectory(const QString &left, const QString &right) {
 } // namespace
 
 QVariantMap HarnessController::manageTools(const QStringList &args) {
+  const auto command = QCoreApplication::applicationFilePath();
+  const QStringList arguments{"gateway", "--stdio", "--data-dir",
+                              DataDirectory};
+  if (args.size() == 2 && args.first() == "connect")
+    return registerGatewayClient(args.last(), command, arguments);
   auto result = toolCommand(DataDirectory, args);
   if (!result.contains("error")) {
-    const QJsonObject server{
-        {"command", QCoreApplication::applicationFilePath()},
-        {"args",
-         QJsonArray{"gateway", "--stdio", "--data-dir", DataDirectory}}};
-    const QJsonObject config{{"mcpServers", QJsonObject{{"neverd", server}}}};
+    const QJsonObject server{{"command", command},
+                             {"args", QJsonArray::fromStringList(arguments)}};
+    const QJsonObject config{
+        {"mcpServers", QJsonObject{{kGatewayServerName, server}}}};
     result["gateway"] = QString::fromUtf8(QJsonDocument(config).toJson());
   }
   return result;

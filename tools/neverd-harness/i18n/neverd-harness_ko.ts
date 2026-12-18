@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</source>
         <translation>인수 추가</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>클라이언트마다 이 MCP 서버를 한 번씩 등록하세요. 활성화되어 있고 외부 액세스가 허용된 소스만 사용할 수 있습니다.</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>사용자 설정에 “neverd”를 추가합니다. 외부 접근을 허용한 활성 소스만 공유하며 클라이언트 승인 설정은 변경하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>Codex CLI 연결</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>Claude Code 연결</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1에 게이트웨이를 등록했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1에 이미 등록되어 있습니다. 설정은 변경하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1에 “neverd”라는 다른 서버가 있어 덮어쓰지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>%1 설정을 안전하게 편집할 수 없습니다. 파일을 확인하거나 아래 설정을 복사하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>%1 설정을 저장할 수 없습니다. 파일 권한을 확인하고 다시 시도하세요.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

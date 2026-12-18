@@ -25,6 +25,7 @@
 #include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QTextCursor>
@@ -2060,6 +2061,76 @@ Rectangle {
     QCOMPARE(clicked.size(), 1);
     panel->forceActiveFocus();
     QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
+  }
+
+  void toolCenterRegistersExternalClients() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto codex = qgetenv("CODEX_HOME");
+    const auto claude = qgetenv("CLAUDE_CONFIG_DIR");
+    const auto restore = qScopeGuard([&] {
+      codex.isNull() ? qunsetenv("CODEX_HOME") : qputenv("CODEX_HOME", codex);
+      claude.isNull() ? qunsetenv("CLAUDE_CONFIG_DIR")
+                      : qputenv("CLAUDE_CONFIG_DIR", claude);
+    });
+    QVERIFY(qputenv("CODEX_HOME", directory.filePath("codex").toUtf8()));
+    QVERIFY(
+        qputenv("CLAUDE_CONFIG_DIR", directory.filePath("claude").toUtf8()));
+    const auto home = directory.filePath("Harness home");
+    WorkspaceClient workspace(home);
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    HarnessAppearance appearance(home, QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    engine.rootContext()->setContextProperty("client", &workspace);
+    const auto path = QFINDTESTDATA("../ui/ToolCenter.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    width: 800
+    height: 640
+    visible: true
+    ToolCenter { id: center; backend: client; parent: Overlay.overlay }
+    Component.onCompleted: center.open()
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ToolCenterTest.qml")));
+    std::unique_ptr<QObject> owner(component.create());
+    QVERIFY2(owner, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(owner.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    auto *dialog = owner->findChild<QObject *>("toolCenter");
+    QVERIFY(dialog);
+    auto click = [&](const QString &name) {
+      QTRY_VERIFY(visibleItem(window->contentItem(), name));
+      auto *button = visibleItem(window->contentItem(), name);
+      QTRY_VERIFY(button->width() > 0);
+      QTest::mouseClick(
+          window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+      QCoreApplication::processEvents();
+    };
+    click("externalClients");
+    const auto copied = dialog->property("gateway").toString();
+    QVERIFY(!copied.isEmpty());
+    click("connectCodex");
+    QVERIFY2(dialog->property("problem").toString().isEmpty(),
+             qPrintable(dialog->property("problem").toString()));
+    QVERIFY(QFileInfo::exists(directory.filePath("codex/config.toml")));
+    QTRY_VERIFY(visibleItem(window->contentItem(), "registrationResult"));
+    window->resize(460, 640);
+    click("connectClaude");
+    QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
+    QVERIFY(dialog->property("problem").toString().isEmpty());
+    QVERIFY(!dialog->property("registration").toString().isEmpty());
+    QCOMPARE(dialog->property("gateway").toString(), copied);
   }
 
   void projectTreeFoldsObjectsAndConversationsSeparately() {

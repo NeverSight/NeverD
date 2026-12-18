@@ -12,6 +12,8 @@ Dialog {
     property var providers: []
     property string gateway: ""
     property string problem: ""
+    property string registration: ""
+    property string configPath: ""
     property string page: "list"
     property string removing: ""
     readonly property bool adding: page === "mcp" || page === "plugin"
@@ -48,7 +50,32 @@ Dialog {
         removing = ""
         return true
     }
+    function connectClient(client, title) {
+        const result = backend.manageTools(["connect", client])
+        problem = ""
+        registration = ""
+        configPath = result.path || ""
+        switch (result.registration) {
+        case "added":
+            registration = qsTr("%1: gateway registered. Restart the client to load it.").arg(title)
+            break
+        case "existing":
+            registration = qsTr("%1: already registered. No settings changed.").arg(title)
+            break
+        case "conflict":
+            problem = qsTr("%1 already has a different “neverd” server. Nothing was replaced.").arg(title)
+            break
+        case "invalid":
+            problem = qsTr("Cannot safely edit the %1 configuration. Check the file or copy the configuration below.").arg(title)
+            break
+        default:
+            problem = qsTr("Could not save the %1 configuration. Check file permissions and try again.").arg(title)
+        }
+    }
     function changePage(next) {
+        registration = ""
+        configPath = ""
+
         page = next
         problem = ""
         removing = ""
@@ -295,9 +322,54 @@ Dialog {
             textFormat: Text.PlainText
             visible: dialog.page === "gateway"
             Layout.fillWidth: true
-            text: qsTr("Register this MCP server once per client. Only enabled sources with external access are available.")
+            text: qsTr("Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.")
             color: Theme.secondary
             wrapMode: Text.Wrap
+        }
+        GridLayout {
+            visible: dialog.page === "gateway"
+            Layout.fillWidth: true
+            columns: width >= codex.implicitWidth + claude.implicitWidth + columnSpacing ? 2 : 1
+            columnSpacing: Theme.spaceSmall
+            rowSpacing: Theme.spaceSmall
+            ActionButton {
+                id: codex
+                objectName: "connectCodex"
+                text: qsTr("Connect Codex CLI")
+                Layout.fillWidth: true
+                onClicked: dialog.connectClient("codex", "Codex CLI")
+            }
+            ActionButton {
+                id: claude
+                objectName: "connectClaude"
+                text: qsTr("Connect Claude Code")
+                Layout.fillWidth: true
+                onClicked: dialog.connectClient("claude-code", "Claude Code")
+            }
+        }
+        ColumnLayout {
+            visible: dialog.page === "gateway" && !!(dialog.registration || dialog.problem)
+            Layout.fillWidth: true
+            spacing: Theme.spaceTiny
+            Label {
+                objectName: "registrationResult"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: dialog.problem || dialog.registration
+                color: dialog.problem ? Theme.error : Theme.text
+                wrapMode: Text.Wrap
+            }
+            Label {
+                id: configLocation
+                visible: !!dialog.configPath
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: dialog.configPath
+                color: Theme.secondary
+                elide: Text.ElideMiddle
+                ThemedToolTip { visible: pathHover.hovered && configLocation.truncated; text: dialog.configPath }
+                HoverHandler { id: pathHover }
+            }
         }
         ScrollView {
             visible: dialog.page === "gateway"
@@ -323,7 +395,7 @@ Dialog {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            visible: dialog.problem.length > 0
+            visible: dialog.page !== "gateway" && dialog.problem.length > 0
             text: dialog.problem
             color: Theme.error
             wrapMode: Text.WrapAnywhere
@@ -332,6 +404,7 @@ Dialog {
             Layout.fillWidth: true
             spacing: Theme.spaceSmall
             ActionButton {
+                objectName: "externalClients"
                 visible: dialog.page === "list"
                 glyph: "link"; text: qsTr("Connect external clients…")
                 enabled: !!dialog.gateway

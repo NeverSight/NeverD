@@ -62,6 +62,13 @@ contributor credits from `third_party/capstone/LICENSES` and `CREDITS.TXT` under
 `share/neverd/licenses/capstone`; the product receipt records that source
 revision. The fork's original license and component notices remain applicable.
 
+## toml++
+
+NeverD Harness uses the MIT-licensed toml++ 3.4.0 to read Codex configuration
+without replacing existing server entries. The upstream license is installed
+under share/neverd/licenses/tomlplusplus.
+[Upstream source and notice](https://github.com/marzer/tomlplusplus/tree/v3.4.0)
+
 ## JSON Schema Validator
 
 NeverD Harness uses the MIT-licensed Modern C++ JSON Schema Validator 2.3.0

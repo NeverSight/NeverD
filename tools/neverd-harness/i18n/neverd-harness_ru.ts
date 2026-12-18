@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</source>
         <translation>Добавить аргумент</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>Зарегистрируйте этот сервер MCP один раз в каждом клиенте. Доступны только включённые источники, для которых разрешён внешний доступ.</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>Добавьте «neverd» в настройки пользователя. Доступны только включённые источники с внешним доступом. Правила подтверждения клиента не изменятся.</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>Подключить Codex CLI</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>Подключить Claude Code</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: шлюз зарегистрирован. Перезапустите клиент, чтобы загрузить его.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: шлюз уже зарегистрирован. Настройки не изменены.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>В %1 уже есть другой сервер «neverd». Ничего не заменено.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>Невозможно безопасно изменить настройки %1. Проверьте файл или скопируйте конфигурацию ниже.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>Не удалось сохранить настройки %1. Проверьте права на файл и повторите попытку.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

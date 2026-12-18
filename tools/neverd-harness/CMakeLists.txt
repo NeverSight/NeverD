@@ -32,7 +32,18 @@ set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${neverd_answer_schema_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/json-schema-validator)
 
+# Parse existing TOML before appending the shared MCP setup entry. Do not
+# round-trip a user's config (including comments) through a TOML serializer.
+FetchContent_Declare(neverd_harness_toml
+  URL https://codeload.github.com/marzer/tomlplusplus/tar.gz/refs/tags/v3.4.0
+  URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(neverd_harness_toml)
+install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
+  DESTINATION share/neverd/licenses/tomlplusplus)
+
 set(NEVERD_HARNESS_SOURCES
+  gateway/ClientRegistration.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
@@ -52,6 +63,7 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
+target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
@@ -108,7 +120,7 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-  foreach(test gateway_protocol tool_hub)
+  foreach(test gateway_protocol tool_hub client_registration)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)

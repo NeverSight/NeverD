@@ -27,6 +27,17 @@ Le fichier `tools.json` du répertoire de données de Harness contient les sourc
 
 ## Connecter un client externe
 
+Dans le centre d’outils, ouvrez **Connecter des clients externes**, choisissez **Connecter Codex CLI** ou **Connecter Claude Code**, puis redémarrez le client concerné. Chaque bouton enregistre une seule passerelle, `neverd`, dans vos paramètres utilisateur. Il n’installe pas la CLI, ne lance pas les outils et n’approuve aucun appel. Ainsi, `codex exec` peut toujours exiger une approbation côté client.
+
+- Codex CLI : `~/.codex/config.toml` (ou `$CODEX_HOME/config.toml`). Vérifiez avec `codex mcp get neverd`.
+- Claude Code : `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json`), sans modifier le fichier `.mcp.json` du projet. Vérifiez avec `claude mcp get neverd`.
+
+Utilisez les mêmes variables d’environnement pour Qt et le client. Le résultat affiche le chemin du fichier. Un nouvel enregistrement identique ne modifie rien, ni les outils désactivés ni les règles d’approbation. Si `neverd` désigne un autre serveur, si le fichier est invalide ou s’il s’agit d’un lien symbolique, rien n’est écrasé. En cas de conflit de nom, ajoutez la passerelle manuellement sous un autre nom.
+
+Pour déconnecter le client, vérifiez d’abord que la commande et le répertoire de données correspondent à cette passerelle. Exécutez ensuite `codex mcp remove neverd` ou `claude mcp remove --scope user neverd`. Les sources restent dans Harness.
+
+### Configuration manuelle
+
 Sélectionnez **Connecter des clients externes → Copier la configuration**. La configuration générée contient le chemin réel de la CLI et le répertoire de données. Exemple pour un client au format `mcpServers` avec le répertoire par défaut :
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

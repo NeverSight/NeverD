@@ -27,6 +27,17 @@ neverd-harness tools list
 
 ## 外部クライアントを接続する
 
+ツールセンターで **外部クライアントを接続** を開き、**Codex CLI に接続** または **Claude Code に接続** を選択して、該当のクライアントを再起動します。各ボタンはユーザー設定に `neverd` というゲートウェイを 1 件だけ登録します。CLI のインストール、ツールの起動、呼び出しの承認は行いません。例えば `codex exec` では引き続きクライアント側の承認が必要な場合があります。
+
+- Codex CLI：`~/.codex/config.toml`（または `$CODEX_HOME/config.toml`）。確認には `codex mcp get neverd` を使います。
+- Claude Code：`~/.claude.json`（または `$CLAUDE_CONFIG_DIR/.claude.json`）。プロジェクトの `.mcp.json` は変更しません。`claude mcp get neverd` で確認します。
+
+Qt とクライアントには同じ環境変数を設定してください。結果にファイルのパスが表示されます。再登録してもファイルは書き換わらず、無効なツールや承認規則もそのままです。`neverd` の接続先が異なる場合、設定が不正な場合、ファイルがシンボリックリンクの場合は上書きしません。名前が重複する場合は以下の手順で別名を手動登録します。
+
+解除するには、先にコマンドとデータディレクトリがこのゲートウェイのものか確認し、`codex mcp remove neverd` または `claude mcp remove --scope user neverd` を実行します。Harness のソースは削除されません。
+
+### 手動設定
+
 **外部クライアントを接続 → 設定をコピー** を選択します。実際の CLI のパスとデータディレクトリを含む設定が生成されます。`mcpServers` 形式で既定のデータディレクトリを使う例です。
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

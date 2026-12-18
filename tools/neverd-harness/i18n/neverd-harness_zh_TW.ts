@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</source>
         <translation>新增引數</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>每個用戶端只需註冊一次此 MCP 伺服器。用戶端只能使用已啟用且允許外部存取的來源。</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>將「neverd」加入使用者設定。只會共用已啟用且允許外部存取的來源，不會變更用戶端的核准設定。</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>連接 Codex CLI</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>連接 Claude Code</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>已為 %1 註冊閘道。請重新啟動用戶端以載入設定。</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1 已連接，未變更設定。</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 已有其他名為「neverd」的伺服器，未覆寫原設定。</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>無法安全修改 %1 的設定。請檢查檔案，或複製下方設定手動加入。</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>無法儲存 %1 的設定。請檢查檔案權限後再試一次。</translation>
     </message>
     <message>
         <source>MCP configuration</source>

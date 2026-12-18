@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</source>
         <translation>إضافة وسيطة</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>سجّل خادم MCP هذا مرة واحدة في كل عميل. لا تتوفر إلا المصادر المفعّلة التي تسمح بالوصول الخارجي.</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>أضف «neverd» إلى إعدادات المستخدم. لا تُشارَك إلا المصادر المفعّلة التي تسمح بالوصول الخارجي. لن تتغيّر إعدادات موافقة العميل.</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>ربط Codex CLI</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>ربط Claude Code</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: سُجّلت البوابة. أعد تشغيل العميل لتحميلها.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: البوابة مسجّلة مسبقًا. لم تتغيّر الإعدادات.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>يوجد في %1 خادم آخر باسم «neverd». لم يتم استبداله.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>لا يمكن تعديل إعدادات %1 بأمان. تحقّق من الملف أو انسخ الإعدادات أدناه.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>تعذّر حفظ إعدادات %1. تحقّق من أذونات الملف وحاول مجددًا.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

@@ -27,6 +27,17 @@ Il file `tools.json` nella directory dei dati di Harness contiene sorgenti e aut
 
 ## Collegare un client esterno
 
+Nel centro strumenti apri **Collega client esterni**, scegli **Connetti Codex CLI** o **Connetti Claude Code** e riavvia il client interessato. Ogni pulsante registra un solo gateway, `neverd`, nelle impostazioni utente. Non installa la CLI, non avvia strumenti e non approva le chiamate. Ad esempio, `codex exec` può ancora richiedere l’approvazione del client.
+
+- Codex CLI: `~/.codex/config.toml` (o `$CODEX_HOME/config.toml`). Verifica con `codex mcp get neverd`.
+- Claude Code: `~/.claude.json` (o `$CLAUDE_CONFIG_DIR/.claude.json`), senza modificare il file `.mcp.json` del progetto. Verifica con `claude mcp get neverd`.
+
+Usa le stesse variabili d’ambiente per Qt e il client. Il risultato mostra il percorso del file. Ripetere la registrazione non modifica il file, gli strumenti disattivati o le regole di approvazione. Se `neverd` punta altrove, il file non è valido o è un collegamento simbolico, non viene sovrascritto nulla. Se il nome è già in uso, aggiungi manualmente il gateway con un altro nome.
+
+Prima di disconnettere il client verifica che il comando e la directory dei dati corrispondano a questo gateway. Esegui poi `codex mcp remove neverd` o `claude mcp remove --scope user neverd`. Le fonti restano in Harness.
+
+### Configurazione manuale
+
 Seleziona **Collega client esterni → Copia configurazione**. La voce generata include il percorso effettivo della CLI e la directory dei dati. Esempio per il formato `mcpServers` con la directory predefinita:
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

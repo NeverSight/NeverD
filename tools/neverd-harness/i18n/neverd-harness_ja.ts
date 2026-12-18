@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</source>
         <translation>引数を追加</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>クライアントごとに一度だけこの MCP サーバーを登録してください。有効で、外部アクセスが許可された提供元のみ利用できます。</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>ユーザー設定に「neverd」を追加します。外部アクセスを許可した有効なソースだけが共有されます。クライアントの承認設定は変更しません。</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>Codex CLI に接続</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>Claude Code に接続</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1 にゲートウェイを登録しました。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1 は登録済みです。設定は変更していません。</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 に別の「neverd」サーバーがあります。上書きしていません。</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>%1 の設定を安全に編集できません。ファイルを確認するか、下の設定をコピーしてください。</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>%1 の設定を保存できませんでした。ファイルの権限を確認して再試行してください。</translation>
     </message>
     <message>
         <source>MCP configuration</source>

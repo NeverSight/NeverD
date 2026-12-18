@@ -27,6 +27,17 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 
 ## 连接外部客户端
 
+在工具中心打开**连接外部客户端**，点击**接入 Codex CLI**或**接入 Claude Code**，然后重启对应客户端。每个按钮只为当前用户登记一个名为 `neverd` 的网关，不安装 CLI、不启动工具，也不代替客户端批准调用。比如 `codex exec` 仍可能要求单独审批。
+
+- Codex CLI：写入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 检查。
+- Claude Code：写入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不修改项目的 `.mcp.json`。用 `claude mcp get neverd` 检查。
+
+请确保 Qt 和客户端使用相同的环境变量。操作结果会显示目标文件路径。重复接入不会改写文件，已禁用的工具和审批规则也会保留。如果 `neverd` 已指向别处、配置格式无效或目标文件是符号链接，工具中心会停止写入。遇到同名冲突时，可按下面的手动方式另取名称。
+
+如需断开，请先核对命令和数据目录，确认是本次接入的网关，再执行 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。这不会删除 Harness 中的工具来源。
+
+### 手动配置
+
 选择**连接外部客户端 → 复制配置**。生成的配置含有实际的 CLI 路径与数据目录。支持 `mcpServers` 的客户端使用默认数据目录时，可以这样写：
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

@@ -3199,8 +3199,36 @@ Notes, scripts and reports appear here.</translation>
         <translation>Add argument</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>Register this MCP server once per client. Only enabled sources with external access are available.</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>Connect Codex CLI</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>Connect Claude Code</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: gateway registered. Restart the client to load it.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: already registered. No settings changed.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 already has a different “neverd” server. Nothing was replaced.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>Could not save the %1 configuration. Check file permissions and try again.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

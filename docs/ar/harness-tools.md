@@ -27,6 +27,17 @@ neverd-harness tools list
 
 ## توصيل عميل خارجي
 
+افتح **توصيل عملاء خارجيين** في مركز الأدوات، واختر **ربط Codex CLI** أو **ربط Claude Code** ثم أعد تشغيل العميل المعني. يسجّل كل زر بوابة واحدة باسم `neverd` في إعدادات المستخدم، ولا يثبّت واجهة الأوامر أو يشغّل الأدوات أو يوافق على الاستدعاءات. قد يظل `codex exec` مثلًا بحاجة إلى موافقة في العميل.
+
+- Codex CLI: الملف `~/.codex/config.toml` (أو `$CODEX_HOME/config.toml`). للتحقق استخدم `codex mcp get neverd`.
+- Claude Code: الملف `~/.claude.json` (أو `$CLAUDE_CONFIG_DIR/.claude.json`) دون تعديل ملف المشروع `.mcp.json`. للتحقق استخدم `claude mcp get neverd`.
+
+استخدم متغيرات البيئة نفسها في Qt والعميل. تعرض النتيجة مسار الملف. لا يغيّر تكرار التسجيل الملف أو الأدوات المعطّلة أو قواعد الموافقة. إذا كان `neverd` يشير إلى خادم آخر أو كان الملف غير صالح أو رابطًا رمزيًا فلن تتم الكتابة فوقه. في حال تعارض الأسماء أضف البوابة يدويًا باسم آخر.
+
+لقطع الاتصال تحقّق أولًا من أن الأمر ومجلد البيانات يخصّان هذه البوابة، ثم نفّذ `codex mcp remove neverd` أو `claude mcp remove --scope user neverd`. لن تُحذف المصادر من Harness.
+
+### الإعداد اليدوي
+
 اختر **توصيل عملاء خارجيين ← نسخ الإعدادات**. يتضمن الإعداد الناتج المسار الفعلي لواجهة الأوامر ومجلد البيانات. فيما يلي مثال لعميل يقبل صيغة `mcpServers` ويستخدم المجلد الافتراضي:
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

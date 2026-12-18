@@ -3199,8 +3199,36 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Argument hinzufügen</translation>
     </message>
     <message>
-        <source>Register this MCP server once per client. Only enabled sources with external access are available.</source>
-        <translation>Registrieren Sie diesen MCP-Server einmal pro Client. Nur aktivierte Quellen mit freigegebenem externem Zugriff sind verfügbar.</translation>
+        <source>Add “neverd” to your user settings. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
+        <translation>„neverd“ zu den Benutzereinstellungen hinzufügen. Nur aktive Quellen mit externem Zugriff werden geteilt. Die Freigaberegeln des Clients bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>Connect Codex CLI</source>
+        <translation>Codex CLI verbinden</translation>
+    </message>
+    <message>
+        <source>Connect Claude Code</source>
+        <translation>Claude Code verbinden</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: Gateway registriert. Starten Sie den Client neu, um es zu laden.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: Bereits registriert. Keine Einstellungen geändert.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 hat bereits einen anderen Server namens „neverd“. Nichts wurde ersetzt.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>Die Konfiguration von %1 lässt sich nicht sicher bearbeiten. Prüfen Sie die Datei oder kopieren Sie die Konfiguration unten.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>Die Konfiguration von %1 konnte nicht gespeichert werden. Prüfen Sie die Dateirechte und versuchen Sie es erneut.</translation>
     </message>
     <message>
         <source>MCP configuration</source>

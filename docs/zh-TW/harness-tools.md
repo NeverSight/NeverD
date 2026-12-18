@@ -27,6 +27,17 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 
 ## 連接外部用戶端
 
+在工具中心開啟**連接外部用戶端**，點選**連接 Codex CLI**或**連接 Claude Code**，然後重新啟動對應的用戶端。每個按鈕只為目前使用者註冊一個名為 `neverd` 的閘道，不會安裝 CLI、啟動工具或代替用戶端核准呼叫。例如 `codex exec` 仍可能需要額外核准。
+
+- Codex CLI：寫入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 檢查。
+- Claude Code：寫入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不變更專案的 `.mcp.json`。用 `claude mcp get neverd` 檢查。
+
+請讓 Qt 和用戶端使用相同的環境變數。結果會顯示目標檔案路徑。重複連接不會改寫檔案，已停用的工具和核准規則也會保留。若 `neverd` 已指向其他位置、設定格式無效或目標檔案是符號連結，工具中心會停止寫入。名稱衝突時，可依下方的手動方式另取名稱。
+
+如需中斷連接，請先核對指令與資料目錄，確認是這次註冊的閘道，再執行 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。這不會移除 Harness 裡的工具來源。
+
+### 手動設定
+
 選取**連接外部用戶端 → 複製設定**。產生的設定包含實際的 CLI 路徑和資料目錄。支援 `mcpServers` 的用戶端使用預設資料目錄時，可寫成：
 
 ```json
@@ -87,5 +98,5 @@ neverd-harness tools remove math
 
 ```sh
 ctest --test-dir build-harness -C Release --output-on-failure \
-  -R '^NeverDHarness\.(gateway_protocol|tool_hub|Interactions)$'
+  -R '^NeverDHarness\.(gateway_protocol|tool_hub|client_registration|Interactions|Appearance)$'
 ```

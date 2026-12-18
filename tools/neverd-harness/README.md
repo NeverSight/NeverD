@@ -980,8 +980,23 @@ neverd-harness tools grant docs external
 neverd-harness tools doctor
 ```
 
-Use **Connect external clients → Copy configuration** to register
-`neverd-harness gateway --stdio` once in each MCP client. This tools-only
+In **Connect external clients**, click **Connect Codex CLI** or **Connect
+Claude Code** to add one user-level `neverd` server. The result shows the
+target file. Use the same environment variables when starting Qt and the CLI:
+
+| Client | User configuration | Verify in a new client session |
+| --- | --- | --- |
+| Codex CLI | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `codex mcp get neverd` |
+| Claude Code | `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`) | `claude mcp get neverd` |
+
+Registration only edits the client file. It neither starts a CLI nor changes
+approvals. It leaves a matching entry alone, including user restrictions.
+A different server named `neverd`, an invalid file or a symlink is not
+replaced. Use **Copy configuration** to set up another client or a different
+name manually. To disconnect, first verify the entry points to this gateway,
+then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
+
+All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running
 providers, model credentials or the workbench session. Do not point an MCP
 client at the private `serve --stdio` protocol. If you use `--data-dir DIR`,
@@ -2183,6 +2198,9 @@ index. Private conversations are not shared between projects.
 - `models/` owns endpoint/profile validation, credentials, streaming codecs and
   asynchronous HTTP. Only complete successful model turns dispatch tools.
 - `ToolCommands.*` handles CLI and workspace `manageTools` requests.
+  `gateway/ClientRegistration.cpp` reuses the MCP setup writer and checks
+  existing user settings before committing an addition. It uses toml++ to
+  read Codex tables while preserving the original TOML text.
   `runtime/ToolCatalog.*` validates user sources. `runtime/ToolHub.*` admits
   providers for one consumer and rechecks grants. `gateway/Gateway.*` exposes
   only its own external registrations over MCP.
@@ -2260,7 +2278,9 @@ refused and must be registered explicitly as another object/version.
 `NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
 gateway, provider lifecycle and grants with local fixtures.
 `NeverDHarness.Interactions` also exercises Tool Center through the workspace
-protocol.
+protocol. `NeverDHarness.client_registration` covers both user files, including
+conflicting names, invalid input and repeat clicks. `NeverDHarness.Appearance`
+clicks both buttons with isolated client homes.
 
 `NeverDHarness.ChatReplay` starts the built CLI and a loopback fixture with
 Python 3.10+ (standard library only). It covers 265 prior fault and control
