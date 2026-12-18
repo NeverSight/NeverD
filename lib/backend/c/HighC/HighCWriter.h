@@ -503,6 +503,9 @@ public:
   std::map<va_t, coff_loader::X64ThrowInfo> MsvcThrowInfos;
   /// The image's symbols of the functions those name outside the unit.
   std::map<va_t, std::string> MsvcFunctionSymbols;
+  /// Catch blocks named by the tables emitted in this unit, including
+  /// FH4 funclets with no exception metadata of their own.
+  std::set<va_t> MsvcCatchBlocks;
   /// Why the tables of a function have no executable C form, for those that
   /// keep their readable form (collectMsvcExceptionReferences).
   std::map<const HighFunc *, std::string> MsvcRefusals;

@@ -10299,6 +10299,14 @@ std::string HighCWriter::collapseHiLo(const HighExpr &Expr) {
 // its expansion need not match where the unit spells an integer otherwise
 // (Windows' LONG in LPTOP_LEVEL_EXCEPTION_FILTER).
 std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
+  // The MSVC dispatcher compares the catch result with original image
+  // addresses or table indices. Relocating it into a copy of the image
+  // would change the value compared by the parent's continuation switch.
+  if (Expr.Kind == ExprKind::Const && CurrentFunc &&
+      CurrentFunc->CxxCatchReturns &&
+      MsvcCatchBlocks.count(CurrentFunc->Entry) &&
+      llvm::is_contained(*CurrentFunc->CxxCatchReturns, Expr.ConstVal))
+    return constStr(Expr.ConstVal, Expr.Type);
   if (FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int) {
     const HighExpr *Value = &Expr;
     if (Value->Kind == ExprKind::Var || Value->Kind == ExprKind::Phi) {

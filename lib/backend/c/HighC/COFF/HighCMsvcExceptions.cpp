@@ -144,6 +144,7 @@ void HighCWriter::collectMsvcExceptionReferences(
   MsvcThrowOperands.clear();
   MsvcThrowInfos.clear();
   MsvcFunctionSymbols.clear();
+  MsvcCatchBlocks.clear();
   MsvcRefusals.clear();
   if (!Opts.Image || Opts.StructuredExceptionSyntax ||
       !hasMsvcCExceptionSupport(Opts.TheArch, Opts.Format))
@@ -191,8 +192,10 @@ void HighCWriter::collectMsvcExceptionReferences(
         NoteFunction(Action.ActionVA);
     for (const CxxTryBlock &Try : Cxx.TryBlocks)
       for (const CxxCatchHandler &Handler : Try.Handlers)
-        if (Handler.HandlerVA)
+        if (Handler.HandlerVA) {
+          MsvcCatchBlocks.insert(Handler.HandlerVA);
           NoteFunction(Handler.HandlerVA);
+        }
   }
   // Each throw whose ThrowInfo the image holds: the C states it again, and
   // the functions it names, its destructor and copy constructors.
