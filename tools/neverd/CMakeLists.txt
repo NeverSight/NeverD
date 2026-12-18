@@ -43,7 +43,6 @@ else()
 endif()
 if(NOT APPLE)
   # Internal loader symbols are not exported by the Windows C ABI DLL.
-  # macOS resolves these through libneverd, preserving one LLVM registry.
   target_link_libraries(NeverDMobile PUBLIC NeverDLoader NeverDSupport)
 endif()
 
@@ -181,6 +180,11 @@ add_custom_command(TARGET neverd POST_BUILD
 # the dylib to preserve its single LLVM command-line registry.
 if(NOT APPLE)
   target_link_libraries(neverd PRIVATE NeverDSupport)
+else()
+  # The SDK does not reference the NE code listing. Pull its object from the
+  # loader archive without importing the static LLVM support dependencies.
+  target_link_libraries(neverd PRIVATE "$<TARGET_FILE:NeverDLoader>")
+  add_dependencies(neverd NeverDLoader)
 endif()
 
 if(COMMAND neverd_sign_hypervisor)

@@ -3256,7 +3256,11 @@ llvm::Error run(const BinaryImage &Image,
   // Both full visits see the same entries with the same weights.
   std::vector<size_t> Order;
   size_t SingleWalkCount = Count;
-  const auto Schedule = [&](auto Work) {
+  // Both schedulers finish before returning. A borrowed callback keeps MSVC
+  // from instantiating a nested generic lambda for every pair of workers.
+  using WalkClaim = llvm::function_ref<size_t()>;
+  using WalkBody = llvm::function_ref<void(WalkClaim, size_t)>;
+  const auto Schedule = [&](WalkBody Work) {
     if (Todo.size() != Count || CalledFunctions ||
         Count < neverd::limits::kMinParallelIRWorkItems) {
       // A full visit always uses entry order. Only a subset needs a
@@ -3294,7 +3298,7 @@ llvm::Error run(const BinaryImage &Image,
     const size_t Short = Count - SingleWalkCount;
     const size_t WalkClaims =
         SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
-    parallelForEach(WalkClaims, [&](auto Claim, size_t Total) {
+    parallelForEach(WalkClaims, [&](WalkClaim Claim, size_t Total) {
       size_t WalkCursor = 0, End = 0;
       auto Next = [&] {
         if (WalkCursor == End) {
@@ -3319,7 +3323,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<std::pair<va_t, int>> RejectedPops;
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
     if (!Reuse)
-      Schedule([&](auto Claim, size_t Total) {
+      Schedule([&](WalkClaim Claim, size_t Total) {
         ReadOnlyBytesScope Reads(Fixups);
         Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                  NeverReturns, Budget, &Walks);
@@ -4464,7 +4468,7 @@ llvm::Error run(const BinaryImage &Image,
   for (bool First = true; !Todo.empty(); First = false) {
     llvm::DenseSet<va_t> Needed;
     std::mutex NeededLock;
-    Schedule([&](auto Claim, size_t Total) {
+    Schedule([&](WalkClaim Claim, size_t Total) {
       // Fixup access is thread-local. A retained body can be revisited
       // by another thread after this task has joined.
       ReadOnlyBytesScope Reads(Fixups);
