@@ -10631,7 +10631,7 @@ TEST_F(SessionCAPITest, DarwinCallsPassWhatLibSystemDeclares) {
        "0x201, (int32_t)(uintptr_t)(arg2))"},
       // Preserve the recovered wide carrier in the untyped variadic tail.
       {"_Shared", "shm_open((char*)(uintptr_t)arg0, 0x202, (uint64_t)0x180)",
-       "0x202, 0x180)"},
+       "0x202, (uint64_t)(0x180))"},
       // off_t is libSystem's typedef, which the unit does not name: the
       // address passes through void *, which converts to it.
       {"_Send", "sendfile(arg0, arg1, 0, (void*)arg2, 0, 0)",
