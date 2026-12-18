@@ -11,7 +11,9 @@
 // in /usr/lib is passed over for its architecture. A layout that splits
 // libraries between /lib and /usr/lib without merging them can leave one
 // outside the directory the linker tries first, where its search stops at a
-// directory status the catalogue does not declare.
+// directory status the catalogue does not declare. An interpreter, or a
+// library a program names by path, is supplied only from directly inside one
+// of these directories, so that the program cannot name any other host file.
 #ifdef NEVERD_LINUX_LIBRARY_DIRECTORY
 NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/lib/x86_64-linux-gnu")
 NEVERD_LINUX_LIBRARY_DIRECTORY("x86_64", "/usr/lib/x86_64-linux-gnu")

@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -24,30 +25,57 @@ GUEST_QUERIES = {"emulate_process", "emulate_driver_init"}
 ENTRY = "0x400078"
 
 
-def elf(code):
-    """A freestanding ELF64 with one RX segment; never executed on the host."""
-    size = 120 + len(code)
+def elf(code, kind=2, base=0x400000, interpreter=None):
+    """A freestanding x86-64 ELF64 with one RX segment, an executable or, as
+    kind 3 at base 0, position independent, optionally naming an interpreter;
+    never executed on the host."""
+    path = b"" if interpreter is None else interpreter.encode() + b"\0"
+    headers = 1 if interpreter is None else 2
+    start = 64 + 56 * headers
+    size = start + len(path) + len(code)
+    segments = b""
+    if interpreter is not None:
+        segments += struct.pack(
+            "<IIQQQQQQ", 3, 4, start, base + start, base + start, len(path), len(path), 1
+        )
+    segments += struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 4096)
     return (
         struct.pack(
             "<16sHHIQQQIHHHHHH",
             b"\x7fELF\x02\x01\x01",
-            2,
+            kind,
             62,
             1,
-            int(ENTRY, 16),
+            base + start + len(path),
             64,
             0,
             0,
             64,
             56,
-            1,
+            headers,
             64,
             0,
             0,
         )
-        + struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, size, size, 4096)
+        + segments
+        + path
         + code
     )
+
+
+def interpreter(message):
+    """A position-independent interpreter that writes message and exits 0
+    without entering its program."""
+    # write(1, message, n) addressed from rip, then exit(0); message follows.
+    code = (
+        bytes.fromhex("bf01000000 488d35")
+        + struct.pack("<i", 21)
+        + bytes.fromhex("ba")
+        + struct.pack("<I", len(message))
+        + bytes.fromhex("b801000000 0f05 31ff b83c000000 0f05")
+    )
+    assert len(code) == 33
+    return elf(code + message, kind=3, base=0)
 
 
 class McpSession:
@@ -266,6 +294,53 @@ def emulation(session, server, image, enabled):
         image.write_bytes(b"changed")
         refused = nd.call("emulate_process", profile=profile, error=True)
         assert refused["error"]["code"] == "input_changed", refused
+    if enabled:
+        dynamic(session, server, image)
+
+
+def dynamic(session, server, image):
+    # A dynamically linked program runs the interpreter it names, which the
+    # worker reads under the Linux library root, from a library directory
+    # only, and only as an ELF file of the program's architecture.
+    exit_code = bytes.fromhex("31ff b83c000000 0f05")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, data in (
+            ("lib64/ld-fixture.so.1", interpreter(b"interpreter\n")),
+            ("lib64/ld-text.so.1", b"no ELF file"),
+            ("home/ld-fixture.so.1", interpreter(b"private\n")),
+        ):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(data)
+        saved = os.environ.get("NEVERD_LINUX_LIBRARY_ROOT")
+        os.environ["NEVERD_LINUX_LIBRARY_ROOT"] = directory
+        try:
+            for path, refusal in (
+                ("/lib64/ld-fixture.so.1", None),
+                ("/home/ld-fixture.so.1", "is not in a directory"),
+                ("/lib64/../home/ld-fixture.so.1", "is not in a directory"),
+                ("/lib64/ld-text.so.1", "is not an x86_64 ELF file"),
+            ):
+                image.write_bytes(elf(exit_code, interpreter=path))
+                with session(server, image) as nd:
+                    nd.start()
+                    run = nd.call(
+                        "emulate_process",
+                        profile="linux-elf64-v1",
+                        backend="unicorn",
+                        error=refusal is not None,
+                    )
+                    if refusal is None:
+                        assert run["stop_reason"] == "exited", run
+                        assert run["exit_status"] == 0, run
+                        assert run["stdout"] == "interpreter\n", run
+                    else:
+                        assert refusal in json.dumps(run), (path, run)
+        finally:
+            if saved is None:
+                del os.environ["NEVERD_LINUX_LIBRARY_ROOT"]
+            else:
+                os.environ["NEVERD_LINUX_LIBRARY_ROOT"] = saved
 
 
 if __name__ == "__main__":

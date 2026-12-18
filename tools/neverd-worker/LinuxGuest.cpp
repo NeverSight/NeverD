@@ -12,8 +12,11 @@
 /// one built without CONFIG_RSEQ, and a fixed identity instead of the host's. A
 /// dynamically linked program runs its own interpreter over its own libraries,
 /// supplied from a library root the worker is configured with, never from a
-/// path a request names; the engine reads no host file beyond the program, and
-/// every other open is ENOENT.
+/// path a request names. The program names them, so only an ELF file of its
+/// own architecture directly in one of the root's library directories is
+/// supplied, and none larger than the engine's file catalogue holds is read:
+/// a program cannot name any other host file for the guest to open. The engine
+/// reads no host file beyond the program, and every other open is ENOENT.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -21,8 +24,10 @@
 
 #include "ResourceLimits.h"
 
+#include "neverd/emulation/Limits.h"
 #include "neverd/emulation/ProcessReportFields.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
@@ -37,6 +42,7 @@ namespace {
 namespace fs = std::filesystem;
 namespace field = emulation::process_report;
 using namespace limits::worker;
+using limits::emulation::kMaxLinuxFileBytes;
 using transport::Error;
 
 struct LibraryDirectory {
@@ -135,43 +141,114 @@ std::optional<fs::path> underRoot(const fs::path &Root,
   return Path;
 }
 
-// A catalogue entry: the bytes of Host at the guest path Guest, with a
-// status that does not depend on the host's file system.
-Json catalogueFile(const std::string &Guest, const fs::path &Host,
-                   std::uint64_t Inode) {
-  std::error_code SizeProblem, StatusProblem;
-  const auto Length = fs::file_size(Host, SizeProblem);
-  const auto Permissions = fs::status(Host, StatusProblem).permissions();
-  std::string Bytes(SizeProblem ? 0 : Length, '\0');
-  std::ifstream In(Host, std::ios::binary);
-  if (SizeProblem || StatusProblem ||
-      !In.read(Bytes.data(), static_cast<std::streamsize>(Bytes.size())))
-    throw Error("unsupported",
-                "Could not read " + Guest + " under the Linux library root");
-  const std::uint64_t Size = Bytes.size();
-  return {{field::Path, Guest},
-          {field::Bytes, hexOf(Bytes)},
-          {field::FileMetadata,
-           {{field::FileDevice, kGuestLibraryDevice},
-            {field::FileInode, Inode},
-            {field::FileMode,
-             kGuestRegularFile | (static_cast<std::uint32_t>(Permissions) &
-                                  kGuestPermissionBits)},
-            {field::FileLinkCount, 1},
-            {field::FileUID, 0},
-            {field::FileGID, 0},
-            {field::Size, Size},
-            {field::FileBlockSize, kGuestLibraryBlockSize},
-            {field::FileBlocks,
-             (Size + kGuestLibraryStatBlock - 1) / kGuestLibraryStatBlock},
-            {field::FileAccessTime, epoch()},
-            {field::FileModificationTime, epoch()},
-            {field::FileChangeTime, epoch()}}}};
+// Whether Guest names a file directly in one of Architecture's library
+// directories, as the program spells it: a path that leaves them, even one
+// that comes back, does not.
+bool inLibraryDirectory(std::string_view Guest, std::string_view Architecture) {
+  const auto Slash = Guest.rfind('/');
+  if (Slash == std::string_view::npos)
+    return false;
+  const auto Name = Guest.substr(Slash + 1);
+  if (Name.empty() || Name == "." || Name == "..")
+    return false;
+  for (const auto &Directory : LibraryDirectories)
+    if (Directory.Architecture == Architecture &&
+        Directory.Path == Guest.substr(0, Slash))
+      return true;
+  return false;
 }
 
+// The library directories of Architecture, or the architectures that have
+// any when Architecture is empty, as a list for a message.
+std::string listOf(std::string_view Architecture) {
+  std::vector<std::string_view> Items;
+  for (const auto &Directory : LibraryDirectories) {
+    if (!Architecture.empty() && Directory.Architecture != Architecture)
+      continue;
+    const auto Item =
+        Architecture.empty() ? Directory.Architecture : Directory.Path;
+    if (std::find(Items.begin(), Items.end(), Item) == Items.end())
+      Items.push_back(Item);
+  }
+  std::string List;
+  for (const auto Item : Items)
+    List += (List.empty() ? "" : ", ") + std::string(Item);
+  return List;
+}
+
+// The guest's files, read under the library root within the bytes the
+// engine's file catalogue holds. Standard input shares those bytes.
+class Catalogue {
+public:
+  explicit Catalogue(std::uint64_t InputBytes) : Bytes(InputBytes) {}
+
+  // The size of Host, which the catalogue has room for at the guest path
+  // Guest; a file it has no room for is refused before it is read.
+  std::uint64_t room(const std::string &Guest, const fs::path &Host) const {
+    std::error_code Problem;
+    const std::uint64_t Length = fs::file_size(Host, Problem);
+    if (Problem)
+      throw Error("unsupported",
+                  "Could not read " + Guest + " under the Linux library root");
+    const std::uint64_t Cost = Guest.size() + 1;
+    if (Bytes > kMaxLinuxFileBytes || Cost > kMaxLinuxFileBytes - Bytes ||
+        Length > kMaxLinuxFileBytes - Bytes - Cost)
+      throw Error("resource_limit",
+                  "The interpreter, libraries and standard input of the "
+                  "program need more than the " +
+                      std::to_string(kMaxLinuxFileBytes) +
+                      " bytes an emulated process's files may hold; " + Guest +
+                      " alone is " + std::to_string(Length) + " bytes");
+    return Length;
+  }
+
+  // Adds the Length bytes of Host, which room measured, at the guest path
+  // Guest with a status that does not depend on the host's file system.
+  void add(const std::string &Guest, const fs::path &Host,
+           std::uint64_t Length) {
+    std::error_code Problem;
+    const auto Permissions = fs::status(Host, Problem).permissions();
+    std::string Content(Length, '\0');
+    std::ifstream In(Host, std::ios::binary);
+    if (Problem ||
+        !In.read(Content.data(), static_cast<std::streamsize>(Content.size())))
+      throw Error("unsupported",
+                  "Could not read " + Guest + " under the Linux library root");
+    Bytes += Guest.size() + 1 + Length;
+    Files.push_back(
+        {{field::Path, Guest},
+         {field::Bytes, hexOf(Content)},
+         {field::FileMetadata,
+          {{field::FileDevice, kGuestLibraryDevice},
+           {field::FileInode, Inode++},
+           {field::FileMode,
+            kGuestRegularFile | (static_cast<std::uint32_t>(Permissions) &
+                                 kGuestPermissionBits)},
+           {field::FileLinkCount, 1},
+           {field::FileUID, 0},
+           {field::FileGID, 0},
+           {field::Size, Length},
+           {field::FileBlockSize, kGuestLibraryBlockSize},
+           {field::FileBlocks,
+            (Length + kGuestLibraryStatBlock - 1) / kGuestLibraryStatBlock},
+           {field::FileAccessTime, epoch()},
+           {field::FileModificationTime, epoch()},
+           {field::FileChangeTime, epoch()}}}});
+  }
+
+  Json take() { return std::move(Files); }
+
+private:
+  Json Files = Json::array();
+  std::uint64_t Inode = kGuestLibraryFirstInode;
+  std::uint64_t Bytes;
+};
+
 // The interpreter Program names and every library it needs, transitively, in
-// the order the interpreter loads them; nothing for a static program.
-Json libraries(const fs::path &Program, const DependencyReader &Read) {
+// the order the interpreter loads them, within a catalogue that also holds
+// InputBytes of standard input; nothing for a static program.
+Json libraries(const fs::path &Program, const DependencyReader &Read,
+               std::uint64_t InputBytes) {
   // An engine that cannot report dependencies runs only static programs.
   if (!Read)
     return Json::array();
@@ -180,6 +257,12 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
   if (Interpreter.is_null())
     return Json::array();
   const auto Architecture = Report.at(field::Architecture).get<std::string>();
+  if (listOf(Architecture).empty())
+    throw Error("unsupported", "Linux libraries are supplied for " +
+                                   listOf({}) +
+                                   " programs; this dynamically linked "
+                                   "program is " +
+                                   Architecture);
   const auto Root = linuxLibraryRoot(Architecture);
   if (!Root)
     throw Error("unsupported",
@@ -187,13 +270,32 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
                     " program needs a Linux library root that holds its "
                     "interpreter and libraries; set NEVERD_LINUX_LIBRARY_ROOT");
   const auto Where = " under the Linux library root " + Root->string();
+  // The program names its interpreter, and any library it names by path, so
+  // each must be in a library directory before anything under it is read.
+  const auto Outside = [&](const std::string &What) {
+    return Error("unsupported", What + " is not in a directory Linux " +
+                                    Architecture +
+                                    " libraries are supplied "
+                                    "from: " +
+                                    listOf(Architecture));
+  };
   const auto Path = Interpreter.get<std::string>();
+  if (!inLibraryDirectory(Path, Architecture))
+    throw Outside("The interpreter " + Path);
   const auto Host = underRoot(*Root, Path);
   if (!Host)
     throw Error("unsupported", "The interpreter " + Path + " is not" + Where);
-  Json Files = Json::array();
-  std::uint64_t Inode = kGuestLibraryFirstInode;
-  Files.push_back(catalogueFile(Path, *Host, Inode++));
+  Catalogue Files(InputBytes);
+  const auto Length = Files.room(Path, *Host);
+  bool Native = false;
+  try {
+    Native = Read(*Host).at(field::Architecture) == Architecture;
+  } catch (const Error &) {
+  }
+  if (!Native)
+    throw Error("unsupported", "The interpreter " + Path + Where +
+                                   " is not an " + Architecture + " ELF file");
+  Files.add(Path, *Host, Length);
   // The interpreter answers to its own file name, which the C library needs.
   std::set<std::string> Seen{fs::path(Path).filename().string()};
   std::deque<std::string> Pending;
@@ -211,6 +313,8 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
         throw Error("unsupported", "The library path " + Name +
                                        " is relative to a working directory "
                                        "the guest does not have");
+      if (!inLibraryDirectory(Name, Architecture))
+        throw Outside("The library path " + Name);
       Candidates.push_back(Name);
     } else {
       for (const auto &Directory : LibraryDirectories)
@@ -222,6 +326,9 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
       const auto File = underRoot(*Root, Guest);
       if (!File)
         continue;
+      // Even a file the interpreter would pass over must fit before it is
+      // read, since which one it takes depends on what is in it.
+      const auto Size = Files.room(Guest, *File);
       // Another architecture's library, or a file that is no ELF at all, is
       // passed over as the interpreter passes it over.
       Json Dependencies;
@@ -232,7 +339,7 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
       }
       if (Dependencies.at(field::Architecture) != Architecture)
         continue;
-      Files.push_back(catalogueFile(Guest, *File, Inode++));
+      Files.add(Guest, *File, Size);
       for (const auto &Next : Dependencies.at(field::Needed))
         Pending.push_back(Next.get<std::string>());
       Found = true;
@@ -242,7 +349,7 @@ Json libraries(const fs::path &Program, const DependencyReader &Read) {
       throw Error("unsupported",
                   "The library " + Name + " the program needs is not" + Where);
   }
-  return Files;
+  return Files.take();
 }
 } // namespace
 
@@ -269,7 +376,8 @@ std::optional<fs::path> linuxLibraryRoot(std::string_view Architecture) {
 void declareLinuxGuest(Json &Options,
                        const std::optional<std::string> &InputHex,
                        const fs::path &Program, const DependencyReader &Read) {
-  Json Files{{field::Files, libraries(Program, Read)},
+  Json Files{{field::Files,
+              libraries(Program, Read, InputHex ? InputHex->size() / 2 : 0)},
              {field::StreamMetadata,
               {{field::StreamInput, pipe(kGuestPipeFirstInode)},
                {field::StreamOutput, pipe(kGuestPipeFirstInode + 1)},

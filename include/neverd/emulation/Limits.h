@@ -18,6 +18,10 @@
 
 namespace neverd::limits::emulation {
 
+/// Bytes a Linux process's file catalogue holds: declared file and link
+/// contents, every declared path with its terminator, write reservations,
+/// device state and standard input.
+inline constexpr uint64_t kMaxLinuxFileBytes = 16 * 1024 * 1024;
 /// Future regular-file objects, including generations whose names retire.
 inline constexpr uint32_t kMaxLinuxFileCreations = 64;
 /// Explicit parent grants and successful operations for each namespace policy.

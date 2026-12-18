@@ -44,8 +44,12 @@ linuxLibraryRoot(std::string_view Architecture);
 /// disposition with none blocked, rseq
 /// absent, a fixed kernel identity for uname, and for a program that names an
 /// interpreter, that interpreter and every library it needs, transitively,
-/// read under the library root. Throws Error when a dynamically linked program
-/// has no root, or a file it needs is not under it.
+/// read from the library directories under the library root. Throws Error when
+/// a dynamically linked program is of an architecture without library
+/// directories or has no root, names its interpreter or a library by a path
+/// outside those directories, needs a file that is not under the root or is
+/// not an ELF file of its architecture, or needs more bytes, with InputHex,
+/// than the engine's file catalogue holds; nothing larger is read.
 void declareLinuxGuest(Json &Options,
                        const std::optional<std::string> &InputHex,
                        const std::filesystem::path &Program,
