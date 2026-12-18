@@ -135,9 +135,12 @@ std::vector<AnalysisQuery> catalog() {
        "names resolve from /. Signals start at "
        "their default dispositions. A C library "
        "fully buffers stdout on a pipe, so output appears only once the guest "
-       "flushes or exits. Budgets default to 2000000 instructions and 60 s "
-       "(C library startup alone takes about 200000), and a run cannot be "
-       "interrupted before its deadline. Requires CPU emulation. Check "
+       "flushes or exits. Checked emulation runs on the order of 100000 "
+       "instructions a second, so a run of millions takes minutes: check "
+       "candidates with it rather than search for them by running. Budgets "
+       "default to 2000000 instructions and 60 s (C library startup alone "
+       "takes about 200000), and a run cannot be interrupted before its "
+       "deadline. Requires CPU emulation. Check "
        "stop_reason, exit_status and stdout.",
        object({{"profile", {{"type", "string"}, {"enum", Profiles}}},
                {"backend", {{"type", "string"}, {"enum", {"auto", "unicorn"}}}},
