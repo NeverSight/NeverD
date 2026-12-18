@@ -60,6 +60,9 @@ inline constexpr std::uint64_t kQueryEmulateMaxMicroseconds = 300'000'000;
 inline constexpr std::uint64_t kQueryEmulateDefaultMicroseconds = 60'000'000;
 // The standard input one request supplies, as text or as hexadecimal bytes.
 inline constexpr unsigned kQueryEmulateMaxInput = 65536;
+// The latest Unix time a request may start a Linux guest's clock at: the
+// largest integer a JSON number carries exactly, as the engine accepts it.
+inline constexpr std::int64_t kQueryEmulateMaxUnixTime = 9'007'199'254'740'991;
 // The last system calls a guest report shows an agent.
 inline constexpr std::size_t kQueryEmulateServiceRecords = 8;
 

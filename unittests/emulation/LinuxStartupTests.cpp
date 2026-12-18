@@ -334,6 +334,21 @@ TEST_P(LinuxStartup, RelativeNamesStartAtTheWorkingDirectory) {
   }
 }
 
+TEST_P(LinuxStartup, IntervalTimersAndClockSleepsShareElapsedTime) {
+  // Relative clock_nanosleep advances the declared monotonic clock, and the
+  // workload's ITIMER_REAL runs down with it; alarm rounds what is left.
+  LinuxTimeOptions Time;
+  Time.Clocks[1] = {BootSeconds, 0};
+  Time.AdvanceOnIdle = true;
+  Options.LinuxTime = Time;
+  for (const char *Optimization : {"O0", "O2"}) {
+    SCOPED_TRACE(Optimization);
+    const auto R = run(fixture(Optimization), 'I');
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxStartup, UnameCopiesTheDeclaredIdentity) {
   Options.LinuxKernel->Identity =
       LinuxKernelIdentity{NodeName, Release, KernelVersion, DomainName};
@@ -370,6 +385,11 @@ TEST_P(LinuxStartup, UndeclaredInputsAndUnmodeledRequestsStop) {
       Options.LinuxKernel.reset();
     if (S.Mode == 'M')
       Options.LinuxFiles.reset();
+    // Only a declared idle policy lets these sleeps reach their own stops.
+    if (S.Mode == 'A' || S.Mode == 'N') {
+      Options.LinuxTime.emplace();
+      Options.LinuxTime->AdvanceOnIdle = true;
+    }
     const auto R = run(Path, S.Mode);
     EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService) << R.Diagnostic;
     EXPECT_NE(R.Diagnostic.find(S.Diagnostic), std::string::npos)

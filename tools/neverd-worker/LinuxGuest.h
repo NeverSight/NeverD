@@ -7,8 +7,9 @@
 /// \file
 /// The environment a Linux process the worker emulates starts in: pipes on
 /// its standard streams, the input it is given, every signal at its default
-/// disposition, and for a dynamically linked program its interpreter and the
-/// libraries it needs, read under a Linux library root.
+/// disposition, clocks that its sleeps advance, and for a dynamically linked
+/// program its interpreter and the libraries it needs, read under a Linux
+/// library root.
 ///
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_NEVERD_WORKER_LINUXGUEST_H
@@ -16,6 +17,7 @@
 
 #include "common/transport/Json.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -38,10 +40,12 @@ using DependencyReader = std::function<Json(const std::filesystem::path &)>;
 std::optional<std::filesystem::path>
 linuxLibraryRoot(std::string_view Architecture);
 
-/// Declares Program's linux_files, linux_signals and linux_kernel inputs in
-/// Options: / as the working directory, pipes on the standard streams,
-/// InputHex as standard input when given, every signal at its default
-/// disposition with none blocked, rseq
+/// Declares Program's linux_files, linux_signals, linux_time and linux_kernel
+/// inputs in Options: / as the working directory, pipes on the standard
+/// streams, InputHex as standard input when given, every signal at its default
+/// disposition with none blocked, realtime at UnixTime seconds since the epoch
+/// in UTC with the monotonic clocks and boot time at a fixed uptime, all of
+/// which a sleep advances without waiting, no CPU time used, rseq
 /// absent, a fixed kernel identity for uname, and for a program that names an
 /// interpreter, that interpreter and every library it needs, transitively,
 /// read from the library directories under the library root. Throws Error when
@@ -52,6 +56,7 @@ linuxLibraryRoot(std::string_view Architecture);
 /// than the engine's file catalogue holds; nothing larger is read.
 void declareLinuxGuest(Json &Options,
                        const std::optional<std::string> &InputHex,
+                       std::int64_t UnixTime,
                        const std::filesystem::path &Program,
                        const DependencyReader &Read);
 } // namespace neverd::worker

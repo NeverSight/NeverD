@@ -291,6 +291,20 @@ def emulation(session, server, image, enabled):
                 silent = echo.call("emulate_process", profile=profile, backend="unicorn")
                 assert silent["stop_reason"] == "unsupported_service", silent
                 assert "standard input" in silent["diagnostic"], silent
+        if enabled:
+            # time(NULL); exit with bits 8-15 of it: the guest's realtime
+            # clock reads 2026-01-01 00:00:00 UTC unless unix_time names
+            # another time.
+            image.write_bytes(elf(bytes.fromhex(
+                "b8c9000000 31ff 0f05 c1e808 0fb6f8 b83c000000 0f05")))
+        with session(server, image) as clock:
+            clock.start()
+            if enabled:
+                run = clock.call("emulate_process", profile=profile, backend="unicorn")
+                assert run["exit_status"] == (1767225600 >> 8) & 0xFF, run
+                run = clock.call("emulate_process", profile=profile, backend="unicorn",
+                                 unix_time=1234567890)
+                assert run["exit_status"] == (1234567890 >> 8) & 0xFF, run
         image.write_bytes(b"changed")
         refused = nd.call("emulate_process", profile=profile, error=True)
         assert refused["error"]["code"] == "input_changed", refused

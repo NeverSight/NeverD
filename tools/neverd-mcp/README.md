@@ -272,7 +272,9 @@ it unchanged while open. They accept no path, host environment, file mapping
 or plugin. A `linux-elf64-v1` guest takes optional `stdin` text or
 `stdin_hex` bytes, starts in `/` with a fixed `uname` identity, and opens no
 host file except, for a dynamically linked program, its interpreter and the
-libraries it needs. The worker reads those under the Linux library root:
+libraries it needs. Its realtime clock reads 2026-01-01 00:00:00 UTC, or the
+optional `unix_time` seconds, beside fixed monotonic, boot and CPU times; they
+stand still while it computes, and its sleeps advance them without waiting. The worker reads those under the Linux library root:
 `NEVERD_LINUX_LIBRARY_ROOT` when it is set in the worker's environment,
 otherwise `/` on a Linux host of the program's architecture. It supplies an
 x86-64 or AArch64 file only when it is an ELF file of the program's

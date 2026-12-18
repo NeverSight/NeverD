@@ -16159,8 +16159,12 @@ vector again; a missing interpreter, another architecture's, one with its own
 signal stops and that SIGKILL still terminates it. A raw `futex` mode checks the
 wake and wait errors a host kernel gives before a wait nothing can wake stops. A
 raw `uname` mode reads a declared identity completed with the system name and
-machine, and stops without one. A relative-name mode opens and checks names from
-a declared working directory, through `.` and `..`, and stops without one.
+machine, and stops without one. A relative-name mode opens names from a declared
+working directory, through `.` and `..`, reads the status and links of plain
+names from it, and stops without one. A timer mode checks raw `clock_nanosleep`,
+`getitimer`, `setitimer` and x64 `alarm` against a declared monotonic clock;
+stop modes cover a timer that would expire, a CPU-time timer and an absolute
+sleep.
 
 Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` and `MAX` in `SS`, `SD`, `PS` and `PD` forms. `X64SSEInstructions.def` owns operand widths, alignment and admission. `MaskedSSEArithmeticMatchesIndependentHostExecution` compares register and RAM forms against an independent host CPU oracle, including all four rounding modes, FTZ, signed zero, subnormal inputs and NaNs; `SSEMemoryObserverStopsBeforeResultAndStatusChanges` verifies cancellation before effects. This does not admit unmasked exceptions, x87 or AVX.
 

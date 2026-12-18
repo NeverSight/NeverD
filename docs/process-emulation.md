@@ -709,6 +709,31 @@ The copy/validation/completion boundary follows Linux's
 Android's error conversion follows the API 28
 [AArch64 Bionic wrapper](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/arch-arm64/syscalls/nanosleep.S).
 
+Raw `clock_nanosleep`, x64 230 and ARM64 115, selects its clock before it reads
+the request, as Linux's
+[posix-timers](https://github.com/torvalds/linux/blob/v6.12/kernel/time/posix-timers.c)
+do: an unknown clock returns `EINVAL`, and thread CPU time, monotonic raw and
+the coarse clocks, which cannot sleep, return `EOPNOTSUPP`. A relative sleep on
+realtime, monotonic, boottime or TAI then follows the relative `nanosleep`
+policy above, with the remaining-time pointer in its fourth argument. Process
+CPU time, the alarm clocks, encoded CPU and dynamic clocks stop, and so does a
+valid `TIMER_ABSTIME` request.
+
+The workload has one `ITIMER_REAL`, shared by x64 `alarm` (37) and x64/ARM64
+`getitimer` (36/102) and `setitimer` (38/103), after Linux's
+[itimer.c](https://github.com/torvalds/linux/blob/v6.12/kernel/time/itimer.c).
+It counts elapsed virtual time, which stands still unless the idle policy or an
+instruction rate advances it. `getitimer` and `setitimer` report the interval
+and the time left truncated to microseconds; `alarm` reports whole seconds,
+rounding up half a second or more, and any time left under a second.
+`setitimer` copies and validates both timevals before it selects the timer,
+disarms it for a null new value, and writes the old value after the change, so
+a failed write still returns `EFAULT` with the new timer set. Disarming clears
+the interval. Advancement that would reach an armed deadline stops before any
+clock moves, since SIGALRM delivery is unmodeled. `ITIMER_VIRTUAL` and
+`ITIMER_PROF` count CPU time and stop, and so does a deadline past the modeled
+range, where Linux saturates.
+
 `clock_gettime` consumes the low signed 32 bits of its clock ID, returns
 `EINVAL` for invalid positive IDs before accessing the destination. Admitted
 process CPU clocks validate their target before the destination; other encoded

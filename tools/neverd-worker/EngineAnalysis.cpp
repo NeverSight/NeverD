@@ -175,6 +175,16 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
       Input = Hex->get<std::string>();
       Options.erase(Hex);
     }
+    std::optional<std::int64_t> UnixTime;
+    if (const auto Time = Options.find("unix_time"); Time != Options.end()) {
+      if (!Time->is_number_integer() || Time->get<std::int64_t>() < 0 ||
+          Time->get<std::int64_t>() > kQueryEmulateMaxUnixTime)
+        throw Error("invalid", "unix_time is whole seconds since 1970, from "
+                               "0 to " +
+                                   std::to_string(kQueryEmulateMaxUnixTime));
+      UnixTime = Time->get<std::int64_t>();
+      Options.erase(Time);
+    }
     if (Profile == "linux-elf64-v1") {
       const auto Dependencies =
           engineSymbol<decltype(&neverd_elf_dependencies_json)>(
@@ -187,10 +197,11 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
           return Report(Dependencies(session_, UTF8.c_str()));
         };
       declareLinuxGuest(
-          Options, Input,
+          Options, Input, UnixTime.value_or(limits::worker::kGuestUnixTime),
           std::filesystem::path(std::u8string(Path.begin(), Path.end())), Read);
-    } else if (Input)
-      throw Error("invalid", "stdin applies to linux-elf64-v1 guests only");
+    } else if (Input || UnixTime)
+      throw Error("invalid",
+                  "stdin and unix_time apply to linux-elf64-v1 guests only");
     return Report(Emulate(session_, Path.c_str(), Profile.c_str(),
                           Options.dump().c_str()));
   }

@@ -190,6 +190,12 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
                        Thread ? Thread->ID : ThreadID);
   case ServiceKind::Nanosleep:
     return sleepService(CPU, Event, Layout, Clock, Thread, Result);
+  case ServiceKind::ClockNanosleep:
+    return clockSleepService(CPU, Event, Layout, Clock, Thread, Result);
+  case ServiceKind::Alarm:
+  case ServiceKind::GetIntervalTimer:
+  case ServiceKind::SetIntervalTimer:
+    return intervalTimerService(CPU, Kind, Event, Layout, Clock, Result);
   case ServiceKind::Exit:
     if (Thread) {
       auto Released = TaskState.exit(CPU, Layout, Thread->ID, Result);

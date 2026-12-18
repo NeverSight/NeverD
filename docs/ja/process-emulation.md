@@ -148,6 +148,8 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 
 `advance_on_idle: true` は x64／ARM64 の相対 `nanosleep` と Android の名前付き／variadic ラッパーを有効にします。壁時計 0、1、7 と固定 CPU 標本を共存させられ、他の種類はこの方針で拒否します。実行可能なスレッドが先に進み、全スレッドが停止すると最初の期限まで時刻を進めます。単一スレッドは直接進みます。FD／動的／符号化スレッドクロックは未対応です。
 
+生の `clock_nanosleep`（x64 230、ARM64 115）はまずクロックを検査します。未知のクロックは `EINVAL` を、スレッド CPU 時間・monotonic raw・coarse クロックは `EOPNOTSUPP` を返します。realtime、monotonic、boottime、TAI の相対スリープは `nanosleep` の方針に従い、その他のクロックと有効な `TIMER_ABSTIME` 要求は停止します。x64 の `alarm` と x64／ARM64 の `getitimer`／`setitimer` は、経過した仮想時間を数える一つの `ITIMER_REAL` を共有します。報告値はマイクロ秒に切り捨て、`alarm` は Linux と同様に切り上げます。設定済みの期限に達する時間進行は、SIGALRM の配送がモデル化されていないため、どのクロックも動かす前に停止します。`ITIMER_VIRTUAL` と `ITIMER_PROF` は停止します。
+
 現在のタスク自身の TID はそのプロセスグループも指定します。外部一覧を持たない Android 協調スレッドでも同じです。閉じた一覧にない外部 PID と存続中の非リーダーは、出力先に触れる前に `EINVAL` になります。一覧省略時の外部検索と、既知グループの標本欠落は出力前に未対応として停止します。無効な種類は `EINVAL`、有効な標本のユーザーコピーは `EFAULT` を返す場合があります。raw トラップは負のエラーを保持し、Bionic だけが errno を更新して -1 を返します。 [GKI](android-gki-kernels.md).
 
 <a id="explicit-memory-files"></a>

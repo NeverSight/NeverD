@@ -26,6 +26,8 @@ NEVERD_STARTUP_VALUE(LibraryInode, 100)
 NEVERD_STARTUP_VALUE(LibraryMode, 0100755)
 // The signal a traced task still dies of.
 NEVERD_STARTUP_VALUE(KillSignal, 9)
+// The monotonic seconds declared for the timer and sleep mode.
+NEVERD_STARTUP_VALUE(BootSeconds, 100)
 #endif
 #ifdef NEVERD_STARTUP_TEXT
 NEVERD_STARTUP_TEXT(Input, "abcdefgh")
@@ -66,4 +68,7 @@ NEVERD_STARTUP_STOP('M', "Linux file services require explicit linux_files input
 NEVERD_STARTUP_STOP('F', "a Linux futex wait would sleep with no other task to wake it")
 NEVERD_STARTUP_STOP('U', "Linux uname requires a declared linux_kernel.uname identity")
 NEVERD_STARTUP_STOP('R', "unsupported Linux memory-file path form")
+NEVERD_STARTUP_STOP('A', "an armed Linux ITIMER_REAL expires here")
+NEVERD_STARTUP_STOP('V', "Linux ITIMER_VIRTUAL and ITIMER_PROF count CPU time")
+NEVERD_STARTUP_STOP('N', "absolute Linux clock_nanosleep is unmodeled")
 #endif

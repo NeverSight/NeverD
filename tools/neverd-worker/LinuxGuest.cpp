@@ -8,8 +8,10 @@
 /// Declares the environment `printf input | guest` gives a Linux guest run
 /// from /: its standard streams are pipes, stdin holding the input and then
 /// end of file;
-/// its signals have their default dispositions; the kernel has no rseq, as
-/// one built without CONFIG_RSEQ, and a fixed identity instead of the host's. A
+/// its signals have their default dispositions; its clocks stand still while
+/// it computes and advance by its sleeps without waiting; the kernel has no
+/// rseq, as one built without CONFIG_RSEQ, and a fixed identity instead of the
+/// host's. A
 /// dynamically linked program runs its own interpreter over its own libraries,
 /// supplied from a library root the worker is configured with, never from a
 /// path a request names. The program names them, so only an ELF file of its
@@ -52,6 +54,15 @@ constexpr LibraryDirectory LibraryDirectories[] = {
 #define NEVERD_LINUX_LIBRARY_DIRECTORY(Architecture, Path) {Architecture, Path},
 #include "LinuxLibraryDirectories.def"
 #undef NEVERD_LINUX_LIBRARY_DIRECTORY
+};
+
+// Linux's clock IDs, as a guest names them on every architecture.
+enum ClockID : int {
+  Realtime = 0,
+  Monotonic = 1,
+  ProcessCPUTime = 2,
+  MonotonicRaw = 4,
+  BootTime = 7
 };
 
 #if defined(__linux__) && defined(__x86_64__)
@@ -375,7 +386,8 @@ std::optional<fs::path> linuxLibraryRoot(std::string_view Architecture) {
 
 void declareLinuxGuest(Json &Options,
                        const std::optional<std::string> &InputHex,
-                       const fs::path &Program, const DependencyReader &Read) {
+                       std::int64_t UnixTime, const fs::path &Program,
+                       const DependencyReader &Read) {
   Json Files{{field::Files,
               libraries(Program, Read, InputHex ? InputHex->size() / 2 : 0)},
              {field::StreamMetadata,
@@ -396,6 +408,25 @@ void declareLinuxGuest(Json &Options,
   Options[field::LinuxSignals] = {{field::SignalActions, std::move(Actions)},
                                   {field::SignalInitialMask, 0},
                                   {field::SignalAlternateStackDisabled, true}};
+  // Idle advancement moves realtime, the monotonic clocks and boot time on
+  // from where they start, and keeps process CPU time; the engine admits no
+  // other clock beside it, so the coarse and thread clocks stay unknown and
+  // stop a guest that reads them.
+  Json Clocks = Json::array();
+  for (const auto &[ID, Seconds] :
+       {std::pair{Realtime, UnixTime},
+        std::pair{Monotonic, kGuestUptimeSeconds},
+        std::pair{ProcessCPUTime, kGuestCPUTimeSeconds},
+        std::pair{MonotonicRaw, kGuestUptimeSeconds},
+        std::pair{BootTime, kGuestUptimeSeconds}})
+    Clocks.push_back({{field::ClockID, ID},
+                      {field::Seconds, Seconds},
+                      {field::Nanoseconds, 0}});
+  Options[field::LinuxTime] = {
+      {field::Clocks, std::move(Clocks)},
+      {field::Timezone,
+       {{field::MinutesWest, kGuestMinutesWest}, {field::DSTTime, 0}}},
+      {field::AdvanceOnIdle, true}};
   Options[field::LinuxKernel] = {
       {field::UnavailableSyscalls, {"rseq"}},
       {field::KernelIdentity,

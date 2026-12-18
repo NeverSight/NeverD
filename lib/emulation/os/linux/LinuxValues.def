@@ -133,6 +133,13 @@ NEVERD_LINUX_VALUE(FutexClockRealtime, 256)
 NEVERD_LINUX_VALUE(FutexBitsetAny, 0xffffffff)
 NEVERD_LINUX_VALUE(FutexWordBytes, 4)
 NEVERD_LINUX_VALUE(FutexTimeoutBytes, 16)
+// setitimer's timers, clock_nanosleep's TIMER_ABSTIME, and struct itimerval:
+// an interval timeval, then a value timeval, of two 64-bit fields each.
+NEVERD_LINUX_VALUE(IntervalTimerReal, 0)
+NEVERD_LINUX_VALUE(IntervalTimerVirtual, 1)
+NEVERD_LINUX_VALUE(IntervalTimerProfile, 2)
+NEVERD_LINUX_VALUE(TimerAbsoluteTime, 1)
+NEVERD_LINUX_VALUE(IntervalTimerBytes, 32)
 // struct new_utsname: six NUL-padded fields of __NEW_UTS_LEN + 1 bytes.
 NEVERD_LINUX_VALUE(UtsFieldBytes, 65)
 NEVERD_LINUX_VALUE(UtsFieldCount, 6)
@@ -584,6 +591,22 @@ NEVERD_LINUX_DIAGNOSTIC(
     SleepRange, "Linux sleep deadline exceeds the modeled virtual time range")
 NEVERD_LINUX_DIAGNOSTIC(SleepPartialOutput,
                         "unmodeled partial Linux nanosleep remainder output")
+NEVERD_LINUX_DIAGNOSTIC(ClockSleepClock,
+                        "Linux clock_nanosleep on this clock is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ClockSleepAbsolute,
+                        "absolute Linux clock_nanosleep is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    RealTimerExpiry,
+    "an armed Linux ITIMER_REAL expires here; SIGALRM delivery from interval "
+    "timers is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    CPUIntervalTimer,
+    "Linux ITIMER_VIRTUAL and ITIMER_PROF count CPU time, which is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    TimerRange,
+    "Linux interval timer deadline exceeds the modeled virtual time range")
+NEVERD_LINUX_DIAGNOSTIC(TimerPartialOutput,
+                        "unmodeled partial Linux interval timer output")
 #endif
 
 // Append service identities; existing internal catalogue values stay stable.
@@ -599,4 +622,13 @@ NEVERD_LINUX_X64_SERVICE(Rename, 82, 2)
 #endif
 #ifdef NEVERD_LINUX_SERVICE
 NEVERD_LINUX_SERVICE(RenameAt, 264, 38, 4)
+#endif
+
+#ifdef NEVERD_LINUX_X64_SERVICE
+NEVERD_LINUX_X64_SERVICE(Alarm, 37, 1)
+#endif
+#ifdef NEVERD_LINUX_SERVICE
+NEVERD_LINUX_SERVICE(ClockNanosleep, 230, 115, 4)
+NEVERD_LINUX_SERVICE(GetIntervalTimer, 36, 102, 2)
+NEVERD_LINUX_SERVICE(SetIntervalTimer, 38, 103, 3)
 #endif

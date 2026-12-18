@@ -123,19 +123,28 @@ std::vector<AnalysisQuery> catalog() {
        "Run the opened program in a bounded emulator, never on the host, to "
        "see what it prints and returns for chosen arguments and input: check a "
        "candidate flag or key against the real program, or watch what static "
-       "reading leaves unclear. Choose an explicit profile (linux-elf64-v1 for "
-       "a Linux ELF). arguments is guest argv and "
+       "reading leaves unclear. Choose an explicit profile: linux-elf64-v1 for "
+       "an x86-64 or AArch64 Linux ELF program, static or dynamic; "
+       "android-aarch64-api28-v1 only for an Android native library entered at "
+       "android.entry_symbol; windows-pe64-v1 for a 64-bit Windows PE. "
+       "arguments is guest argv and "
        "environment its NAME=value strings; Android uses "
        "android.entry_symbol and optional hex arguments instead. A "
        "linux-elf64-v1 guest reads stdin text, or stdin_hex bytes, from a pipe "
        "that then reaches end of file; without either, reading stdin stops. "
+       "Its clocks read 2026-01-01 00:00:00 UTC, or unix_time seconds since "
+       "1970, stand still while it computes and advance by its sleeps without "
+       "waiting. "
        "It sees no files except, for a dynamically linked program, its "
        "interpreter and the libraries it needs, taken from the host's Linux "
        "libraries; opening any other path fails with ENOENT, and relative "
        "names resolve from /. Signals start at "
        "their default dispositions. A C library "
        "fully buffers stdout on a pipe, so output appears only once the guest "
-       "flushes or exits. Checked emulation runs on the order of 100000 "
+       "flushes or exits. Threads are not modeled: a program that starts one, "
+       "as "
+       "a Go program does at startup, stops. Checked emulation runs on the "
+       "order of 100000 "
        "instructions a second, so a run of millions takes minutes: check "
        "candidates with it rather than search for them by running. Budgets "
        "default to 2000000 instructions and 60 s (C library startup alone "
@@ -157,6 +166,10 @@ std::vector<AnalysisQuery> catalog() {
                 {{"type", "string"},
                  {"maxLength", 2 * kQueryEmulateMaxInput},
                  {"format", "hex-bytes"}}},
+               {"unix_time",
+                {{"type", "integer"},
+                 {"minimum", 0},
+                 {"maximum", kQueryEmulateMaxUnixTime}}},
                {"android",
                 object({{"entry_symbol", text(kQueryMaxArgumentLength)},
                         {"arguments", array(Hex, process::MaxArguments)}},
