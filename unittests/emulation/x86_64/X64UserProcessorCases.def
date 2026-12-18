@@ -1,0 +1,60 @@
+//===- X64UserProcessorCases.def - Checked user processor cases ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+#ifdef NEVERD_USER_PROCESSOR_VALUE
+NEVERD_USER_PROCESSOR_VALUE(Limit, 1024 * 1024)
+NEVERD_USER_PROCESSOR_VALUE(Page, 4096)
+NEVERD_USER_PROCESSOR_VALUE(Code, 0x10000)
+NEVERD_USER_PROCESSOR_VALUE(Data, 0x20000)
+NEVERD_USER_PROCESSOR_VALUE(Elements, 3)
+NEVERD_USER_PROCESSOR_VALUE(Timeout, 1'000'000)
+NEVERD_USER_PROCESSOR_VALUE(Seed, 0x1234567887654321ULL)
+NEVERD_USER_PROCESSOR_VALUE(UpperBits, 0xdeadbeef00000000ULL)
+#endif
+// The leaves asked, with ECX seeded: answered leaves and unanswered ones,
+// basic and extended, past either highest leaf.
+#ifdef NEVERD_USER_PROCESSOR_LEAF
+NEVERD_USER_PROCESSOR_LEAF(0x00000000)
+NEVERD_USER_PROCESSOR_LEAF(0x00000001)
+NEVERD_USER_PROCESSOR_LEAF(0x00000002)
+NEVERD_USER_PROCESSOR_LEAF(0x00000004)
+NEVERD_USER_PROCESSOR_LEAF(0x00000007)
+NEVERD_USER_PROCESSOR_LEAF(0x0000000d)
+NEVERD_USER_PROCESSOR_LEAF(0x80000000)
+NEVERD_USER_PROCESSOR_LEAF(0x80000001)
+NEVERD_USER_PROCESSOR_LEAF(0x80000008)
+NEVERD_USER_PROCESSOR_LEAF(0xffffffff)
+#endif
+#ifdef NEVERD_USER_PROCESSOR_BYTES
+// CPUID; NOP. Then with REX.W, which CPUID ignores.
+NEVERD_USER_PROCESSOR_BYTES(CPUID, 0x0f, 0xa2, 0x90)
+NEVERD_USER_PROCESSOR_BYTES(RexCPUID, 0x48, 0x0f, 0xa2, 0x90)
+// NOP; NOP; RDTSC; MOV R8,RAX; MOV R9,RDX; NOP; RDTSC; NOP.
+NEVERD_USER_PROCESSOR_BYTES(TimeStamps, 0x90, 0x90, 0x0f, 0x31, 0x49, 0x89,
+                            0xc0, 0x49, 0x89, 0xd1, 0x90, 0x0f, 0x31, 0x90)
+// RDTSC; MOV R8,RAX; REP STOSB; RDTSC; NOP. Each REP element is a step.
+NEVERD_USER_PROCESSOR_BYTES(RepeatedSteps, 0x0f, 0x31, 0x49, 0x89, 0xc0, 0xf3,
+                            0xaa, 0x0f, 0x31, 0x90)
+// SYSCALL; RDTSC; NOP. The service instruction is a step once taken.
+NEVERD_USER_PROCESSOR_BYTES(ServiceStep, 0x0f, 0x05, 0x0f, 0x31, 0x90)
+// RDSSPQ RAX; RDSSPD ECX; NOP.
+NEVERD_USER_PROCESSOR_BYTES(ShadowStack, 0xf3, 0x48, 0x0f, 0x1e, 0xc8, 0xf3,
+                            0x0f, 0x1e, 0xc9, 0x90)
+// FLD1; NOP. EMMS; NOP. FXSAVE [RSP]; NOP. Baseline instructions that the
+// inventory does not admit.
+NEVERD_USER_PROCESSOR_BYTES(LoadOne, 0xd9, 0xe8, 0x90)
+NEVERD_USER_PROCESSOR_BYTES(EmptyMMX, 0x0f, 0x77, 0x90)
+NEVERD_USER_PROCESSOR_BYTES(SaveFPState, 0x0f, 0xae, 0x04, 0x24, 0x90)
+// CPUID with an operand-size override, with REP, and with a segment
+// override: no admitted form.
+NEVERD_USER_PROCESSOR_BYTES(SizedCPUID, 0x66, 0x0f, 0xa2, 0x90)
+NEVERD_USER_PROCESSOR_BYTES(RepeatedCPUID, 0xf3, 0x0f, 0xa2, 0x90)
+NEVERD_USER_PROCESSOR_BYTES(SegmentCPUID, 0x2e, 0x0f, 0xa2, 0x90)
+#endif
+#ifdef NEVERD_USER_PROCESSOR_BACKEND
+NEVERD_USER_PROCESSOR_BACKEND(kvm, KVM)
+NEVERD_USER_PROCESSOR_BACKEND(whp, WHP)
+NEVERD_USER_PROCESSOR_BACKEND(unicorn, Unicorn)
+#endif

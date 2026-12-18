@@ -245,6 +245,24 @@ def emulation(session, server, image, enabled):
         else:
             assert "disabled" in str(run), run
         nd.call("emulate_driver_init", error=True)
+        if enabled:
+            # read(0, rsp, 64); write(1, rsp, n); exit(0): the declared pipe
+            # holds stdin, then end of file; without stdin the read stops.
+            image.write_bytes(elf(bytes.fromhex(
+                "4883ec40 31ff 4889e6 ba40000000 31c0 0f05 89c2 bf01000000"
+                " 4889e6 b801000000 0f05 31ff b83c000000 0f05")))
+        with session(server, image) as echo:
+            echo.start()
+            if enabled:
+                run = echo.call("emulate_process", profile=profile, backend="unicorn",
+                                stdin="flag{pipe}\n")
+                assert run["stop_reason"] == "exited" and run["stdout"] == "flag{pipe}\n", run
+                raw = echo.call("emulate_process", profile=profile, backend="unicorn",
+                                stdin_hex="00ff")
+                assert raw["stdout_hex"] == "00ff", raw
+                silent = echo.call("emulate_process", profile=profile, backend="unicorn")
+                assert silent["stop_reason"] == "unsupported_service", silent
+                assert "standard input" in silent["diagnostic"], silent
         image.write_bytes(b"changed")
         refused = nd.call("emulate_process", profile=profile, error=True)
         assert refused["error"]["code"] == "input_changed", refused

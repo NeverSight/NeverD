@@ -43,6 +43,16 @@ inline constexpr std::size_t kPatchTextBytes =
 /// Paired Clang/GCC requests cross over to streamed range rows at 32 entries.
 inline constexpr std::size_t kPatchMinEncodedRangeRows = 32;
 
+// tools/neverd-worker/EngineAnalysis.cpp
+// The pipes a Linux guest's standard streams are, as `printf input | guest`
+// creates them: pipefs FIFOs of mode 0600 owned by the model's identity, with
+// page-sized I/O and fixed workload-local identities and times.
+inline constexpr std::uint32_t kGuestPipeDevice = 13;
+inline constexpr std::uint64_t kGuestPipeFirstInode = 41;
+inline constexpr std::uint32_t kGuestPipeMode = 010600;
+inline constexpr std::uint32_t kGuestPipeBlockSize = 4096;
+inline constexpr std::uint32_t kGuestIdentity = 1000;
+
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.
 inline constexpr std::size_t kEngineMaxDeclarationBytes = 4u << 20;

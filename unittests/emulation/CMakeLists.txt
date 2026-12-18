@@ -204,6 +204,7 @@ add_neverd_unittest(NeverDX64IntegerTests
   x86_64/X64FrameExitTests.cpp
   x86_64/X64FrameEntryTests.cpp
   x86_64/X64ReturnPrefixTests.cpp
+  x86_64/X64UserProcessorTests.cpp
   TIMEOUT 15
   LINK_COMPONENTS EmulationCPU)
 target_include_directories(NeverDX64IntegerTests PRIVATE
@@ -229,6 +230,7 @@ add_neverd_unittest(NeverDLinuxProcessTests
   LinuxPollTests.cpp
   LinuxReceiveTests.cpp
   LinuxKernelAvailabilityTests.cpp
+  LinuxStartupTests.cpp
   LinuxPIDFDTests.cpp
   LinuxProcessLayoutTests.cpp
   LinuxMemoryTests.cpp

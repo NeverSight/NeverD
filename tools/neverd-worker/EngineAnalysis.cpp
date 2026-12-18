@@ -23,6 +23,8 @@
 #include "neverd/sdk/NeverDCAPISymbolic.h"
 
 #include <functional>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -32,6 +34,50 @@ namespace {
 int requestCancelled(void *Context) {
   const auto &Cancelled = *static_cast<const std::function<bool()> *>(Context);
   return Cancelled && Cancelled();
+}
+
+/// The environment `printf input | guest` declares for a Linux guest: its
+/// standard streams are pipes, stdin holding the input and then end of file;
+/// the file catalogue is empty, so every open is ENOENT; and the kernel has no
+/// rseq, as one built without CONFIG_RSEQ. Without input, reading stdin stops.
+void declareLinuxEnvironment(Json &Options,
+                             const std::optional<std::string> &InputHex) {
+  using namespace limits::worker;
+  const auto Pipe = [](std::uint64_t Inode) {
+    const Json Epoch{{"seconds", 0}, {"nanoseconds", 0}};
+    return Json{{"device", kGuestPipeDevice},
+                {"inode", Inode},
+                {"mode", kGuestPipeMode},
+                {"link_count", 1},
+                {"uid", kGuestIdentity},
+                {"gid", kGuestIdentity},
+                {"size", 0},
+                {"block_size", kGuestPipeBlockSize},
+                {"blocks", 0},
+                {"access_time", Epoch},
+                {"modification_time", Epoch},
+                {"change_time", Epoch}};
+  };
+  Json Files{{"files", Json::array()},
+             {"stream_metadata",
+              {{"stdin", Pipe(kGuestPipeFirstInode)},
+               {"stdout", Pipe(kGuestPipeFirstInode + 1)},
+               {"stderr", Pipe(kGuestPipeFirstInode + 2)}}}};
+  if (InputHex)
+    Files["stdin_hex"] = *InputHex;
+  Options["linux_files"] = std::move(Files);
+  Options["linux_kernel"] = {{"unavailable_syscalls", {"rseq"}}};
+}
+
+std::string hexOf(std::string_view Bytes) {
+  static constexpr char Digits[] = "0123456789abcdef";
+  std::string Hex;
+  Hex.reserve(Bytes.size() * 2);
+  for (unsigned char Byte : Bytes) {
+    Hex += Digits[Byte >> 4];
+    Hex += Digits[Byte & 15];
+  }
+  return Hex;
 }
 
 template <typename Function>
@@ -153,6 +199,28 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
     const auto Profile = stringField(Payload, "profile");
     auto Options = Payload;
     Options.erase("profile");
+    for (const auto &[Key, Value] :
+         {std::pair<const char *, std::uint64_t>{
+              "instruction_limit", kQueryEmulateDefaultInstructions},
+          {"event_limit", kQueryEmulateDefaultEvents},
+          {"timeout_microseconds", kQueryEmulateDefaultMicroseconds}})
+      if (!Options.contains(Key))
+        Options[Key] = Value;
+    if (Options.contains("stdin") && Options.contains("stdin_hex"))
+      throw Error("invalid", "Give stdin or stdin_hex, not both");
+    std::optional<std::string> Input;
+    if (const auto Text = Options.find("stdin"); Text != Options.end()) {
+      Input = hexOf(Text->get_ref<const std::string &>());
+      Options.erase(Text);
+    } else if (const auto Hex = Options.find("stdin_hex");
+               Hex != Options.end()) {
+      Input = Hex->get<std::string>();
+      Options.erase(Hex);
+    }
+    if (Profile == "linux-elf64-v1")
+      declareLinuxEnvironment(Options, Input);
+    else if (Input)
+      throw Error("invalid", "stdin applies to linux-elf64-v1 guests only");
     return Report(Emulate(session_, Path.c_str(), Profile.c_str(),
                           Options.dump().c_str()));
   }

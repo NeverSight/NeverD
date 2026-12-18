@@ -473,6 +473,8 @@ bool fits(const Json &Value, const Json &Rule) {
       return false;
     if ((*Format == "file-offset" || *Format == "hex64") && !hexAddress(Text))
       return false;
+    if (*Format == "hex-bytes" && !hexBytes(Text))
+      return false;
   }
   return true;
 }
@@ -1065,6 +1067,75 @@ bool hexAddress(std::string_view Text) {
   });
 }
 
+/// Whether \p Bytes is well-formed UTF-8: no overlong forms, surrogates or
+/// code points above U+10FFFF.
+bool validUTF8(std::string_view Bytes) {
+  for (std::size_t I = 0; I < Bytes.size();) {
+    const auto Lead = static_cast<unsigned char>(Bytes[I]);
+    const unsigned Length = Lead < 0x80   ? 1
+                            : Lead < 0xC2 ? 0
+                            : Lead < 0xE0 ? 2
+                            : Lead < 0xF0 ? 3
+                            : Lead < 0xF5 ? 4
+                                          : 0;
+    if (!Length || I + Length > Bytes.size())
+      return false;
+    std::uint32_t Point = Length == 1 ? Lead : Lead & (0x3F >> (Length - 1));
+    for (unsigned K = 1; K < Length; ++K) {
+      const auto Next = static_cast<unsigned char>(Bytes[I + K]);
+      if ((Next & 0xC0) != 0x80)
+        return false;
+      Point = Point << 6 | (Next & 0x3F);
+    }
+    if ((Length == 3 &&
+         (Point < 0x800 || (Point >= 0xD800 && Point < 0xE000))) ||
+        (Length == 4 && (Point < 0x10000 || Point > 0x10FFFF)))
+      return false;
+    I += Length;
+  }
+  return true;
+}
+
+/// A guest report as an agent reads it: captured streams as text when they
+/// are UTF-8 without NUL, else still as hexadecimal bytes, and only the last
+/// system calls, since the counters already give their number.
+Ordered emulation(const Json &Payload, Ordered Out) {
+  using limits::binary_tools::kQueryEmulateServiceRecords;
+  for (const auto &[Key, Value] : Payload.items()) {
+    if (Key == "type" || Key == "protocol_major" || Key == "request_id" ||
+        Key == "operation" || Key == "analysis_state" || Key == "project_id")
+      continue;
+    if ((Key == "stdout_hex" || Key == "stderr_hex") && Value.is_string() &&
+        hexBytes(Value.get_ref<const std::string &>())) {
+      const auto &Hex = Value.get_ref<const std::string &>();
+      std::string Bytes;
+      for (std::size_t I = 0; I < Hex.size(); I += 2)
+        Bytes += static_cast<char>(std::stoi(Hex.substr(I, 2), nullptr, 16));
+      if (Bytes.find('\0') == std::string::npos && validUTF8(Bytes)) {
+        Out[Key.substr(0, Key.size() - 4)] = Bytes;
+        continue;
+      }
+    }
+    if (Key == "services" && Value.is_array() &&
+        Value.size() > kQueryEmulateServiceRecords) {
+      Out["services_omitted"] = Value.size() - kQueryEmulateServiceRecords;
+      Out[Key] =
+          Ordered(Json(Value.end() - kQueryEmulateServiceRecords, Value.end()));
+      continue;
+    }
+    Out[Key] = Ordered(Value);
+  }
+  return Out;
+}
+
+bool hexBytes(std::string_view Text) {
+  return Text.size() % 2 == 0 &&
+         std::all_of(Text.begin(), Text.end(), [](char C) {
+           return (C >= '0' && C <= '9') || (C >= 'a' && C <= 'f') ||
+                  (C >= 'A' && C <= 'F');
+         });
+}
+
 std::pair<std::string, bool>
 compactResult(const std::string &Operation, const Json &Arguments,
               const Json &Response, const reading::TemporaryNames *Numbers) {
@@ -1174,6 +1245,9 @@ compactResult(const std::string &Operation, const Json &Arguments,
     return {callPaths(Payload, std::move(Out)), false};
   if (Operation == "call_tree")
     return {callTree(Payload, std::move(Out)), false};
+  if (Operation == "emulate_process")
+    return {encode(emulation(Payload, std::move(Out))),
+            member(Payload, "ok") == false};
   if (Operation == "search") {
     const auto &Kind = member(Arguments, "kind");
     return {encode(search(Payload, std::move(Out),

@@ -8236,10 +8236,14 @@ truth tests too. `PipelineOutcome.HighCRefusesOnlyTheFunctionKeepingAnUnbackedAd
 omits one function, not the unit, when an escaped image address has no storage
 extent. `PipelineOutcome.HighCDeclaresStorageTheImageHoldsNoBytesOf` backs the
 same address in an uninitialized section of that length, which C declares
-without an initializer. `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked` requires a marked
-render to spell that comparison as the ordinary one does, or the map is refused.
-`PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode` declares data the image
-places in an executable section whole, up to the next function.
+without an initializer. `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked`
+requires a marked render to spell that comparison as the ordinary one does, or
+the map is refused. `PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode`
+declares data the image places in an executable section whole, up to the next
+function. `HighCPointerAddresses.AMemberOfNoSpelledTypePassesByACast` passes
+the address of a member whose debug type is an untagged record with no layout
+to a parameter that points to another record: the argument converts by a cast,
+and the C compiles with incompatible pointer types as errors.
 
 `NeverDHighSymSimplifyTests` provides the focused HighIR suite, including
 8–256-bit affine and quadratic synthesis, synthesis inside signed/unsigned
@@ -21535,6 +21539,8 @@ The genuine WDK inventory also builds `driver_device_queries.c`, `driver_file_ob
 `X64PopFlagsTests.cpp` checks both privileges and `driver-strict`: all 256 admitted flag images against two initial states, nine encodings, all 64 input bits, read-only/executable aliases, cross-page faults and repair, observer cancellation/failure, rejected device stacks and subsequent native instruction boundaries. `X64PopFlagsOracle` executes original instructions independently on x64 hosts, checking CPL3/IOPL0 and exact stack consumption. `driver_resource_flags.def` makes the original WDK resource driver set, clear and restore flags with both operand widths. These tests preserve complete integer/control/x87/SSE state; they do not admit guest TF/NT/AC/ID or establish native ARM64 execution.
 
 `X64StatusFlagsTests.cpp` checks `CLC/STC/CMC`, `LAHF/SAHF`, all 256 AH inputs and admitted flag combinations, every REX prefix, complete CPU state, unchanged memory, observer stops/errors, saved contexts and native ADC/store continuation. Invalid LOCK forms reject without effects. An independent host-instruction oracle checks 24 prefix sequences after verifying CPUID support. Original WDK resource drivers exercise all five instructions. These cases add 22 mandatory native outcomes; unavailable host/ISA cells remain explicit skips. The portable Unicorn profile runs the same seven cases; direct dependency tests cover 16/32/64-bit AH and LOCK behavior, explicit REX registers and long-mode feature rejection.
+
+`X64UserProcessorTests.cpp` checks the processor `checked-user-x64-v1` presents on KVM, WHP and checked Unicorn against an independent reading of `X64UserProcessor.def`: ten CPUID leaves with seeded upper EAX bits and ECX, complete register state without memory access, REX-prefixed CPUID, RDTSC after a known number of retired steps, REP elements and a taken service instruction included, and RDSSPD/RDSSPQ as NOPs. REP, operand-size and segment prefixes on CPUID reject before effects, and the supervisor profile and native `driver-strict` still reject CPUID. Every reported feature beyond the x86-64 baseline must name instructions the published `checked-user-x64-v1` inventory admits, and the baseline's x87, MMX and FXSAVE instructions must still stop. Unavailable native transports skip explicitly.
 
 `X64DoubleShiftTests.cpp` covers every admitted imm8/CL count, aliased and extended registers, defined flags, exact cross-page RAM observations, cancellation, permission/unmapped/device faults, rejected LOCK/undefined counts, contexts and native ADC continuation. An independent host oracle checks 5,184 original executions. Twelve original WDK probes cover register and RAM forms. The native gate adds 145 mandatory outcomes.
 

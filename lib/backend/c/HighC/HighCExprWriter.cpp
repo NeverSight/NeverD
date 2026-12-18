@@ -6050,6 +6050,7 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
     // loads (`f->file`), as the value or the definition it is forwarded
     // from, or a member's it is the address of (`&o->m`).
     TypeRef Held = declaredTypeNamed(Text);
+    bool CastsAcross = false;
     if (!Held)
       Held = printedPointerType(E);
     if (!Held)
@@ -6079,7 +6080,7 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
           if (const TypeRef Record = declaredRecordPointee(*Peeled->first)) {
             const std::string Wanted = typeToC(Expected->Pointee);
             TypeRef Outermost;
-            bool Matches = false;
+            bool Matches = false, Unspelled = false;
             TypeRef Level = Record;
             uint64_t Offset = Peeled->second;
             for (unsigned Depth = 0;
@@ -6098,6 +6099,12 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
                 if (!Member || Start > Offset || Offset >= Start + Member->Size)
                   continue;
                 if (Start == Offset) {
+                  // A member C cannot spell, as an untagged record the debug
+                  // information gives no layout, is no type the text has.
+                  if (!hasCSpelling(Member)) {
+                    Unspelled = true;
+                    continue;
+                  }
                   if (!Outermost)
                     Outermost = Member;
                   if (typeToC(Member) == Wanted)
@@ -6123,6 +6130,9 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
               return Text;
             if (Outermost)
               Held = NdType::makePtr(Outermost);
+            // The address of a member of no spelled type converts by a cast.
+            else if (Unspelled)
+              CastsAcross = true;
           }
     }
     // A pointer to the same record, whatever its qualifiers, converts as C
@@ -6139,9 +6149,9 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
         Expected->Pointee->Kind == NdTypeKind::Struct &&
         !Held->Pointee->SourceName.empty() &&
         Held->Pointee->SourceName == Expected->Pointee->SourceName;
-    if (ObjectPointer(Held) && !SameRecord &&
-        declaredAs(Held, "") != declarationToC(Expected, "") &&
-        declaredAs(Held, "") != Wanted)
+    if (CastsAcross || (ObjectPointer(Held) && !SameRecord &&
+                        declaredAs(Held, "") != declarationToC(Expected, "") &&
+                        declaredAs(Held, "") != Wanted))
       return "(" + Wanted + ")" + castOperand(Text);
   }
   return Text;

@@ -121,16 +121,32 @@ std::vector<AnalysisQuery> catalog() {
        /*ReadsImage=*/false},
       {"emulate_process", "neverd_emulate_process_json",
        "Emulate only the opened file on disk as a bounded guest, never a host "
-       "process. Choose an explicit profile. arguments is guest argv; Android "
-       "uses android.entry_symbol and optional hex arguments instead. "
-       "Requires CPU emulation. Check stop_reason and exit_status.",
+       "process. Choose an explicit profile. arguments is guest argv and "
+       "environment its NAME=value strings; Android uses "
+       "android.entry_symbol and optional hex arguments instead. A "
+       "linux-elf64-v1 guest reads stdin text, or stdin_hex bytes, from a pipe "
+       "that then reaches end of file; without either, reading stdin stops. "
+       "It sees no files: opening any path fails with ENOENT. A C library "
+       "fully buffers stdout on a pipe, so output appears only once the guest "
+       "flushes or exits. Budgets default to 2000000 instructions and 60 s "
+       "(C library startup alone takes about 200000), and a run cannot be "
+       "interrupted before its deadline. Requires CPU emulation. Check "
+       "stop_reason, exit_status and stdout.",
        object({{"profile", {{"type", "string"}, {"enum", Profiles}}},
                {"backend", {{"type", "string"}, {"enum", {"auto", "unicorn"}}}},
-               {"instruction_limit", positive(process::Instructions)},
-               {"event_limit", positive(process::Events)},
-               {"timeout_microseconds", positive(process::TimeoutMicroseconds)},
+               {"instruction_limit", positive(kQueryEmulateMaxInstructions)},
+               {"event_limit", positive(kQueryEmulateMaxEvents)},
+               {"timeout_microseconds", positive(kQueryEmulateMaxMicroseconds)},
                {"arguments",
                 array(text(kQueryMaxArgumentLength), kQueryMaxArguments)},
+               {"environment",
+                array(text(kQueryMaxArgumentLength), kQueryMaxArguments)},
+               {"stdin",
+                {{"type", "string"}, {"maxLength", kQueryEmulateMaxInput}}},
+               {"stdin_hex",
+                {{"type", "string"},
+                 {"maxLength", 2 * kQueryEmulateMaxInput},
+                 {"format", "hex-bytes"}}},
                {"android",
                 object({{"entry_symbol", text(kQueryMaxArgumentLength)},
                         {"arguments", array(Hex, process::MaxArguments)}},

@@ -40,6 +40,11 @@ when executed on Windows. See [CPU execution](cpu-execution.md) for the checked
 instruction inventory, native availability and cancellation limitations.
 Instruction support follows the selected checked CPU contract; vector register
 storage does not imply unrestricted SIMD execution.
+The Linux profile runs the checked user contract of the image's instruction
+set; an `execution_contract` naming another contract is rejected before any
+guest code runs. Guest `CPUID`, `RDTSC` and `RDSSP` read the
+[checked user processor](cpu-execution.md), so a C library selects its
+baseline SSE2 paths on every backend.
 
 The CLI emits one JSON report. Its exit code is 0 for a guest exit status of
 zero, 2 for another guest exit status, 3 for incomplete execution (including
@@ -68,8 +73,9 @@ output = bytes.fromhex(report["stdout_hex"])
 ## Options and results
 
 Options are a JSON object with at most 64 KiB of metadata, excluding two
-hexadecimal characters per validated `android.dex_images` byte and per
-validated `linux_files.files[].bytes_hex` byte. The total wire ceiling is
+hexadecimal characters per validated `android.dex_images` byte, per
+validated `linux_files.files[].bytes_hex` byte and per validated
+`linux_files.stdin_hex` byte. The total wire ceiling is
 34880 KiB: up to 1 MiB of decoded DEX, up to 16 MiB of decoded Linux
 regular-file bytes, and the metadata allowance. The existing aggregate
 Linux file budget still charges paths, directories, links, devices and
@@ -142,12 +148,15 @@ The initial stack contains aligned argc/argv/envp/auxv, mapped PHDR/PHENT/PHNUM,
 entry/page-size values and identity entries. Model PID/TID/UID/GID are 1000.
 `AT_RANDOM` contains the first 16 bytes of the input's SHA-256 for reproducible
 execution; this is explicitly a deterministic model policy, not cryptographic
-entropy. HWCAP/HWCAP2 are zero; there is no vDSO. Startup conventions follow the
+entropy. On x64, `AT_HWCAP` is the checked user processor's CPUID leaf 1 EDX,
+as Linux reports it; `AT_HWCAP2` and the AArch64 values are zero. There is no
+vDSO. Startup conventions follow the
 [Linux ELF loader](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
 Implemented calls are `write`, `writev`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime` and
+`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`,
+`set_tid_address`, `set_robust_list`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
 and [asm-generic ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)
@@ -157,6 +166,27 @@ stop as `unsupported_service`; they never execute host syscalls.
 Real/effective identity queries agree with the corresponding auxv entries.
 They use the deterministic model identity above; credential-changing services
 such as `setuid` remain unsupported.
+
+`set_tid_address` records the word and returns the caller's TID;
+`set_robust_list` accepts only the 24-byte LP64 head and otherwise returns
+`EINVAL`. When one task of a multithreaded workload exits, its
+`clear_child_tid` word is zeroed, ignoring a fault as Linux does; a robust list
+that still holds a futex or a pending lock stops the workload, because the
+owner-died walk is unmodeled. `prlimit64` finds the task by ID (`ESRCH`
+otherwise), checks the resource (`EINVAL` at 16 or above), then copies the old
+limit: `RLIMIT_STACK` is the fixed `stack_size` mapping, which never grows, and
+`RLIMIT_NOFILE` is `linux_files.descriptor_limit`. Other resources and every
+limit write stop as unsupported. `getrandom` validates its flags as Linux does,
+clamps the count to the transfer cap and checks the whole range before copying;
+a fault after copied bytes returns that prefix. Its bytes come from a
+deterministic model stream: block N is the SHA-256 of the input's SHA-256
+followed by N as a little-endian 64-bit integer. Like `AT_RANDOM`, this is
+explicitly reproducible model entropy, not cryptographic randomness, and no
+request blocks. See the Linux
+[getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c),
+[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) and
+[robust list](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)
+implementations.
 
 The optional `linux_kernel` input records explicitly observed absent kernel
 interfaces. For example, a fixture with no `pidfd_open` implementation uses:
@@ -169,8 +199,10 @@ The selected raw call returns -ENOSYS before argument validation, as a missing
 kernel entry does, and creates no descriptor or guest-memory effect. Bionic's
 `syscall` wrapper retains its normal -1/errno translation. Missing input and an
 empty list retain the existing unsupported boundary for this interface;
-other unknown calls are not converted to ENOSYS. Currently only `pidfd_open`
-is admitted; unknown names, duplicates and wrong types are rejected. This
+other unknown calls are not converted to ENOSYS. `pidfd_open` and `rseq` are
+admitted; unknown names, duplicates and wrong types are rejected. A C library
+registers rseq during startup and continues without it after ENOSYS, as on a
+kernel built without `CONFIG_RSEQ`. This
 input does not infer a kernel version, host availability or a working pidfd
 implementation. See the [kernel missing-call implementation](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
 
@@ -657,6 +689,31 @@ The error ordering follows the [Linux readlink contract](https://github.com/torv
 {"linux_files":{"files":[
   {"path":"/fixture/data","bytes_hex":"00ff410a805a"}],
   "descriptor_limit":256}}
+```
+
+`stdin_hex` declares the bytes a pipe on descriptor 0 holds; once they are
+read, the pipe reports end of file. A read checks the whole user range first,
+returns zero for an empty request and transfers at most the 64 KiB default
+pipe capacity. A wholly inaccessible buffer returns `EFAULT`; a buffer
+accessible only in part stops, because Linux counts such a copy per pipe
+buffer, which the declared input does not fix. Descriptor 0 then seeks with `ESPIPE`, like the output streams.
+Without `stdin_hex`, reading descriptor 0 stops instead of inventing data or
+end of file. Optional `stream_metadata` observations for `stdin`, `stdout` and
+`stderr` use the `metadata` object form and must describe a pipefs FIFO: mode
+`S_IFIFO` with permission bits, zero size and blocks, and a 4096-byte block
+size. `fstat` and empty-path `newfstatat` report them; an undeclared stream
+still stops. A declared pipe answers `TCGETS`, `TIOCGPGRP` and `TIOCGWINSZ`
+with `ENOTTY`, as Linux's pipe ioctl does; other stream ioctls stop. Input
+bytes count against the catalogue byte budget. See the
+[Linux pipe implementation](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c).
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
 `files` is required and may be empty. Every entry requires `path` and

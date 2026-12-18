@@ -47,6 +47,21 @@ inline constexpr unsigned kQueryMaxModule = 65536;
 inline constexpr unsigned kQueryMaxArguments = 32;
 inline constexpr unsigned kQueryMaxArgumentLength = 256;
 inline constexpr std::size_t kQueryDefaultStringLength = 4096;
+// emulate_process budgets an agent may request, and those it gets when it
+// names none, for every profile. A C library's startup alone retires about
+// 200000 instructions, and the checked user contract retires roughly 85000 a
+// second. No cancel probe reaches a running guest, so a request holds the
+// worker until its own deadline.
+inline constexpr std::uint64_t kQueryEmulateMaxInstructions = 50'000'000;
+inline constexpr std::uint64_t kQueryEmulateDefaultInstructions = 2'000'000;
+inline constexpr std::uint64_t kQueryEmulateMaxEvents = 1'000'000;
+inline constexpr std::uint64_t kQueryEmulateDefaultEvents = 100'000;
+inline constexpr std::uint64_t kQueryEmulateMaxMicroseconds = 300'000'000;
+inline constexpr std::uint64_t kQueryEmulateDefaultMicroseconds = 60'000'000;
+// The standard input one request supplies, as text or as hexadecimal bytes.
+inline constexpr unsigned kQueryEmulateMaxInput = 65536;
+// The last system calls a guest report shows an agent.
+inline constexpr std::size_t kQueryEmulateServiceRecords = 8;
 
 inline constexpr unsigned kMaxDecompilationLines =
     static_cast<unsigned>(::neverd::sdk::kMaxCodeViewPageLines);

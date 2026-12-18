@@ -783,6 +783,9 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     StringRestart.reset();
   if (I.id == X86_INS_ENTER)
     return executeEnter(I);
+  if (UserMode)
+    if (auto Completed = executeUserProcessor(I))
+      return std::move(*Completed);
   // MOVSD and CMPSD share decoder identities with scalar SSE operations.
   // Only their string forms have two implicit memory operands.
   if ((I.id != X86_INS_MOVSD && I.id != X86_INS_CMPSD) ||

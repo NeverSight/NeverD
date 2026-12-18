@@ -103,6 +103,8 @@ bool truthy(const Json &Value);
 
 /// Whether \p Text is an exact hexadecimal address: 0x and 1-16 digits.
 bool hexAddress(std::string_view Text);
+/// Whether \p Text is bytes as pairs of hexadecimal digits.
+bool hexBytes(std::string_view Text);
 
 /// The text an agent reads for one worker response, and whether it reports
 /// an error. An analysis report with ok=false is a tool error even when its

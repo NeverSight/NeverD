@@ -8276,7 +8276,7 @@
       ],
       "limitations": [
         "Explicit linux-elf64-v1 executes freestanding little-endian x64/AArch64 ET_EXEC and self-relocating static ET_DYN images at CPL3/EL0 with real segment mapping, argc/argv/envp/auxv startup and bounded system-call continuations. PT_INTERP, external dynamic dependencies, page-overlapping loads and unsupported CPU instructions fail clearly. Static PIE uses one aligned deterministic load bias and original file bytes; guest startup owns relocation and initialization.",
-        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256.",
+        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. Guest CPUID reads the vendor-neutral checked user processor, which x64 AT_HWCAP matches.",
         "Sessions own CPU hooks and exactly-once service/fault consumption; cooperative instruction quanta share an absolute deadline and instruction/event budget without resetting credit. This does not implement parallel SMP or a hard native cancellation bound.",
         "For matching native-capable contracts, auto prefers KVM on Linux, WHP on Windows and HVF on macOS with the native host ISA. Cross-ISA execution uses Unicorn, and so does a host that cannot provide its hypervisor, with the reason in backend_selection_reason; an explicitly named backend never falls back. Runtime capability and availability remain distinct from workload compatibility. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
         "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. Linux dynamic linking/TLS, signals, threads and file systems remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
@@ -8444,6 +8444,28 @@
           "target": "NeverDExecutionSessionTests",
           "source": "unittests/emulation/ImageMappingTests.cpp",
           "filter": "ImageMapping.OriginalFileMappingsNeverImportAnalysisRelocations",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.LibraryStartupCallsInputAndProcessorAgree/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.UndeclaredInputsAndUnmodeledRequestsStop/*",
           "platforms": [
             "darwin",
             "linux",

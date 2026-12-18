@@ -184,6 +184,21 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
         !isNormalizedTimespec(Metadata.ChangeTime))
       return failure(FileMetadataOption);
   }
+  if (Options.StandardInput) {
+    if (Options.StandardInput->size() > FileByteLimit - Total)
+      return failure(FileOptionsLimit);
+    Total += Options.StandardInput->size();
+  }
+  // pipefs reports a FIFO inode with no size or blocks and page-sized I/O.
+  for (const auto &[FD, Metadata] : Options.StreamMetadata)
+    if (FD > StandardError ||
+        (Metadata.Mode & ~FilePermissionMask) != FileFIFOMode ||
+        Metadata.Size || Metadata.Blocks ||
+        Metadata.BlockSize != PipeBlockSize ||
+        !isNormalizedTimespec(Metadata.AccessTime) ||
+        !isNormalizedTimespec(Metadata.ModificationTime) ||
+        !isNormalizedTimespec(Metadata.ChangeTime))
+      return failure(StreamOptions);
   if (Options.FileCreations) {
     for (const auto &[Path, Reservation] : Options.FileCreations->Files) {
       if (Path == "/" || Path.size() >= FilePathLimit ||
