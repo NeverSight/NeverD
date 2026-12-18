@@ -597,13 +597,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         rejectEscapingAddressFragment(*HiVar,
                                       "the high half of a return value");
         SecondWord = GetReturnValue(*HiVar);
-      } else if (WantPair && !RetVar && !HiVar &&
-                 ParamRegoffMap.count(IntRetOff) &&
+      } else if (WantPair && !HiVar && ParamRegoffMap.count(IntRetOff) &&
                  ParamRegoffMap.count(HiRetOff) &&
-                 registerUntouchedFromEntry(*CurMedFunc, Blk, IntRetOff,
-                                            WordBytes, TargetArch) &&
-                 registerUntouchedFromEntry(*CurMedFunc, Blk, HiRetOff,
-                                            WordBytes, TargetArch)) {
+                 (returnsIncomingI386Pair(*CurMedFunc, Blk, Op, TRI) ||
+                  (!RetVar &&
+                   registerUntouchedFromEntry(*CurMedFunc, Blk, IntRetOff,
+                                              WordBytes, TargetArch) &&
+                   registerUntouchedFromEntry(*CurMedFunc, Blk, HiRetOff,
+                                              WordBytes, TargetArch)))) {
         // A bare return can forward the entire incoming argument pair.
         MedVar Incoming;
         Incoming.Kind = MedVar::Reg;

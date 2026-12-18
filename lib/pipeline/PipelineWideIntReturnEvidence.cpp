@@ -441,7 +441,7 @@ bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
     llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
     bool ShiftReturnsInputOnZero,
-    llvm::function_ref<bool(const MedOp &)> ForwardsPair) {
+    llvm::function_ref<bool(const MedOp &)> ForwardsPair, bool DeclaredPair) {
   if (TRI.PointerSize != 4 || !TRI.IntReturnReg2)
     return false;
   PairReturnEvidence Evidence(Func, TRI, ShiftReturnsInputOnZero);
@@ -454,6 +454,11 @@ bool returnsRegisterPairI64(
       SawReturn = true;
       if (Evidence.highWordReaches(Block, I, ForwardsPair) ||
           Evidence.forwardsInputOnZero(Block, I))
+        continue;
+      // A zero denominator, for instance, can return the incoming zero
+      // period without writing either half. A read of EDX by a caller
+      // alone is not a declaration of such a pair.
+      if (DeclaredPair && returnsIncomingI386Pair(Func, Block, Return, TRI))
         continue;
       if (!I)
         return false;

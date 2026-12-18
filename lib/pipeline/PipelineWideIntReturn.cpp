@@ -833,6 +833,20 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
+      // A linked i386 register-pair helper may be selected alone. Require
+      // the same checked contract as its direct callers and still verify
+      // the actual high word at every exit below.
+      const auto DeclaredPair = [&](const MedFunc &F) {
+        return LinuxCalls && LinuxCalls->Pairs.contains(F.Entry) &&
+               LinuxCalls->Direct.contains(F.Entry) &&
+               StackProjection == MedStackProjection::Source &&
+               !Result.CallUserPrototypes.count(F.Entry) &&
+               F.CompleteLiftCoverage && canInferPair(F);
+      };
+      if (LinuxCalls)
+        for (const auto &F : Result.MedFuncs)
+          if (DeclaredPair(F))
+            WideRetCallees.insert(F.Entry);
       // Linux bpf_func_proto.func is a u64-returning callback. An isolated
       // definition can have no ordinary caller to observe EDX. Require the
       // matching linked descriptor and its actual first field, then leave
@@ -979,7 +993,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             return true;
           };
           if (!returnsRegisterPairI64(Callee, TRI, TailReturnsPair,
-                                      Shifts.count(Entry), ForwardsPair))
+                                      Shifts.count(Entry), ForwardsPair,
+                                      DeclaredPair(Callee)))
             continue;
           // A rejected exit also invalidates demand on its siblings. Publish
           // the independently authenticated targets only with the whole parent.

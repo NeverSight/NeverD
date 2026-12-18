@@ -523,11 +523,9 @@ void analyzeStoreForwarding(HighCAnalysisState &State, const HighFunc &Func,
       if (State.DeadStmts.count(&S))
         return;
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var) {
-        if (S.Val &&
-            (S.Val->Kind == ExprKind::Call || S.Val->hasOrderedMemoryAccess()))
-          return;
         std::string Name = VarFn(S.Dst->Var);
-        if (!Alive.count(Name)) {
+        if (!Alive.count(Name) &&
+            (!S.Val || !highCExpressionHasEffect(*S.Val))) {
           State.DeadStmts.insert(&S);
           if (State.DeadVars.insert(Name).second)
             Changed = true;

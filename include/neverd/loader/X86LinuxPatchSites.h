@@ -89,7 +89,15 @@ struct X86LinuxPatchSites {
       MemberDetail,  // verifier, type, member or section info, format
       LeadingWord,   // xenbus transaction id or gfp_t, pointers, format
       ContextOffset, // verifier, u32 offset, format
-      Device         // class, parent, dev_t, data, format
+      Device,        // class, parent, dev_t, data, format
+      Factory,       // pointers, format; returns a pointer
+      Clock,         // clock, connection id, optional device format
+      Worker,        // optional int cpu, unsigned flags, format
+      Audit,         // audit context, gfp_t, int type, format
+      ContextInts,   // context, int depth, int error, format
+      Predefined,    // module, u32 line, path, u16 flags, format
+      DynamicName,   // char buffer, int length; returns a string
+      SignedBounded  // buffer, ssize_t
     };
     Prefix Form = Prefix::Context;
     bool Scan = false;

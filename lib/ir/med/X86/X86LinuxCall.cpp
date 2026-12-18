@@ -44,6 +44,7 @@
 #include <array>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <mutex>
 
 namespace neverd {
@@ -607,6 +608,13 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // drivers/pci/access.c: the third regparm input is an output pointer
     // for reads, but only the low byte/word/dword in ECX for writes.
     if (Name.starts_with("pci_")) {
+      // Even the weak identity implementation takes and returns a device
+      // in EAX. Its body need not write the register at all.
+      if (Name == "pci_real_dma_dev") {
+        auto Call = registers({RAX}, RAX, Volatile);
+        Call.MayForwardInput = true;
+        return Call;
+      }
       const unsigned Width =
           llvm::StringSwitch<unsigned>(Name)
               .Case("pci_write_config_byte", 1)
@@ -628,22 +636,32 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // kernel/time/timekeeping.c and drivers/rtc/lib.c return a scalar
     // ktime_t or time64_t in DX:AX. The high word can be the only word
     // read, or be forwarded immediately as part of the next argument.
-    if (Name == "ktime_get" || Name == "ktime_get_raw" ||
-        Name == "ktime_get_seconds" || Name == "ktime_get_real_seconds") {
+    if (Name == "get_jiffies_64" || Name == "ktime_get" ||
+        Name == "ktime_get_raw" || Name == "ktime_get_seconds" ||
+        Name == "ktime_get_real_seconds") {
       Pair = true;
       return registers({}, RAX, Volatile);
     }
     // __sock_gen_cookie returns u64. resource_alignment returns
     // resource_size_t, a pair only when phys_addr_t is eight bytes.
-    if (Name == "rtc_tm_to_time64" || Name == "ktime_get_with_offset" ||
+    if (Name == "__percpu_counter_sum" || Name == "rtc_tm_to_time64" ||
+        Name == "ktime_get_with_offset" ||
         Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
     }
-    // On regparm(3), a second ktime_t cannot fit in the one remaining
-    // register. Both words are stacked, not ECX followed by one slot.
-    if (Name == "ktime_add_safe") {
+    // kernel/time/time.c: u64 conversions consume and produce EDX:EAX.
+    // Do not conflate these with conversions returning unsigned long.
+    if (Name == "jiffies_64_to_clock_t" || Name == "jiffies64_to_nsecs" ||
+        Name == "jiffies64_to_msecs" || Name == "nsecs_to_jiffies64" ||
+        Name == "nsec_to_clock_t") {
+      Pair = true;
+      return registers({RAX, RDX}, RAX, Volatile);
+    }
+    // On regparm(3), a second 64-bit integer cannot fit in the one
+    // remaining register. Both words are stacked, not ECX then one slot.
+    if (Name == "ktime_add_safe" || Name == "to_ratio") {
       Pair = true;
       auto Call = registers({RAX, RDX}, RAX, Volatile);
       for (int Offset : {4, 8})
@@ -1516,7 +1534,9 @@ using VoidCallbackSites =
 void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
                           const LowFunc &Low, VoidCallbackSites &Sites) {
   size_t Work = limits::ir::kConstantRegisterCallOperations;
-  for (const auto &Block : Low.Blocks)
+  size_t SlotWork = Work;
+  for (const auto &Block : Low.Blocks) {
+    std::optional<std::map<size_t, MedCallTarget>> Targets;
     for (auto [I, Call] : llvm::enumerate(Block.Ops)) {
       if (!Work)
         return;
@@ -1530,11 +1550,23 @@ void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
         Target = NdVar::reg(*Reg, 8);
       } else if (Call.Opcode != NdOp::INDIR_CALL)
         continue;
-      if (auto ABI = Calls.callback(Image, Low, Block, I, Target, Work);
-          ABI && !ABI->Result)
+      auto ABI = Calls.callback(Image, Low, Block, I, Target, Work);
+      if (!ABI && SlotWork && Call.Opcode == NdOp::INDIR_CALL &&
+          !Target.isConst()) {
+        // Recheck the LOAD, not the slot initializer. Share one reaching
+        // value proof across the block, with its own work budget.
+        if (!Targets)
+          Targets =
+              resolveLowBlockCallTargets(Block, Image.Arch, &SlotWork, &Image);
+        if (auto It = Targets->find(I);
+            It != Targets->end() && It->second.ThroughSlot)
+          ABI = Calls.slotCallback(Image, It->second.Address);
+      }
+      if (ABI && !ABI->Result)
         Sites.try_emplace(std::make_pair(Call.Addr, Call.Seq),
                           std::move(ABI->Arguments));
     }
+  }
 }
 } // namespace
 
@@ -1588,6 +1620,16 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
           CI.SourceCalleeType = x86LinuxVoidType(It->second);
         continue;
       }
+      if (CI.IsIndirect && Image.Arch == Arch::X64 && Op.Inputs[0].isConst()) {
+        if (!Slots)
+          Slots = x86LinuxCalls(Image);
+        if (auto ABI = Slots->slotCallback(Image, Op.Inputs[0].ConstVal);
+            ABI && !ABI->Result && CI.Args.size() + 1 == Op.NumInputs &&
+            ABI->Arguments == *Op.IntegerCallSignature) {
+          CI.SourceCalleeType = x86LinuxVoidType(ABI->Arguments);
+          continue;
+        }
+      }
       if (CI.Args.size() >= Signatures.size())
         continue;
       if (CI.IsIndirect && Image.Arch == Arch::X86 && !Op.Inputs[0].isConst()) {
@@ -1639,6 +1681,34 @@ struct X86LinuxCalls::CallbackIndex {
   std::once_flag Once;
   std::shared_ptr<const types::BTFIntegerCallIndex> Types;
   llvm::DenseMap<va_t, llvm::StringRef> Names;
+  struct Table {
+    llvm::StringRef Record;
+    const Symbol *Object;
+  };
+  llvm::SmallVector<Table, 4> Tables;
+
+  // arch/x86/kernel/x86_init.c. Older BTF producers omit the VAR records
+  // for these objects. Bind only the published object/struct pairs; never
+  // infer a type from a name suffix or the initial contents of a slot.
+  void indexTable(const BinaryImage &Image, const Symbol &S) {
+    const auto Record = llvm::StringSwitch<llvm::StringRef>(S.Name)
+                            .Case("x86_init", "x86_init_ops")
+                            .Case("x86_cpuinit", "x86_cpuinit_ops")
+                            .Case("x86_platform", "x86_platform_ops")
+                            .Case("x86_apic_ops", "x86_apic_ops")
+                            .Default({});
+    if (Record.empty())
+      return;
+    for (auto &T : Tables)
+      if (T.Record == Record) {
+        T.Object = nullptr;
+        return;
+      }
+    const bool Mapped = !S.IsFunc && S.Size && S.Size <= UINT32_MAX &&
+                        Image.isDataAddress(S.Addr) &&
+                        Image.readVA(S.Addr, S.Size);
+    Tables.push_back({Record, Mapped ? &S : nullptr});
+  }
 
   llvm::StringRef lookup(const BinaryImage &Image, va_t Address) {
     std::call_once(Once, [&] { initialize(Image); });
@@ -1661,8 +1731,12 @@ struct X86LinuxCalls::CallbackIndex {
     Types = std::move(*Indexed);
     llvm::DenseMap<llvm::StringRef, va_t> Owners;
     for (const auto &S : Image.Symbols) {
-      if (!S.IsFunc || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated ||
-          S.Name.empty())
+      if (S.IsBoundaryGuess || S.Origin != NameOrigin::Stated || S.Name.empty())
+        continue;
+      if (!Image.IsRelocatable && !S.IsSection &&
+          llvm::StringRef(S.Name).starts_with("x86_"))
+        indexTable(Image, S);
+      if (!S.IsFunc)
         continue;
       auto [Owner, New] = Owners.try_emplace(S.Name, S.Addr);
       if (!New && Owner->second != S.Addr)
@@ -2074,7 +2148,49 @@ forwardedCallback(const BinaryImage &Image, const X86LinuxCalls &Calls,
   return types::btfForwardedCallback(*Index.Types, Name, Peer, Path.Offsets,
                                      RegisterCount);
 }
+
+std::optional<X86LinuxCall>
+callbackABI(const std::optional<types::BTFIntegerCallback> &Signature,
+            llvm::ArrayRef<uint64_t> Registers) {
+  if (!Signature)
+    return std::nullopt;
+  X86LinuxCall Call;
+  for (unsigned I = 0; I < Signature->Widths.size(); ++I)
+    Call.Arguments.Parameters.push_back({SourceABICarrierKind::IntegerRegister,
+                                         Registers[I], 0,
+                                         Signature->Widths[I]});
+  if (Signature->ResultBytes) {
+    Call.Result = x86reg::RAX;
+    Call.ResultBytes = Signature->ResultBytes;
+  }
+  return Call;
+}
 } // namespace
+
+std::optional<X86LinuxCall>
+X86LinuxCalls::slotCallback(const BinaryImage &Image, va_t Slot) const {
+  if (!Callbacks || Slot % 8)
+    return std::nullopt;
+  std::call_once(Callbacks->Once, [&] { Callbacks->initialize(Image); });
+  const CallbackIndex::Table *Match = nullptr;
+  for (const auto &Table : Callbacks->Tables) {
+    const auto *S = Table.Object;
+    if (!S || Slot < S->Addr || Slot - S->Addr >= S->Size)
+      continue;
+    if (Match)
+      return std::nullopt;
+    Match = &Table;
+  }
+  if (!Match)
+    return std::nullopt;
+  const auto &S = *Match->Object;
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  return callbackABI(types::btfRecordCallback(*Callbacks->Types, Match->Record,
+                                              S.Size, Slot - S.Addr,
+                                              Layout.Registers.size()),
+                     Layout.Registers);
+}
 
 std::optional<X86LinuxCall>
 X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
@@ -2124,18 +2240,7 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
     Signature = guardedSelfCallback(Image, *Callbacks, Func, Block, Index,
                                     Target, Layout.Registers, Work);
   }
-  if (!Signature)
-    return std::nullopt;
-  X86LinuxCall Call;
-  for (unsigned I = 0; I < Signature->Widths.size(); ++I)
-    Call.Arguments.Parameters.push_back({SourceABICarrierKind::IntegerRegister,
-                                         Layout.Registers[I], 0,
-                                         Signature->Widths[I]});
-  if (Signature->ResultBytes) {
-    Call.Result = x86reg::RAX;
-    Call.ResultBytes = Signature->ResultBytes;
-  }
-  return Call;
+  return callbackABI(Signature, Layout.Registers);
 }
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {

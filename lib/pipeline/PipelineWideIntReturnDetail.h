@@ -23,12 +23,14 @@ struct TargetRegInfo;
 
 /// Every return must carry a computed high word, forward a known tail
 /// call, or preserve both words of a call authenticated by ForwardsPair.
+/// A declared pair can also return its two intact argument words.
 /// Independent entries and unmodelled calls cannot supply a missing carrier.
 bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
     llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
     bool ShiftReturnsInputOnZero = false,
-    llvm::function_ref<bool(const MedOp &)> ForwardsPair = nullptr);
+    llvm::function_ref<bool(const MedOp &)> ForwardsPair = nullptr,
+    bool DeclaredPair = false);
 
 bool returnsRegisterPairI64(const MedFunc &Func, const TargetRegInfo &TRI);
 

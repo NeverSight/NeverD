@@ -979,7 +979,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
          !DeclaredCNames.count(
              printedForwardedVar(varName(Stmt.Dst->Var), 0)))) {
       emitIndent(Indent);
-      OS << callStatementText(*Stmt.Val) << "\n";
+      // Only an omitted result can be wrapped here. Unwrap exactly
+      // the views that analyzeUnusedCallResults accepted.
+      const HighExpr *Call = returnedCall(*Stmt.Val);
+      OS << callStatementText(*Call) << "\n";
       break;
     }
     bool DeadIntrinsicResult = Stmt.Dst->Kind == ExprKind::Var &&

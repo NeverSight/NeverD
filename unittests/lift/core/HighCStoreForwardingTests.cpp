@@ -1361,6 +1361,65 @@ TEST(HighCStoreForwarding, ByteStorageDoesNotPrintReplacedSlotNames) {
 
 } // namespace
 
+TEST(HighCStoreForwarding, UnusedByteOfACallStillExecutesTheCall) {
+  // The low result byte used to feed a return PHI. Once the function
+  // is known to be void, neither eliminating the unused assignment nor
+  // forwarding other locals may eliminate the nested call.
+  HighFunc Func;
+  Func.Name = "consume";
+  Func.Entry = 0x1000;
+  Func.ReturnType = NdType::makeVoid();
+  MedVar Byte;
+  Byte.Kind = MedVar::Temp;
+  Byte.Id = 1;
+  Byte.SSAVer = 1;
+  Byte.Size = 1;
+  Byte.TheArch = Arch::X64;
+  auto Call = HighExpr::makeCall("observe", 0x2000, {});
+  Call->Type = NdType::makeInt(8);
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Addr = Func.Entry;
+  Assign.Dst = HighExpr::makeVar(Byte, NdType::makeInt(1));
+  Assign.Val = HighExpr::makeBinop(NdOp::SUBBYTES, std::move(Call),
+                                   HighExpr::makeConst(0, 4));
+  Assign.Val->Type = Assign.Dst->Type;
+  Func.Body.push_back(std::move(Assign));
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Func.Body.push_back(std::move(Return));
+
+  std::string Output;
+  llvm::raw_string_ostream OS(Output);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  OS.flush();
+  const auto Body = functionBody(Output, Func.Name);
+  ASSERT_TRUE(Body.has_value()) << Output;
+  EXPECT_EQ(Body->count("observe("), 1u) << Body->str();
+  EXPECT_FALSE(Body->contains("__builtin_trap")) << Body->str();
+
+  // When the same unit proves the callee void, the unused view is
+  // not a read of a missing result. Only the call remains.
+  HighFunc Observer;
+  Observer.Name = "observe";
+  Observer.Entry = 0x2000;
+  Observer.ReturnType = NdType::makeVoid();
+  HighStmt Done;
+  Done.Kind = StmtKind::Return;
+  Observer.Body.push_back(std::move(Done));
+  std::string Together;
+  llvm::raw_string_ostream Both(Together);
+  ASSERT_TRUE(HighCEmitter().emit({Func, Observer}, Both, Options));
+  Both.flush();
+  const auto Caller = functionBody(Together, Func.Name);
+  ASSERT_TRUE(Caller.has_value()) << Together;
+  EXPECT_EQ(Caller->count("observe("), 1u) << Caller->str();
+  EXPECT_FALSE(Caller->contains("__builtin_trap")) << Caller->str();
+}
+
 TEST(HighCStoreForwarding, ALandingPadStoresTheExceptionTheUnwinderHandsIt) {
   // x86 code stores a call's result right after the call, so an unread
   // result is the value such a store takes.  A landing pad's store after a

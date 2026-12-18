@@ -378,13 +378,16 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       case NdOp::CALL:
         if (!Op.Inputs[0].isConst() || Op.NumInputs == 1)
           return false;
-        // security/tomoyo/audit.c: the consumer returns its separately
-        // allocated message, never a pointer into the list it formatted.
-        if (Repeated && Op.NumInputs == 5 &&
+        // Both consumers return a separately allocated object, never
+        // storage from the register save area. clkdev also links the
+        // result into the global clock list after formatting the name.
+        if ((Repeated || Log->Form == Prefix::Clock) && Op.NumInputs == 5 &&
             Offsets.offset(Op.Inputs[4]) == V->Base) {
           const auto Target = Op.Inputs[0].ConstVal;
           if (const auto *S = Image.findSymbolAt(Target);
-              S && S->IsFunc && S->Name == "tomoyo_init_log" &&
+              S && S->IsFunc && S->Origin == NameOrigin::Stated &&
+              ((Repeated && S->Name == "tomoyo_init_log") ||
+               (Log->Form == Prefix::Clock && S->Name == "vclkdev_alloc")) &&
               !Image.functionHasBytePatch(Target))
             continue;
         }
@@ -493,7 +496,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         // Retain context accesses. An escaping va_list or register
         // save pointer is not an ordinary field update.
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
-            !((Repeated || (Guarded && Op.Opcode == NdOp::LOAD)) &&
+            !((Repeated || Log->Form == Prefix::Clock ||
+               (Guarded && Op.Opcode == NdOp::LOAD)) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
               ExternalValue(Op.Inputs[0])))
           return;
