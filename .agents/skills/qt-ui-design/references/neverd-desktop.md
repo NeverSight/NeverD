@@ -2024,11 +2024,22 @@ the workbench.
   family with Enter and confirm that the wire ID and protocol do not change.
   Scope ambiguous aliases to the provider. Never strip a speed or version
   suffix to guess a window, or claim a fixed budget for an automatic router.
+- Let the editor receive the **initial press** of a selection. A passive
+  tap handler covering a scroll view can block that press even with
+  `selectByMouse` set. Cover an empty prompt for click-to-focus, then put
+  the padding target behind text and input-method preedit. Drag in both
+  directions in main and side drafts. Verify the selected substring and
+  copy it with an isolated clipboard, not the user's desktop clipboard.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus. Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
+- A popup closing is not always a dismissal. Hold Down through several
+  wraps, let the edit menu borrow focus, and cancel an IME preedit. Resume
+  at the same command. After Escape or an outside press, a focus round trip
+  or a preedit with unchanged text must **not** reopen it. Check dragging
+  the scrollbar past the last row separately from keyboard navigation.
 - Separate **typing a filter** from **refreshing results**. A new search
   starts at the first match. A stream tick must not rebuild the list:
   the Harness clients notify running, progress and token usage together.
@@ -2247,6 +2258,19 @@ dense tool window; a window that holds a conversation takes these instead
   row, a streaming append and a narrow side chat. Verify wrap in both
   directions, focus on Escape, the normal selection after a hit, and clearing
   on session change. A search must never send or overwrite the draft.
+- Start Find at the **selected occurrence**, not the first equal string.
+  Use only a focused message's single-line selection, never a stale selection,
+  draft or clipboard. Try a repeated literal such as `a+b` in fenced code.
+  Keep a visible line still. If a jump leaves the middle of a reply, reuse
+  the existing reading return; at the live end use Jump to latest instead.
+  Select the final word of a short reply and open Find in a narrow pane.
+  Measure after the bar takes its row, so Jump to latest doesn't cover
+  a last line that should still be in view.
+- Keep the query, count and previous/next/close controls on one surface.
+  Lose the decorative magnifier before squeezing the query in a side pane.
+  Keep compact hover faces, full targets and explicit contrast outlines.
+  Open both panes' searches together. **Ctrl/⌘G** and its Shift variant
+  must follow focus even in a draft. Only the search field takes **↑/↓**.
 - Size a menu to its longest command (`ThemedMenu.fit`). At a desktop's 11
   point text a 230-pixel menu cut "Show project files in the sidebar".
 - Let a project leave the side list. **Remove project…** stands last in the

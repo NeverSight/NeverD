@@ -28,10 +28,17 @@ Popup {
     y: -height - Theme.spaceSmall
     x: editor.LayoutMirroring.enabled ? parent.width - width : 0
     property bool dismissed: false
-    visible: editor.visible && editor.activeFocus && !editor.inputMethodComposing && local && !dismissed
-    onClosed: if (local) dismissed = true
-    readonly property var parts: editor.commands.length && editor.text.startsWith("/")
-                                 ? /^\/([^\s/.\\:]*)(?:[ \t]+(.*))?$/.exec(editor.text) : null
+    // Losing focus or composing temporarily hides the picker. Only latch a
+    // close while it could still be shown (e.g. a click outside the popup).
+    readonly property bool canShow: editor.visible && editor.activeFocus && !editor.inputMethodComposing && local
+    visible: canShow && !dismissed
+    onClosed: if (canShow) dismissed = true
+
+    // Preedit can emit textChanged without changing the committed command.
+    // Only a real edit should reopen a picker dismissed with Escape.
+    readonly property string commandText: editor.commands.length && editor.text.startsWith("/") ? editor.text : ""
+    onCommandTextChanged: dismissed = false
+    readonly property var parts: commandText ? /^\/([^\s/.\\:]*)(?:[ \t]+(.*))?$/.exec(commandText) : null
     readonly property string query: parts ? parts[1].toLowerCase() : ""
     readonly property string argument: parts && parts[2] ? parts[2] : ""
     // Leave paths, pasted multi-line text, and ordinary prose to the editor.
@@ -54,10 +61,6 @@ Popup {
     }
     // Keep identity, not the row number or a callback from an earlier run.
     property var choice: null
-    Connections {
-        target: menu.editor
-        function onTextChanged() { menu.dismissed = false }
-    }
 
     function choose(command) {
         const value = argument

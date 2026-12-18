@@ -348,6 +348,7 @@ ApplicationWindow {
                             visible: mainChat.canFind
                             glyph: "search"
                             hint: qsTranslate("ChatFindBar", "Find in chat")
+                            focusPolicy: Qt.TabFocus
                             onClicked: mainChat.findInChat()
                         }
                         ActionButton {
