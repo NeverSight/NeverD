@@ -116,6 +116,8 @@ KVM、WHP 與 checked Unicorn 支援 16/64 位元 `ENTER`，配置量按無號 1
 
 受檢 x64 放行雙位元組近返回 `F3 C3`。編譯器會在作為分支目標的返回指令前加上重複前綴，而處理器忽略它，因此該指令就是已放行的 `C3` 轉移，堆疊讀取也相同。其它帶前綴的返回，包括 `F2 C3`、第二個前綴、運算元大小覆寫以及 `F3 C2 iw`，仍在契約之外。`X64ReturnPrefixTests.cpp` 檢查 KVM、WHP 和受檢 Unicorn。
 
+`X64UserProcessor.def` 描述 `checked-user-x64-v1` 向客體呈現的處理器。其指令由共用 ISA 層完成，因此 KVM、WHP 和 checked Unicorn 回報同一個處理器，而非主機或 Unicorn 自帶的模型。`CPUID` 回報廠商中立的 `NeverD Guest`，不含系列、型號與步進，最高基本葉為 1，最高延伸葉為 `0x80000001`。x86-64 基線整體回報，因為每顆 AMD64 處理器都回報它，C 函式庫執行前也會檢查：FPU、TSC、CX8、CMOV、MMX、FXSR、SSE、SSE2、SYSCALL 與 LM。其中的 x87、MMX 與 FXSAVE/FXRSTOR 指令仍不在指令清單內，執行時會停止。基線之外，只有當指令清單接納某個特性所代表的指令時才設定該特性位元，例如 CX16 與 64 位元 LAHF/SAHF。SSE3 及之後的指令族、POPCNT、LZCNT、XSAVE 和 AVX 都不回報，因此依 CPUID 分派的函式庫會選擇基線路徑。EAX 的低 32 位元選擇葉；其餘葉與子葉皆讀為零。`RDTSC` 讀取客體在它之前退休的指令步數，即指令預算計費的計數：一條指令、一個 REP 元素、一條服務指令各算一步。此計數在每個後端上皆可重現，並非主機時間。`RDSSPD/RDSSPQ` 保持目的地不變，與未啟用 CET 的處理器一致。除 RDSSP 必需的 `F3` 之外，任何前綴都會在產生效果前被拒絕。監督態設定檔與 `driver-strict` 的指令清單不含 CPUID；驅動程式工作階段依宣告的列回應它。`X64UserProcessorTests.cpp` 對照已發布的指令清單檢查每個回報的特性，並檢查完整暫存器狀態、計數器與前綴拒絕。
+
 `X64PackedIntegerInstructions.def` 允許 45 條 legacy SSE2 packed integer 指令，涵蓋回繞／飽和加減、比較、乘法、平均值、極值、位元組差、打包及解包。XMM 和對齊的 128 位元 RAM 來源運算元在 KVM、WHP、Unicorn 上共用現有 checked 路徑。FLAGS 與 MXCSR 保持不變；故障或觀察器取消保留狀態。MMX、VEX/EVEX 和裝置運算元仍不支援。
 
 `X64PackedShiftInstructions.def` 准入十種 legacy SSE2 打包移位。元素移位接受 imm8 或 XMM／對齊的 m128 計數，位元組移位僅接受 imm8。變數計數使用無符號低 64 位元，不按純量移位規則遮罩；高 64 位元不參與計算。即使計數為零或超出位寬，記憶體運算元仍須完整讀取 16 位元組。FLAGS 和 MXCSR 保持不變；MMX、VEX/EVEX 和裝置運算元仍被排除。

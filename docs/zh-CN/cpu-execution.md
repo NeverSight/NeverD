@@ -116,6 +116,8 @@ KVM、WHP 和 checked Unicorn 支持 16/64 位 `ENTER`，分配量按无符号 1
 
 受检 x64 放行双字节近返回 `F3 C3`。编译器会在作为分支目标的返回指令前加上重复前缀，而处理器忽略它，因此该指令就是已放行的 `C3` 转移，栈读取也相同。其它带前缀的返回，包括 `F2 C3`、第二个前缀、操作数大小覆盖以及 `F3 C2 iw`，仍在契约之外。`X64ReturnPrefixTests.cpp` 检查 KVM、WHP 和受检 Unicorn。
 
+`X64UserProcessor.def` 描述 `checked-user-x64-v1` 向客体呈现的处理器。其指令由共享 ISA 层完成，因此 KVM、WHP 和 checked Unicorn 报告同一个处理器，而不是主机或 Unicorn 自带的模型。`CPUID` 报告厂商中性的 `NeverD Guest`，不含系列、型号和步进，最高基本叶为 1，最高扩展叶为 `0x80000001`。x86-64 基线整体报告，因为每颗 AMD64 处理器都报告它，C 库运行前也会检查：FPU、TSC、CX8、CMOV、MMX、FXSR、SSE、SSE2、SYSCALL 和 LM。其中的 x87、MMX 和 FXSAVE/FXRSTOR 指令仍不在指令清单内，执行时会停止。基线之外，只有当指令清单接纳了某个特性所代表的指令时才设置该特性位，例如 CX16 和 64 位 LAHF/SAHF。SSE3 及之后的指令族、POPCNT、LZCNT、XSAVE 和 AVX 都不报告，因此按 CPUID 分派的库会选择基线路径。EAX 的低 32 位选择叶；其余叶和子叶均读为零。`RDTSC` 读取客体在它之前退休的指令步数，也就是指令预算计费的计数：一条指令、一个 REP 元素、一条服务指令各算一步。该计数在每个后端上都可复现，并非主机时间。`RDSSPD/RDSSPQ` 保持目标不变，与未启用 CET 的处理器一致。除 RDSSP 必需的 `F3` 之外，任何前缀都会在产生效果前被拒绝。监管态配置和 `driver-strict` 的指令清单不含 CPUID；驱动会话按声明的行应答它。`X64UserProcessorTests.cpp` 对照已发布的指令清单检查每个报告的特性，并检查完整寄存器状态、计数器和前缀拒绝。
+
 `X64PackedIntegerInstructions.def` 准入 45 条 legacy SSE2 packed integer 指令，涵盖回绕／饱和加减、比较、乘法、平均值、极值、字节差、打包及解包。XMM 和对齐的 128 位 RAM 源操作数在 KVM、WHP、Unicorn 上共用现有 checked 路径。FLAGS 与 MXCSR 保持不变；故障或观察器取消保留状态。MMX、VEX/EVEX 和设备操作数仍不支持。
 
 `X64PackedShiftInstructions.def` 准入十种 legacy SSE2 打包移位。元素移位接受 imm8 或 XMM／对齐的 m128 计数，字节移位仅接受 imm8。变量计数使用无符号低 64 位，不按标量移位规则掩码；高 64 位不参与计算。即使计数为零或超出位宽，内存操作数仍须完整读取 16 字节。FLAGS 和 MXCSR 保持不变；MMX、VEX/EVEX 和设备操作数仍被排除。

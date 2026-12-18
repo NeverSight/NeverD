@@ -1284,6 +1284,8 @@ KVM 驗收要求真實且不主動退出的 vCPU 取消，以及 `KvmStateTransf
 
 `X64StatusFlagsTests.cpp` 檢查 `CLC/STC/CMC`、`LAHF/SAHF`、全部 256 個 AH 輸入及已接納的旗標組合、所有 REX 前綴、完整 CPU 狀態、記憶體不變性、觀察器停止或錯誤、儲存上下文和原生 ADC/儲存續行。無效 LOCK 編碼無副作用拒絕。獨立主機指令判據在驗證 CPUID 支援後檢查 24 組前綴。原有 WDK 資源驅動涵蓋全部五條指令，新增 22 項原生必測結果；不可用的主機或 ISA 組合明確跳過。 可攜式 Unicorn 設定執行相同的七項案例；相依項的直接測試涵蓋 16/32/64 位元 AH 與 LOCK 行為、明確指定的 REX 暫存器，以及長模式缺少特性時的拒絕。
 
+`X64UserProcessorTests.cpp` 依據對 `X64UserProcessor.def` 的獨立解讀，檢查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上呈現的處理器：帶預置 EAX 高位與 ECX 的十個 CPUID 葉、無記憶體存取時的完整暫存器狀態、帶 REX 前綴的 CPUID、在已知退休步數（含 REP 元素與已接管的服務指令）之後的 RDTSC，以及作為 NOP 的 RDSSPD/RDSSPQ。CPUID 上的 REP、運算元大小與區段前綴會在產生效果前被拒絕，監督態設定檔與原生 `driver-strict` 仍然拒絕 CPUID。x86-64 基線之外回報的每個特性所指的指令都必須在已發布的 `checked-user-x64-v1` 指令清單中被接納，而基線中的 x87、MMX 與 FXSAVE 指令仍必須停止。無法使用的原生傳輸會明確略過。
+
 `X64DoubleShiftTests.cpp` 涵蓋全部已接納的 imm8/CL 計數、重疊與擴充暫存器、已定義旗標、精確的跨頁 RAM 觀察、取消、權限/未映射/裝置故障、LOCK 與未定義計數拒絕、上下文及原生 ADC 續行。獨立主機判據檢查 5,184 次原始執行，12 個原有 WDK 驅動探針涵蓋暫存器與 RAM 形式。原生檢查新增 145 項必測結果。
 
 `X64ScalarShiftTests.cpp` 檢查全部位元組計數、兩種進位輸入、零/全一及帶符號運算元、隱含單次形式、AH/SPL 與計數暫存器別名、完整 CPU 狀態、精確 RAM 範圍、觀察回呼回滾、故障及上下文續執行。獨立原生對照檢查 65,536 次執行。WDK 資源驅動加入 72 個原創探針。KVM/WHP 驗證關卡要求此指令族的 769 項結果通過。 只有遮罩後計數為零才保證保留全部旗標。非零計數的 `RCL/RCR` 完整進位環繞會保留運算元和 CF，但 OF 未定義；對照僅排除這個未定義位元。

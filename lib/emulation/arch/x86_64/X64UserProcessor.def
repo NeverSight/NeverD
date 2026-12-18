@@ -1,0 +1,68 @@
+//===- X64UserProcessor.def - The checked user processor's identity -----===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+//
+// The processor checked-user-x64-v1 presents to its guest, identical on every
+// backend. CPUID reports a vendor-neutral identity: a vendor string that
+// names no manufacturer, no family or model, the highest basic leaf 1 and the
+// highest extended leaf 0x80000001. The x86-64 baseline is reported whole, as
+// every AMD64 processor reports it and a C library checks it before it runs;
+// beyond it, a feature is reported only when the checked inventory admits the
+// instructions it states, so the SSE3 and later families, POPCNT, LZCNT and
+// XSAVE are absent. Every other leaf and subleaf reads as zero.
+//
+//===----------------------------------------------------------------------===//
+
+/// The twelve vendor bytes leaf 0 returns in EBX, EDX and ECX.
+#ifdef NEVERD_X64_USER_VENDOR
+NEVERD_X64_USER_VENDOR("NeverD Guest")
+#endif
+
+/// A leaf the processor answers and its fixed EAX.
+#ifdef NEVERD_X64_USER_LEAF
+NEVERD_X64_USER_LEAF(0x00000000, 0x00000001) // highest basic leaf
+NEVERD_X64_USER_LEAF(0x00000001, 0x00000000) // no family, model or stepping
+NEVERD_X64_USER_LEAF(0x80000000, 0x80000001) // highest extended leaf
+NEVERD_X64_USER_LEAF(0x80000001, 0x00000000)
+#endif
+
+/// A baseline feature whose instructions remain outside the inventory: x87,
+/// MMX and FXSAVE/FXRSTOR stop as unsupported when a guest executes them.
+#ifdef NEVERD_X64_USER_BASELINE_FEATURE
+NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 0, FPU)
+NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 23, MMX)
+NEVERD_X64_USER_BASELINE_FEATURE(0x00000001, EDX, 24, FXSR)
+#endif
+
+/// A feature bit: its leaf, register and bit, then the instructions whose
+/// admission it states (CheckedX64Instructions.def, the service and the
+/// processor instructions below). LM states the 64-bit mode itself.
+#ifdef NEVERD_X64_USER_FEATURE
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 4, TSC, RDTSC)
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 8, CX8, CMPXCHG8B)
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 15, CMOV, CMOVE, CMOVNE, CMOVA,
+                        CMOVB)
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 25, SSE, MOVAPS, MOVUPS, ADDPS,
+                        MULPS, XORPS, CMPPS, CVTSI2SS, COMISS, SHUFPS,
+                        LDMXCSR, STMXCSR)
+NEVERD_X64_USER_FEATURE(0x00000001, EDX, 26, SSE2, MOVDQA, MOVDQU, MOVQ, MOVD,
+                        PADDQ, PCMPEQB, PMOVMSKB, PSHUFD, ADDPD, CVTSI2SD)
+NEVERD_X64_USER_FEATURE(0x00000001, ECX, 13, CX16, CMPXCHG16B)
+NEVERD_X64_USER_FEATURE(0x80000001, EDX, 11, SYSCALL, SYSCALL)
+NEVERD_X64_USER_FEATURE(0x80000001, EDX, 29, LM)
+NEVERD_X64_USER_FEATURE(0x80000001, ECX, 0, LAHF_LM, LAHF, SAHF)
+#endif
+
+/// Processor instructions the shared ISA layer completes for a checked user
+/// guest: the opcode and ModRM bytes that follow their prefixes, and whether
+/// the encoding requires F3. RDTSC reads the instruction steps the guest
+/// retired; RDSSPD and RDSSPQ are the NOPs they are without CET, which no user
+/// processor enables.
+#ifdef NEVERD_X64_USER_PROCESSOR_INSTRUCTION
+NEVERD_X64_USER_PROCESSOR_INSTRUCTION(CPUID, 2, false)
+NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDTSC, 2, false)
+NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDSSPD, 3, true)
+NEVERD_X64_USER_PROCESSOR_INSTRUCTION(RDSSPQ, 3, true)
+#endif

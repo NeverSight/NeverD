@@ -528,6 +528,9 @@ llvm::Error CheckedBackend::runImpl(uint64_t PC, bool &Started,
       if (UserMode) {
         PendingService = decodeServiceRequest(*Decoded);
         if (PendingService) {
+          // The service owner completes this instruction; it is a step the
+          // guest retired, as the instruction budget charges it.
+          ++RetiredInstructions;
           onGuestException();
           break;
         }
@@ -560,6 +563,9 @@ llvm::Error CheckedBackend::runImpl(uint64_t PC, bool &Started,
       }
       if (FirstFault)
         return error(diagnostic::Faulted);
+      // A stop observed during the instruction abandons it uncommitted.
+      if (!StopRequested)
+        ++RetiredInstructions;
       if (Memory->takeWatchedWrite() && Hooks.MemoryWritten)
         Hooks.MemoryWritten();
     }

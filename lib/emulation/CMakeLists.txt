@@ -38,6 +38,7 @@ add_neverd_component_library(NeverDEmulationArch
   arch/x86_64/CheckedX64MMIOAtomic.cpp
   arch/x86_64/CheckedX64Stack.cpp
   arch/x86_64/CheckedX64Frame.cpp
+  arch/x86_64/CheckedX64UserProcessor.cpp
   arch/aarch64/CheckedAArch64Backend.cpp
   arch/aarch64/CheckedAArch64Atomic.cpp
   LINK_COMPONENTS EmulationCore
