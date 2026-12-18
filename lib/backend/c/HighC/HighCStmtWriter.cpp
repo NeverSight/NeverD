@@ -1113,7 +1113,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                << ValueText << ")";
           else if (ProjectedDestType &&
                    ProjectedDestType->Kind == NdTypeKind::Int &&
-                   printsPointer(*Stmt.Val, ValueText))
+                   (printsPointer(*Stmt.Val, ValueText) ||
+                    callPrintsPointer(*Stmt.Val)))
             OS << "(" << typeToC(ProjectedDestType) << ")(uintptr_t)("
                << ValueText << ")";
           else
@@ -1145,7 +1146,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         // result types, is its address.
         if (Stmt.Dst->Type && Stmt.Dst->Type->Kind == NdTypeKind::Int &&
             ((Stmt.Val->Type && Stmt.Val->Type->Kind == NdTypeKind::Ptr) ||
-             printsPointer(*Stmt.Val, Value)))
+             printsPointer(*Stmt.Val, Value) || callPrintsPointer(*Stmt.Val)))
           Value = "(" + typeToC(Stmt.Dst->Type) + ")(uintptr_t)(" + Value + ")";
         return Value;
       };
@@ -1342,9 +1343,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                  ((ProjectedValueType &&
                    ProjectedValueType->Kind == NdTypeKind::Ptr) ||
                   printsPointer(*Stmt.Val, ValueText) ||
-                  (Stmt.Val->Kind == ExprKind::Call &&
-                   callResultType(*Stmt.Val) &&
-                   callResultType(*Stmt.Val)->Kind == NdTypeKind::Ptr)))
+                  callPrintsPointer(*Stmt.Val)))
         OS << "(" << typeToC(IntegerDestination) << ")(uintptr_t)(" << ValueText
            << ")";
       else if (DeclaredType && DeclaredType->Kind == NdTypeKind::Int &&

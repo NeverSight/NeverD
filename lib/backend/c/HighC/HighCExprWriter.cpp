@@ -4283,6 +4283,21 @@ bool HighCWriter::printsPointer(const HighExpr &Value,
                        [](char C) { return llvm::isAlnum(C) || C == '_'; }));
 }
 
+bool HighCWriter::callPrintsPointer(const HighExpr &Call) const {
+  if (Call.Kind != ExprKind::Call)
+    return false;
+  if (const TypeRef Result = callResultType(Call);
+      Result && Result->Kind == NdTypeKind::Ptr)
+    return true;
+  const std::string Name = callIdentifier(Call);
+  const auto Declared = DebugExternSigs.find(Name);
+  return Declared != DebugExternSigs.end() &&
+         !ConflictingDebugExternSigs.count(Name) &&
+         Declared->second.ReturnType &&
+         Declared->second.ReturnType->Kind == NdTypeKind::Ptr &&
+         !portableExternDeclaration(Declared->second, Name).empty();
+}
+
 TypeRef HighCWriter::globalPointerType(const HighExpr &Load) const {
   if (Load.Kind != ExprKind::Load || Load.Operands.size() != 1 ||
       !Load.Operands[0] || !Load.Type ||
@@ -10386,16 +10401,9 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       Inner = PeelReturnViews(Fwd->second);
   }
   // A call that returns a pointer returns the address it is, which the
-  // integer result takes.
-  auto PointerCall = [&](const HighExpr &Value) {
-    if (Value.Kind != ExprKind::Call)
-      return false;
-    const TypeRef Result = callResultType(Value);
-    return Result && Result->Kind == NdTypeKind::Ptr;
-  };
-  // So does an object the unit declares a pointer (`return
-  // variable_buffer;`), whose integer the machine returns.
-  if (Inner && (PointerCall(*Inner) || printedPointerType(*Inner)))
+  // integer result takes; so does an object the unit declares a pointer
+  // (`return variable_buffer;`), whose integer the machine returns.
+  if (Inner && (callPrintsPointer(*Inner) || printedPointerType(*Inner)))
     return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)" +
            castOperand(exprStr(*Inner));
   if (Inner && Inner != &Expr) {

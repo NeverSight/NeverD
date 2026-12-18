@@ -2850,6 +2850,58 @@ TEST_F(NativePointerRelocationBoundary,
 }
 
 TEST_F(NativePointerRelocationBoundary,
+       AnUnprototypedPointerResultConvertsToAnInteger) {
+  // The program's debug information gives GetProcAddress its FARPROC, a
+  // pointer to an unprototyped function, which C spells but HighC's own
+  // types do not. The local that takes the address and an integer as well
+  // took the call's result unconverted.
+  if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the MinGW compiler and headers";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot));
+  const fs::path Source = tmpFile("proc_address.c");
+  const fs::path Exe = tmpFile("proc_address.exe");
+  {
+    std::ofstream OS(Source);
+    ASSERT_TRUE(OS) << Source;
+    OS << R"c(#include <windows.h>
+typedef int(__cdecl *rand_fn)(unsigned int *);
+static int __cdecl own_rand(unsigned int *v) { *v = 4; return 0; }
+static UINT_PTR chosen;
+__declspec(noinline) int pick(unsigned int *v) {
+  FARPROC p = GetProcAddress(GetModuleHandleW(L"msvcrt.dll"), "rand_s");
+  if (p) {
+    chosen = (UINT_PTR)p;
+    return ((rand_fn)p)(v);
+  }
+  chosen = (UINT_PTR)own_rand;
+  return own_rand(v);
+}
+int main(void) { unsigned int v; return pick(&v); }
+)c";
+  }
+  const RunResult Built =
+      exec("x86_64-w64-mingw32-gcc", {"-O2", "-g", "-Wl,--no-insert-timestamp",
+                                      Source.string(), "-o", Exe.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const fs::path CFile = tmpFile("proc_address_decompiled.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Exe.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  EXPECT_NE(Text.find("(uintptr_t)(GetProcAddress("), std::string::npos)
+      << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=x86_64-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
+}
+
+TEST_F(NativePointerRelocationBoundary,
        CRTPrototypesAgreeWithTheirOwningHeaders) {
   if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
     GTEST_SKIP() << "needs the MinGW compiler and headers";

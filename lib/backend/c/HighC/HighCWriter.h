@@ -1184,6 +1184,11 @@ public:
   /// as the value or as the definition it is forwarded from.  An integer it
   /// is stored or assigned to takes it as the address it is.
   bool printsPointer(const HighExpr &Value, llvm::StringRef Text) const;
+  /// Whether the C of \p Call yields a pointer: its result type is one, or
+  /// the unit declares its callee by a portable declaration that returns one
+  /// typeToC cannot spell, as an unprototyped function pointer (Windows'
+  /// FARPROC, which a program's debug information can give GetProcAddress).
+  bool callPrintsPointer(const HighExpr &Call) const;
   /// What \p Value prints as where that is a pointer printedPointerType
   /// knows: the value, the definition it is forwarded from, or the member
   /// load a temporary carries; null otherwise.
