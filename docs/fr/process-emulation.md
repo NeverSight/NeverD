@@ -175,7 +175,7 @@ Le TID propre à la tâche courante désigne aussi son groupe, y compris avec le
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-Chaque ouverture possède son curseur ; Bionic, `syscall`, les traps et les threads invités partagent les descripteurs. La fermeture libère le plus petit numéro réutilisable. Sont admis `open/openat` en lecture seule, `read/close`, `lseek` ordinaire, `O_CLOEXEC` et le `O_LARGEFILE` de l’architecture. Bionic seul convertit errno. Un défaut de lecture conserve le préfixe copié. stdin n’a aucun contenu par défaut ; chemins relatifs, répertoires, écritures et liens restent exclus.
+Chaque ouverture possède son curseur ; Bionic, `syscall`, les traps et les threads invités partagent les descripteurs. La fermeture libère le plus petit numéro réutilisable. Sont admis `open/openat` en lecture seule, `read/close`, `lseek` ordinaire, `O_CLOEXEC` et le `O_LARGEFILE` de l’architecture. Bionic seul convertit errno. Un défaut de lecture conserve le préfixe copié. stdin ne contient que ce que déclare `stdin_hex`. Les noms relatifs partent du `working_directory` déclaré : `open`/`openat` les parcourent comme depuis un FD de répertoire, `.` et `..` compris, et les autres services de chemin y joignent des noms sans `..` ; sans lui, ils s’arrêtent. Répertoires, écritures et liens exigent leurs déclarations explicites.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

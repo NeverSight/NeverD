@@ -36,7 +36,7 @@ LinuxFiles::readLink(uint32_t Directory, uint64_t PathAddress, uint64_t Address,
       return std::optional<uint64_t>(uint64_t(0) - NoEntry);
     return unsupported(Result, FileLinkDescriptor);
   }
-  auto Path = parsePath(Name);
+  auto Path = resolvePath(Name, Directory);
   if (!Path)
     return unsupported(Result, FilePathForm);
   // Absolute paths ignore dirfd; targets are copied, never resolved.

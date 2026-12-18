@@ -314,15 +314,25 @@ private:
   llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false);
   llvm::Expected<std::optional<uint64_t>> attributeNameError(uint64_t Address);
   static std::optional<ParsedPath> parsePath(llvm::StringRef Path);
+  /// Name as Linux resolves it from Directory: an absolute name alone, and a
+  /// relative one under the declared working directory when Directory is
+  /// AT_FDCWD. Relative names elsewhere, and without a working directory,
+  /// have none.
+  std::optional<ParsedPath> resolvePath(llvm::StringRef Name,
+                                        uint32_t Directory) const;
   PathKind lookupPath(const std::string &Path,
                       bool RequiresDirectory = false) const;
   llvm::Expected<std::optional<uint64_t>>
   readLink(uint32_t Directory, uint64_t Path, uint64_t Address, uint32_t Size,
            ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  access(uint64_t Address, uint32_t Mode, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  makeDirectory(uint64_t Address, uint32_t Mode, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> access(uint32_t DirectoryFD,
+                                                 uint64_t Address,
+                                                 uint32_t Mode,
+                                                 ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> makeDirectory(uint32_t DirectoryFD,
+                                                        uint64_t Address,
+                                                        uint32_t Mode,
+                                                        ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
              uint32_t FD, bool SearchAncestors, ProcessResult &Result);
@@ -331,10 +341,15 @@ private:
        uint32_t Directory = AtCurrentDirectory);
   llvm::Expected<std::optional<uint64_t>>
   getWorkingDirectory(uint64_t Address, uint64_t Size, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  unlinkPath(uint64_t Address, uint32_t Flags, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  renameFile(uint64_t OldAddress, uint64_t NewAddress, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> unlinkPath(uint32_t DirectoryFD,
+                                                     uint64_t Address,
+                                                     uint32_t Flags,
+                                                     ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> renameFile(uint32_t OldDirectoryFD,
+                                                     uint64_t OldAddress,
+                                                     uint32_t NewDirectoryFD,
+                                                     uint64_t NewAddress,
+                                                     ProcessResult &Result);
   llvm::Expected<uint64_t> read(OpenFile &File, uint64_t Address,
                                 uint64_t Size);
   /// pread64: a read at Offset that leaves the description's cursor alone.

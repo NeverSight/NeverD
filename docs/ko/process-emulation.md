@@ -175,7 +175,7 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 기본 내용이 없으며 상대 경로, 디렉터리, 쓰기와 링크는 지원하지 않습니다.
+각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 `stdin_hex`로 선언한 내용만 있습니다. 상대 이름은 선언한 `working_directory`에서 시작하며, `open`/`openat`은 디렉터리 FD에서처럼 `.`와 `..`를 포함해 따라가고, 다른 경로 서비스는 `..`가 없는 이름을 거기에 이어 붙입니다. 선언이 없으면 중지합니다. 디렉터리, 쓰기와 링크는 명시적 선언이 필요합니다.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

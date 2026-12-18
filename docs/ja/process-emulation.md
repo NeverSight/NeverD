@@ -175,7 +175,7 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容、相対パス、ディレクトリ、書き込み、リンクは未対応です。
+各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容は `stdin_hex` で宣言したものだけです。相対名は宣言した `working_directory` から始まり、`open`/`openat` はディレクトリ FD からと同じく `.` と `..` を含めてたどり、他のパスサービスは `..` を含まない名前をそこに連結します。宣言がなければ停止します。ディレクトリ、書き込み、リンクには明示的な宣言が必要です。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

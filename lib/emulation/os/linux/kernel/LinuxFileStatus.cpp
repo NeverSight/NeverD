@@ -63,7 +63,7 @@ LinuxFiles::statusAt(uint32_t Directory, uint64_t PathAddress, uint64_t Address,
       return unsupported(Result, FileCurrentDirectory);
     return statusDescriptor(Directory, Address, Result);
   }
-  auto Path = parsePath(Name);
+  auto Path = resolvePath(Name, Directory);
   if (!Path)
     return unsupported(Result, FilePathForm);
   // Absolute names ignore dirfd. Link targets do not establish traversal or

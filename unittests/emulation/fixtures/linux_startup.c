@@ -34,6 +34,8 @@ enum {
   GetPid = 172,
   Futex = 98,
   Uname = 160,
+  FaccessAt = 48,
+  Getcwd = 17,
   Exit = 93,
   ModeOffset = 16,
   StatusSize = 128
@@ -61,12 +63,15 @@ enum {
   GetPid = 39,
   Futex = 202,
   Uname = 63,
+  FaccessAt = 269,
+  Getcwd = 79,
   Exit = 60,
   ModeOffset = 24,
   StatusSize = 144
 };
 #endif
 enum {
+  NoEntry = 2,
   NoDevice = 19,
   AccessDenied = 13,
   NoMemory = 12,
@@ -165,6 +170,7 @@ static unsigned char Status[StatusSize];
 static unsigned char Terminal[64];
 static U32 FutexWord = 5;
 static unsigned char Uts[6 * 65];
+static char WorkingDirectory[64];
 static U64 BadTimeout[2] = {0, 1000000000};
 
 // The value of an auxiliary vector entry, past argv and envp.
@@ -345,6 +351,22 @@ void process_main(U64 *Stack) {
     CHECK(raw6(Futex, Word, 99, 5, 0, 0, 0), -NotImplemented);
     // The word holds the value: nothing can wake the wait.
     raw6(Futex, Word, FutexWait | FutexPrivate, 5, 0, 0, 0);
+  }
+  if (Mode == 'R') {
+    // Relative names start at the working directory, as at a directory FD:
+    // open walks dot and parent components; access joins plain names.
+    const U64 Here = (U64)-100;
+    CHECK(raw(OpenAt, Here, (U64) "map", 0, 0), 3);
+    CHECK(raw(PRead, 3, (U64)Bytes, 1, 0), 1);
+    CHECK(Bytes[0], 0xa5);
+    CHECK(raw(OpenAt, Here, (U64) "./map", 0, 0), 4);
+    CHECK(raw(OpenAt, Here, (U64) "../fixture/map", 0, 0), 5);
+    CHECK(raw(OpenAt, Here, (U64) "missing", 0, 0), -NoEntry);
+    CHECK(raw(FaccessAt, Here, (U64) "map", 0, 0), 0);
+    CHECK(raw(FaccessAt, Here, (U64) "missing", 0, 0), -NoEntry);
+    CHECK(raw(Getcwd, (U64)WorkingDirectory, sizeof WorkingDirectory, 0, 0),
+          sizeof "/fixture");
+    finish(0);
   }
   if (Mode == 'U') {
     // The whole utsname is copied, or nothing for an unmapped buffer.

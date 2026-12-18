@@ -309,6 +309,19 @@ TEST_P(LinuxStartup, TracedTasksStopWhereTheirTracerWouldWait) {
   }
 }
 
+TEST_P(LinuxStartup, RelativeNamesStartAtTheWorkingDirectory) {
+  std::vector<uint8_t> Bytes(MapPage, MapHead);
+  Options.LinuxFiles->Files[MapPath] = Bytes;
+  Options.LinuxFiles->Directories.push_back(MapDirectory);
+  Options.LinuxFiles->WorkingDirectory = MapDirectory;
+  for (const char *Optimization : {"O0", "O2"}) {
+    SCOPED_TRACE(Optimization);
+    const auto R = run(fixture(Optimization), 'R');
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxStartup, UnameCopiesTheDeclaredIdentity) {
   Options.LinuxKernel->Identity =
       LinuxKernelIdentity{NodeName, Release, KernelVersion, DomainName};

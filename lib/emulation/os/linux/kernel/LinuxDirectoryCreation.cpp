@@ -122,14 +122,14 @@ LinuxFiles::createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::makeDirectory(uint64_t Address, uint32_t Mode,
+LinuxFiles::makeDirectory(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
                           ProcessResult &Result) {
   auto Imported = readPath(Address);
   if (!Imported)
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Parsed = parsePath(std::get<std::string>(*Imported));
+  auto Parsed = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
   if (!Parsed)
     return unsupported(Result, FilePathForm);
   const auto &Path = Parsed->Name;

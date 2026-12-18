@@ -173,7 +173,7 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 無預設資料。相對路徑、目錄、寫入和連結仍不支援。
+各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。相對名稱從已宣告的 `working_directory` 起算：`open`/`openat` 像從目錄 FD 出發一樣逐段走訪，包括 `.` 與 `..`；其他路徑服務把不含 `..` 的名稱接在其後；沒有該宣告時停止。目錄、寫入與連結需要各自的明確宣告。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

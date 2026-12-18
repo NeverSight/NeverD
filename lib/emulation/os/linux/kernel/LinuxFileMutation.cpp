@@ -60,7 +60,7 @@ void LinuxFiles::forEachFilePath(
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::unlinkPath(uint64_t Address, uint32_t Flags,
+LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
                        ProcessResult &Result) {
   if (Flags)
     return unsupported(Result, "Linux unlinkat flags are unmodeled");
@@ -69,7 +69,7 @@ LinuxFiles::unlinkPath(uint64_t Address, uint32_t Flags,
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Path = parsePath(std::get<std::string>(*Imported));
+  auto Path = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
   if (!Path)
     return unsupported(Result, FilePathForm);
   Path->Name = procPath(Path->Name);
@@ -156,7 +156,8 @@ LinuxFiles::unlinkPath(uint64_t Address, uint32_t Flags,
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::renameFile(uint64_t OldAddress, uint64_t NewAddress,
+LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
+                       uint32_t NewDirectoryFD, uint64_t NewAddress,
                        ProcessResult &Result) {
   if (!Options->FileRenames)
     return unsupported(Result,
@@ -171,8 +172,8 @@ LinuxFiles::renameFile(uint64_t OldAddress, uint64_t NewAddress,
   // precedence must not be replaced by a convenient guest errno.
   const auto *OldText = std::get_if<std::string>(&*OldImported);
   const auto *NewText = std::get_if<std::string>(&*NewImported);
-  auto Old = OldText ? parsePath(*OldText) : std::nullopt;
-  auto New = NewText ? parsePath(*NewText) : std::nullopt;
+  auto Old = OldText ? resolvePath(*OldText, OldDirectoryFD) : std::nullopt;
+  auto New = NewText ? resolvePath(*NewText, NewDirectoryFD) : std::nullopt;
   if (!Old || !New || Old->RequiresDirectory || New->RequiresDirectory)
     return unsupported(Result, "Linux file rename pathname case is unmodeled");
   const auto ParentOf = [](const std::string &Name) {

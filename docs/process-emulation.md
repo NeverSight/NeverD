@@ -751,7 +751,8 @@ copy the observed target prefix without adding NUL. Absolute queries ignore
 `dirfd`; the kernel's signed low-32-bit size check precedes pathname access.
 Link queries preserve file cursors and do not resolve the target, including
 relative or dangling targets. Traversal through links, link metadata,
-relative queries and unknown descriptor-backed links stop explicitly; other
+relative queries outside a declared working directory and unknown
+descriptor-backed links stop explicitly; other
 file operations cannot silently treat these links as missing regular files.
 Mixed-permission output copies remain unsupported before any bytes are written.
 The error ordering follows the [Linux readlink contract](https://github.com/torvalds/linux/blob/v6.12/fs/stat.c#L491-L540).
@@ -814,8 +815,11 @@ pathname and descriptor-exhaustion failures before reaching an opened file;
 the catalogue does not infer its backing filesystem's direct-I/O support.
 ARM64's directory/direct bits are `0x4000`/`0x10000`, while x64 uses
 `0x10000`/`0x4000`. These stable source-pinned rules do not require GKI selection.
-Unlisted flags, cwd-relative paths, symlink traversal and unsupported
-descriptor-control operations stop explicitly. Repeated separators and
+Unlisted flags, symlink traversal and unsupported descriptor-control operations
+stop explicitly. A cwd-relative name starts at a declared `working_directory`:
+`open` and `openat` walk it as from a directory FD, including `.` and `..`, and
+the other path services join it to a name without a `..` component. Without a
+working directory, cwd-relative names stop. Repeated separators and
 interior `.` components use the live namespace. `openat` also walks `.` and
 `..` and resolves relative names from a live directory FD; file creation needs
 the separate policy below. Exec is unmodeled, so close-on-exec flags have
@@ -942,15 +946,15 @@ Raw x64/AArch64 calls, Bionic `rename`/`renameat` and `unlink`/`unlinkat`, and
 variadic `syscall` share this owner. Bionic alone translates negative Linux
 results into `-1` and thread errno. Absolute unlink with zero flags also models
 known missing/non-directory paths and shared pathname-import errors without a
-mutation grant. Relative rename/unlink, symlink traversal and other unlink
-flags remain unsupported.
+mutation grant. A relative rename or unlink needs a declared working
+directory; symlink traversal and other unlink flags remain unsupported.
 
 Interior `.` components preserve the same live pathname. Open also resolves
 `.` and `..` one visited directory at a time, including relative paths from an
 open directory FD. Missing, non-directory and known search-denied components
 cannot disappear through lexical normalization. A directory FD starts the
-walk at that object; relative `AT_FDCWD` paths and general link traversal
-remain unsupported. Final-dot handling outside open keeps its prior boundary.
+walk at that object, and a declared working directory starts it for a relative
+`AT_FDCWD` path; general link traversal remains unsupported. Final-dot handling outside open keeps its prior boundary.
 
 Without its explicit provider, directory creation supports failures already
 determined by pathname lookup. Raw x64 `mkdir` (83), x64/ARM64 `mkdirat` (258/34), and Android
@@ -1035,8 +1039,9 @@ The directory and flags arguments use their low 32 bits. Invalid flag bits
 return `EINVAL` before path errors; the complete pathname is imported before
 status output, so input and output may overlap.
 
-Relative paths, directory metadata, the current working directory, NULL with
-`AT_EMPTY_PATH`, and stat synchronization flags remain unsupported. The last two
+Relative paths outside a declared working directory, directory metadata, the
+current working directory itself, NULL with `AT_EMPTY_PATH`, and stat
+synchronization flags remain unsupported. The last two
 have changed across kernel releases; the model does not infer a kernel version.
 Path queries use the same fixed-copy policy and explicit metadata requirement
 as descriptor queries. Contracts were checked against Linux

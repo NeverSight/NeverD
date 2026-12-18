@@ -53,7 +53,8 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::extendedAttribute(
       return Imported.takeError();
     if (const auto *Error = std::get_if<uint32_t>(&*Imported))
       return std::optional<uint64_t>(uint64_t(0) - *Error);
-    auto Path = parsePath(std::get<std::string>(*Imported));
+    auto Path =
+        resolvePath(std::get<std::string>(*Imported), AtCurrentDirectory);
     if (!Path)
       return unsupported(Result, FilePathForm);
     switch (lookupPath(Path->Name, Path->RequiresDirectory)) {

@@ -175,7 +175,7 @@ output = bytes.fromhex(report["stdout_hex"])
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-لكل فتح موضع مستقل، وتشترك Bionic و`syscall` والمصائد وخيوط الضيف في الواصفات. يسمح الإغلاق بإعادة استخدام أصغر رقم متاح. يُدعم `open/openat` للقراءة فقط و`read/close` و`lseek` العادي مع `O_CLOEXEC` و`O_LARGEFILE` الخاص بالمعمارية. يحول Bionic وحده errno. يحتفظ فشل القراءة بالبادئة المنسوخة. لا يوجد محتوى افتراضي لـ stdin؛ وتبقى المسارات النسبية والأدلة والكتابة والروابط غير مدعومة.
+لكل فتح موضع مستقل، وتشترك Bionic و`syscall` والمصائد وخيوط الضيف في الواصفات. يسمح الإغلاق بإعادة استخدام أصغر رقم متاح. يُدعم `open/openat` للقراءة فقط و`read/close` و`lseek` العادي مع `O_CLOEXEC` و`O_LARGEFILE` الخاص بالمعمارية. يحول Bionic وحده errno. يحتفظ فشل القراءة بالبادئة المنسوخة. لا يحتوي stdin إلا ما يعلنه `stdin_hex`. وتبدأ الأسماء النسبية من `working_directory` المعلن: يسير فيها `open`/`openat` بما في ذلك `.` و`..` كما من واصف مجلد، وتضمّها الخدمات الأخرى إليه إن خلت من `..`؛ ومن دونه تتوقف. وتحتاج المجلدات والكتابة والروابط إلى إعلاناتها الصريحة.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

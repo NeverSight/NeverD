@@ -175,7 +175,7 @@ Die eigene TID der aktuellen Aufgabe bezeichnet ebenfalls ihre Prozessgruppe, au
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-Jedes Öffnen hat einen eigenen Cursor; Bionic, `syscall`, rohe Traps und Gastthreads teilen Deskriptoren. Schließen erlaubt die Wiederverwendung der kleinsten freien Nummer. Unterstützt werden schreibgeschütztes `open/openat`, `read/close`, normales `lseek`, `O_CLOEXEC` und das architekturspezifische `O_LARGEFILE`. Nur Bionic wandelt errno um. Lesefehler erhalten das kopierte Präfix. stdin hat keinen Standardinhalt; relative Pfade, Verzeichnisse, Schreiben und Links bleiben ausgeschlossen.
+Jedes Öffnen hat einen eigenen Cursor; Bionic, `syscall`, rohe Traps und Gastthreads teilen Deskriptoren. Schließen erlaubt die Wiederverwendung der kleinsten freien Nummer. Unterstützt werden schreibgeschütztes `open/openat`, `read/close`, normales `lseek`, `O_CLOEXEC` und das architekturspezifische `O_LARGEFILE`. Nur Bionic wandelt errno um. Lesefehler erhalten das kopierte Präfix. stdin enthält nur, was `stdin_hex` deklariert. Relative Namen beginnen beim deklarierten `working_directory`: `open`/`openat` gehen sie wie von einem Verzeichnis-FD ab, einschließlich `.` und `..`, andere Pfaddienste hängen Namen ohne `..` daran an; ohne Arbeitsverzeichnis stoppen sie. Verzeichnisse, Schreiben und Links brauchen ihre expliziten Deklarationen.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
