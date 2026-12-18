@@ -6170,15 +6170,19 @@ void recoverCallAbi(
     }
   }
 
-  // Inherited i386 frames have a sparse physical order: the regparm
-  // words read locally, then the nonstandard inputs ending in EBP.
+  // A private i386 entry can have a sparse physical order: the regparm
+  // words read locally, then nonstandard inputs, optionally including
+  // the inherited EBP. The nonstandard suffix always stays last.
   // A word forwarded untouched can first become visible at call binding.
   // Merge only those proved words, without filling unused EAX/EDX slots.
   auto &EntryOrder = Func.IntegerArgumentRegisters;
   if (KernelRegparm && !PromoteParams.empty() && !EntryOrder.empty() &&
-      EntryOrder.back() == x86reg::RBP && !Func.ExactRegisterParameters &&
-      !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
-      Func.MaxRegisterArguments < 0) {
+      (EntryOrder.back() == x86reg::RBP ||
+       llvm::is_contained(
+           med_calling_conv_detail::i386NonstandardArgumentRegisters(),
+           EntryOrder.back())) &&
+      !Func.ExactRegisterParameters && !Func.SourceParametersBound &&
+      !Func.StackArgumentsOnly && Func.MaxRegisterArguments < 0) {
     size_t Pos = 0;
     for (uint64_t Reg : Convention->AlternateRegisterOrder) {
       if (EntryOrder[Pos] == Reg) {

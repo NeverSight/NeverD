@@ -3859,6 +3859,96 @@ TEST(X86LinuxKernelSource, ColdFrameReadsAnInheritedSubslot) {
   });
 }
 
+TEST(X86LinuxKernelSource, ColdFrameReadsTheWholeInheritedWord) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x48, 0x83, 0xec, 0x10, 0xeb, 0, // sub rsp,16; jmp cold
+                  0x48, 0x8b, 4, 0x24,             // mov rax,[rsp]
+                  0x48, 0x89, 7,                   // mov [rdi],rax
+                  0x48, 0x83, 0xc4, 0x10, 0xc3});
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Name = "owner";
+  I.Symbols.front().Size = 6;
+  I.Entry = Entry + 6;
+  I.addSymbol("owner.cold", I.Entry, 12, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.Params.size(), 7u) << C.str();
+    EXPECT_TRUE(C.contains(" = arg") &&
+                !C.contains("__builtin_return_address") &&
+                !C.contains("__builtin_trap"))
+        << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, ColdFrameDistinguishesSiblingAndInternalEdges) {
+  // je cold; add rsp,N; jmp sibling. Only an external function entry
+  // reached at the parent's entry RSP is an independent tail call.
+  for (unsigned N : {8u, 16u})
+    for (bool Interior : {false, true}) {
+      auto I =
+          image(Arch::X64, BinaryFormat::ELF,
+                {0x48, 0x83, 0xec, 16, 0x74, 6, 0x48, 0x83, 0xc4, uint8_t(N),
+                 0xeb, uint8_t(1 + Interior), 0xc3, 0x90, 0xc3});
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      I.Symbols.front().Name = "sample";
+      I.Symbols.front().Size = 12;
+      I.addSymbol("sample.cold", Entry + 12, 1, true).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("sibling", Entry + 13, 2, true).Origin = NameOrigin::Stated;
+      markLinkedKernel(I);
+      readX86LinuxPatchSites(I);
+      MedFunc F;
+      F.Entry = Entry + 12;
+      auto D = x86LinuxColdFrame(I, F);
+      if (!Interior && N == 16)
+        EXPECT_EQ(D, 16);
+      else
+        EXPECT_FALSE(D);
+    }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameFollowsInternalColdEdgesOnI386) {
+  // A second hot exit enters the interior and rejoins the first cold
+  // block. The push/pop must balance on that path too.
+  for (bool Pop : {false, true}) {
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x55, 0x89, 0xe5, 0x83, 0xec, 16, 0x74, 3, 0x50, 0xeb, 1,
+                    0xc3, uint8_t(Pop ? 0x5a : 0x90), 0xeb, 0xfc});
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Size = 11;
+    I.addSymbol("sample.cold", Entry + 11, 4, true).Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    MedFunc F;
+    F.Entry = Entry + 11;
+    auto D = x86LinuxColdFrame(I, F);
+    if (Pop)
+      EXPECT_EQ(D, 16);
+    else
+      EXPECT_FALSE(D);
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameRespectsTerminalCallContracts) {
+  auto I = image(
+      Arch::X64, BinaryFormat::ELF,
+      {0x48, 0x83, 0xec, 16, 0x74, 5, 0xe8, 1, 0, 0, 0, 0xc3, 0x0f, 0x0b});
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Name = "sample";
+  I.Symbols.front().Size = 11;
+  I.addSymbol("sample.cold", Entry + 11, 1, true).Origin = NameOrigin::Stated;
+  I.addSymbol("fortify_panic", Entry + 12, 2, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  MedFunc F;
+  F.Entry = Entry + 11;
+  EXPECT_EQ(x86LinuxColdFrame(I, F), 16);
+  I.UserNoReturn[Entry + 12] = false;
+  EXPECT_FALSE(x86LinuxColdFrame(I, F));
+}
+
 TEST(X86LinuxKernelSource, ColdFrameRejectsCallsAndDifferentParentDepths) {
   // The two hot arms disagree about RSP. A separate CALL to the cold
   // symbol also cannot qualify: it pushes a real return address.
@@ -4879,6 +4969,23 @@ TEST(X86LinuxKernelSource, I386PairToSequenceWriterUsesTheStack) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386PredicateDoesNotAcquireAnEBXParameter) {
+  // SETE BL; MOV EAX,EBX. The true return value is AL. EBX is saved and
+  // restored, but its high bytes must not displace the two regparm inputs.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x53, 0x39, 0xd0, 0x0f, 0x94, 0xc3, 0x89, 0xd8, 0x5b, 0xc3});
+  I.Symbols.front().Name = "bpf_offload_prog_map_match";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.Params.size(), 2u) << C.str();
+    EXPECT_EQ(F.Params.front().RegOff, x86reg::RAX);
+    EXPECT_EQ(F.Params.back().RegOff, x86reg::RDX);
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386PredicateDoesNotReadTheRestOfECX) {
   // A full-register copy transports SETNE CL; only AL is returned.
   auto I = image(Arch::X86, BinaryFormat::ELF,
@@ -4967,7 +5074,8 @@ TEST(X86LinuxKernelSource, I386ForwardedHighWordIsNotCallScratch) {
   // Consume the high word directly, even when the producer is unselected.
   for (const char *Name :
        {"stable_page_flags", "acpi_os_get_timer", "secure_ipv4_port_ephemeral",
-        "secure_ipv6_port_ephemeral", "__siphash_unaligned"}) {
+        "secure_ipv6_port_ephemeral", "__siphash_unaligned", "tg_bps_limit",
+        "calculate_bytes_allowed"}) {
     SCOPED_TRACE(Name);
     auto I = image(Arch::X86, BinaryFormat::ELF,
                    {0xe8, 3, 0, 0, 0, 0x89, 0xd0, 0xc3, 0xb8, 3, 0, 0, 0, 0xba,
@@ -4998,6 +5106,36 @@ TEST(X86LinuxKernelSource, I386ForwardedHighWordIsNotCallScratch) {
     EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, I386LinkedCArgumentsExcludeScratchRegisters) {
+  for (const char *Name : {"wp_page_copy", "__sched_setaffinity",
+                           "blk_rq_append_bio", "icmp_build_probe"}) {
+    SCOPED_TRACE(Name);
+    // ecx is scratch, and so is edx for the unary helper.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xb8, 7, 0, 0,    0, 0xba, 9, 0, 0,    0,    0xb9, 11,
+                    0,    0, 0, 0xe8, 1, 0,    0, 0, 0xc3, 0x31, 0xc0, 0xc3});
+    I.Symbols.front().Size = 21;
+    I.addSymbol(Name, Entry + 21, 3, true).Origin = NameOrigin::Stated;
+    for (va_t Extra : {InvalidVA, Entry + 21})
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &Args = F.CallInfos.front().Args;
+            ASSERT_EQ(Args.size(),
+                      llvm::StringRef(Name) == "wp_page_copy" ? 1u : 2u)
+                << C.str();
+            EXPECT_EQ(Args.front().ConstVal, 7u);
+            if (Args.size() == 2)
+              EXPECT_EQ(Args.back().ConstVal, 9u);
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Extra);
+    I.BytePatchRanges.emplace_back(Entry + 22, 1);
+    EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 21));
+  }
 }
 
 TEST(X86LinuxKernelSource, I386PairForwardsFirstAndStacksSecondOperand) {
@@ -5477,6 +5615,41 @@ TEST(X86LinuxKernelSource, ForwardedWordBindsAnExistingGap) {
     EXPECT_TRUE(Text.contains("consume(")) << Text.str();
     EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, SparseI386ForwarderRetainsThePhysicalCarrier) {
+  // Read the private EBX input and pass it as EAX. EDX is set locally.
+  // Only an untouched ECX belongs before EBX, not an unused EAX/EDX pair.
+  for (bool Forward : {true, false}) {
+    std::vector<uint8_t> Code{0x8b, 3, 0xba, 7, 0, 0, 0};
+    if (!Forward)
+      Code.insert(Code.end(), {0xb9, 9, 0, 0, 0});
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xc3});
+    const auto Offset = Code.size();
+    Code.insert(Code.end(), {1, 0xd0, 1, 0xc8, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Offset;
+    I.addSymbol("consume_words", Entry + Offset, 5, true).Origin =
+        NameOrigin::Stated;
+    for (va_t Extra : {InvalidVA, Entry + Offset})
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &Args = F.CallInfos.front().Args;
+            ASSERT_EQ(Args.size(), 3u) << C.str();
+            ASSERT_EQ(F.Params.size(), Forward ? 2u : 1u) << C.str();
+            EXPECT_EQ(F.Params.back().RegOff, x86reg::RBX);
+            if (Forward) {
+              EXPECT_EQ(F.Params.front().RegOff, x86reg::RCX);
+              EXPECT_EQ(Args.back().RegOff, x86reg::RCX);
+            } else {
+              EXPECT_EQ(Args.back().ConstVal, 9u);
+            }
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Extra);
+  }
 }
 
 TEST(X86LinuxKernelSource, InheritedFrameKeepsForwardedAndStoredRegisters) {
@@ -6508,6 +6681,70 @@ unsigned countSites(const MedFunc &F, Intrinsic Id) {
   return Count;
 }
 } // namespace
+
+TEST(X86LinuxKernelSource, ColdFrameChecksBothCpuFeaturePaths) {
+  // The feature test jumps back to the fallthrough or directly to cold.
+  // The fallthrough must rejoin at exactly the same depth.
+  for (bool Push : {false, true}) {
+    auto I = image(
+        Arch::X64, BinaryFormat::ELF,
+        {0x48, 0x83, 0xec, 16,   0xe9, 4, 0, 0, 0, uint8_t(Push ? 0x50 : 0x90),
+         0xeb, 0,    0xc3, 0xf6, 5,    0, 0, 0, 0, 8, // testb $8,(%rip)
+         0x0f, 0x85, 0xef, 0xff, 0xff,
+         0xff,                           // jne fallthrough
+         0xe9, 0xed, 0xff, 0xff, 0xff}); // jmp cold
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Size = 12;
+    I.addSymbol("sample.cold", Entry + 12, 1, true).Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    Section Text;
+    Text.Name = ".text";
+    Text.VA = Entry;
+    Text.Size = Text.FileSz = 13;
+    Text.Flags = I.Segments.front().Flags;
+    I.Sections.push_back(Text);
+    Section Aux;
+    Aux.Name = ".altinstr_aux";
+    Aux.VA = Entry + 13;
+    Aux.Size = Aux.FileSz = 18;
+    Aux.Flags = I.Segments.front().Flags;
+    I.Sections.push_back(Aux);
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites &&
+                I.X86LinuxSites->ColdParts.contains(Entry + 12));
+    MedFunc F;
+    F.Entry = Entry + 12;
+    if (Push)
+      EXPECT_FALSE(x86LinuxColdFrame(I, F));
+    else
+      EXPECT_EQ(x86LinuxColdFrame(I, F), 16);
+    I.BytePatchRanges.emplace_back(Aux.VA + 7, 1);
+    EXPECT_FALSE(x86LinuxColdFrame(I, F));
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameDistinguishesTerminalBugFromWarning) {
+  for (bool Warn : {true, false}) {
+    auto I = linkedSiteImage(Arch::X64,
+                             {0x48, 0x83, 0xec, 16, 0x74, 2, 0x0f, 0x0b, 0xc3},
+                             "__bug_table", 8);
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Size = 8;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("sample.cold", Entry + 8, 1, true).Origin = NameOrigin::Stated;
+    bugRecord(I, 0, Entry + 6, false, Warn);
+    readX86LinuxPatchSites(I);
+    MedFunc F;
+    F.Entry = Entry + 8;
+    if (Warn)
+      EXPECT_FALSE(x86LinuxColdFrame(I, F));
+    else
+      EXPECT_EQ(x86LinuxColdFrame(I, F), 16);
+    I.BytePatchRanges.emplace_back(SiteTable + 4, 1);
+    EXPECT_FALSE(x86LinuxColdFrame(I, F));
+  }
+}
 
 TEST(X86LinuxKernelSource, FatalBugInCalleeDoesNotReachNextColdPartition) {
   // The cold call ends at an unrelated function. Adjacency is not proof
@@ -10034,6 +10271,26 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
         EXPECT_EQ(Call.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
       }
     });
+
+    // A direct memory call through the same slot is a balanced C call
+    // on the way to a cold partition. An untyped slot is not proof.
+    auto &Code = I.Segments.front();
+    Code.Data = {0x48, 0x83, 0xec, 16, 0xff, 0x15, 0, 0, 0, 0, 0xeb, 0, 0xc3};
+    Code.Size = Code.FileSz = Code.Data.size();
+    llvm::support::endian::write32le(Code.Data.data() + 6,
+                                     Table + Offset - (Entry + 10));
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 12;
+    I.addSymbol("sample.cold", Entry + 12, 1, true).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    MedFunc F;
+    F.Entry = Entry + 12;
+    const auto Depth = x86LinuxColdFrame(I, F, x86LinuxCalls(I).get());
+    if (Bound)
+      EXPECT_EQ(Depth, 16);
+    else
+      EXPECT_FALSE(Depth);
   }
 }
 
@@ -10109,6 +10366,27 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {
   Alias.Name = "alias";
   Aliased.Symbols.push_back(Alias);
   Check(Aliased, false);
+
+  // Both arms may load the same member through different registers.
+  // An unrelated second pointer cannot authorize the call at the join.
+  for (bool Same : {true, false}) {
+    auto Split = I;
+    auto &S = Split.Segments.front();
+    S.Data = {0x48, 0x89, uint8_t(Same ? 0xfa : 0xf2), // rdx = rdi or rsi
+              0x85, 0xc9, 0x74,
+              6, // test ecx,ecx; jz else
+              0x48, 0x8b, 0x47,
+              8,    0xeb, 4, // rax = [rdi+8]; jmp join
+              0x48, 0x8b, 0x42,
+              8, // else: rax = [rdx+8]
+              0xbf, 17,   0,
+              0,    0,    0xbe,
+              7,    0,    0,
+              0,    0xff, 0xd0,
+              0xc3};
+    Split.Symbols.front().Size = S.Size = S.FileSz = S.Data.size();
+    Check(Split, Same);
+  }
 
   // One branch saves the receiver across a unary helper. This is a spill,
   // not another field load. A different carrier or an intervening store

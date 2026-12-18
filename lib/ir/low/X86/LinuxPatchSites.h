@@ -9,6 +9,7 @@
 
 #include "neverd/ir/X86/LinuxXstate.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
+#include "neverd/ir/low/X86/X86LinuxBug.h"
 #include "neverd/lift/LiftCommon.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -160,19 +161,6 @@ inline void liftX86LinuxXstateFixup(const BinaryImage &Image, va_t Site,
   if (Wait)
     Lift.emit(NdOp::SELECT, Status, {Fault, Result, Status});
   Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(It->Fixup, Width), Fault});
-}
-
-inline const X86LinuxBugEntry *
-x86LinuxBugAt(const BinaryImage &Image, va_t Site,
-              llvm::ArrayRef<X86LinuxBugEntry> Entries) {
-  const auto It =
-      std::lower_bound(Entries.begin(), Entries.end(), Site,
-                       [](const auto &E, va_t VA) { return E.Site < VA; });
-  if (It == Entries.end() || It->Site != Site ||
-      Image.hasBytePatchIn(Site, 2) ||
-      Image.hasBytePatchIn(It->Record, It->File == InvalidVA ? 8 : 12))
-    return nullptr;
-  return It;
 }
 
 inline bool liftX86LinuxWarning(const BinaryImage &Image, va_t Site,

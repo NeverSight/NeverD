@@ -547,7 +547,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     std::string Stem = canonicalizeCProjectionIdentifier(Symbol, "nd_function");
     // A single-entry load can omit the callee's symbol. A direct target in
     // image code still owns its recovered signature and assembler link name.
-    if (Expr->CallAddr && copiesHeaderRoutine(Stem, Opts.Format) &&
+    if (Expr->CallAddr && copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) &&
         Opts.Image && !Opts.Image->findImportAt(Expr->CallAddr) &&
         !Opts.Image->findImportStubAt(Expr->CallAddr) &&
         (Opts.Image->isCodeAddress(Expr->CallAddr) ||

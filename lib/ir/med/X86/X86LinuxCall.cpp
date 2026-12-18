@@ -20,11 +20,13 @@
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X86/X86LinuxBug.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
@@ -664,6 +666,28 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
+    // The C entry points take a fault descriptor, or a pair of
+    // pointers. A scratch ECX reaching the call is not a third input.
+    const bool TwoPointerPredicate = Name == "icmp_build_probe" ||
+                                     Name == "bpf_offload_prog_map_match" ||
+                                     Name == "__bpf_offload_dev_match";
+    if (Name == "wp_page_copy" || Name == "__sched_setaffinity" ||
+        Name == "blk_rq_append_bio" || TwoPointerPredicate) {
+      auto Call = Name == "wp_page_copy" ? registers({RAX}, RAX, Volatile)
+                                         : registers({RAX, RDX}, RAX, Volatile);
+      if (TwoPointerPredicate)
+        Call.ResultBytes = 1;
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // drivers/video/hdmi.c: frame, buffer and capacity. Computing the
+    // length in BL does not insert an extra register before the size.
+    if (Name == "hdmi_vendor_infoframe_pack" ||
+        Name == "hdmi_vendor_infoframe_pack_only") {
+      auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
+      Call.BindDefinition = true;
+      return Call;
+    }
     // kernel/bpf/tnum.c: a tnum is two u64 fields. Under regparm(3)
     // the entire record goes to the stack. The printers forward the
     // buffer and its size in AX and DX; tnum_in compares two records.
@@ -745,6 +769,14 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
+    }
+    // block/blk-throttle.c: the limiter returns u64 in EDX:EAX.
+    // The caller forwards the entire rate and adds elapsed jiffies in
+    // ECX to compute the u64 allowance.
+    if (Name == "tg_bps_limit" || Name == "calculate_bytes_allowed") {
+      Pair = true;
+      return Name == "tg_bps_limit" ? registers({RAX, RDX}, RAX, Volatile)
+                                    : registers({RAX, RDX, RCX}, RAX, Volatile);
     }
     // kernel/time/namespace.c: clockid, both halves of ktime_t, then
     // the offsets pointer. Only the returned duration is in DX:AX.
@@ -1487,6 +1519,29 @@ bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
                      : x86LinuxVoidParameters(Name, Image.Arch) == 0;
 }
 
+// The unpatched x86-64 static_cpu_has site branches out of line to
+// testb $mask,disp32(%rip); jne resume; jmp absent. Neither arm changes
+// RSP. Require both destinations, including the site's own continuation.
+static std::optional<va_t> featureTestExit(const BinaryImage &Image,
+                                           va_t Target, va_t Resume) {
+  constexpr unsigned Length = 7 + 6 + 5;
+  const Section *Aux = Image.getSectionByName(".altinstr_aux");
+  if (!Aux || !Aux->isExecutable() || !Aux->contains(Target) ||
+      Aux->Size - (Target - Aux->VA) < Length ||
+      !Image.isCodeRange(Target, Length) ||
+      Image.hasBytePatchIn(Target, Length))
+    return std::nullopt;
+  const auto *P = Image.readVA(Target, Length);
+  if (!P || P[0] != 0xf6 || P[1] != 0x05 || P[7] != 0x0f || P[8] != 0x85 ||
+      Target + 13 +
+              static_cast<int32_t>(llvm::support::endian::read32le(P + 9)) !=
+          Resume)
+    return std::nullopt;
+  const auto Exit = decodeDirectBranch(Image.Arch, Image.Mode, P + 13, 5,
+                                       Target + 13, {.Jumps = true});
+  return Exit ? Exit->target() : std::nullopt;
+}
+
 // A selected .cold continuation inherits its parent's frame. On i386 we
 // need EBP - ESP to separate a spill from pushed arguments. On amd64,
 // which may omit the frame pointer, we need the depth below the parent's
@@ -1504,15 +1559,14 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
   // Reuse the loader's compilation-unit identity and validated code ranges.
   const auto &Part = It->second;
   if (Part.ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
-      (Wide && Part.Size > limits::ir::kSourceFrameAnalysisRemaining -
-                               Part.ParentSize) ||
+      Part.Size > limits::ir::kSourceFrameAnalysisRemaining - Part.ParentSize ||
       Image.hasBytePatchIn(Part.Parent, Part.ParentSize) ||
       Image.hasBytePatchIn(Func.Entry, Part.Size))
     return std::nullopt;
   const auto *Bytes = Image.readVA(Part.Parent, Part.ParentSize);
-  const auto *Cold = Wide ? Image.readVA(Func.Entry, Part.Size) : nullptr;
+  const auto *Cold = Image.readVA(Func.Entry, Part.Size);
   Decoder Dec;
-  if (!Bytes || (Wide && !Cold) || !Dec.init(Image.Arch))
+  if (!Bytes || !Cold || !Dec.init(Image.Arch))
     return std::nullopt;
 
   // Only linked, caller-cleaned kernel C calls preserve the frame.
@@ -1521,8 +1575,7 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
   llvm::SmallDenseMap<va_t, Depth, 32> Seen;
   llvm::SmallVector<va_t, 8> Work;
   auto Reach = [&](va_t PC, Depth D) {
-    if (PC != Func.Entry && PC - Part.Parent >= Part.ParentSize &&
-        (!Wide || PC - Func.Entry >= Part.Size))
+    if (PC - Part.Parent >= Part.ParentSize && PC - Func.Entry >= Part.Size)
       return false;
     auto [It, Fresh] = Seen.try_emplace(PC, D);
     if (Fresh && PC != Func.Entry)
@@ -1545,10 +1598,13 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
     const auto &A = X.operands[0], &B = X.operands[1];
     if (I.Id == X86_INS_RET)
       continue;
+    if (I.Id == X86_INS_UD2 && I.Size == 2 &&
+        x86LinuxBugAt(Image, PC, Image.X86LinuxSites->FatalBugs))
+      continue;
     auto FallThrough = [&] { return I.Size != Left && Reach(PC + I.Size, D); };
     // A hot jump label can acquire either edge at runtime. Both must
     // reach their joins with the same depth, regardless of the linked bytes.
-    if (Wide && (I.Id == X86_INS_NOP || I.Id == X86_INS_JMP)) {
+    if (I.Id == X86_INS_NOP || I.Id == X86_INS_JMP) {
       const auto &Labels = Image.X86LinuxSites->Jumps;
       const auto L = llvm::lower_bound(
           Labels, PC, [](const auto &J, va_t Addr) { return J.Site < Addr; });
@@ -1560,11 +1616,16 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
         continue;
       }
     }
-    // Only an authenticated PVOP site establishes a balanced indirect
-    // call. Keep the mutable slot indirect; never follow its initializer.
-    if (Wide && I.Id == X86_INS_CALL && Calls &&
-        Calls->ParavirtSites.contains(PC)) {
-      if (!FallThrough())
+    // Keep mutable slots indirect. A verified PVOP or the exact BTF
+    // prototype of a RIP-relative table member proves the stack ABI;
+    // the initial pointer stored in the slot does not.
+    if (Wide && I.Id == X86_INS_CALL && Calls && X.op_count == 1 &&
+        A.type == X86_OP_MEM) {
+      if (A.mem.base != X86_REG_RIP || A.mem.index != X86_REG_INVALID ||
+          A.mem.segment != X86_REG_INVALID ||
+          (!Calls->ParavirtSites.contains(PC) &&
+           !Calls->slotCallback(Image, PC + I.Size + A.mem.disp)) ||
+          !FallThrough())
         return std::nullopt;
       continue;
     }
@@ -1574,20 +1635,41 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
         return std::nullopt;
       const va_t Target = Wide ? va_t(A.imm) : uint32_t(A.imm);
       if (I.Id == X86_INS_CALL) {
+        // A recursive C call starts a fresh frame. A call into either
+        // range's interior or to the selected continuation is not one.
         if (Target - Func.Entry < Part.Size ||
-            Target - Part.Parent < Part.ParentSize ||
+            (Target - Part.Parent < Part.ParentSize &&
+             !(Wide && Target == Part.Parent)) ||
             !Image.isCodeAddress(Target))
           return std::nullopt;
-        if (Wide && helperName(Image, Target) == "__stack_chk_fail")
+        // An ordinary call at the end of the range has an unknown
+        // successor. Only a verified terminal call can end that path.
+        if (Image.userNoReturnAt(Target).value_or(true) &&
+            (helperName(Image, Target) == "__stack_chk_fail" ||
+             (I.Size == Left && !Image.functionHasBytePatch(Target) &&
+              libc::isNoReturnTarget(Image, Target))))
           continue;
       } else {
         if (!Reach(Target, D)) {
-          if (Wide && I.Id == X86_INS_JMP &&
-              Target - Part.Parent >= Part.ParentSize &&
-              Target - Func.Entry >= Part.Size &&
-              isX86LinuxPlainReturn(Image, PC))
+          // A sibling transfer cannot rejoin the owner. Require a
+          // restored RSP and an exact external function entry. A failed
+          // depth join inside either partition always rejects the proof.
+          if (!Wide || I.Id != X86_INS_JMP ||
+              Target - Part.Parent < Part.ParentSize ||
+              Target - Func.Entry < Part.Size)
+            return std::nullopt;
+          if (isX86LinuxPlainReturn(Image, PC))
             continue;
-          return std::nullopt;
+          if (auto Other = featureTestExit(Image, Target, PC + I.Size)) {
+            if (!Reach(*Other, D) || !FallThrough())
+              return std::nullopt;
+            continue;
+          }
+          const auto *Sibling = Image.findSymbolAt(Target);
+          if (D != 0 || Parts.contains(Target) || !Sibling ||
+              !Sibling->IsFunc || !Sibling->Size ||
+              helperName(Image, Target).empty())
+            return std::nullopt;
         }
         if (I.Id == X86_INS_JMP)
           continue;
@@ -1600,8 +1682,10 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
              A.size == Image.getPointerSize()) {
       if (D)
         *D += A.size;
-    } else if (Wide && I.Id == X86_INS_POP && X.op_count == 1 &&
-               A.type == X86_OP_REG && A.size == 8 && A.reg != X86_REG_RSP) {
+    } else if (I.Id == X86_INS_POP && X.op_count == 1 && A.type == X86_OP_REG &&
+               A.size == Image.getPointerSize() &&
+               A.reg != (Wide ? X86_REG_RSP : X86_REG_ESP) &&
+               (Wide || A.reg != X86_REG_EBP)) {
       if (D)
         *D -= A.size;
     } else if ((I.Id == X86_INS_ADD || I.Id == X86_INS_SUB) &&
@@ -2246,8 +2330,9 @@ std::optional<CallbackPath> parameterPath(const BinaryImage &Image,
       !Image.isCodeAddress(Func.Entry))
     return std::nullopt;
   CallbackPath Current{Target, {}};
-  llvm::SmallDenseMap<int, CallbackPath, 4> Exits;
-  llvm::SmallVector<int, 16> Pending;
+  using Carrier = std::pair<int, uint64_t>;
+  llvm::SmallDenseMap<Carrier, CallbackPath, 4> Exits;
+  llvm::SmallVector<Carrier, 8> Pending;
   std::optional<CallbackPath> Entry;
   const LowBlock *B = &Block;
   for (;;) {
@@ -2259,24 +2344,26 @@ std::optional<CallbackPath> parameterPath(const BinaryImage &Image,
       Entry = Current;
     } else if (B->Preds.empty())
       return std::nullopt;
-    // Revisit a loop edge only to verify the same invariant. A
-    // conflicting pointer chain at a join has no single contract.
+    // Different arms can use different copies of one pointer at the
+    // same predecessor. Prove each carrier back to the common entry
+    // path. Reusing a carrier with conflicting offsets still fails.
     for (int ID : B->Preds) {
       if (!Work || unsigned(ID) >= Func.Blocks.size() ||
           Func.Blocks[ID].Id != ID)
         return std::nullopt;
       --Work;
-      auto [It, First] = Exits.try_emplace(ID, Current);
+      const Carrier Key{ID, Current.Value.Offset};
+      auto [It, First] = Exits.try_emplace(Key, Current);
       if (First)
-        Pending.push_back(ID);
+        Pending.push_back(Key);
       else if (It->second != Current)
         return std::nullopt;
     }
     if (Pending.empty())
       return Entry;
-    const int Pred = Pending.pop_back_val();
+    const auto Pred = Pending.pop_back_val();
     Current = Exits.find(Pred)->second;
-    B = &Func.Blocks[Pred];
+    B = &Func.Blocks[Pred.first];
     Index = B->Ops.size();
   }
 }
