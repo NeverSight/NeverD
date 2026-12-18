@@ -120,8 +120,11 @@ std::vector<AnalysisQuery> catalog() {
        object(Constraint, {"expression"}),
        /*ReadsImage=*/false},
       {"emulate_process", "neverd_emulate_process_json",
-       "Emulate only the opened file on disk as a bounded guest, never a host "
-       "process. Choose an explicit profile. arguments is guest argv and "
+       "Run the opened program in a bounded emulator, never on the host, to "
+       "see what it prints and returns for chosen arguments and input: check a "
+       "candidate flag or key against the real program, or watch what static "
+       "reading leaves unclear. Choose an explicit profile (linux-elf64-v1 for "
+       "a Linux ELF). arguments is guest argv and "
        "environment its NAME=value strings; Android uses "
        "android.entry_symbol and optional hex arguments instead. A "
        "linux-elf64-v1 guest reads stdin text, or stdin_hex bytes, from a pipe "
