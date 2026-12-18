@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>Добавить аргумент</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>Статус отражает настройки пользователя, а не текущее подключение. Доступны только включённые источники с внешним доступом. Настройки подтверждений не меняются.</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>Зарегистрирован</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>Настройки %1 изменились. Ничего не удалено.</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>Подключить Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>Подключить Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1: шлюз зарегистрирован. Перезапустите клиент, чтобы загрузить его.</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>Копировать конфигурацию</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>Доступно инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>Клиент не найден в PATH. Показаны только инструменты шлюза.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>Не удалось проверить клиент. Показаны только инструменты шлюза.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>Подключить %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>Истекло время проверки подключения.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>Вызовов инструментов не было. Настройки проекта и правила подтверждения клиента по-прежнему действуют.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>Не удалось получить список шлюза. Проверьте включённые источники и права доступа.</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>Проверен только шлюз. Прямое получение списка от клиента не поддерживается.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>Инструментов нет. Проверьте внешний доступ в центре инструментов.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>Настройки или инструменты изменились. Обновите список и повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>Статус отражает настройки пользователя. Проверка запускает включённые источники с внешним доступом, но не вызывает инструменты.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>Проверить снова</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Проверить связь</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Проверка подключения…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>Клиент подтвердил эти инструменты в изолированном профиле.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>Клиент подключён. Список инструментов получен от шлюза.</translation>
     </message>
 </context>
 <context>

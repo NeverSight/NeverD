@@ -29,16 +29,40 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 
 在工具中心打开**连接外部客户端**。每行显示对应客户端的用户配置路径和注册状态，不检测实时连接。若在外部修改过配置，点击**刷新**重新检查。
 
-在 Codex CLI 或 Claude Code 旁点击**接入**，然后重启对应客户端。此操作只为当前用户登记一个 `neverd` 网关，不安装 CLI、不启动工具，也不代替客户端批准调用。例如，`codex exec` 仍可能要求单独审批。
+在目标客户端旁点击**接入**，然后重启对应客户端。此操作只为当前用户登记一个 `neverd` 网关，不安装 CLI、不启动工具，也不代替客户端批准调用。例如，`codex exec` 仍可能要求单独审批。
 
 - Codex CLI：写入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 检查。
 - Claude Code：写入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不修改项目的 `.mcp.json`。用 `claude mcp get neverd` 检查。
+
+其他客户端的默认用户配置文件：
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+含注释的 JSON 或格式无效的文件不会改写。实际路径以界面显示为准。
 
 请确保 Qt 和客户端使用相同的环境变量。重复接入不会改写文件，已禁用的工具和审批规则也会保留。如果 `neverd` 已指向别处、配置格式无效或目标文件是符号链接，工具中心会停止写入。遇到同名冲突时，可按下面的手动方式另取名称。
 
 只有工具中心登记且未被改动的网关才会显示**断开**。点击后，Harness 会重新读取文件，核对 `NEVERD_HARNESS_REGISTRATION` 标记、命令和数据目录，只移除该客户端的网关。另一个客户端、其他服务器和工具授权不变。请重启刚断开的客户端。
 
 手动添加或旧版登记的条目没有标记，即使指向同一网关也会显示为“已注册 · 非托管”。自定义、已禁用或同名冲突的条目也不会自动删除。只有在核实具体条目并决定手动移除后，才使用 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。
+
+### 测试连接
+
+在与当前网关匹配的客户端旁点击**测试连接**。Harness 会启动新的网关，完成 MCP 握手并读取 `tools/list`，逐项显示公开工具名及其来源类型（MCP 服务器或进程插件）。仅加载已启用且允许外部访问的来源，不发送模型提示词，也不发起 `tools/call`。
+
+若能从 `PATH` 找到对应命令，Codex CLI、Claude Code、Grok Build 和 Cursor 还会在只包含该网关的隔离配置中列出工具。界面只显示客户端确认的工具名。OpenCode 验证连接，工具列表来自网关。
+
+OMP（Oh My Pi）、Gemini CLI、GitHub Copilot CLI、Qwen Code、Kiro、VS Code、Windsurf 和 Claude Desktop 仅验证网关。找不到 CLI 或客户端验证失败时，界面会注明只显示网关结果。连接成功但列表为空时，请检查外部访问权限后重新测试。实际会话仍受项目策略和客户端审批限制。
 
 ### 手动配置
 

@@ -13,6 +13,7 @@
 #include "Config.h"
 #include "ConversationTitle.h"
 #include "ToolCommands.h"
+#include "gateway/GatewayProbe.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
@@ -70,10 +71,39 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   const auto command = QCoreApplication::applicationFilePath();
   const QStringList arguments{"gateway", "--stdio", "--data-dir",
                               DataDirectory};
+  if (args == QStringList{"clients"})
+    return {{"clients", gatewayClients(command, arguments)}};
   if (args.size() == 2 &&
       (args.first() == "connect" || args.first() == "status" ||
        args.first() == "disconnect"))
     return manageGatewayClient(args.first(), args.last(), command, arguments);
+  if (args == QStringList{"cancel-test"}) {
+    delete Probe.data();
+    return {{"cancelled", true}};
+  }
+  if (args.size() == 2 && args.first() == "test") {
+    const auto client = args.last();
+    QByteArray profile;
+    const auto status =
+        manageGatewayClient("status", client, command, arguments, &profile);
+    if (profile.isEmpty())
+      return status;
+    delete Probe.data();
+    Probe = new GatewayProbe(this);
+    const auto request = ++ProbeId;
+    Probe->start(client, command, arguments, profile,
+                 [this, request, client, command, arguments,
+                  profile](QJsonObject result) {
+                   Probe = nullptr;
+                   QByteArray current;
+                   manageGatewayClient("status", client, command, arguments,
+                                       &current);
+                   if (profile != current)
+                     result = {{"scope", "changed"}};
+                   emit gatewayTested(request, result);
+                 });
+    return {{"requestId", request}};
+  }
   auto result = toolCommand(DataDirectory, args);
   if (!result.contains("error")) {
     const QJsonObject server{{"command", command},

@@ -29,16 +29,40 @@ neverd-harness tools list
 
 ツールセンターで **外部クライアントを接続** を開きます。各行にはユーザー設定ファイルのパスと登録状態が表示されます。接続テストではありません。外部で設定を変更した場合は **更新** で再確認します。
 
-Codex CLI または Claude Code の横の **接続** をクリックし、そのクライアントを再起動します。ユーザー設定に `neverd` を 1 件登録するだけで、CLI のインストール、ツールの起動、呼び出しの承認は行いません。例えば `codex exec` では引き続き承認が必要な場合があります。
+対象クライアントの横の **接続** をクリックし、そのクライアントを再起動します。ユーザー設定に `neverd` を 1 件登録するだけで、CLI のインストール、ツールの起動、呼び出しの承認は行いません。例えば `codex exec` では引き続き承認が必要な場合があります。
 
 - Codex CLI：`~/.codex/config.toml`（または `$CODEX_HOME/config.toml`）。確認には `codex mcp get neverd` を使います。
 - Claude Code：`~/.claude.json`（または `$CLAUDE_CONFIG_DIR/.claude.json`）。プロジェクトの `.mcp.json` は変更しません。`claude mcp get neverd` で確認します。
+
+他のクライアントの既定のユーザー設定ファイル：
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+コメント付き JSON や不正なファイルは書き換えません。各行のパスを確認してください。
 
 Qt とクライアントには同じ環境変数を設定してください。再登録してもファイルは書き換わらず、無効なツールや承認規則もそのままです。`neverd` の接続先が異なる場合、設定が不正な場合、ファイルがシンボリックリンクの場合は上書きしません。名前が重複する場合は以下の手順で別名を手動登録します。
 
 **切断** が表示されるのは、ツールセンターで登録し、変更していないゲートウェイだけです。削除前に Harness は設定を読み直し、`NEVERD_HARNESS_REGISTRATION` マーカー、コマンド、データディレクトリを照合します。もう一方のクライアント、他のサーバー、ツールの権限は変更しません。対象のクライアントを再起動してください。
 
 手動または旧バージョンで登録したマーカーのない項目は、同じ接続先でも管理対象外です。カスタマイズ済み、無効、同名で接続先が異なる項目も保護されます。対象を確認して手動で削除する場合に限り、`codex mcp remove neverd` または `claude mcp remove --scope user neverd` を実行してください。
+
+### 接続テスト
+
+現在のゲートウェイと一致する行で **接続テスト** を選択します。Harness は新しいゲートウェイで MCP ハンドシェイクを実行し、`tools/list` から公開名と種類（MCP サーバーまたはプロセスプラグイン）を表示します。外部アクセスを許可した有効なソースだけが対象で、モデルへのプロンプトも `tools/call` も送信しません。
+
+`PATH` に Codex CLI、Claude Code、Grok Build、Cursor があれば、該当クライアントでも、このゲートウェイだけを含む隔離プロファイルで一覧を取得します。表示されるのはクライアントが確認したツールです。OpenCode は接続を確認し、ツール名はゲートウェイから取得します。
+
+OMP（Oh My Pi）、Gemini CLI、GitHub Copilot CLI、Qwen Code、Kiro、VS Code、Windsurf、Claude Desktop ではゲートウェイのみを確認します。CLI がない場合や確認に失敗した場合もその旨を表示します。接続に成功しても一覧が空なら外部アクセスを確認し、再テストしてください。実際のセッションではプロジェクト設定とクライアントの承認が適用されます。
 
 ### 手動設定
 

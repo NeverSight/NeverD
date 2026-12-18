@@ -10,6 +10,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_TOOLCOMMANDS_H
 #define NEVERD_TOOLS_HARNESS_TOOLCOMMANDS_H
 
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
@@ -20,11 +21,15 @@ inline constexpr auto kGatewayRegistrationVar = "NEVERD_HARNESS_REGISTRATION";
 
 /// Return an error or a refreshed provider list without command arguments.
 QVariantMap toolCommand(const QString &home, const QStringList &arguments);
+QVariantList gatewayClients(const QString &command,
+                            const QStringList &arguments);
 /// Inspect, add or withdraw this workspace's own gateway registration.
-/// Never return client file contents or change grants and approvals.
+/// Never expose client settings on the wire. An optional local-only probe
+/// receives a single isolated, verified registration; no grants or approvals.
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
-                                const QStringList &arguments);
+                                const QStringList &arguments,
+                                QByteArray *probe = nullptr);
 int runToolCommand(const QString &home, const QStringList &arguments);
 } // namespace neverd::harness
 

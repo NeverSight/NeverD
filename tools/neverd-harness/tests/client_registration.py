@@ -1,4 +1,4 @@
-"""Exercise both user-level registrations through Tool Center's workspace API."""
+"""Exercise Tool Center client registration and live workspace discovery."""
 
 import contextlib
 import json
@@ -17,7 +17,8 @@ def workspace(cli, home, environment):
         text=True, encoding="utf-8",
     ) as server:
         def exchange(frame, kind):
-            print(json.dumps(frame), file=server.stdin, flush=True)
+            if frame is not None:
+                print(json.dumps(frame), file=server.stdin, flush=True)
             for line in server.stdout:
                 event = json.loads(line)
                 assert event["type"] != "error", event
@@ -27,9 +28,14 @@ def workspace(cli, home, environment):
 
         exchange(dict(command="initialize", protocol=1, mode="workspace"), "ready")
 
-        def manage(*args):
+        def manage(*args, wait=True):
             frame = dict(command="invoke", method="manageTools", id=1, arguments=[args])
-            return exchange(frame, "response")["result"]
+            result = exchange(frame, "response")["result"]
+            if wait and "requestId" in result:
+                event = exchange(None, "gateway_tested")
+                assert event["requestId"] == result["requestId"]
+                return event["result"]
+            return result
 
         yield manage
         server.communicate(timeout=10)
@@ -250,7 +256,165 @@ def check_disconnect(cli, root):
                 assert target.read_bytes() == content
 
 
+def check_native_listing(manage, root, tools):
+    # Client-side filtering must not be replaced by the raw tools/list response.
+    # Use real child processes without depending on installed agents or accounts.
+    folder = root / "bin"
+    folder.mkdir()
+
+    def executable(name, body):
+        path = folder / name
+        path.write_text(f"#!{sys.executable}\n" + """
+import json, os, sys
+from pathlib import Path
+def read():
+    return json.loads(input())
+def emit(**frame):
+    print(json.dumps(frame), flush=True)
+assert Path.home() != Path.cwd()
+""" + body, encoding="utf-8")
+        path.chmod(0o700)
+
+    executable("codex", """
+assert sys.argv[1:] == ["app-server"]
+config = (Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()
+assert "neverd" in config and "custom" not in config
+assert read()["method"] == "initialize"
+emit(id=1, result={})
+assert read()["method"] == "initialized"
+assert read()["method"] == "mcpServerStatus/list"
+emit(id=2, result={"data": [{"name":"other", "tools":{"private":{}}},
+                            {"name":"neverd", "tools":{"docs__search":{}}}]})
+""")
+    assert manage("test", "codex") == {"scope": "client", "tools": tools[1:2]}
+
+    executable("claude", """
+assert "--strict-mcp-config" in sys.argv
+profile = Path(sys.argv[sys.argv.index("--mcp-config") + 1])
+assert list(json.loads(profile.read_bytes())["mcpServers"]) == ["neverd"]
+def respond(request, data):
+    emit(type="control_response", response={"subtype":"success",
+         "request_id":request["request_id"], "response":data})
+init = read()
+assert init["request"]["subtype"] == "initialize"
+respond(init, {})
+for status in ("pending", "connected"):
+    query = read()
+    assert query["request"] == {"subtype":"mcp_status"}
+    respond(query, {"mcpServers":[{"name":"neverd", "status":status,
+                                    "tools":[{"name":"math__square"}]}]})
+""")
+    assert manage("test", "claude-code") == {"scope": "client", "tools": tools[-1:]}
+    executable("grok", """
+assert sys.argv[1:] == ["mcp", "list-tools", "neverd"]
+print("Tools for neverd (1):")
+print("- docs__find (query)")
+""")
+    assert manage("test", "grok") == {"scope": "client", "tools": tools[:1]}
+    executable("cursor-agent", """
+print("unrelated local diagnostics", file=sys.stderr)
+sys.exit(1)
+""")
+    assert manage("test", "cursor") == {"scope": "client-failed", "tools": tools}
+    executable("opencode", """
+assert sys.argv[1:] == ["--pure", "mcp", "list"]
+print("✓ neverd connected")
+""")
+    assert manage("test", "opencode") == {"scope": "health", "tools": tools}
+
+
+def check_clients(cli, root):
+    # Keep all client profiles and optional native executables isolated.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tool_hub
+
+    home = root / "Harness"
+    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+               APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
+               CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
+               OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+    groups = {"codex": None, "claude-code": "mcpServers", "opencode": "mcp",
+              "grok": None, "omp": "mcpServers", "cursor": "mcpServers",
+              "gemini": "mcpServers", "copilot": "mcpServers", "kiro": "mcpServers",
+              "qwen": "mcpServers", "vscode": "servers", "windsurf": "mcpServers",
+              "claude-desktop": "mcpServers"}
+    with workspace(cli, home, env) as manage:
+        initial = {row["id"]: row for row in manage("clients")["clients"]}
+        assert set(initial) == set(groups)
+        assert "error" in manage("test", "unknown")
+        assert "error" in manage("test", "codex", "extra")
+        for name, group in groups.items():
+            path = Path(initial[name]["path"])
+            assert path.is_relative_to(root) and not path.exists()
+            assert manage("test", name)["registration"] == "missing"
+            assert not path.exists()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            before = b'# custom\r\n[ui]\r\nname = "Keep"' if not group else (
+                '{ "theme": "dark", "' + group + '": {"other":{"command":"keep"}} }').encode()
+            path.write_bytes(before)
+            assert manage("connect", name)["registration"] == "added"
+            original = path.read_bytes()
+            assert manage("connect", name)["registration"] == "existing"
+            assert path.read_bytes() == original
+            if group:
+                data = json.loads(original)
+                entry = data[group]["neverd"]
+                if name == "opencode":
+                    assert entry["type"] == "local" and entry["command"][1:3] == ["gateway", "--stdio"]
+                    assert "NEVERD_HARNESS_REGISTRATION" in entry["environment"]
+                else:
+                    assert entry["args"][:2] == ["gateway", "--stdio"]
+                entry["custom"] = True
+                path.write_text(json.dumps(data), encoding="utf-8")
+            else:
+                path.write_bytes(original + b"enabled = false\n")
+            modified = path.read_bytes()
+            for action in ("test", "disconnect"):
+                assert manage(action, name)["registration"] == ("modified" if group else "disabled")
+                assert path.read_bytes() == modified
+            path.write_bytes(original)
+            assert manage("disconnect", name)["registration"] == "removed"
+            assert path.read_bytes() == before
+            assert manage("connect", name)["registration"] == "added"
+
+        assert all(row["testable"] for row in manage("clients")["clients"])
+        # The action must return a request id before discovery finishes. Back
+        # cancels the probe; a new probe has its own completion.
+        pending = manage("test", "omp", wait=False)
+        assert pending["requestId"] > 0
+        assert manage("cancel-test") == {"cancelled": True}
+        assert manage("test", "omp") == {"scope": "gateway", "tools": []}
+        assert manage("test", "codex") == {"scope": "not-installed", "tools": []}
+
+        def add(*args):
+            result = manage(*(str(x) for x in args))
+            assert "providers" in result, result
+
+        add("add-mcp", "docs", "--", sys.executable, "-B", tool_hub.SCRIPT, "--mcp", "docs", root / "docs")
+        tool_hub.install_plugin(root, add)
+        add("grant", "docs", "agent")
+        assert manage("test", "omp")["tools"] == [] and not (root / "docs").exists()
+        add("grant", "docs", "external")
+        add("grant", "math", "external")
+        grants = (home / "tools.json").read_bytes()
+        visible = [{"type": "mcp", "name": "docs__find"},
+                   {"type": "mcp", "name": "docs__search"},
+                   {"type": "process-plugin", "name": "math__square"}]
+        # The destructive MCP tool and ungranted plugin action are not listed.
+        assert manage("test", "omp") == {"scope": "gateway", "tools": visible}
+        assert manage("test", "claude-code") == {"scope": "not-installed", "tools": visible}
+        if os.name != "nt":
+            check_native_listing(manage, root, visible)
+        assert grants == (home / "tools.json").read_bytes()
+        add("disable", "docs")
+        assert manage("test", "omp")["tools"] == visible[-1:]
+        add("add-mcp", "bad", "--", sys.executable, "-B", tool_hub.SCRIPT, "--mcp", "invalid", root / "bad")
+        add("grant", "bad", "external")
+        assert manage("test", "omp") == {"scope": "failed", "tools": []}
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="harness-clients-") as directory:
+        check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

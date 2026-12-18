@@ -21,6 +21,7 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <optional>
@@ -33,16 +34,61 @@ namespace neverd::harness {
 namespace {
 using binmcp::SetupClient;
 
-QString userConfig(SetupClient client) {
+// User registrations are separate from neverd-mcp --setup (which can
+// target a project). Reuse its paths and entries wherever they coincide.
+enum class Syntax { Toml, Stdio, Command, OpenCode, VSCode, Copilot };
+struct Client {
+  const char *Id;
+  const char *Title;
+  Syntax Format;
+  const char *Relative = nullptr;
+};
+constexpr Client Clients[] = {
+    {"codex", "Codex CLI", Syntax::Toml},
+    {"claude-code", "Claude Code", Syntax::Stdio},
+    {"opencode", "OpenCode", Syntax::OpenCode},
+    {"grok", "Grok Build", Syntax::Toml, ".grok/config.toml"},
+    {"omp", "OMP (Oh My Pi)", Syntax::Command, ".omp/agent/mcp.json"},
+    {"cursor", "Cursor", Syntax::Command},
+    {"gemini", "Gemini CLI", Syntax::Command, ".gemini/settings.json"},
+    {"copilot", "GitHub Copilot CLI", Syntax::Copilot,
+     ".copilot/mcp-config.json"},
+    {"qwen", "Qwen Code", Syntax::Command, ".qwen/settings.json"},
+    {"kiro", "Kiro", Syntax::Command, ".kiro/settings/mcp.json"},
+    {"vscode", "VS Code", Syntax::VSCode},
+    {"windsurf", "Windsurf", Syntax::Command},
+    {"claude-desktop", "Claude Desktop", Syntax::Command},
+};
+
+QString userConfig(const Client &client) {
   const auto env = binmcp::SetupEnvironment::current();
-  if (client == SetupClient::Codex)
-    return QFileInfo(binmcp::setupConfigPath(client, env)).filePath();
-  // --setup claude-code targets a project's .mcp.json. Tool Center must
-  // instead work across projects, including when opened from Finder.
-  auto folder = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
-  if (folder.isEmpty())
-    folder = QFileInfo(env.Home).filePath();
-  return QDir(folder).filePath(".claude.json");
+  const auto home = QFileInfo(env.Home).filePath();
+  const QString id = client.Id;
+  if (id == "claude-code") {
+    const auto folder = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    return QDir(folder.isEmpty() ? home : folder).filePath(".claude.json");
+  }
+  if (id == "opencode") {
+    const auto custom = qEnvironmentVariable("OPENCODE_CONFIG");
+    if (!custom.isEmpty())
+      return custom;
+    auto folder = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (folder.isEmpty())
+      folder = QDir(home).filePath(".config");
+    const auto path = QDir(folder).filePath("opencode/opencode.json");
+    // Do not create a second file to shadow an existing JSONC config.
+    return QFileInfo::exists(path + "c") ? path + "c" : path;
+  }
+  if (id == "omp" && !qEnvironmentVariableIsEmpty("PI_CODING_AGENT_DIR"))
+    return QDir(qEnvironmentVariable("PI_CODING_AGENT_DIR"))
+        .filePath("mcp.json");
+  if (id == "copilot" && !qEnvironmentVariableIsEmpty("COPILOT_HOME"))
+    return QDir(qEnvironmentVariable("COPILOT_HOME"))
+        .filePath("mcp-config.json");
+  if (client.Relative)
+    return QDir(home).filePath(client.Relative);
+  const auto target = binmcp::setupClientNamed(client.Id);
+  return QFileInfo(binmcp::setupConfigPath(target.value(), env)).filePath();
 }
 
 // A user may already have registered exactly this endpoint. Only new Tool
@@ -55,12 +101,15 @@ struct Registration {
   std::vector<std::string> Arguments;
   std::string Label;
   std::optional<std::string> Update;
+  // A probe profile contains just the verified server, never adjacent client
+  // settings, hooks, credentials or additional environment variables.
+  QByteArray Standalone;
 
-  QString codex(const std::string &original);
-  QString claude(const std::string &original);
+  QString tomlEntry(const std::string &original);
+  QString json(const std::string &original, const Client &client);
 };
 
-QString Registration::codex(const std::string &original) {
+QString Registration::tomlEntry(const std::string &original) {
   const auto root = toml::parse(original);
   const auto servers = root["mcp_servers"];
   if (servers && !servers.is_table())
@@ -96,8 +145,12 @@ QString Registration::codex(const std::string &original) {
     return "disabled";
   const auto label =
       existing["env"][kGatewayRegistrationVar].value_or(std::string{});
-  if (label != Label && label != Label + "-nl")
+  if (label != Label && label != Label + "-nl") {
+    if (existing.as_table()->size() == 2)
+      Standalone = QByteArray::fromStdString(binmcp::setupEntryText(
+          SetupClient::Codex, kGatewayServerName, Command, Arguments));
     return "unmanaged";
+  }
 
   // Delete only the exact block at the parsed table's source position.
   // table::size also catches nested tool policies declared elsewhere.
@@ -110,6 +163,7 @@ QString Registration::codex(const std::string &original) {
   const auto text = block(label);
   if (original.compare(begin, text.size(), text) != 0)
     return "modified";
+  Standalone = QByteArray::fromStdString(text);
   if (Action == "disconnect") {
     const auto end = begin + text.size();
     // Restore a missing final newline only when nothing follows our entry.
@@ -130,7 +184,8 @@ struct ObjectSpan {
   std::size_t Begin = 0, End = 0;
 };
 
-ObjectSpan claudeObject(const std::string &text, bool server) {
+ObjectSpan jsonObject(const std::string &text, const std::string &groupKey,
+                      bool server) {
   std::istringstream stream(text);
   ObjectSpan span;
   bool inServers = false, inEntry = false;
@@ -138,7 +193,7 @@ ObjectSpan claudeObject(const std::string &text, bool server) {
   const auto locate = [&](int depth, Event event, Json &value) {
     if (event == Event::key) {
       if (depth == 1)
-        inServers = value == "mcpServers";
+        inServers = value == groupKey;
       if (depth == 2)
         inEntry = value == kGatewayServerName;
     }
@@ -154,54 +209,95 @@ ObjectSpan claudeObject(const std::string &text, bool server) {
   return span;
 }
 
-QString Registration::claude(const std::string &original) {
+QString Registration::json(const std::string &original, const Client &client) {
   const std::string text = original.empty() ? "{}\n" : original;
   auto root = transport::parseJson(text, kMaxStateBytes);
   if (!root.is_object())
     return "invalid";
-  const bool newGroup = !root.contains("mcpServers");
-  if (!newGroup && !root["mcpServers"].is_object())
+  const auto format = client.Format;
+  const bool openCode = format == Syntax::OpenCode;
+  const std::string groupKey = openCode                   ? "mcp"
+                               : format == Syntax::VSCode ? "servers"
+                                                          : "mcpServers";
+  const char *envKey = openCode ? "environment" : "env";
+  if (QString(client.Id) == "omp" && root.contains("disabledServers")) {
+    const auto &disabled = root.at("disabledServers");
+    if (!disabled.is_array())
+      return "invalid";
+    if (std::find(disabled.begin(), disabled.end(), kGatewayServerName) !=
+        disabled.end())
+      return "disabled";
+  }
+  const bool newGroup = !root.contains(groupKey);
+  if (!newGroup && !root[groupKey].is_object())
     return "invalid";
   if (newGroup)
-    root["mcpServers"] = Json::object();
-  auto &servers = root["mcpServers"];
+    root[groupKey] = Json::object();
+  auto &servers = root[groupKey];
   const auto it = servers.find(kGatewayServerName);
   const bool adding = it == servers.end();
+  if (adding && Action != "connect")
+    return "missing";
+
+  const auto setup = format == Syntax::VSCode  ? SetupClient::VSCode
+                     : format == Syntax::Stdio ? SetupClient::ClaudeCode
+                                               : SetupClient::Cursor;
+  Json config;
+  if (openCode) {
+    auto argv = Arguments;
+    argv.insert(argv.begin(), Command);
+    config = {{groupKey,
+               {{kGatewayServerName, {{"type", "local"}, {"command", argv}}}}}};
+  } else {
+    config = Json::parse(
+        binmcp::setupEntryText(setup, kGatewayServerName, Command, Arguments));
+  }
+  auto &entry = config.at(groupKey).at(kGatewayServerName);
+  if (format == Syntax::Copilot) {
+    entry["type"] = "local";
+    entry["tools"] = Json::array({"*"});
+  }
   if (adding) {
-    if (Action != "connect")
-      return "missing";
-    auto config = Json::parse(binmcp::setupEntryText(
-        SetupClient::ClaudeCode, kGatewayServerName, Command, Arguments));
-    auto &entry = config.at("mcpServers");
-    entry[kGatewayServerName]["env"] = {
+    entry[envKey] = {
         {kGatewayRegistrationVar, newGroup ? Label + "-group" : Label}};
     const auto begin =
-        newGroup ? text.find('{') : claudeObject(text, false).Begin;
+        newGroup ? text.find('{') : jsonObject(text, groupKey, false).Begin;
     const bool comma = newGroup ? root.size() > 1 : !servers.empty();
-    const auto member = (newGroup ? config : entry).dump();
-    servers.update(entry);
+    const auto member = (newGroup ? config : config.at(groupKey)).dump();
+    servers[kGatewayServerName] = entry;
     Update = text;
     Update->insert(begin + 1,
                    member.substr(1, member.size() - 2) + (comma ? "," : ""));
   } else {
-    const auto &entry = *it;
-    if (!entry.is_object() || entry.contains("url") ||
-        entry.value("type", "stdio") != "stdio" ||
-        entry.value("command", "") != Command || !entry.contains("args") ||
-        entry.at("args") != Arguments)
+    const auto &saved = *it;
+    if (!saved.is_object())
       return "conflict";
-    if (!entry.contains("env") || !entry.at("env").is_object())
+    if (saved.value("disabled", false) || !saved.value("enabled", true))
+      return "disabled";
+    if (saved.contains("url") || !saved.contains("command") ||
+        saved.at("command") != entry.at("command") ||
+        saved.value("type", "stdio") != entry.value("type", "stdio") ||
+        (!openCode &&
+         (!saved.contains("args") || saved.at("args") != Arguments)))
+      return "conflict";
+    if (!saved.contains(envKey) || !saved.at(envKey).is_object()) {
+      if (!saved.contains("type") && format == Syntax::Stdio)
+        entry.erase("type");
+      if (saved == entry)
+        Standalone = QByteArray::fromStdString(config.dump());
       return "unmanaged";
-    const auto &env = entry.at("env");
-    const auto label = env.value(kGatewayRegistrationVar, "");
+    }
+    const auto label = saved.at(envKey).value(kGatewayRegistrationVar, "");
     if (label != Label && label != Label + "-group")
       return "unmanaged";
-    if (env.size() != 1 || entry.size() != 4 || !entry.contains("type"))
+    entry[envKey] = {{kGatewayRegistrationVar, label}};
+    if (saved != entry)
       return "modified";
+    Standalone = QByteArray::fromStdString(config.dump());
     if (Action != "disconnect")
       return "connected";
     const bool group = label != Label && servers.size() == 1;
-    const auto object = claudeObject(text, !group);
+    const auto object = jsonObject(text, groupKey, !group);
     const auto quote = text.rfind('"', object.Begin);
     auto begin = text.rfind('"', quote - 1);
     auto end = object.End;
@@ -212,7 +308,7 @@ QString Registration::claude(const std::string &original) {
     else if (text.at(before) == ',')
       begin = before;
     if (group)
-      root.erase("mcpServers");
+      root.erase(groupKey);
     else
       servers.erase(it);
     Update = text;
@@ -242,9 +338,12 @@ std::optional<QByteArray> readConfig(const QString &path) {
 
 QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &command,
-                                const QStringList &arguments) {
-  const auto target = binmcp::setupClientNamed(client.toStdString());
-  if (target != SetupClient::Codex && target != SetupClient::ClaudeCode)
+                                const QStringList &arguments,
+                                QByteArray *probe) {
+  const auto *target =
+      std::find_if(std::begin(Clients), std::end(Clients),
+                   [&](const Client &item) { return client == item.Id; });
+  if (target == std::end(Clients))
     return {{"error", "Unsupported gateway client."}};
   QString path;
   auto result = [&](const QString &status) {
@@ -275,11 +374,13 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                          QCryptographicHash::Sha256)
                     .toHex()
                     .toStdString();
-    const auto state = *target == SetupClient::Codex
-                           ? entry.codex(original->toStdString())
-                           : entry.claude(original->toStdString());
+    const auto state = target->Format == Syntax::Toml
+                           ? entry.tomlEntry(original->toStdString())
+                           : entry.json(original->toStdString(), *target);
     if (state == "invalid")
       return result(state);
+    if (probe)
+      *probe = entry.Standalone;
     if (!entry.Update) {
       if (action == "connect" && state != "conflict")
         return result("existing");
@@ -303,5 +404,20 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     // Neither parser diagnostics nor client settings belong on the wire.
     return result("invalid");
   }
+}
+
+QVariantList gatewayClients(const QString &command,
+                            const QStringList &arguments) {
+  QVariantList rows;
+  for (const auto &client : Clients) {
+    QByteArray probe;
+    auto row =
+        manageGatewayClient("status", client.Id, command, arguments, &probe);
+    row.insert("testable", !probe.isEmpty());
+    row.insert("id", client.Id);
+    row.insert("title", client.Title);
+    rows.append(row);
+  }
+  return rows;
 }
 } // namespace neverd::harness

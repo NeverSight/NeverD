@@ -13,6 +13,11 @@ Dialog {
     property string gateway: ""
     property string problem: ""
     property string registration: ""
+    property var clients: []
+    property var probe: ({})
+    property var testing: ({})
+    property int probeId: 0
+    readonly property var discovered: probe.scope === "timeout" ? [] : (probe.tools || [])
     property string page: "list"
     property string removing: ""
     readonly property bool adding: page === "mcp" || page === "plugin"
@@ -30,6 +35,7 @@ Dialog {
         textFormat: Text.PlainText
         text: dialog.page === "mcp" ? qsTr("Add MCP server")
             : dialog.page === "plugin" ? qsTr("Add process plugin")
+            : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
         color: Theme.text
@@ -50,11 +56,31 @@ Dialog {
         return true
     }
     function refreshClients() {
-        problem = ""
+        const reply = backend.manageTools(["clients"])
+        clients = reply.clients || []
+        problem = reply.clients ? "" : qsTranslate("neverd::harness::WorkspaceClient", "NeverD Harness CLI did not answer the request.")
         registration = ""
-        codex.refresh()
-        claude.refresh()
     }
+
+    function testClient(info) {
+        changePage("probe")
+        testing = info
+        const reply = backend.manageTools(["test", info.id])
+        probeId = reply.requestId || 0
+        if (!probeId)
+            probe = { scope: "changed" }
+    }
+
+    Connections {
+        target: dialog.backend
+        function onGatewayTested(requestId, result) {
+            if (dialog.page === "probe" && requestId === dialog.probeId) {
+                dialog.probeId = 0
+                dialog.probe = result
+            }
+        }
+    }
+
     function changeClient(client, title, disconnect) {
         const result = backend.manageTools([disconnect ? "disconnect" : "connect", client])
         refreshClients()
@@ -85,6 +111,10 @@ Dialog {
         }
     }
     function changePage(next) {
+        if (probeId) backend.manageTools(["cancel-test"])
+        probeId = 0
+        probe = ({})
+        testing = ({})
         registration = ""
         page = next
         problem = ""
@@ -133,20 +163,17 @@ Dialog {
         onAccepted: field.text = dialog.backend.pathFromUrl(selectedFile.toString())
     }
 
-    component ClientRow: RowLayout {
+    component ClientRow: GridLayout {
         id: row
-        required property string clientId
-        required property string title
-        property var info: ({})
-        readonly property string code: info.registration || ""
+        required property var modelData
+        readonly property var info: modelData
+        readonly property string code: info.registration
         readonly property bool registered: code === "connected"
-        readonly property string suffix: clientId === "codex" ? "Codex" : "Claude"
+        readonly property string suffix: info.id === "codex" ? "Codex" : info.id === "claude-code" ? "Claude" : info.id
         Layout.fillWidth: true
-        spacing: Theme.spaceSmall
-
-        function refresh() {
-            info = dialog.backend.manageTools(["status", clientId])
-        }
+        columns: width >= controls.implicitWidth + 260 ? 2 : 1
+        columnSpacing: Theme.spaceSmall
+        rowSpacing: Theme.spaceTiny
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -155,7 +182,7 @@ Dialog {
                 objectName: "status" + row.suffix
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
-                text: row.title + " · " + description
+                text: row.info.title + " · " + description
                 readonly property string description: {
                     switch (row.code) {
                     case "connected": return qsTr("Registered")
@@ -183,13 +210,25 @@ Dialog {
                 HoverHandler { id: pathHover }
             }
         }
-        ActionButton {
-            objectName: (row.registered ? "disconnect" : "connect") + row.suffix
-            visible: row.registered || row.code === "missing"
-            text: row.registered ? qsTr("Disconnect") : qsTr("Connect")
-            hint: row.registered ? qsTr("Disconnect %1").arg(row.title)
-                : row.clientId === "codex" ? qsTr("Connect Codex CLI") : qsTr("Connect Claude Code")
-            onClicked: dialog.changeClient(row.clientId, row.title, row.registered)
+        RowLayout {
+            id: controls
+            Layout.alignment: Qt.AlignRight
+            spacing: Theme.spaceSmall
+            visible: row.info.testable || row.code === "missing"
+            ActionButton {
+                objectName: "test" + row.suffix
+                visible: !!row.info.testable
+                text: qsTr("Test connection")
+                onClicked: dialog.testClient(row.info)
+            }
+            ActionButton {
+                objectName: (row.registered ? "disconnect" : "connect") + row.suffix
+                visible: row.registered || row.code === "missing"
+                text: row.registered ? qsTr("Disconnect") : qsTr("Connect")
+                hint: row.registered ? qsTr("Disconnect %1").arg(row.info.title)
+                    : qsTr("Connect %1").arg(row.info.title)
+                onClicked: dialog.changeClient(row.info.id, row.info.title, row.registered)
+            }
         }
     }
 
@@ -395,7 +434,7 @@ Dialog {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.")
+                text: qsTr("Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.")
                 color: Theme.secondary
                 wrapMode: Text.Wrap
             }
@@ -404,16 +443,6 @@ Dialog {
                 text: qsTr("Refresh"); glyph: "refresh"
                 onClicked: dialog.refreshClients()
             }
-        }
-        ClientRow {
-            id: codex
-            visible: dialog.page === "gateway"
-            clientId: "codex"; title: "Codex CLI"
-        }
-        ClientRow {
-            id: claude
-            visible: dialog.page === "gateway"
-            clientId: "claude-code"; title: "Claude Code"
         }
         Label {
             objectName: "registrationResult"
@@ -425,24 +454,107 @@ Dialog {
             wrapMode: Text.Wrap
         }
         ScrollView {
+            id: clientScroll
             visible: dialog.page === "gateway"
             Layout.fillWidth: true; Layout.fillHeight: true
+            contentWidth: availableWidth
             clip: true
             ScrollBar.vertical: ThemedScrollBar {}
-            TextArea {
-                id: configuration
-                textFormat: TextEdit.PlainText
-                text: dialog.gateway
-                Accessible.name: qsTr("MCP configuration")
-                readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                font.family: "JetBrains Mono NL"
-                color: Theme.text; padding: 12
-                selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
-                ContextMenu.menu: EditMenu { editor: configuration }
-                background: Rectangle {
-                    color: Theme.content; radius: Theme.controlRadius
-                    border.color: configuration.activeFocus ? Theme.focusBorder : Theme.inputBorder
+            ColumnLayout {
+                width: clientScroll.availableWidth - Theme.spaceMedium
+                spacing: Theme.spaceMedium
+                Repeater {
+                    model: dialog.clients
+                    ClientRow {}
                 }
+                TextArea {
+                    id: configuration
+                    Layout.fillWidth: true
+                    textFormat: TextEdit.PlainText
+                    text: dialog.gateway
+                    Accessible.name: qsTr("MCP configuration")
+                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                    font.family: "JetBrains Mono NL"
+                    color: Theme.text; padding: 12
+                    selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
+                    ContextMenu.menu: EditMenu { editor: configuration }
+                    background: Rectangle {
+                        color: Theme.content; radius: Theme.controlRadius
+                        border.color: configuration.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                    }
+                }
+            }
+        }
+        ColumnLayout {
+            visible: dialog.page === "probe"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            spacing: Theme.spaceMedium
+            Label {
+                objectName: "probeSummary"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: ["failed", "client-failed", "timeout", "changed"].includes(dialog.probe.scope) ? Theme.error : Theme.text
+                text: {
+                    switch (dialog.probe.scope) {
+                    case "client": return qsTr("The client confirmed these tools in an isolated profile.")
+                    case "health": return qsTr("The client connected. Tool names are from the gateway.")
+                    case "gateway": return qsTr("Gateway only. This client has no integrated tool listing.")
+                    case "not-installed": return qsTr("Client not found on PATH. Showing gateway tools only.")
+                    case "client-failed": return qsTr("Client verification failed. Showing gateway tools only.")
+                    case "changed": return qsTr("Settings or tools changed. Refresh and test again.")
+                    case "timeout": return qsTr("Connection test timed out.")
+                    case "failed": return qsTr("Gateway discovery failed. Check the enabled sources and their permissions.")
+                    default: return qsTr("Testing connection…")
+                    }
+                }
+            }
+            Label {
+                visible: dialog.probe.tools !== undefined && !["failed", "timeout", "changed"].includes(dialog.probe.scope)
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: dialog.discovered.length ? qsTr("Available tools: %1").arg(dialog.discovered.length)
+                                              : qsTr("No tools listed. Check external access in Tool Center.")
+                color: Theme.text
+                font.weight: Font.Medium
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                objectName: "discoveredTools"
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true
+                spacing: Theme.spaceSmall
+                model: dialog.discovered
+                ScrollBar.vertical: ThemedScrollBar {}
+                delegate: ColumnLayout {
+                    id: tool
+                    required property var modelData
+                    width: ListView.view.width - Theme.spaceMedium
+                    spacing: Theme.spaceTiny
+                    Label {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: tool.modelData.name
+                        color: Theme.text
+                        font.family: "JetBrains Mono NL"
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: tool.modelData.type === "mcp" ? qsTr("MCP server") : qsTr("Process plugin")
+                        color: Theme.secondary
+                        font.pointSize: Theme.smallPointSize
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: qsTr("Discovery only. No tool was called. Project settings and client approvals still apply.")
+                color: Theme.secondary
+                wrapMode: Text.Wrap
             }
         }
         Label {
@@ -465,8 +577,15 @@ Dialog {
             }
             Item { Layout.fillWidth: true }
             ActionButton {
-                text: dialog.adding ? qsTr("Cancel") : dialog.page === "gateway" ? qsTr("Back") : qsTr("Close")
-                onClicked: dialog.page === "list" ? dialog.close() : dialog.changePage("list")
+                objectName: "toolCenterBack"
+                text: dialog.adding || dialog.probeId ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
+                onClicked: dialog.page === "list" ? dialog.close() : dialog.changePage(dialog.page === "probe" ? "gateway" : "list")
+            }
+            ActionButton {
+                objectName: "retestClient"
+                visible: dialog.page === "probe" && !dialog.probeId
+                text: qsTr("Test again")
+                onClicked: dialog.testClient(dialog.testing)
             }
             ActionButton {
                 visible: dialog.adding

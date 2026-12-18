@@ -38,6 +38,8 @@ public:
   qint64 call(const QString &tool, const QJsonObject &arguments, Done done);
   qint64 readResource(const QString &uri, Done done);
   void cancel(qint64 id);
+  /// Close a discovery-only session via EOF so the gateway can retire tools.
+  void close(std::function<void()> done);
 
 private:
   void initialize(const QJsonObject &capabilities);

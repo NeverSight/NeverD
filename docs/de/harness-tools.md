@@ -29,16 +29,40 @@ Die Datei `tools.json` im Harness-Datenverzeichnis enthält Quellen und Freigabe
 
 Öffnen Sie im Tool-Center **Externe Clients verbinden**. Jede Zeile zeigt den Pfad der Benutzerkonfiguration und den Registrierungsstatus, keine Live-Verbindung. Prüfen Sie externe Änderungen mit **Aktualisieren**.
 
-Klicken Sie neben Codex CLI oder Claude Code auf **Verbinden** und starten Sie diesen Client neu. Damit wird nur `neverd` für Ihr Benutzerkonto registriert. Es werden weder die CLI installiert noch Tools gestartet oder Aufrufe genehmigt. So kann `codex exec` weiterhin eine Freigabe verlangen.
+Klicken Sie neben dem gewünschten Client auf **Verbinden** und starten Sie diesen Client neu. Damit wird nur `neverd` für Ihr Benutzerkonto registriert. Es werden weder die CLI installiert noch Tools gestartet oder Aufrufe genehmigt. So kann `codex exec` weiterhin eine Freigabe verlangen.
 
 - Codex CLI: `~/.codex/config.toml` (oder `$CODEX_HOME/config.toml`). Prüfen Sie den Eintrag mit `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (oder `$CLAUDE_CONFIG_DIR/.claude.json`), nicht die Projektdatei `.mcp.json`. Prüfen Sie den Eintrag mit `claude mcp get neverd`.
+
+Weitere Benutzerdateien (Standardpfade):
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+JSON mit Kommentaren und ungültige Dateien werden nicht überschrieben. Prüfen Sie den angezeigten Pfad.
 
 Verwenden Sie für Qt und den Client dieselben Umgebungsvariablen. Eine wiederholte Registrierung ändert weder die Datei noch deaktivierte Tools oder Freigaberegeln. Wenn `neverd` auf einen anderen Server verweist, die Datei ungültig oder ein symbolischer Link ist, wird nichts überschrieben. Bei einem Namenskonflikt können Sie das Gateway manuell unter einem anderen Namen eintragen.
 
 **Trennen** erscheint nur bei unveränderten Einträgen des Tool-Centers. Vor dem Entfernen liest Harness die Datei erneut und prüft die Markierung `NEVERD_HARNESS_REGISTRATION`, den Befehl und das Datenverzeichnis. Der andere Client, weitere Server und Tool-Berechtigungen bleiben unverändert. Starten Sie den betroffenen Client neu.
 
 Manuelle und ältere Einträge ohne Markierung werden auch bei gleichem Ziel nicht verwaltet. Angepasste oder deaktivierte Einträge und Namenskonflikte sind ebenfalls geschützt. Verwenden Sie `codex mcp remove neverd` oder `claude mcp remove --scope user neverd` nur, wenn Sie den Eintrag geprüft haben und ihn manuell entfernen möchten.
+
+### Verbindung testen
+
+Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.
+
+Sind Codex CLI, Claude Code, Grok Build oder Cursor über `PATH` erreichbar, wird der betreffende Client zusätzlich mit einem isolierten Profil nur für dieses Gateway abgefragt. Angezeigt werden die vom Client bestätigten Namen. OpenCode bestätigt die Verbindung, die Liste stammt vom Gateway.
+
+Bei OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf und Claude Desktop wird nur das Gateway geprüft. Dieser Modus wird auch bei fehlender CLI oder fehlgeschlagener Client-Prüfung angezeigt. Ist die Liste trotz Verbindung leer, prüfen Sie den externen Zugriff und testen Sie erneut. In der Sitzung gelten weiterhin Projektregeln und Client-Freigaben.
 
 ### Manuelle Konfiguration
 

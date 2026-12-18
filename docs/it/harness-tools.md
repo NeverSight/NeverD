@@ -29,16 +29,40 @@ Il file `tools.json` nella directory dei dati di Harness contiene sorgenti e aut
 
 Apri **Collega client esterni** nel centro strumenti. Ogni riga mostra il percorso del file utente e lo stato della registrazione, senza verificare la connessione. Premi **Aggiorna** dopo modifiche esterne.
 
-Fai clic su **Connetti** accanto a Codex CLI o Claude Code e riavvia il client. Viene registrato solo `neverd` per il tuo account. L’operazione non installa la CLI, non avvia strumenti e non approva chiamate. Ad esempio, `codex exec` può ancora richiedere l’approvazione.
+Fai clic su **Connetti** accanto al client desiderato e riavvia il client. Viene registrato solo `neverd` per il tuo account. L’operazione non installa la CLI, non avvia strumenti e non approva chiamate. Ad esempio, `codex exec` può ancora richiedere l’approvazione.
 
 - Codex CLI: `~/.codex/config.toml` (o `$CODEX_HOME/config.toml`). Verifica con `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (o `$CLAUDE_CONFIG_DIR/.claude.json`), senza modificare il file `.mcp.json` del progetto. Verifica con `claude mcp get neverd`.
+
+Altri file utente predefiniti:
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+I file JSON con commenti o non validi non vengono riscritti. Controlla il percorso mostrato.
 
 Usa le stesse variabili d’ambiente per Qt e il client. Ripetere la registrazione non modifica il file, gli strumenti disattivati o le regole di approvazione. Se `neverd` punta altrove, il file non è valido o è un collegamento simbolico, non viene sovrascritto nulla. Se il nome è già in uso, aggiungi manualmente il gateway con un altro nome.
 
 **Disconnetti** appare solo per un gateway registrato dal centro strumenti e non modificato. Prima di rimuoverlo, Harness rilegge il file e verifica il contrassegno `NEVERD_HARNESS_REGISTRATION`, il comando e la directory dei dati. L’altro client, gli altri server e le autorizzazioni degli strumenti restano invariati. Riavvia il client interessato.
 
 Le voci manuali o precedenti senza contrassegno non vengono gestite, anche se coincidono. Sono protette anche le voci personalizzate, disattivate o in conflitto. Usa `codex mcp remove neverd` o `claude mcp remove --scope user neverd` solo dopo aver verificato la voce che desideri rimuovere manualmente.
+
+### Test connessione
+
+Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.
+
+Se disponibili in `PATH`, Codex CLI, Claude Code, Grok Build e Cursor elencano gli strumenti anche in un profilo isolato contenente solo questo gateway. La finestra mostra i nomi confermati dal client. OpenCode verifica la connessione; l’elenco proviene dal gateway.
+
+Per OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf e Claude Desktop viene controllato solo il gateway. La finestra indica questa modalità anche se manca la CLI o se la verifica del client non riesce. Se la connessione riesce ma l’elenco è vuoto, controlla l’accesso esterno e riprova. Restano valide le regole del progetto e le approvazioni del client.
 
 ### Configurazione manuale
 

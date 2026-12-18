@@ -351,6 +351,9 @@ void WorkspaceClient::notify() {
       emit operationError(text);
     else if (type == "notice")
       emit notice(text);
+    else if (type == "gateway_tested")
+      emit gatewayTested(event.value("requestId").toInt(),
+                         event.value("result").toObject().toVariantMap());
     else if (type == "model_context_resolved")
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,

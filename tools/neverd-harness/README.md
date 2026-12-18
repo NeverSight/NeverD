@@ -1011,12 +1011,24 @@ Use the same environment variables for Qt and the CLI.
 | Codex CLI | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `codex mcp get neverd` |
 | Claude Code | `$CLAUDE_CONFIG_DIR/.claude.json` (default `~/.claude.json`) | `claude mcp get neverd` |
 
-Click **Connect** beside Codex CLI or Claude Code to register one user-level
+The same user-only workflow supports [OpenCode](https://opencode.ai/docs/mcp-servers/),
+[Grok Build](https://grok.com/product/build/changelog),
+[OMP (Oh My Pi)](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-server-tool-authoring.md),
+Cursor, [Gemini CLI](https://geminicli.com/docs/cli/tutorials/mcp-setup/),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers),
+[Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/),
+[Kiro](https://kiro.dev/docs/mcp/configuration/), VS Code, Windsurf and Claude
+Desktop. Check the [client paths](../../docs/harness-tools.md#connect-an-external-client)
+before writing. Registration uses strict JSON or TOML; files with JSON comments
+are never silently converted. An existing OpenCode `opencode.jsonc` takes
+precedence over creating another file.
+
+Click **Connect** beside the client to register one user-level
 `neverd` server. **Disconnect** removes only that client's managed entry.
 Restart the affected client. Other servers, Harness sources, grants and
 client approvals are unchanged; running sessions are not terminated.
 
-Tool Center uses the same `manageTools` workspace request for `status`,
+Tool Center uses the same `manageTools` workspace request for `clients`, `status`,
 `connect` and `disconnect`. Only a new registration gets the non-secret
 `NEVERD_HARNESS_REGISTRATION` environment marker, bound to the client file,
 executable and arguments (including the data directory). The gateway clears it
@@ -1029,6 +1041,27 @@ A matching entry without a marker (including an older registration or
 or disabled entries, name conflicts, invalid files and symlinks are left
 alone. To remove a manual entry, verify its command and data directory first;
 only then use `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
+
+**Test connection** sends `manageTools(["test", id])`. The asynchronous
+`gateway_tested` reply matches the request ID. Leaving the page sends
+`cancel-test`. The CLI rechecks the endpoint before and after discovery.
+Only verified registrations can be tested; an unmarked exact match may be
+tested but is not adopted. The existing stdio MCP client opens a fresh
+gateway, negotiates MCP and calls `tools/list`. Source types come from the
+gateway, not guesses about a tool name. Discovery can start externally
+granted sources, but it sends no model prompt and no `tools/call`.
+
+- **Client list:** if the executable is on `PATH`, Codex CLI
+  (`mcpServerStatus/list`), Claude Code (`mcp_status`), Grok Build and Cursor
+  (`mcp list-tools`) also query the gateway from a fresh temporary profile.
+  Only the verified server is copied, not client secrets, hooks or other
+  registrations. The UI lists the names also confirmed by the client.
+- **Connection only:** OpenCode (`mcp list`) reports connectivity. The tool
+  names are those advertised by the gateway.
+- **Gateway only:** other clients use the live MCP catalog. Missing or failed
+  client probes are marked separately; gateway failure is not an empty list.
+  Check external grants and retest. A project may override the server, and
+  discovery is not approval to call a tool in the user's session.
 
 All paths register `neverd-harness gateway --stdio`. This tools-only
 gateway does not require an open window. It shares the catalog, not running

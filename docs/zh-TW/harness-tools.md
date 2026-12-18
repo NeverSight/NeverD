@@ -29,16 +29,40 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 
 在工具中心開啟**連接外部用戶端**。每列顯示用戶端的使用者設定路徑與註冊狀態，不測試即時連線。若在外部變更設定，請點選**重新整理**再次檢查。
 
-在 Codex CLI 或 Claude Code 旁點選**連接**，然後重新啟動該用戶端。此操作只為目前使用者註冊一個 `neverd` 閘道，不會安裝 CLI、啟動工具或代替用戶端核准呼叫。例如，`codex exec` 仍可能需要額外核准。
+在目標用戶端旁點選**連接**，然後重新啟動該用戶端。此操作只為目前使用者註冊一個 `neverd` 閘道，不會安裝 CLI、啟動工具或代替用戶端核准呼叫。例如，`codex exec` 仍可能需要額外核准。
 
 - Codex CLI：寫入 `~/.codex/config.toml`（或 `$CODEX_HOME/config.toml`），用 `codex mcp get neverd` 檢查。
 - Claude Code：寫入 `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），不變更專案的 `.mcp.json`。用 `claude mcp get neverd` 檢查。
+
+其他用戶端的預設使用者設定檔：
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+不會改寫含註解的 JSON 或格式無效的檔案。請以畫面顯示的路徑為準。
 
 請讓 Qt 和用戶端使用相同的環境變數。重複連接不會改寫檔案，已停用的工具和核准規則也會保留。若 `neverd` 已指向其他位置、設定格式無效或目標檔案是符號連結，工具中心會停止寫入。名稱衝突時，可依下方的手動方式另取名稱。
 
 只有工具中心註冊且未經變更的閘道才會顯示**中斷連線**。點選後，Harness 會重新讀取檔案，核對 `NEVERD_HARNESS_REGISTRATION` 標記、指令和資料目錄，只移除該用戶端的閘道。另一個用戶端、其他伺服器與工具授權均不變。請重新啟動剛中斷連線的用戶端。
 
 手動新增或舊版註冊的項目沒有標記，即使指向相同閘道也會顯示為「已註冊 · 非代管」。自訂、停用或名稱衝突的項目也不會自動移除。只有在確認該項目並決定手動移除後，才使用 `codex mcp remove neverd` 或 `claude mcp remove --scope user neverd`。
+
+### 測試連線
+
+在與目前閘道相符的用戶端旁點選**測試連線**。Harness 會啟動新的閘道，完成 MCP 交握並讀取 `tools/list`，顯示每個公開工具名稱與來源類型（MCP 伺服器或程序外掛程式）。只載入已啟用且允許外部存取的來源，不傳送模型提示詞或 `tools/call`。
+
+若能從 `PATH` 找到相應指令，Codex CLI、Claude Code、Grok Build 與 Cursor 也會在只含此閘道的隔離設定中列出工具。畫面只顯示用戶端確認的工具名稱。OpenCode 會驗證連線，工具清單來自閘道。
+
+OMP（Oh My Pi）、Gemini CLI、GitHub Copilot CLI、Qwen Code、Kiro、VS Code、Windsurf 與 Claude Desktop 僅驗證閘道。找不到 CLI 或驗證失敗時，畫面會標明僅顯示閘道結果。若連線成功但清單為空，請檢查外部存取權限後再測試。實際工作階段仍受專案原則與用戶端核准限制。
 
 ### 手動設定
 

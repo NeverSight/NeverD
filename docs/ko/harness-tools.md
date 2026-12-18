@@ -29,16 +29,40 @@ neverd-harness tools list
 
 도구 센터에서 **외부 클라이언트 연결**을 엽니다. 각 행은 사용자 설정 파일 경로와 등록 상태를 표시하며 실제 연결을 테스트하지 않습니다. 외부에서 설정을 변경한 경우 **새로 고침**으로 다시 확인하세요.
 
-Codex CLI 또는 Claude Code 옆의 **연결**을 클릭한 다음 해당 클라이언트를 다시 시작하세요. 사용자 설정에 `neverd` 게이트웨이 하나만 등록하며 CLI를 설치하거나 도구를 시작하거나 호출을 승인하지 않습니다. 예를 들어 `codex exec`에서는 여전히 승인이 필요할 수 있습니다.
+원하는 클라이언트 옆의 **연결**을 클릭한 다음 해당 클라이언트를 다시 시작하세요. 사용자 설정에 `neverd` 게이트웨이 하나만 등록하며 CLI를 설치하거나 도구를 시작하거나 호출을 승인하지 않습니다. 예를 들어 `codex exec`에서는 여전히 승인이 필요할 수 있습니다.
 
 - Codex CLI: `~/.codex/config.toml` 또는 `$CODEX_HOME/config.toml`에 등록합니다. `codex mcp get neverd`로 확인하세요.
 - Claude Code: `~/.claude.json` 또는 `$CLAUDE_CONFIG_DIR/.claude.json`에 등록하며 프로젝트의 `.mcp.json`은 변경하지 않습니다. `claude mcp get neverd`로 확인하세요.
+
+다른 클라이언트의 기본 사용자 설정 파일:
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+주석이 포함된 JSON이나 형식이 잘못된 파일은 변경하지 않습니다. 행에 표시된 경로를 확인하세요.
 
 Qt와 클라이언트에서 같은 환경 변수를 사용하세요. 재등록해도 파일을 변경하지 않으므로 비활성화된 도구와 승인 규칙이 유지됩니다. `neverd`가 다른 대상을 가리키거나 설정이 잘못되었거나 파일이 심볼릭 링크이면 덮어쓰지 않습니다. 이름이 충돌하면 아래 방법으로 다른 이름을 직접 등록하세요.
 
 **연결 해제**는 도구 센터에서 등록한 후 변경되지 않은 게이트웨이에만 표시됩니다. Harness는 파일을 다시 읽고 `NEVERD_HARNESS_REGISTRATION` 표시, 명령, 데이터 디렉터리를 확인한 뒤 해당 게이트웨이만 제거합니다. 다른 클라이언트, 다른 서버, 도구 권한은 유지됩니다. 해당 클라이언트를 다시 시작하세요.
 
 수동으로 또는 이전 버전에서 등록해 표시가 없는 항목은 같은 게이트웨이를 가리켜도 관리 대상이 아닙니다. 사용자 지정 항목, 비활성화된 항목, 이름이 충돌하는 항목도 보호됩니다. 대상 항목을 확인하고 직접 제거하기로 한 경우에만 `codex mcp remove neverd` 또는 `claude mcp remove --scope user neverd`를 실행하세요.
+
+### 연결 테스트
+
+현재 게이트웨이와 일치하는 행에서 **연결 테스트**를 클릭하세요. Harness는 새 게이트웨이를 시작하고 MCP 핸드셰이크 후 `tools/list`를 읽어 공개 이름과 유형(MCP 서버 또는 프로세스 플러그인)을 표시합니다. 외부 액세스가 허용된 활성 소스만 사용하며 모델 프롬프트나 `tools/call`을 보내지 않습니다.
+
+`PATH`에서 Codex CLI, Claude Code, Grok Build 또는 Cursor를 찾으면 이 게이트웨이만 등록된 격리 프로필에서도 목록을 가져옵니다. 해당 클라이언트가 확인한 이름만 표시됩니다. OpenCode는 연결을 확인하고 목록은 게이트웨이에서 가져옵니다.
+
+OMP(Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf 및 Claude Desktop은 게이트웨이만 확인합니다. CLI가 없거나 확인에 실패한 경우에도 게이트웨이 결과임을 표시합니다. 연결됐지만 목록이 비어 있으면 외부 액세스를 확인하고 다시 테스트하세요. 실제 세션에서는 프로젝트 정책과 클라이언트 승인 규칙이 적용됩니다.
 
 ### 수동 설정
 

@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>添加参数</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>状态来自用户配置，不代表实时连接。只共享已启用且允许外部访问的来源，不更改客户端的审批设置。</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>已注册</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>%1 的配置已更改，未移除任何内容。</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>接入 Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>接入 Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>已为 %1 注册网关。请重启客户端以加载配置。</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>复制配置</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>可用工具：%1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>在 PATH 中找不到客户端。仅显示网关工具。</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>客户端验证失败。仅显示网关工具。</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>接入 %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>连接测试超时。</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>测试只读取工具列表，未调用工具。实际使用仍受项目设置和客户端审批限制。</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>无法获取网关工具。请检查已启用的来源和权限。</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>仅验证了网关。暂不支持从该客户端直接读取工具列表。</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>未发现工具。请在工具中心检查外部访问权限。</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>配置或工具已变化。请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>状态来自用户配置。测试会启动已启用且允许外部访问的来源，但不会调用工具。</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>重新测试</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>测试连接</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>正在测试连接…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>客户端已在隔离配置中确认以下工具。</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>客户端已连接。工具列表来自网关。</translation>
     </message>
 </context>
 <context>

@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>引数を追加</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>ユーザー設定に基づく表示で、接続テストではありません。外部アクセスを許可した有効なソースのみを共有し、クライアントの承認設定は変更しません。</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>登録済み</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>%1 の設定が変更されました。何も削除していません。</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>Codex CLI に接続</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>Claude Code に接続</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1 にゲートウェイを登録しました。クライアントを再起動してください。</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>設定をコピー</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>利用可能なツール：%1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>PATH にクライアントがありません。ゲートウェイのツールのみ表示します。</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>クライアントの確認に失敗しました。ゲートウェイのツールのみ表示します。</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>%1 に接続</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>接続テストがタイムアウトしました。</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>一覧の取得のみで、ツールは呼び出していません。プロジェクト設定とクライアントの承認は引き続き適用されます。</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>ツールを取得できません。有効なソースと権限を確認してください。</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>ゲートウェイのみを確認しました。このクライアントからの一覧取得には未対応です。</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>ツールがありません。ツールセンターで外部アクセスを確認してください。</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>設定またはツールが変更されました。更新して再テストしてください。</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>状態はユーザー設定に基づきます。テストでは外部アクセスを許可した有効なソースを起動しますが、ツールは呼び出しません。</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>再テスト</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>接続テスト</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>接続テスト中…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>隔離されたプロファイルでクライアントが以下のツールを確認しました。</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>クライアントは接続済みです。ツール名はゲートウェイから取得しました。</translation>
     </message>
 </context>
 <context>

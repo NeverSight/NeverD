@@ -239,6 +239,15 @@ qint64 StdioMcpClient::readResource(const QString &uri, Done done) {
   return request("resources/read", {{"uri", uri}}, std::move(done));
 }
 
+void StdioMcpClient::close(std::function<void()> done) {
+  Process.disconnect(this);
+  Ready = false;
+  if (Process.state() == QProcess::NotRunning)
+    return done();
+  connect(&Process, &QProcess::finished, this, std::move(done));
+  Process.closeWriteChannel();
+}
+
 void StdioMcpClient::cancel(qint64 id) {
   if (Ready)
     cancelRequest(id, false);

@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</translation>
         <translation>Add argument</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>Registered</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</translation>
         <translation>The %1 settings changed. Nothing was removed.</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>Connect Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>Connect Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1: gateway registered. Restart the client to load it.</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Copy configuration</source>
         <translation>Copy configuration</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>Available tools: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>Client not found on PATH. Showing gateway tools only.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>Client verification failed. Showing gateway tools only.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>Connect %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>Connection test timed out.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>Discovery only. No tool was called. Project settings and client approvals still apply.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>Gateway discovery failed. Check the enabled sources and their permissions.</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>Gateway only. This client has no integrated tool listing.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>No tools listed. Check external access in Tool Center.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>Settings or tools changed. Refresh and test again.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>Test again</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Test connection</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Testing connection…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>The client confirmed these tools in an isolated profile.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>The client connected. Tool names are from the gateway.</translation>
     </message>
 </context>
 <context>

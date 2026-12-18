@@ -2316,13 +2316,20 @@ Rectangle {
   void toolCenterRegistersExternalClients() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
-    const auto codex = qgetenv("CODEX_HOME");
-    const auto claude = qgetenv("CLAUDE_CONFIG_DIR");
+    QHash<QByteArray, QByteArray> saved;
     const auto restore = qScopeGuard([&] {
-      codex.isNull() ? qunsetenv("CODEX_HOME") : qputenv("CODEX_HOME", codex);
-      claude.isNull() ? qunsetenv("CLAUDE_CONFIG_DIR")
-                      : qputenv("CLAUDE_CONFIG_DIR", claude);
+      for (auto i = saved.cbegin(); i != saved.cend(); ++i)
+        i.value().isNull() ? qunsetenv(i.key().constData())
+                           : qputenv(i.key().constData(), i.value());
     });
+    for (const auto *name :
+         {"HOME", "USERPROFILE", "APPDATA", "CODEX_HOME", "CLAUDE_CONFIG_DIR",
+          "XDG_CONFIG_HOME", "OPENCODE_CONFIG", "PI_CODING_AGENT_DIR",
+          "COPILOT_HOME", "PATH"}) {
+      saved.insert(name, qgetenv(name));
+      QVERIFY(qputenv(name, directory.path().toUtf8()));
+    }
+    QVERIFY(qunsetenv("OPENCODE_CONFIG"));
     QVERIFY(qputenv("CODEX_HOME", directory.filePath("codex").toUtf8()));
     QVERIFY(
         qputenv("CLAUDE_CONFIG_DIR", directory.filePath("claude").toUtf8()));
@@ -2385,12 +2392,26 @@ ApplicationWindow {
              qPrintable(dialog->property("problem").toString()));
     QCOMPARE(status("codex"), "connected");
     QTRY_VERIFY(visibleItem(window->contentItem(), "registrationResult"));
+    auto test = [&](const QString &name) {
+      click(name);
+      QCOMPARE(dialog->property("page").toString(), "probe");
+      QTRY_VERIFY(visibleItem(window->contentItem(), "retestClient"));
+      QCOMPARE(dialog->property("probe").toMap().value("scope").toString(),
+               "not-installed");
+      auto *list = visibleItem(window->contentItem(), "discoveredTools");
+      QVERIFY(list);
+      QCOMPARE(list->property("count").toInt(), 0);
+      click("toolCenterBack");
+      QCOMPARE(dialog->property("page").toString(), "gateway");
+    };
+    test("testCodex");
     window->resize(460, 640);
     click("connectClaude");
     QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
     QVERIFY(dialog->property("problem").toString().isEmpty());
     QVERIFY(!dialog->property("registration").toString().isEmpty());
     QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectClaude"));
+    test("testClaude");
     click("disconnectCodex");
     QCOMPARE(status("codex"), "missing");
     QCOMPARE(status("claude-code"), "connected");

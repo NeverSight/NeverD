@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>إضافة وسيطة</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>تعكس الحالة إعدادات المستخدم لا الاتصال الفعلي. لا تُشارك إلا المصادر المفعّلة التي تسمح بالوصول الخارجي. لا تتغيّر موافقات العميل.</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>مسجّل</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>تغيّرت إعدادات %1. لم تتم إزالة أي شيء.</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>ربط Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>ربط Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1: سُجّلت البوابة. أعد تشغيل العميل لتحميلها.</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>نسخ الإعدادات</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>الأدوات المتاحة: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>لم يُعثر على العميل في PATH. تظهر أدوات البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>تعذّر التحقق من العميل. تظهر أدوات البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>الاتصال بـ %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>انتهت مهلة اختبار الاتصال.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>تم جلب القائمة فقط من دون استدعاء أي أداة. تظل إعدادات المشروع وموافقات العميل سارية.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>تعذّر جلب أدوات البوابة. تحقّق من المصادر المفعّلة وأذوناتها.</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>تم التحقق من البوابة فقط. لا يتوفر جلب القائمة من هذا العميل مباشرة.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>لا توجد أدوات. تحقّق من الوصول الخارجي في مركز الأدوات.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>تغيّرت الإعدادات أو الأدوات. حدّث القائمة وأعد الاختبار.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>تعكس الحالة إعدادات المستخدم. يبدأ الاختبار تشغيل المصادر المفعّلة التي تسمح بالوصول الخارجي من دون استدعاء الأدوات.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>إعادة الاختبار</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>اختبار الاتصال</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>جارٍ اختبار الاتصال…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>أكّد العميل توفر هذه الأدوات في ملف تعريف معزول.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>تم توصيل العميل. أسماء الأدوات مأخوذة من البوابة.</translation>
     </message>
 </context>
 <context>

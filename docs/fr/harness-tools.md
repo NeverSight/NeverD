@@ -29,16 +29,40 @@ Le fichier `tools.json` du répertoire de données de Harness contient les sourc
 
 Ouvrez **Connecter des clients externes** dans le centre d’outils. Chaque ligne affiche le chemin du fichier utilisateur et l’état de l’enregistrement, sans tester la connexion. Cliquez sur **Actualiser** après une modification externe.
 
-Cliquez sur **Connecter** en regard de Codex CLI ou Claude Code, puis redémarrez ce client. Seule la passerelle `neverd` est enregistrée pour votre compte. Cela n’installe pas la CLI, ne lance pas les outils et n’approuve aucun appel. Ainsi, `codex exec` peut toujours exiger une approbation.
+Cliquez sur **Connecter** en regard du client voulu, puis redémarrez ce client. Seule la passerelle `neverd` est enregistrée pour votre compte. Cela n’installe pas la CLI, ne lance pas les outils et n’approuve aucun appel. Ainsi, `codex exec` peut toujours exiger une approbation.
 
 - Codex CLI : `~/.codex/config.toml` (ou `$CODEX_HOME/config.toml`). Vérifiez avec `codex mcp get neverd`.
 - Claude Code : `~/.claude.json` (ou `$CLAUDE_CONFIG_DIR/.claude.json`), sans modifier le fichier `.mcp.json` du projet. Vérifiez avec `claude mcp get neverd`.
+
+Autres fichiers utilisateur par défaut :
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+Le JSON avec commentaires et les fichiers invalides ne sont pas réécrits. Vérifiez le chemin affiché.
 
 Utilisez les mêmes variables d’environnement pour Qt et le client. Un nouvel enregistrement identique ne modifie rien, ni les outils désactivés ni les règles d’approbation. Si `neverd` désigne un autre serveur, si le fichier est invalide ou s’il s’agit d’un lien symbolique, rien n’est écrasé. En cas de conflit de nom, ajoutez la passerelle manuellement sous un autre nom.
 
 **Déconnecter** n’apparaît que pour une passerelle enregistrée par le centre d’outils et restée intacte. Avant de la supprimer, Harness relit le fichier et vérifie le marqueur `NEVERD_HARNESS_REGISTRATION`, la commande et le répertoire de données. L’autre client, les autres serveurs et les autorisations des outils restent inchangés. Redémarrez le client concerné.
 
 Les entrées manuelles ou anciennes sans marqueur ne sont pas gérées, même si elles sont identiques. Les entrées personnalisées, désactivées ou en conflit sont également protégées. N’utilisez `codex mcp remove neverd` ou `claude mcp remove --scope user neverd` qu’après avoir vérifié l’entrée à supprimer manuellement.
+
+### Tester la connexion
+
+Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.
+
+Si le programme est dans `PATH`, Codex CLI, Claude Code, Grok Build et Cursor sont également interrogés dans un profil isolé limité à cette passerelle. Seuls les noms confirmés par le client apparaissent. OpenCode confirme la connexion ; la liste provient de la passerelle.
+
+Pour OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf et Claude Desktop, seule la passerelle est interrogée. Ce mode est signalé aussi en cas de CLI absente ou d’échec de vérification. Si la connexion réussit mais que la liste est vide, vérifiez l’accès externe et réessayez. Les règles du projet et les approbations du client s’appliquent toujours.
 
 ### Configuration manuelle
 

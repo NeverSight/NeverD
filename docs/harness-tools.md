@@ -27,16 +27,40 @@ neverd-harness tools list
 
 Open **Connect external clients** in Tool Center. Each row shows the user configuration path and registration status, not a live connection test. Choose **Refresh** to recheck after an external edit.
 
-Click **Connect** next to Codex CLI or Claude Code, then restart that client. This registers just `neverd` for your account. It does not install the CLI, start any tools or approve calls. For example, `codex exec` may still require approval.
+Click **Connect** next to the client you want, then restart that client. This registers just `neverd` for your account. It does not install the CLI, start any tools or approve calls. For example, `codex exec` may still require approval.
 
 - Codex CLI: `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Check with `codex mcp get neverd`.
 - Claude Code: `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), not the project's `.mcp.json`. Check with `claude mcp get neverd`.
+
+Other user configuration files (defaults):
+
+- OpenCode: `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG`)
+- Grok Build: `~/.grok/config.toml`
+- OMP (Oh My Pi): `~/.omp/agent/mcp.json` (`$PI_CODING_AGENT_DIR/mcp.json`)
+- Cursor: `~/.cursor/mcp.json`
+- Gemini CLI: `~/.gemini/settings.json`
+- GitHub Copilot CLI: `~/.copilot/mcp-config.json` (`$COPILOT_HOME/mcp-config.json`)
+- Qwen Code: `~/.qwen/settings.json`
+- Kiro: `~/.kiro/settings/mcp.json`
+- Windsurf: `~/.codeium/windsurf/mcp_config.json`
+- VS Code: `Code/User/mcp.json`
+- Claude Desktop: `Claude/claude_desktop_config.json`
+
+JSON with comments and malformed files are left untouched. Check the path shown in each row.
 
 Use the same environment for Qt and the client. Repeating a registration leaves the file unchanged, including disabled tools and approval rules. If `neverd` points elsewhere, the file is invalid or the target is a symbolic link, registration stops without replacing it. For a name conflict, add the gateway manually under a different name.
 
 **Disconnect** appears only for an unchanged gateway created by Tool Center. Before removing it, Harness rereads the file and checks the `NEVERD_HARNESS_REGISTRATION` marker, command and data directory. It leaves the other client, other servers and tool grants alone. Restart the affected client.
 
 Manual and older entries without a marker remain unmanaged, even if they match. Customized, disabled or conflicting entries are protected too. To remove an entry manually, verify its command and data directory first. Only then run `codex mcp remove neverd` or `claude mcp remove --scope user neverd`.
+
+### Test connection
+
+For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No prompt or `tools/call` is sent.
+
+If installed on `PATH`, Codex CLI, Claude Code, Grok Build and Cursor also list tools in an isolated profile containing only this gateway. The window shows the names confirmed by that client. OpenCode confirms connectivity; its tool list comes from the gateway.
+
+OMP (Oh My Pi), Gemini CLI, GitHub Copilot CLI, Qwen Code, Kiro, VS Code, Windsurf and Claude Desktop use gateway discovery only. If a CLI is missing or fails, the window labels the fallback. A successful but empty list is different from a failed connection. Check external access, then retest. Project policies and tool approvals still apply in your real session.
 
 ### Manual configuration
 

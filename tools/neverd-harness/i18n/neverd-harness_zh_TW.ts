@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>新增引數</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>狀態以使用者設定為準，不代表即時連線。只共用已啟用且允許外部存取的來源，不變更用戶端的核准設定。</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>已註冊</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>%1 的設定已變更，未移除任何內容。</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>連接 Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>連接 Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>已為 %1 註冊閘道。請重新啟動用戶端以載入設定。</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>複製設定</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>可用工具：%1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>在 PATH 中找不到用戶端。僅顯示閘道工具。</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>用戶端驗證失敗。僅顯示閘道工具。</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>連接 %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>連線測試逾時。</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>測試只讀取清單，未呼叫工具。實際使用仍受專案設定和用戶端核准限制。</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>無法取得閘道工具。請檢查已啟用的來源和權限。</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>僅驗證了閘道。尚不支援直接讀取此用戶端的工具清單。</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>未找到工具。請在工具中心檢查外部存取權限。</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>設定或工具已變更。請重新整理後再試。</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>狀態以使用者設定為準。測試會啟動已啟用且允許外部存取的來源，但不會呼叫工具。</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>重新測試</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>測試連線</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>正在測試連線…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>用戶端已在隔離設定中確認以下工具。</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>用戶端已連線。工具清單來自閘道。</translation>
     </message>
 </context>
 <context>

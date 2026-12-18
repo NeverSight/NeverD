@@ -3215,10 +3215,6 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Ajouter un argument</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>L’état reflète les réglages utilisateur, pas la connexion en temps réel. Seules les sources actives autorisées à l’accès externe sont partagées. Les approbations restent inchangées.</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>Enregistré</translation>
     </message>
@@ -3267,14 +3263,6 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Les réglages de %1 ont changé. Rien n’a été supprimé.</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>Connecter Codex CLI</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>Connecter Claude Code</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1 : passerelle enregistrée. Redémarrez le client pour la charger.</translation>
     </message>
@@ -3321,6 +3309,70 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Copy configuration</source>
         <translation>Copier la configuration</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>Outils disponibles : %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>Client introuvable dans PATH. Seuls les outils de la passerelle sont affichés.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>Échec de la vérification du client. Seuls les outils de la passerelle sont affichés.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>Connecter %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>Le test de connexion a expiré.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>Aucun outil n’a été appelé. Les réglages du projet et les approbations du client s’appliquent toujours.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>Échec de la découverte. Vérifiez les sources actives et leurs autorisations.</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>Passerelle uniquement. La liste directe de ce client n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>Aucun outil. Vérifiez l’accès externe dans le centre d’outils.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>Les outils ou réglages ont changé. Actualisez et refaites le test.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>L’état reflète les réglages utilisateur. Le test démarre les sources actives autorisées à l’accès externe sans appeler d’outil.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>Retester</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Tester la connexion</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Test de connexion…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>Le client a confirmé ces outils dans un profil isolé.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>Client connecté. Les noms des outils proviennent de la passerelle.</translation>
     </message>
 </context>
 <context>

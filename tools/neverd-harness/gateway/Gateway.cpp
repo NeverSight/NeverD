@@ -166,6 +166,9 @@ private:
             Tool{{{"name", name},
                   {"description",
                    tool.value("description").toString().toStdString()},
+                  {"_meta",
+                   {{"neversight.dev/source",
+                     tool.value("mcp").toBool() ? "mcp" : "process-plugin"}}},
                   {"inputSchema",
                    NphTools::json(tool.value("input_schema").toObject())}},
                  tool.value("mcp").toBool()});

@@ -43,7 +43,7 @@ install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/tomlplusplus)
 
 set(NEVERD_HARNESS_SOURCES
-  gateway/ClientRegistration.cpp ../neverd-mcp/ClientSetup.cpp
+  gateway/ClientRegistration.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp

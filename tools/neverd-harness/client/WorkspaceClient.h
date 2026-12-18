@@ -285,6 +285,7 @@ signals:
   void operationError(const QString &message);
   void notice(const QString &message);
   void modelSettingsSaved();
+  void gatewayTested(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
   void modelListResolved(int requestId, const QVariantList &models,

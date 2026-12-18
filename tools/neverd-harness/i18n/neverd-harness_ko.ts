@@ -3215,10 +3215,6 @@ Notes, scripts and reports appear here.</source>
         <translation>인수 추가</translation>
     </message>
     <message>
-        <source>Status reflects user settings, not a live connection. Only enabled sources with external access are shared. Client approvals stay unchanged.</source>
-        <translation>사용자 설정을 표시하며 실제 연결 상태를 확인하지 않습니다. 외부 액세스가 허용된 활성 소스만 공유하며 클라이언트 승인 설정은 유지됩니다.</translation>
-    </message>
-    <message>
         <source>Registered</source>
         <translation>등록됨</translation>
     </message>
@@ -3267,14 +3263,6 @@ Notes, scripts and reports appear here.</source>
         <translation>%1 설정이 변경되어 아무것도 제거하지 않았습니다.</translation>
     </message>
     <message>
-        <source>Connect Codex CLI</source>
-        <translation>Codex CLI 연결</translation>
-    </message>
-    <message>
-        <source>Connect Claude Code</source>
-        <translation>Claude Code 연결</translation>
-    </message>
-    <message>
         <source>%1: gateway registered. Restart the client to load it.</source>
         <translation>%1에 게이트웨이를 등록했습니다. 클라이언트를 다시 시작하세요.</translation>
     </message>
@@ -3321,6 +3309,70 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Copy configuration</source>
         <translation>구성 복사</translation>
+    </message>
+    <message>
+        <source>Available tools: %1</source>
+        <translation>사용 가능한 도구: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>PATH에서 클라이언트를 찾지 못했습니다. 게이트웨이 도구만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>클라이언트 확인에 실패했습니다. 게이트웨이 도구만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>%1 연결</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>연결 테스트 시간이 초과되었습니다.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>목록만 가져오며 도구를 호출하지 않았습니다. 프로젝트 설정과 클라이언트 승인 규칙은 계속 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>게이트웨이 도구를 가져오지 못했습니다. 활성 소스와 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Gateway only. This client has no integrated tool listing.</source>
+        <translation>게이트웨이만 확인했습니다. 이 클라이언트는 직접 목록을 가져올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>도구가 없습니다. 도구 센터에서 외부 액세스 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>설정이나 도구가 변경되었습니다. 새로 고침 후 다시 테스트하세요.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>상태는 사용자 설정을 나타냅니다. 테스트는 외부 액세스가 허용된 활성 소스를 시작하지만 도구를 호출하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>다시 테스트</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>연결 테스트</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>연결 테스트 중…</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>클라이언트가 격리된 프로필에서 다음 도구를 확인했습니다.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>클라이언트가 연결되었습니다. 도구 목록은 게이트웨이에서 가져왔습니다.</translation>
     </message>
 </context>
 <context>
