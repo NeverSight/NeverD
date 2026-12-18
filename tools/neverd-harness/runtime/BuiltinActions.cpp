@@ -680,12 +680,14 @@ void ResearchRuntime::configureBuiltins(HarnessLoop *loop, const QString &bound,
     // checked against. A model that has to discover them falls back on
     // decoding raw file bytes by hand, so they are offered from the start.
     // So is the solver: a model that does not know it exists searches a
-    // constraint system by brute force in scripts instead.
+    // constraint system by brute force in scripts instead. And so is process
+    // emulation: one that does not know it can run the program reimplements
+    // it in scripts, or reads the disassembly a run would answer.
     const bool initiallyVisible =
         name == "inspect_binary_overview" || name == "list_functions" ||
         name == "read_decompilation" || name == "read_disassembly" ||
         name == "read_bytes" || name == "search" ||
-        name == "solve_constraints" ||
+        name == "solve_constraints" || name == "emulate_process" ||
         name == binary_tools::arm_modes::AssumeOperation ||
         name == "read_wasm_source" || name == "list_wasm_module" ||
         name == "read_python_code" || name == "list_python_code";
