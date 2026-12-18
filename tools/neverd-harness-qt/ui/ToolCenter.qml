@@ -89,6 +89,21 @@ Dialog {
         }
     }
 
+    function versionLabel(items, index) {
+        const v = items[index]
+        return (index + 1) + "/" + items.length + " · "
+            + Qt.formatDateTime(new Date(v.created), "yyyy-MM-dd hh:mm:ss.zzz")
+            + " · " + (v.restore ? qsTr("Before restore")
+                : v.action === "connect" ? qsTr("Before connecting") : qsTr("Before disconnecting"))
+    }
+    function operationLabel(operation) {
+        switch (operation) {
+        case "delete": return qsTr("Remove the unchanged file created by Tool Center.")
+        case "create": return qsTr("Recreate the file with only the gateway.")
+        case "add": return qsTr("Add the gateway. Keep all other settings.")
+        default: return qsTr("Remove the gateway. Keep all other settings.")
+        }
+    }
     function showHistory(info) {
         const selected = versions[versionPicker.currentIndex]?.id
         changePage("history")
@@ -572,6 +587,8 @@ Dialog {
         BackupOverview {
             id: overview
             backend: dialog.backend
+            versionLabel: dialog.versionLabel
+            operationLabel: dialog.operationLabel
             visible: dialog.page === "backups"
             Layout.fillWidth: true; Layout.fillHeight: true
         }
@@ -626,10 +643,7 @@ Dialog {
                 Accessible.name: qsTr("Backup history")
                 visible: count > 0
                 enabled: !dialog.historyAction
-                model: dialog.versions.map((v, i) => (i + 1) + "/" + dialog.versions.length + " · "
-                    + Qt.formatDateTime(new Date(v.created), "yyyy-MM-dd hh:mm:ss.zzz")
-                    + " · " + (v.restore ? qsTr("Before restore")
-                        : v.action === "connect" ? qsTr("Before connecting") : qsTr("Before disconnecting")))
+                model: dialog.versions.map((v, i) => dialog.versionLabel(dialog.versions, i))
                 onActivated: index => dialog.previewVersion(index)
             }
             GridLayout {
@@ -679,12 +693,7 @@ Dialog {
                         return qsTr("The gateway already matches this version. Nothing to restore.")
                     if (!dialog.canRestore)
                         return qsTr("Cannot safely restore this version. Check the backup and the current gateway settings.")
-                    switch (dialog.preview.operation) {
-                    case "delete": return qsTr("Remove the unchanged file created by Tool Center.")
-                    case "create": return qsTr("Recreate the file with only the gateway.")
-                    case "add": return qsTr("Add the gateway. Keep all other settings.")
-                    default: return qsTr("Remove the gateway. Keep all other settings.")
-                    }
+                    return dialog.operationLabel(dialog.preview.operation)
                 }
             }
             ScrollView {
@@ -803,14 +812,28 @@ Dialog {
                 text: qsTr("Refresh"); glyph: "refresh"
                 onClicked: dialog.showHistory(dialog.historyClient)
             }
-            ActionButton {
-                objectName: "previewCleanup"
+            GridLayout {
+                id: batchActions
                 visible: dialog.page === "backups" && !overview.previewing
-                enabled: overview.canClean
-                text: qsTr("Clear old backups…")
-                onClicked: overview.review("clear-old")
+                Layout.fillWidth: true
+                columns: width >= restorePreview.implicitWidth + cleanup.implicitWidth + columnSpacing ? 2 : 1
+                columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
+                ActionButton {
+                    id: restorePreview
+                    objectName: "previewRestore"
+                    enabled: overview.canRestore
+                    text: qsTr("Preview restore…")
+                    onClicked: overview.review("restore")
+                }
+                ActionButton {
+                    id: cleanup
+                    objectName: "previewCleanup"
+                    enabled: overview.canClean
+                    text: qsTr("Clear old backups…")
+                    onClicked: overview.review("clear-old")
+                }
             }
-            Item { Layout.fillWidth: true }
+            Item { visible: !batchActions.visible; Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
                 text: dialog.adding || dialog.probeId || dialog.historyAction || (dialog.page === "backups" && overview.previewing)
@@ -826,7 +849,8 @@ Dialog {
                 objectName: "confirmBackupBatch"
                 visible: dialog.page === "backups" && overview.previewing
                 primary: true
-                text: qsTr("Apply changes")
+                enabled: !!overview.plan.changes
+                text: overview.restoring ? qsTr("Restore") : qsTr("Apply changes")
                 onClicked: overview.apply()
             }
             ActionButton {

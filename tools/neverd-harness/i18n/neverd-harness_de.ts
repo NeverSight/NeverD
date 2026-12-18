@@ -3299,6 +3299,30 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Wiederhergestellt: %1 · Unverändert: %2 · Übersprungen: %3 · Fehlgeschlagen: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Starten Sie die wiederhergestellten Clients neu.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Wiederhergestellt</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Wiederherstellung fehlgeschlagen. Prüfen Sie die Berechtigungen und Sicherungen.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Übersprungen: Konflikt oder geänderte Datei.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Bereit: %1 · Unverändert: %2 · Übersprungen: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>Die ausgewählten Clients verwenden bereits diese Obergrenze.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Vorschau der Wiederherstellung…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>Sicherungsübersicht</translation>

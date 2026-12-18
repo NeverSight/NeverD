@@ -3299,6 +3299,30 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>복원 완료: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>복원된 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>복원 완료</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>복원에 실패했습니다. 권한과 백업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>충돌 또는 파일 변경으로 건너뛰었습니다.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>복원 가능: %1 · 변경 불필요: %2 · 건너뜀: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>선택한 클라이언트가 이미 이 한도를 사용하고 있습니다.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>복원 미리 보기…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>백업 개요</translation>

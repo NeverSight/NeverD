@@ -3299,6 +3299,30 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Restart the restored clients.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Restored</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Restore failed. Check permissions and backups.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Skipped: conflict or changed file.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Ready: %1 · Unchanged: %2 · Skipped: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>The selected clients already use this limit.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Preview restore…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>Backup overview</translation>

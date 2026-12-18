@@ -3299,6 +3299,30 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>تمت الاستعادة: %1 · بلا تغيير: %2 · تم التخطي: %3 · فشل: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>أعد تشغيل العملاء الذين استُعيدت إعداداتهم.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>تمت الاستعادة</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>تعذرت الاستعادة. تحقق من الأذونات والنسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>تم التخطي بسبب تعارض أو تغيير في الملف.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>جاهز: %1 · بلا تغيير: %2 · تم التخطي: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>تستخدم البرامج المحددة هذا الحد بالفعل.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>معاينة الاستعادة…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>نظرة عامة على النسخ</translation>

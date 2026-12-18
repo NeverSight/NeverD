@@ -74,6 +74,8 @@ Ouvrez **Connecter des clients externes → Vue des sauvegardes**. Chaque enregi
 
 Choisissez les clients ou **Tout sélectionner**. **Fixer la limite…** permet de choisir de 1 à 50 versions avant même la première sauvegarde. **Effacer les anciennes sauvegardes…** ne conserve que la plus récente par client sans changer les limites. Vérifiez les nombres à garder et à supprimer ainsi que l’espace libéré estimé. Annuler n’écrit rien. **Appliquer** vérifie à nouveau la sélection. Si l’historique a changé, actualisez l’aperçu. La suppression est définitive et ne modifie pas les paramètres des clients.
 
+**Restaurer plusieurs clients.** Cochez les clients et choisissez une version pour chacun (la plus récente par défaut). **Aperçu de la restauration…** regroupe les modifications de `neverd`. Les clients sans sauvegarde sont exclus. Cliquez sur **Annuler** pour modifier votre sélection. **Restaurer** vérifie à nouveau chaque client et ignore les conflits, les entrées déjà conformes et les fichiers ou sauvegardes modifiés depuis l’aperçu, sans bloquer les autres clients. Une version **Avant restauration** est enregistrée avant chaque écriture. Les modifications ultérieures des autres réglages sont conservées. Vérifiez le résultat et redémarrez uniquement les clients restaurés.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.

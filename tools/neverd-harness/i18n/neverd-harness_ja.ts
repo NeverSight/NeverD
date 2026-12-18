@@ -3299,6 +3299,30 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>復元済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>復元したクライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>復元済み</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>復元できませんでした。アクセス権とバックアップを確認してください。</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>競合またはファイルの変更があるためスキップしました。</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>復元可能: %1 · 変更不要: %2 · スキップ: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>選択したクライアントには既にこの上限が設定されています。</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>復元をプレビュー…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>バックアップ一覧</translation>

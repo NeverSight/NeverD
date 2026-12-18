@@ -942,6 +942,87 @@ def check_overview(cli, root):
         assert not agents["opencode"].exists() and alternate.read_bytes() == b"{}"
 
 
+def check_batch_restore(cli, root):
+    root.mkdir()
+    home = root / "Harness"
+    with workspace(cli, home, client_env(root)) as manage:
+        def overview():
+            return {row["id"]: row for row in manage("backup-overview")["clients"]}
+
+        names = ("codex", "cursor", "opencode", "omp", "gemini", "claude-code")
+        paths = {r["id"]: Path(r["path"]) for r in manage("clients")["clients"] if r["id"] in names}
+        for name, path in paths.items():
+            assert path.is_relative_to(root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'# private-setting\r\n' if name == "codex" else
+                             b'{"pref":"private-setting","n":1.100}\r\n')
+            for action in ("connect", "disconnect", "connect"):
+                assert manage(action, name)["registration"] in ("added", "removed")
+        assert manage("disconnect", "claude-code")["registration"] == "removed"
+        # Both the JSON and TOML client have new unrelated settings.
+        later = b'{"pref":"new","mcpServers":{"personal":{"command":"keep"}},"n":1.100}\r\n'
+        paths["claude-code"].write_bytes(later)
+        paths["codex"].write_bytes(paths["codex"].read_bytes() + b'[mcp_servers.personal]\r\ncommand="keep"\r\n')
+        safe_cursor = paths["cursor"].read_bytes()
+        paths["cursor"].write_bytes(b'{"mcpServers":{"neverd":{"command":"mine"}}}')
+
+        rows = overview()
+
+        def choose(name, index):
+            row = rows[name]
+            assert row["path"] == paths[name].as_posix()
+            return [name, row["path"], row["versions"][index]["id"]]
+
+        picks = (choose("codex", 2) + choose("cursor", 0) + choose("opencode", 0) +
+                 choose("omp", 1) + choose("gemini", 2) + choose("claude-code", 2))
+        for invalid in ([], picks[:-1], picks + picks[:3], ["unknown", *picks[1:]],
+                        ["codex", "relative", *picks[2:]]):
+            assert manage("preview-backups", "restore", *invalid)["registration"] == "batch-blocked"
+        original = {name: path.read_bytes() for name, path in paths.items()}
+        plan = manage("preview-backups", "restore", *picks)
+        assert plan["changes"] == 4 and plan["skipped"] == plan["unchanged"] == 1
+        review = {item["id"]: item for item in plan["clients"]}
+        assert review["codex"]["diff"].startswith("- ") and review["claude-code"]["diff"].startswith("+ ")
+        assert "diff" not in review["cursor"] and "diff" not in review["omp"]
+        assert not any(word in json.dumps(plan) for word in
+                       ("private-setting", "personal", "mine", "NEVERD_HARNESS_REGISTRATION"))
+        confirm = ["apply-backups", "restore", plan["revision"], *plan["decisions"]]
+        assert manage(*confirm[:-1])["registration"] == "batch-blocked"
+        changed = confirm.copy()
+        changed[5] = rows["codex"]["versions"][0]["id"]
+        assert manage(*changed)["registration"] == "batch-blocked"
+        assert overview() == rows and all(paths[n].read_bytes() == original[n] for n in names)
+        # A previewed conflict must not become eligible even if now resolved.
+        # Changes to a live file or the selected history only skip that client.
+        paths["cursor"].write_bytes(safe_cursor)
+        stale = original["opencode"].replace(b"private-setting", b"later")
+        paths["opencode"].write_bytes(stale)
+        args = choose("gemini", 2)
+        history = manage("history", *args[:2])
+        assert manage("delete-backup", *args, history["revision"])["registration"] == "history-updated"
+        gemini = overview()["gemini"]
+        result = manage(*confirm)
+        assert result["updated"] == 2 and result["skipped"] == 3
+        assert result["unchanged"] == 1 and result["failed"] == 0
+        assert paths["cursor"].read_bytes() == safe_cursor and paths["opencode"].read_bytes() == stale
+        assert paths["gemini"].read_bytes() == original["gemini"]
+        assert paths["codex"].read_bytes() == b'# private-setting\r\n[mcp_servers.personal]\r\ncommand="keep"\r\n'
+        assert manage("status", "claude-code")["registration"] == "connected"
+        assert b'"personal":{"command":"keep"}' in paths["claude-code"].read_bytes()
+        assert b'"n":1.100' in paths["claude-code"].read_bytes()
+        after = overview()
+        assert after["gemini"] == gemini
+        for name in ("cursor", "opencode", "omp"):
+            assert after[name] == rows[name]
+        for name in ("codex", "claude-code"):
+            assert after[name]["versions"][0]["restore"]
+            assert after[name]["versions"][1:] == rows[name]["versions"]
+        assert manage(*confirm)["updated"] == 0 and overview() == after
+        for name in ("codex", "claude-code"):
+            assert manage(*undo(manage, name))["registration"] == "restored"
+            assert paths[name].read_bytes() == original[name]
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1157,6 +1238,7 @@ if __name__ == "__main__":
         check_history(sys.argv[1], Path(directory).resolve() / "history")
         check_retention(sys.argv[1], Path(directory).resolve() / "retention")
         check_overview(sys.argv[1], Path(directory).resolve() / "overview")
+        check_batch_restore(sys.argv[1], Path(directory).resolve() / "batch-restore")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

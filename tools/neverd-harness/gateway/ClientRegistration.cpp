@@ -22,9 +22,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
 #include <QMap>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 #include <algorithm>
 #include <cstddef>
@@ -67,6 +70,13 @@ constexpr Client Clients[] = {
     {"windsurf", "Windsurf", Syntax::Command},
     {"claude-desktop", "Claude Desktop", Syntax::Command},
 };
+
+const Client *clientNamed(const QString &id) {
+  const auto *target =
+      std::find_if(std::begin(Clients), std::end(Clients),
+                   [&](const Client &item) { return id == item.Id; });
+  return target == std::end(Clients) ? nullptr : target;
+}
 
 QString userConfig(const Client &client) {
   const auto env = binmcp::SetupEnvironment::current();
@@ -542,6 +552,13 @@ struct ClientBackup {
     }
   }
 
+  QVariantList summaries() const {
+    QVariantList versions;
+    for (const auto &version : Versions)
+      versions.append(version.summary());
+    return versions;
+  }
+
   QString archivePath(const BackupVersion &version) const {
     return Path + ".history/" + version.Id + ".json";
   }
@@ -830,6 +847,89 @@ QString gatewayDiff(const Registration &entry, const Client &client) {
   const QString sign = entry.Action == "connect" ? "+ " : "- ";
   return sign + text.trimmed().replace("\n", "\n" + sign);
 }
+
+// Bind the exact list of reviewed decisions, including skips. The individual
+// restore revisions, not this batch checksum, validate the live files.
+QString restoreRevision(const QStringList &decisions) {
+  const QJsonDocument document(QJsonArray::fromStringList(decisions));
+  return QString::fromLatin1(
+      QCryptographicHash::hash(document.toJson(QJsonDocument::Compact),
+                               QCryptographicHash::Sha256)
+          .toHex());
+}
+
+QVariantMap restoreBackups(const QStringList &request, const QString &command,
+                           const QStringList &arguments, bool apply) {
+  const QVariantMap blocked{{"registration", "batch-blocked"}};
+  const int start = apply ? 3 : 2;
+  const int stride = apply ? 4 : 3;
+  if (request.size() <= start || (request.size() - start) % stride ||
+      (apply && request[2] != restoreRevision(request.mid(start))))
+    return blocked;
+  // Reject a malformed selection before writing any client. A conflict
+  // with a real profile, in contrast, affects only that row.
+  QSet<QString> seen;
+  for (qsizetype i = start; i < request.size(); i += stride) {
+    if (!clientNamed(request[i]) || seen.contains(request[i]) ||
+        !QDir::isAbsolutePath(request[i + 1]) || request[i + 2].isEmpty())
+      return blocked;
+    seen.insert(request[i]);
+  }
+
+  QStringList decisions;
+  QVariantList rows;
+  int changes = 0, skipped = 0, unchanged = 0, failed = 0;
+  for (qsizetype i = start; i < request.size(); i += stride) {
+    const auto &id = request[i];
+    const auto &path = request[i + 1];
+    const auto &version = request[i + 2];
+    const QString decision = apply ? request[i + 3] : QString{};
+    QVariantMap row;
+    if (apply && (decision == "skip" || decision == "unchanged")) {
+      // Never act on an entry that became eligible after the preview.
+      row.insert("registration", decision);
+    } else {
+      row = manageGatewayClient(apply ? "restore" : "preview", id, command,
+                                arguments, nullptr, path, version, decision);
+    }
+    const auto status = row.value("registration").toString();
+    if (!apply) {
+      decisions << id << path << version
+                << (status == "preview"     ? row.take("revision").toString()
+                    : status == "unchanged" ? "unchanged"
+                                            : "skip");
+    }
+    if (status == "preview" || status == "restored" ||
+        status == "history-retained")
+      ++changes;
+    else if (status == "unchanged")
+      ++unchanged;
+    else if (status == "unavailable" || status == "backup-failed")
+      ++failed;
+    else
+      ++skipped;
+    row.insert("id", id);
+    row.insert("versionId", version);
+    row.insert("path", path);
+    row.insert("title", clientNamed(id)->Title);
+    rows.append(row);
+  }
+  QVariantMap result{{"clients", rows},
+                     {"restore", true},
+                     {"unchanged", unchanged},
+                     {"skipped", skipped},
+                     {"failed", failed}};
+  if (apply) {
+    result.insert("registration", "batch-applied");
+    result.insert("updated", changes);
+  } else {
+    result.insert("registration", "batch-preview");
+    result.insert("changes", changes);
+    result.insert("decisions", decisions);
+    result.insert("revision", restoreRevision(decisions));
+  }
+  return result;
+}
 } // namespace
 
 QByteArray desktopRegistration() {
@@ -858,10 +958,8 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
                                 const QString &expectedPath,
                                 const QString &selection,
                                 const QString &revision) {
-  const auto *target =
-      std::find_if(std::begin(Clients), std::end(Clients),
-                   [&](const Client &item) { return client == item.Id; });
-  if (target == std::end(Clients))
+  const auto *target = clientNamed(client);
+  if (!target)
     return {{"error", "Unsupported gateway client."}};
   QString path;
   auto result = [&](const QString &status) {
@@ -885,10 +983,7 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     if (action == "history") {
       if (!backup.load())
         return result("restore-blocked");
-      QVariantList versions;
-      for (const auto &version : backup.Versions)
-        versions.append(version.summary());
-      return {{"versions", versions},
+      return {{"versions", backup.summaries()},
               {"retention", backup.Retention},
               {"maxRetention", kMaxClientBackupVersions},
               {"revision", QString::fromStdString(backup.Digest)}};
@@ -991,6 +1086,8 @@ QVariantMap gatewayBackups(const QStringList &request, const QString &command,
   const bool overview = request.first() == "backup-overview";
   const bool apply = request.first() == "apply-backups";
   const auto choice = request.value(1);
+  if (!overview && choice == "restore")
+    return restoreBackups(request, command, arguments, apply);
   const bool clear = choice == "clear-old";
   const QVariantMap blocked{{"registration", "batch-blocked"}};
   QMap<QString, QString> selected;
@@ -1052,7 +1149,10 @@ QVariantMap gatewayBackups(const QStringList &request, const QString &command,
                backup.Versions.isEmpty() ? 0 : backup.Versions.first().Created);
     count += backup.Versions.size();
     bytes += *size;
-    if (!overview) {
+    if (overview) {
+      row.insert("path", path);
+      row.insert("versions", backup.summaries());
+    } else {
       if (selected.take(id) != QString::fromLatin1(stamp))
         return blocked;
       revision.addData(stamp);

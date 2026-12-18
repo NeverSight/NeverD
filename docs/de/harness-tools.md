@@ -74,6 +74,8 @@ Wählen Sie im **Sicherungsverlauf** unter **Sicherungen behalten** einen Wert v
 
 Wählen Sie Clients oder **Alle auswählen**. Mit **Grenze setzen…** legen Sie schon vor der ersten Sicherung 1–50 Versionen fest. **Alte Sicherungen löschen…** behält je Client nur die neueste, ohne die Grenze zu ändern. Prüfen Sie die verbleibenden und zu löschenden Mengen sowie den geschätzten Speichergewinn. Abbrechen schreibt nichts. **Änderungen anwenden** prüft die Auswahl erneut. Bei geändertem Verlauf aktualisieren Sie die Vorschau. Löschungen sind endgültig. Client-Einstellungen bleiben unverändert.
 
+**Mehrere Clients wiederherstellen.** Markieren Sie die Clients und wählen Sie je eine Version (standardmäßig die neueste). **Vorschau der Wiederherstellung…** zeigt alle Änderungen an `neverd` zusammen. Clients ohne Sicherung entfallen. Mit **Abbrechen** ändern Sie die Auswahl. **Wiederherstellen** prüft jeden Client erneut und überspringt Konflikte, bereits passende Einträge und seit der Vorschau geänderte Dateien oder Sicherungen. Die übrigen Clients werden unabhängig davon bearbeitet. Vor jedem Schreiben wird eine Version **Vor Wiederherstellung** gesichert. Spätere Änderungen an anderen Einstellungen bleiben erhalten. Prüfen Sie das Ergebnis und starten Sie nur die wiederhergestellten Clients neu.
+
 ### Verbindung testen
 
 Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.

@@ -72,6 +72,8 @@ Open **Connect external clients → Backup overview**. For each current registra
 
 Select clients or **Select all**. **Set limit…** applies a limit of 1–50, even before the first backup. **Clear old backups…** keeps only the newest per selected client without changing limits. Review what each client will keep and lose and the estimated space freed. **Cancel** writes nothing. **Apply changes** rechecks the selection before writing. If a history changed, refresh and preview again. Deletions are permanent; client settings stay untouched.
 
+**Restore several clients.** Select clients and choose a version for each (newest by default). **Preview restore…** shows their `neverd` changes together. Clients without backups are omitted. Cancel to revise your choices. **Restore** rechecks each client and skips conflicts, matches and files or backups changed since preview. Other clients can still be restored. Each write saves a **Before restore** version and preserves later changes to other settings. Check the results and restart only the restored clients.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

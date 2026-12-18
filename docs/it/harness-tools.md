@@ -74,6 +74,8 @@ Apri **Collega client esterni → Panoramica backup**. Per ogni registrazione co
 
 Scegli i client o **Seleziona tutto**. **Imposta limite…** permette di scegliere da 1 a 50 versioni anche prima del primo backup. **Rimuovi vecchi backup…** conserva solo il più recente per client senza cambiare i limiti. Verifica quanti backup verranno conservati ed eliminati e lo spazio che si prevede di liberare. Annullare non scrive nulla. **Applica modifiche** ricontrolla la selezione. Se la cronologia è cambiata, aggiorna l’anteprima. L’eliminazione è definitiva e non modifica le impostazioni dei client.
 
+**Ripristinare più client.** Seleziona i client e scegli una versione per ciascuno (per impostazione predefinita, la più recente). **Anteprima ripristino…** mostra insieme le modifiche a `neverd`. I client senza backup sono esclusi. Usa **Annulla** per rivedere le scelte. **Ripristina** ricontrolla ciascun client e salta i conflitti, le voci già corrispondenti e i file o backup modificati dopo l’anteprima, senza bloccare gli altri client. Prima di ogni scrittura viene salvata una versione **Prima del ripristino**. Le modifiche successive alle altre impostazioni restano intatte. Controlla il risultato e riavvia solo i client ripristinati.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.

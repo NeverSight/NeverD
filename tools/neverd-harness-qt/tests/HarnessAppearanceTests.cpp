@@ -3532,6 +3532,51 @@ ApplicationWindow {
     QVERIFY(totals && !totals->property("text").toString().isEmpty());
     auto *clear = visibleItem(window->contentItem(), "previewCleanup");
     QVERIFY(clear && !clear->isEnabled());
+    // A protected client stays in the preview but never participates in
+    // the write. Choose a different snapshot for Claude and cancel once.
+    auto *previewRestore = visibleItem(window->contentItem(), "previewRestore");
+    QVERIFY(previewRestore && !previewRestore->isEnabled());
+    for (const auto &action :
+         QStringList{"disconnect", "connect", "disconnect"})
+      workspace.manageTools({action, "claude-code"});
+    click("refreshBackupOverview");
+    click("selectBackup-codex");
+    click("selectBackup-claude-code");
+    QVERIFY(previewRestore->isEnabled());
+    auto *choice =
+        visibleItem(window->contentItem(), "restoreVersion-claude-code");
+    QVERIFY(choice);
+    QCOMPARE(choice->property("count").toInt(), 3);
+    choice->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(choice->property("currentIndex").toInt(), 1);
+    click("previewRestore");
+    auto *apply = visibleItem(window->contentItem(), "confirmBackupBatch");
+    QVERIFY(apply && !apply->isEnabled());
+    QVERIFY(visibleItem(window->contentItem(), "restoreStatus-codex"));
+    QVERIFY(!visibleItem(window->contentItem(), "batchDiff-codex"));
+    QVERIFY(!visibleItem(window->contentItem(), "batchDiff-claude-code"));
+    click("toolCenterBack");
+    choice = visibleItem(window->contentItem(), "restoreVersion-claude-code");
+    QVERIFY(choice);
+    QCOMPARE(choice->property("currentIndex").toInt(), 1);
+    choice->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(choice->property("currentIndex").toInt(), 2);
+    click("previewRestore");
+    QVERIFY(apply->isEnabled());
+    auto *addition =
+        visibleItem(window->contentItem(), "batchDiff-claude-code");
+    QVERIFY(addition && addition->property("text").toString().startsWith("+ "));
+    QCOMPARE(status("claude-code"), "missing");
+    click("confirmBackupBatch");
+    QCOMPARE(status("claude-code"), "connected");
+    QCOMPARE(status("codex"), "disabled");
+    QCOMPARE(history("codex", config), initial);
+    QVERIFY(visibleItem(window->contentItem(), "restoreStatus-codex"));
+    QVERIFY(visibleItem(window->contentItem(), "restoreStatus-claude-code"));
+    QVERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
+    QVERIFY(!previewRestore->isEnabled());
     click("selectAllBackups");
     QVERIFY(clear->isEnabled());
     click("previewCleanup");

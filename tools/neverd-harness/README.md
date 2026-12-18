@@ -1151,8 +1151,9 @@ client without changing limits). The preview shows counts to keep and
 delete, limits and estimated space freed, including changes in index size.
 Cancel to leave everything as it was. The workspace messages are:
 
-- `["backup-overview"]` returns counts, bytes, latest timestamps, limits
-  and opaque row revisions bound to the resolved registrations.
+- `["backup-overview"]` returns counts, bytes, latest timestamps, limits,
+  resolved client paths, the same version summaries as `history` and opaque
+  row revisions bound to the resolved registrations.
 - `["preview-backups", choice, id, rowRevision, ...]` takes a decimal
   limit or `clear-old` and one or more unique client/revision pairs.
 - `["apply-backups", choice, previewRevision, id, rowRevision, ...]`
@@ -1160,6 +1161,24 @@ Cancel to leave everything as it was. The workspace messages are:
   selection or invalid deletion candidate blocks the batch. If a later
   write fails, earlier updates remain: the window reports how many finished
   and refreshes the list. Each index is replaced atomically, not the batch.
+
+**Batch restore.** Select clients and choose a version for each (newest by
+default). **Preview restore…** shows the selected versions, paths and
+gateway-only diffs together. Clients without snapshots are omitted. Cancel
+to revise the choices, or choose **Restore** and restart the clients marked
+as restored. Each write saves a **Before restore** version under that
+client's retention policy. It does not replace unrelated settings.
+
+- `["preview-backups", "restore", id, path, versionId, ...]` runs the
+  single-client preview for each distinct client. The reply includes a
+  batch revision and a flat `decisions` list: each triple followed by its
+  single-client revision, `unchanged` or `skip`.
+- `["apply-backups", "restore", revision, ...decisions]` requires the
+  reviewed list intact. Unlike cleanup, restore rechecks each ready row
+  independently under its client lock. A conflict, changed file or stale
+  version skips that row, not the rest. Skipped and unchanged rows are
+  never promoted to writes. The reply reports each outcome and counts
+  restored, unchanged, skipped and failed clients.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends

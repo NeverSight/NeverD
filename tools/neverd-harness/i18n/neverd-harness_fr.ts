@@ -3299,6 +3299,30 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Restaurés : %1 · Inchangés : %2 · Ignorés : %3 · Échecs : %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Redémarrez les clients restaurés.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Restauré</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Échec de la restauration. Vérifiez les autorisations et les sauvegardes.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Ignoré : conflit ou fichier modifié.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Prêts : %1 · Inchangés : %2 · Ignorés : %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>Les clients sélectionnés utilisent déjà cette limite.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Aperçu de la restauration…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>Vue des sauvegardes</translation>

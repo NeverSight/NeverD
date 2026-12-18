@@ -74,6 +74,8 @@ Abre **Conectar clientes externos → Resumen de copias**. Cada registro actual 
 
 Elige clientes o **Seleccionar todo**. **Fijar límite…** permite elegir de 1 a 50 copias incluso antes de la primera. **Borrar copias antiguas…** conserva solo la última de cada cliente sin modificar los límites. Revisa cuántas se conservarán y eliminarán y el espacio estimado que se liberará. Cancelar no escribe nada. **Aplicar cambios** vuelve a comprobar la selección. Si cambió el historial, actualiza y revisa de nuevo. La eliminación es irreversible y no modifica la configuración de los clientes.
 
+**Restaurar varios clientes.** Selecciona los clientes y elige una versión para cada uno (por defecto, la más reciente). **Vista previa de restauración…** reúne los cambios de `neverd`. Se excluyen los clientes sin copias. Pulsa **Cancelar** para ajustar la selección. **Restaurar** vuelve a comprobar cada cliente y omite los conflictos, las coincidencias y los archivos o copias modificados desde la vista previa, sin detener a los demás. Antes de cada escritura se guarda una versión **Antes de restaurar**. Se conservan los cambios posteriores en otros ajustes. Revisa el resultado y reinicia solo los clientes restaurados.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

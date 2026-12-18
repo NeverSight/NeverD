@@ -3299,6 +3299,30 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Ripristinati: %1 · Invariati: %2 · Ignorati: %3 · Errori: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Riavvia i client ripristinati.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Ripristinato</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Ripristino non riuscito. Controlla i permessi e i backup.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Ignorato: conflitto o file modificato.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Pronti: %1 · Invariati: %2 · Ignorati: %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>I client selezionati usano già questo limite.</translation>
     </message>
@@ -3349,6 +3373,10 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Anteprima ripristino…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>Panoramica backup</translation>

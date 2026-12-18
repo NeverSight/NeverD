@@ -3299,6 +3299,30 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>已還原 %1 · 無需變更 %2 · 已略過 %3 · 失敗 %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>請重新啟動已還原的用戶端。</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>已還原</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>還原失敗。請檢查檔案權限和備份。</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>已略過：有衝突或檔案已變更。</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>可還原 %1 · 無需變更 %2 · 已略過 %3</translation>
+    </message>
+    <message>
         <source>The selected clients already use this limit.</source>
         <translation>所選用戶端已使用此保留上限。</translation>
     </message>
@@ -3349,6 +3373,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>預覽還原…</translation>
+    </message>
     <message>
         <source>Backup overview</source>
         <translation>備份總覽</translation>
