@@ -25,6 +25,8 @@ Linux プロファイルはイメージの命令セットに対応する checked
 
 CLI は JSON report を一つ出力します。exit code は guest status が 0 なら 0、その他なら 2、未完了（fault/limit 含む）なら 3、setup/API error なら 1 です。実際の guest status は `exit_status` にあります。追加 C entry [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は session、空でない input path、明示 profile、任意の options JSON を受け取ります。結果を `neverd_free_string` で解放します。NULL は setup error で、`neverd_last_error` に詳細があります。guest fault や resource stop も report を返します。session の分析用ロード済み image は不要で、変更もしません。
 
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は、ELF ファイルを読み込みも実行もせずに、その Linux 動的リンクが求めるものを報告します。アーキテクチャ、`PT_INTERP` のパス（なければ null）、ファイル順の `DT_NEEDED` 名です。呼び出し側はそれらの名前を自分の方針で解決し、`linux_files` でファイルを渡します。エンジンは他のファイルを読みません。interpreter は名前をバイト単位で開くため、有効な UTF-8 でない名前は失敗します。Python では `Session.elf_dependencies` です。
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

@@ -25,4 +25,6 @@ NEVERD_INTERPRETER_VALUE(ProgramBaseStatus, 82)
 NEVERD_INTERPRETER_TEXT(InterpreterPath, "/fixture/interpreter")
 NEVERD_INTERPRETER_TEXT(InterpreterPrefix, "interpreter 0x")
 NEVERD_INTERPRETER_TEXT(ProgramLine, "program\n")
+// The stub library the dynamic-needed program is linked against.
+NEVERD_INTERPRETER_TEXT(NeededLibrary, "libfixture.so.1")
 #endif

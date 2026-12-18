@@ -8346,7 +8346,7 @@
         "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. pread64 is modeled, and ptrace(PTRACE_TRACEME) succeeds once and then returns EPERM, as for a program not started under a debugger; a traced task's later signal stop, which waits for an unmodeled tracer, stops instead. Guest CPUID reads the checked user processor, named for the vendor whose branch model the instance measured; x64 AT_HWCAP matches its leaf 1.",
         "Sessions own CPU hooks and exactly-once service/fault consumption; cooperative instruction quanta share an absolute deadline and instruction/event budget without resetting credit. This does not implement parallel SMP or a hard native cancellation bound.",
         "For matching native-capable contracts, auto prefers KVM on Linux, WHP on Windows and HVF on macOS with the native host ISA. Cross-ISA execution uses Unicorn, and so does a host that cannot provide its hypervisor, with the reason in backend_selection_reason; an explicitly named backend never falls back. Runtime capability and availability remain distinct from workload compatibility. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
-        "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. Linux signals, threads and file systems beyond the declared catalogue remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
+        "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. neverd_elf_dependencies_json reports an ELF file's architecture, PT_INTERP path and DT_NEEDED names without loading or running it, so a caller can supply those files through linux_files. Linux signals, threads and file systems beyond the declared catalogue remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
         "Anonymous mappings admit private anonymous pages and NONE/R/RW/RX/RWX permissions. Linux owns placement and raw brk policy; AddressSpace provides authoritative non-owning mapping snapshots. Partial unmap retires per-page owners after projection/view pins are released; mprotect preserves changed prefixes before a hole error. MAP_FIXED follows Linux's error order and replaces only after every check, counting the replaced pages against the budget and keeping them when refused; a failed allocation of the new pages afterwards leaves the range unmapped. Private mappings of catalogue files copy bytes up to the end of the file and zeros to the end of its page, and leave pages wholly past it inaccessible where Linux raises SIGBUS. Shared ordinary file and anonymous mappings, mappings of sockets and undeclared streams, execute-only/write-only policy and additional flags remain unsupported. Original x64/ARM64 fixtures exercise real memory services; rewritten executable memory is additionally checked on x64.",
         "Validated PT_TLS templates permit freestanding static local-exec TLS programs. Guest startup allocates and initializes each TLS block and installs the thread pointer, as on Linux. The model does not guess a libc-specific TCB or DTV. arch_prctl rejects kernel-range bases with guest EPERM and bad get destinations with EFAULT; unimplemented operations stop explicitly. Compiler-emitted initialized and zero TLS is checked across block switches and process quanta.",
         "`windows-pe64-v1` supports bounded Windows x64/ARM64 console processes with PEB/TEB, static and dynamic TLS, `DllMain`, named Win32 APIs and explicit acyclic DLL graphs. Guest modules support named/ordinal code and data imports, DIR64 rebasing, forwarded exports and actual loader-list identities. `LoadLibraryA` / `LoadLibraryW`, `FreeLibrary` and `GetProcAddress` use the configured module catalogue. CRT/GUI, user SEH, threads and general Windows application compatibility remain unfinished; native ARM64 KVM/WHP evidence is still pending. `WindowsProcessLoader` loads ASCII DLL basenames from `windows.modules` and owns explicit references, shared dependencies and startup retention. Repeated forwarded queries do not acquire extra references. Catalogue slots carry a new resident generation on reload. TLS and `DllMain` execute on the same CPU below suspended API frames; restoring registers preserves guest writes and uses the live return slot. Dynamic attach/detach reserved pointers are zero. Failed runtime attach returns error 1114 after cleanup, retaining successful independent nested loads. Unload releases image mappings and TLS; reload restores original image contents. Loader-list or TLS-pointer changes outside the model fail explicitly. File, image and metadata work credits remain cumulative across failures and reloads. API providers have no fabricated DLL handles. Filesystem search, non-ASCII paths, `LoadLibraryEx` flags, cyclic imports and reentrant transitions of an already initializing or unloading module remain unsupported."
@@ -8624,14 +8624,27 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDProcessPublicTests",
+          "source": "unittests/emulation/ProcessPublicTests.cpp",
+          "filter": "ProcessDependencies.ReportTheInterpreterAndNeededNamesOfAnELFFile",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
-          "neverd_emulate_process_json"
+          "neverd_emulate_process_json",
+          "neverd_elf_dependencies_json"
         ],
         "python": [
-          "Session.emulate_process"
+          "Session.emulate_process",
+          "Session.elf_dependencies"
         ],
         "cli": [
           "neverd emulate",
@@ -8639,7 +8652,8 @@
           "neverd emulate --options"
         ],
         "json": [
-          "neverd_emulate_process_json"
+          "neverd_emulate_process_json",
+          "neverd_elf_dependencies_json"
         ]
       }
     },

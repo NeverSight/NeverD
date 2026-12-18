@@ -48,6 +48,16 @@ NEVERD_API const char *neverd_emulate_process_json(neverd_session_t Sess,
                                                    const char *Path,
                                                    const char *Profile,
                                                    const char *OptionsJSON);
+
+/// Report what Linux dynamic linking of the ELF file at Path asks for,
+/// without loading it into the session or running it, so a caller can supply
+/// those files through linux_files: the owned JSON object
+/// {"architecture": name, "interpreter": PT_INTERP path or null,
+/// "needed": [DT_NEEDED names in file order]}. The engine reads no other
+/// file. Names that are not valid UTF-8 fail. Release with
+/// neverd_free_string(); NULL means failure, with neverd_last_error(Sess).
+NEVERD_API const char *neverd_elf_dependencies_json(neverd_session_t Sess,
+                                                    const char *Path);
 #ifdef __cplusplus
 }
 #endif

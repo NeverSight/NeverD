@@ -58,6 +58,14 @@ Free its result with `neverd_free_string`. A null result is a setup failure;
 read `neverd_last_error`. A guest fault or resource stop returns a report. The
 session's loaded analysis image is neither required nor changed.
 
+[`neverd_elf_dependencies_json`](../include/neverd/sdk/NeverDCAPIProcess.h)
+reports what Linux dynamic linking of an ELF file asks for, without loading or
+running it: its architecture, its `PT_INTERP` path or null, and its `DT_NEEDED`
+names in file order. A caller resolves those names on its own terms and supplies
+the files through `linux_files`; the engine reads no other file. Names that are
+not valid UTF-8 fail, since the interpreter opens them byte for byte. Python
+exposes it as `Session.elf_dependencies`.
+
 Python exposes the same native validation:
 
 ```python

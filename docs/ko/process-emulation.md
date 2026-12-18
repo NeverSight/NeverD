@@ -25,6 +25,8 @@ Linux 프로필은 이미지의 명령어 집합에 맞는 checked user 계약�
 
 CLI는 JSON 보고서 하나를 출력합니다. 게스트 상태 0은 종료 코드 0, 다른 상태는 2, 불완전 실행(오류/한도 포함)은 3, 잘못된 설정/API는 1입니다. 실제 게스트 상태는 `exit_status`에 있습니다. 추가 C 진입점 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h)은 session, 비어 있지 않은 입력 경로, 명시 프로필, 선택적 옵션 JSON을 받습니다. 결과는 `neverd_free_string`으로 해제합니다. NULL은 설정 실패이며 `neverd_last_error`에 원인이 있습니다. 게스트 fault나 자원 중지도 보고서를 반환합니다. session의 분석용 로드 이미지는 필요하지 않고 변경되지 않습니다.
 
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h)은 ELF 파일을 로드하거나 실행하지 않고 그 Linux 동적 링크가 요구하는 것을 보고합니다. 아키텍처, `PT_INTERP` 경로(없으면 null), 파일 순서의 `DT_NEEDED` 이름입니다. 호출자는 이 이름들을 자신의 기준으로 해석하고 `linux_files`로 파일을 제공하며, 엔진은 다른 파일을 읽지 않습니다. interpreter가 이름을 바이트 그대로 열기 때문에 유효한 UTF-8이 아닌 이름은 실패합니다. Python에서는 `Session.elf_dependencies`입니다.
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

@@ -27,6 +27,8 @@ Linux 配置运行与映像指令集对应的受检用户契约；`execution_con
 
 CLI 输出一份 JSON 报告。来宾退出状态为 0 时 CLI 返回 0，其他来宾状态返回 2，执行不完整（包括故障和资源限制）返回 3，设置/API 错误返回 1。实际来宾状态位于 `exit_status`。新增 C 入口 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 接收 session、非空输入路径、明确配置和可选 options JSON。使用 `neverd_free_string` 释放结果；NULL 表示设置失败，可通过 `neverd_last_error` 查询。来宾故障或资源停止会返回报告。session 中已加载的分析映像既非必需，也不会被修改。
 
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 在不加载、不运行的情况下报告 ELF 文件的 Linux 动态链接需要什么：架构、`PT_INTERP` 路径（没有则为 null）以及按文件顺序排列的 `DT_NEEDED` 名称。调用方按自己的规则解析这些名称，再通过 `linux_files` 提供文件；引擎不读取其他任何文件。名称不是合法 UTF-8 时会失败，因为 interpreter 会逐字节打开它们。Python 中对应 `Session.elf_dependencies`。
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

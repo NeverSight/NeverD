@@ -25,6 +25,8 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
 
 يصدر CLI تقرير JSON واحداً: رمز الخروج 0 لحالة ضيف صفر، و2 لحالة أخرى، و3 لتنفيذ غير مكتمل (بما فيه الأعطال والحدود)، و1 لإعداد/API غير صالح. حالة الضيف الفعلية في `exit_status`. نقطة C المضافة هي [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h)؛ تتطلب جلسة ومساراً غير فارغ وملفاً صريحاً وخيارات اختيارية. حرر النتيجة عبر `neverd_free_string`؛ النتيجة NULL تعني فشل الإعداد ويشرحها `neverd_last_error`. عطل الضيف أو توقف الموارد يعيدان تقريراً، ولا تتطلب صورة التحليل المحملة في الجلسة ولا تتغير.
 
+يبلّغ [`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) بما يطلبه الربط الديناميكي في Linux لملف ELF دون تحميله أو تشغيله: معماريته، ومسار `PT_INTERP` أو null، وأسماء `DT_NEEDED` بترتيب الملف. ويحلّ المستدعي هذه الأسماء وفق قواعده ثم يقدّم الملفات عبر `linux_files`؛ ولا يقرأ المحرك أي ملف آخر. وتفشل الأسماء التي ليست UTF-8 صالحًا لأن المفسّر يفتحها بايتًا بايتًا. وفي Python يتاح باسم `Session.elf_dependencies`.
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

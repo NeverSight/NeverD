@@ -686,6 +686,27 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(NeverDError, "unsupported guest profile"):
             session.emulate_process("guest.elf", "unknown")
 
+    def test_elf_dependencies_forward_the_path_and_decode_the_report(self) -> None:
+        from neverd_plugin import NeverDError, Session
+
+        host = mock.Mock()
+        host.owned_string.return_value = (
+            '{"architecture":"x86_64","interpreter":null,"needed":["libc.so.6"]}'
+        )
+        session = Session(object(), _native=_FakeNativeBridge(), _host=host)
+        self.assertEqual(
+            session.elf_dependencies("guest.elf"),
+            {"architecture": "x86_64", "interpreter": None, "needed": ["libc.so.6"]},
+        )
+        self.assertEqual(host.owned_string.call_args.args[0], "neverd_elf_dependencies_json")
+        self.assertEqual(host.owned_string.call_args.args[2:], (b"guest.elf",))
+        for invalid in ("", "bad\0value", "bad\ud800value"):
+            with self.assertRaises(ValueError):
+                session.elf_dependencies(invalid)
+        host.owned_string.side_effect = [None, "reading ELF dependencies failed: no file"]
+        with self.assertRaisesRegex(NeverDError, "no file"):
+            session.elf_dependencies("missing.elf")
+
     def test_unpack_forwards_paths_and_returns_the_native_report(self) -> None:
         from neverd_plugin import NeverDError, Session
 

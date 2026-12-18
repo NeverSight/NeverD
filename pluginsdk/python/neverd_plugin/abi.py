@@ -2072,6 +2072,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_elf_dependencies_json",
+    "const char *",
+    ["neverd_session_t", "const char *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_unpack_json",
     "const char *",
     ["neverd_session_t", "const char *", "const char *", "const char *"],

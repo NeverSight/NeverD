@@ -56,11 +56,13 @@ foreach(_process_arch X64 AArch64)
     VERBATIM)
   list(APPEND _process_outputs "${_process_base}-pie.elf")
   # A freestanding interpreter, and a program naming it as PT_INTERP, linked
-  # both position-independent and fixed. The path is the one
+  # both position-independent and fixed, and once more needing a stub
+  # library. The path and the library name are the ones
   # LinuxInterpreterCases.def names.
   add_custom_command(OUTPUT "${_process_base}-interpreter.elf"
       "${_process_base}-interpreter.o" "${_process_base}-dynamic.elf"
       "${_process_base}-dynamic-exec.elf" "${_process_base}-dynamic.o"
+      "${_process_base}-needed.so" "${_process_base}-dynamic-needed.elf"
     COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"
       -std=c11 -ffreestanding -fno-builtin -fno-stack-protector
       -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
@@ -84,11 +86,19 @@ foreach(_process_arch X64 AArch64)
       -e _start -z max-page-size=4096 --build-id=none
       "${_process_base}-dynamic.o" "${_process_base}-entry.o"
       -o "${_process_base}-dynamic-exec.elf"
+    COMMAND "${NEVERD_PROCESS_LLD}" -shared -soname libfixture.so.1
+      --build-id=none "${_process_base}-interpreter.o"
+      -o "${_process_base}-needed.so"
+    COMMAND "${NEVERD_PROCESS_LLD}" -pie --dynamic-linker=/fixture/interpreter
+      -e _start -z max-page-size=4096 --build-id=none
+      "${_process_base}-dynamic.o" "${_process_base}-entry.o"
+      "${_process_base}-needed.so" -o "${_process_base}-dynamic-needed.elf"
     DEPENDS "${_process_base}.elf" fixtures/linux_interpreter.c
       fixtures/linux_dynamic.c fixtures/LinuxInterpreterCases.def
     VERBATIM)
   list(APPEND _process_outputs "${_process_base}-interpreter.elf"
-    "${_process_base}-dynamic.elf" "${_process_base}-dynamic-exec.elf")
+    "${_process_base}-dynamic.elf" "${_process_base}-dynamic-exec.elf"
+    "${_process_base}-dynamic-needed.elf")
   add_custom_command(OUTPUT "${_process_base}-memory.elf" "${_process_base}-memory.o"
       "${_process_base}-memory-call.o"
     COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" "--target=${_process_target}"

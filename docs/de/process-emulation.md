@@ -25,6 +25,8 @@ Das Linux-Profil führt den Checked-User-Vertrag des Befehlssatzes des Images au
 
 Das CLI schreibt genau einen JSON-Bericht. Rückgabecode 0 bedeutet Gaststatus null, 2 einen anderen Gaststatus, 3 unvollständige Ausführung (einschließlich Fehlern und Limits) und 1 ungültige Einrichtung/API. Der tatsächliche Gaststatus steht in `exit_status`. Der additive C-Einstieg [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) erwartet Sitzung, nicht leeren Eingabepfad, explizites Profil und optionale JSON-Optionen. Ergebnis mit `neverd_free_string` freigeben; NULL bedeutet Setupfehler und `neverd_last_error` liefert Details. Gastfehler oder Ressourcenstopps ergeben trotzdem einen Bericht. Ein geladenes Analyse-Image wird weder benötigt noch verändert.
 
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) meldet, was das dynamische Linken einer ELF-Datei unter Linux verlangt, ohne sie zu laden oder auszuführen: ihre Architektur, ihren `PT_INTERP`-Pfad oder null und ihre `DT_NEEDED`-Namen in Dateireihenfolge. Ein Aufrufer löst diese Namen nach eigenen Regeln auf und liefert die Dateien über `linux_files`; die Engine liest keine andere Datei. Namen, die kein gültiges UTF-8 sind, schlagen fehl, da der Interpreter sie Byte für Byte öffnet. Python bietet es als `Session.elf_dependencies`.
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

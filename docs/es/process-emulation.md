@@ -25,6 +25,8 @@ El perfil Linux ejecuta el contrato checked user del conjunto de instrucciones d
 
 El CLI emite un único informe JSON. Código de salida 0: estado invitado cero; 2: otro estado; 3: ejecución incompleta (incluidos fallos y límites); 1: configuración/API inválida. El estado real aparece en `exit_status`. La entrada C aditiva [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) recibe una sesión, ruta no vacía, perfil explícito y JSON de opciones opcional. Libera el resultado con `neverd_free_string`; NULL indica error de configuración, descrito por `neverd_last_error`. Un fallo invitado o parada de recursos devuelve un informe. No requiere ni modifica la imagen de análisis de la sesión.
 
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) informa de lo que pide el enlace dinámico de Linux de un archivo ELF, sin cargarlo ni ejecutarlo: su arquitectura, su ruta `PT_INTERP` o null y sus nombres `DT_NEEDED` en el orden del archivo. Quien llama resuelve esos nombres según sus propias reglas y entrega los archivos mediante `linux_files`; el motor no lee ningún otro archivo. Los nombres que no son UTF-8 válido fallan, porque el intérprete los abre byte a byte. Python lo ofrece como `Session.elf_dependencies`.
+
 ```python
 report = session.emulate_process(
     "guest.elf", "linux-elf64-v1",

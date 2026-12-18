@@ -447,6 +447,9 @@ NEVERD_PROCESS_REPORT_FIELD(Contract, "execution_contract")
 NEVERD_PROCESS_REPORT_FIELD(Version, "schema_version")
 NEVERD_PROCESS_REPORT_FIELD(Profile, "profile")
 NEVERD_PROCESS_REPORT_FIELD(Architecture, "architecture")
+// An ELF file's dependency report: its PT_INTERP and DT_NEEDED names.
+NEVERD_PROCESS_REPORT_FIELD(Interpreter, "interpreter")
+NEVERD_PROCESS_REPORT_FIELD(Needed, "needed")
 NEVERD_PROCESS_REPORT_FIELD(SelectionReason, "backend_selection_reason")
 NEVERD_PROCESS_REPORT_FIELD(Stop, "stop_reason")
 NEVERD_PROCESS_REPORT_FIELD(ExitStatus, "exit_status")
@@ -546,6 +549,9 @@ NEVERD_PROCESS_REPORT_TEXT(
 NEVERD_PROCESS_REPORT_TEXT(SessionFailed,
                            "could not create process emulation session")
 NEVERD_PROCESS_REPORT_TEXT(InvalidReport, "invalid process emulation report")
+NEVERD_PROCESS_REPORT_TEXT(DependencyFailed, "reading ELF dependencies failed: ")
+NEVERD_PROCESS_REPORT_TEXT(DependencyNames,
+                           "ELF dependency names must be valid UTF-8")
 #endif
 #ifdef NEVERD_PROCESS_CLI_STRING
 NEVERD_PROCESS_CLI_STRING(Command, "emulate")
