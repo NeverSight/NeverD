@@ -3,7 +3,41 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
-## HighC Win32 application runs (2026-12-15)
+## HighC Win32 application runs (2026-12-18)
+
+[All 300 comparisons](https://github.com/gmh5225/test_mac_intel/actions/runs/50261897882)
+matched the original process status and complete transcript. The 12 applications
+contributed 457 generated function bodies. Test82 and Test90 use the original
+C++ fixtures from the public corpus. The harness also supplies the CRT, the
+output adapter and the PE registration data. This checks each application
+from its generated entry through all 90 test lines, including original skips.
+It does not rebuild the CRT or establish the behavior of uncalled routines.
+
+`feda7e23db` shares the filter return decision between HighIR and LLVM.
+A void parent's EAX can still carry the filter decision. Dropping a merged
+value left three undefined filter references in each of six optimized images.
+[Keeping all registration returns](https://github.com/gmh5225/test_mac_intel/actions/runs/50259770688)
+also passed the matrix but affected another 36 images. Use the exact filter
+owner instead. Keep the same proof budget when reusing the entry size for
+successive filters and keep the original order of captures and initializers.
+
+`c34424b281` preserves the inactive-level constant when used as data, the
+caller's nonvolatile registers on a handler continuation and the live parent
+level at the seven verified EH3 or EH4 captures. A void return from an
+outlined cleanup resumes the parent. A nested transfer leaving an enclosing
+cleanup may already have run that cleanup during unwind. A jump back inside
+its protected body needs no such guard. Keep the exceptional successor of
+the resume call under Clang. Marking that call noreturn lost Test23's handler.
+
+Across the 384-image Windows corpus, the optimized and raw sweeps each
+retained all 48 previously verified guards. Compare the enclosing files
+by SHA-256 in each mode as well as checking each guard expression. A
+matching count alone cannot catch a changed predecessor or moved use.
+The two sweeps changed only the 12 xcpt4 HighC programs. All 768 LLVM C
+files matched their baselines. The provider-list reuse in `00d453cb72`
+also preserved the rendered declarations of all 31 built-in libraries.
+
+### Reproduction and earlier failures
 
 Run the generated xcpt4 entry and its transitive C functions. Use the
 original C++ dependencies for Test82 and Test90, a printf adapter and
@@ -17,12 +51,12 @@ Od, O1, O2, Ox and O2 without inlining, each at default, 4, 8, 16 and
 [The baseline](https://github.com/gmh5225/test_mac_intel/actions/runs/49730948985)
 lost an ordinary -1 store in Test3 on three optimized EH3 inputs.
 The filter read zero. A matching constant alone cannot identify a
-registration store. The local HighC candidate checks the instruction
+registration store. HighC checks the instruction
 address and width for a negative state store after installation.
 [The next run](https://github.com/gmh5225/test_mac_intel/actions/runs/49732094170)
 reached Test19 in all 24 configurations.
 
-The candidate also reuses the LLVM C register preservation for an empty
+HighC also reuses the LLVM C register preservation for an empty
 accepting handler inside a single cleanup without a stack record.
 Isolating [Test81](https://github.com/gmh5225/test_mac_intel/actions/runs/49733579136)
 and [Test88](https://github.com/gmh5225/test_mac_intel/actions/runs/49734270828)
@@ -42,7 +76,6 @@ frame. [Tests 69 through 78](https://github.com/gmh5225/test_mac_intel/actions/r
 returned zero in all 300 isolated runs, but Test71 and Test72 differed
 in every transcript. Making the local flags volatile alone
 [did not repair them](https://github.com/gmh5225/test_mac_intel/actions/runs/49736238565).
-Keep the HighC candidate separate pending full native validation.
 
 ## Win32 entry saves and nested cleanup state (2026-12-15)
 
