@@ -8234,7 +8234,9 @@ one variable, and the comparison takes the width of the test rather than the
 variable's. A variable declared wider than its value is cast in equality and
 truth tests too. `PipelineOutcome.HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress`
 omits one function, not the unit, when an escaped image address has no storage
-extent. `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked` requires a marked
+extent. `PipelineOutcome.HighCDeclaresStorageTheImageHoldsNoBytesOf` backs the
+same address in an uninitialized section of that length, which C declares
+without an initializer. `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked` requires a marked
 render to spell that comparison as the ordinary one does, or the map is refused.
 `PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode` declares data the image
 places in an executable section whole, up to the next function.
