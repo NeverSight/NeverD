@@ -295,6 +295,10 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   const auto Native = llvm::cantFail(resolveExecutionConfiguration(Config));
   if (Native.Configuration.Backend == ExecutionBackendKind::Unicorn)
     GTEST_SKIP() << "no native backend for this host";
+  const auto Portable = llvm::cantFail(queryExecutionBackendBuild(
+      ExecutionBackendKind::Unicorn, GuestArchitecture::X64));
+  if (Portable.Availability != BackendAvailability::Available)
+    GTEST_SKIP() << "Unicorn is not in this build";
   setNativeBackendUnavailabilityForTesting(BackendAvailability::DeviceAccess);
   auto CPU = createExecutionBackend(Config, MemoryLimit);
   ASSERT_TRUE(bool(CPU)) << llvm::toString(CPU.takeError());
@@ -305,10 +309,10 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   EXPECT_NE(CPU->Reason.find(execution::HostUnavailableSelection),
             std::string::npos)
       << CPU->Reason;
-  const auto Portable = llvm::cantFail(portableFallback(Config, Native));
-  EXPECT_EQ(Portable.Configuration.Backend, ExecutionBackendKind::Unicorn);
-  EXPECT_EQ(Portable.Configuration.Privilege, Native.Configuration.Privilege);
-  EXPECT_EQ(Portable.Configuration.VirtualAddressBits,
+  const auto Fallback = llvm::cantFail(portableFallback(Config, Native));
+  EXPECT_EQ(Fallback.Configuration.Backend, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(Fallback.Configuration.Privilege, Native.Configuration.Privilege);
+  EXPECT_EQ(Fallback.Configuration.VirtualAddressBits,
             Native.Configuration.VirtualAddressBits);
 
   const auto Probe = llvm::cantFail(probeExecutionBackend(Config));
@@ -324,6 +328,13 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   const auto *Host = Parsed->getAsObject()->getObject(execution_report::Host);
   ASSERT_NE(Host, nullptr);
   EXPECT_EQ(Host->getString(execution_report::Backend), "unicorn");
+  // The rest of the report describes the backend that ran, too.
+  const auto *Described =
+      Parsed->getAsObject()->getObject(execution_report::Configuration);
+  ASSERT_NE(Described, nullptr);
+  EXPECT_EQ(Described->getString(execution_report::Backend), "unicorn");
+  EXPECT_EQ(Parsed->getAsObject()->getString(execution_report::SelectionReason),
+            CPU->Reason);
 
   const auto Refused = [&](ExecutionConfiguration Request) {
     auto Result = createExecutionBackend(Request, MemoryLimit);
