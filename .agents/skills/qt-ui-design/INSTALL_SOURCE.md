@@ -194,3 +194,9 @@ Qt renders. Compare [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-h
 for the distinction between goal continuation and token budgets. The 20-round
 default is NeverD's own, not a shared standard. No external code or assets
 were imported.
+
+The 1.60 review compares [Codex chat commands](https://learn.chatgpt.com/docs/reference/commands)
+with the existing Harness sidebar and conversation shortcuts. The caption
+chevron, Ctrl+K binding, title-only project search and wheel distances are
+local design decisions tested with Quick input events and four themes.
+No external code or assets were imported.

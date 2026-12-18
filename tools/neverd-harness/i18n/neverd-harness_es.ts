@@ -1056,6 +1056,18 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>Cambiar de conversación · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>Buscar proyectos y conversaciones</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>No hay conversaciones que coincidan</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>Tamaño de lectura · %1 px</translation>
     </message>

@@ -23,6 +23,24 @@ Surface {
     // The workspace model is replaced when a title, run or object changes.
     // Keep disclosure state outside its delegates, keyed by project.
     property var folded: []
+    function sessionTitle(session, count, index) {
+        return session.title || (qsTr("New conversation") + (count > 1 ? " " + (count - index) : ""))
+    }
+    // Snapshot only the visible session metadata, in sidebar order. A
+    // title or progress notification must not move a row under Enter.
+    function conversationChoices() {
+        const choices = []
+        for (const project of backend.projects) {
+            const sessions = project.sessions
+            for (let i = 0; i < sessions.length; ++i) {
+                const session = sessions[i]
+                choices.push({projectId: project.id, sessionId: session.id, project: project.name,
+                              title: sessionTitle(session, sessions.length, i)})
+            }
+        }
+        return choices
+    }
+
     function setExpanded(key, expanded) {
         if (expanded) folded = folded.filter(item => item !== key)
         else if (!folded.includes(key)) folded = folded.concat([key])
@@ -244,8 +262,7 @@ Surface {
                                 Layout.fillWidth: true
                                 indent: 42
                                 glyph: "comment"
-                                text: modelData.title || (qsTr("New conversation")
-                                      + (sessionsHeader.count > 1 ? " " + (sessionsHeader.count - index) : ""))
+                                text: sidebar.sessionTitle(modelData, sessionsHeader.count, index)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
                                 running: !!modelData.running

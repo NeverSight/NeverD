@@ -153,6 +153,45 @@ ApplicationWindow {
     onClosing: close => { close.accepted = backend.prepareClose() }
 
     Shortcut {
+        id: switchChat
+        sequence: "Ctrl+K"
+        enabled: mainChat.canSwitchByKey && switchButton.enabled && !settingsDialog.visible
+        autoRepeat: false
+        onActivated: chatSwitcher.browse()
+    }
+    SearchPicker {
+        id: chatSwitcher
+        parent: heading
+        width: Math.min(480, window.width - 2 * margins)
+        margins: windowFrame.shadowMargin + Theme.spaceSmall
+        x: heading.LayoutMirroring.enabled ? heading.width - width : 0
+        filterName: "chatSwitchQuery"
+        listName: "chatSwitchRows"
+        placeholder: qsTr("Search projects and conversations")
+        emptyMessage: qsTr("No matching conversations")
+        titleRole: "title"
+        detailRole: "project"
+        property var chats: []
+        function browse() {
+            chats = projectSidebar.conversationChoices()
+            show()
+        }
+        matches: {
+            if (!query) return chats
+            const terms = query.split(/\s+/)
+            return chats.filter(chat => {
+                const text = (chat.project + " " + chat.title).toLowerCase()
+                return terms.every(term => text.includes(term))
+            })
+        }
+        checkedIndex: matches.findIndex(chat => chat.projectId === backend.activeId
+                                               && chat.sessionId === backend.activeProject.sessionId)
+        onClosed: chats = []
+        onChosen: chat => {
+            if (backend.selectSession(chat.projectId, chat.sessionId)) mainChat.focusComposer()
+        }
+    }
+    Shortcut {
         sequence: "Ctrl+F"
         enabled: !settingsDialog.visible
         onActivated: {
@@ -334,7 +373,8 @@ ApplicationWindow {
                         readonly property string session: backend.activeProject.sessionTitle || ""
                         readonly property string path: (backend.activeProject.name || "") + (session ? "  /  " + session : "")
                         readonly property int iconSpace: Theme.iconSize + Theme.spaceSmall
-                        readonly property bool fits: measure.advanceWidth + (window.projectsVisible ? iconSpace : 0) <= width
+                        readonly property real titleWidth: width - (switchButton.visible ? switchButton.width : 0)
+                        readonly property bool fits: measure.advanceWidth + (window.projectsVisible ? iconSpace : 0) <= titleWidth
                         TextMetrics { id: measure; font: titleLabel.font; text: heading.path }
                         Icon {
                             id: projectIcon
@@ -350,7 +390,7 @@ ApplicationWindow {
                             textFormat: Text.PlainText
                             anchors.left: parent.left
                             anchors.leftMargin: projectIcon.visible ? heading.iconSpace : 0
-                            width: Math.max(0, Math.min(implicitWidth, heading.width - anchors.leftMargin))
+                            width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
                             anchors.verticalCenter: parent.verticalCenter
                             text: heading.fits || !heading.session ? heading.path : heading.session
                             color: window.active ? Theme.text : Theme.secondary
@@ -363,6 +403,21 @@ ApplicationWindow {
                                 text: heading.path
                                 margins: windowFrame.shadowMargin + Theme.spaceTiny
                             }
+                        }
+                        ActionButton {
+                            id: switchButton
+                            objectName: "switchConversation"
+                            anchors.left: titleLabel.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.iconFaceSize + Theme.spaceTiny
+                            height: parent.height
+                            visible: !!backend.activeId && heading.width >= 2 * width
+                            enabled: !!backend.activeId && mainChat.canLeave && details.canLeaveChat
+                            focusPolicy: Qt.TabFocus
+                            glyph: "chevron_down"
+                            checked: chatSwitcher.visible
+                            hint: qsTr("Switch conversation · %1").arg(switchChat.nativeText)
+                            onClicked: chatSwitcher.browse()
                         }
                     }
                     // Large interface fonts grow the strip, not the width
@@ -961,6 +1016,7 @@ ApplicationWindow {
             const session = backend.activeProject.sessionId || ""
             const changedProject = window.lastProject !== backend.activeId
             if (changedProject || window.lastSession !== session) {
+                chatSwitcher.close()
                 window.lastProject = backend.activeId
                 window.lastSession = session
                 window.sideViews = []

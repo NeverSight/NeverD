@@ -391,6 +391,13 @@ the next and previous conversation in this project, even with projects
 hidden. Use the **Control** key on macOS too. The order follows the sidebar,
 wraps at either end and skips archived chats. Each draft stays with its chat.
 
+To switch across open projects, click the chevron beside the conversation
+title or press **Ctrl+K** (**⌘K** on macOS) in the main input. Type words
+from the project and conversation titles in either order. This searches
+titles, not messages or archived chats. The check marks the open chat;
+arrows and **Page Up/Down** move the highlight. **Enter** opens that chat
+and **Esc** returns without switching. The sidebar can stay hidden.
+
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
 a word or a single-line phrase first to start at **that occurrence**. The
@@ -1547,8 +1554,11 @@ forces a refresh. The CLI queries the
 server's `models` endpoint with the current form settings. You can leave the
 model name blank while fetching. Search by the server ID or the family name
 shown beside it (for example, **DeepSeek** finds `morph-dsv41flash-1214`).
-You can start filtering while the list loads. Click a result or use the
-arrow keys and Enter. **Esc** dismisses the picker and cancels a pending
+You can start filtering while the list loads. A wheel notch moves several
+rows with overlap, while a trackpad follows the system's pixel movement.
+Scrolling alone does not select a model. Click a result or move with the
+arrow keys or **Page Up/Down** and press **Enter**. The check marks the
+chosen model, not the highlighted row. **Esc** dismisses the picker and cancels a pending
 list request without changing the ID. Selecting a model never changes the protocol. For example,
 Morph documents [Chat Completions](https://docs.morphllm.com/endpoints) for
 general use and [Responses](https://docs.morphllm.com/guides/coding-agents)

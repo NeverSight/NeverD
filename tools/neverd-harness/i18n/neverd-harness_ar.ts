@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>تبديل المحادثة · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>البحث في المشاريع والمحادثات</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>لا توجد محادثات مطابقة</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>حجم خط القراءة · %1 بكسل</translation>
     </message>

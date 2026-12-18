@@ -69,7 +69,7 @@ Popup {
     }
     function handleKey(event) {
         if (!visible) return false
-        if (editor.navigatePicker(rows, event.key)) {
+        if (rows.navigate(event.key)) {
             if (rows.currentIndex >= 0)
                 choice = {query: query, key: results[rows.currentIndex].key}
             return true
@@ -148,10 +148,9 @@ Popup {
             }
         }
     }
-    contentItem: ListView {
+    contentItem: PickerList {
         id: rows
-        clip: true
-        highlightMoveDuration: 0
+        rowHeight: Theme.navigationHeight
         model: menu.results
         onHeightChanged: if (currentIndex >= 0)
             positionViewAtIndex(currentIndex, ListView.Contain)
@@ -164,8 +163,6 @@ Popup {
             if (currentIndex === 0) positionViewAtBeginning()
             else if (currentIndex > 0) positionViewAtIndex(currentIndex, ListView.Contain)
         }
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ThemedScrollBar {}
         Label {
             anchors.centerIn: parent
             visible: !rows.count

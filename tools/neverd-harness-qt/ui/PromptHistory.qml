@@ -93,7 +93,7 @@ Popup {
                         return
                     }
                     if (modifiers !== Qt.NoModifier) return
-                    if (history.editor.navigatePicker(rows, event.key)) {
+                    if (rows.navigate(event.key)) {
                         event.accepted = true
                         return
                     }
@@ -118,13 +118,9 @@ Popup {
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
-        ListView {
+        PickerList {
             id: rows
-            highlightMoveDuration: 0
             Layout.fillWidth: true; Layout.fillHeight: true
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ThemedScrollBar {}
             model: history.matches
             onModelChanged: {
                 currentIndex = count ? 0 : -1

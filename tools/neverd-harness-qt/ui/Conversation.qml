@@ -7,6 +7,9 @@ Surface {
     id: conversation
     readonly property alias canFind: findBar.available
     function findInChat() { findBar.open() }
+    readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
+    readonly property alias canSwitchByKey: nextChat.enabled
+    function focusComposer() { composer.forceActiveFocus() }
     required property var backend
     readonly property var objectApproval: backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !request.sideChatId) || null
@@ -37,8 +40,7 @@ Surface {
         id: nextChat
         // Qt maps Control to Command on macOS. Keep Command+Tab for the OS.
         sequence: Qt.platform.os === "osx" ? "Meta+Tab" : "Ctrl+Tab"
-        enabled: composer.activeFocus && !composer.inputMethodComposing
-                 && !composer.localCommand && !messageList.editingId
+        enabled: composer.activeFocus && !composer.localCommand && conversation.canLeave
         autoRepeat: false
         onActivated: conversation.cycleChat(1)
     }

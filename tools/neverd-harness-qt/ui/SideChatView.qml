@@ -7,6 +7,7 @@ ColumnLayout {
     id: view
     function findInChat() { findBar.open() }
     function focusComposer() { composer.forceActiveFocus() }
+    readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
     required property var backend
     signal contextRequested()
     signal exportRequested(string sideChatId)

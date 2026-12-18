@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>切換對話 · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>搜尋專案和對話</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>沒有符合的對話</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>閱讀字級 · %1 像素</translation>
     </message>

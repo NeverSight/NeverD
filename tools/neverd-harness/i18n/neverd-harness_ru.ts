@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>Переключить диалог · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>Поиск проектов и диалогов</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>Подходящих диалогов нет</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>Размер текста · %1 пикс.</translation>
     </message>

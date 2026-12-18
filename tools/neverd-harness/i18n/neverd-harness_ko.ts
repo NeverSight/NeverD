@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>대화 전환 · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>프로젝트 및 대화 검색</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>일치하는 대화가 없습니다</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>읽기 글자 크기 · %1px</translation>
     </message>

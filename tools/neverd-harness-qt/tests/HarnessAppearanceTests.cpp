@@ -1115,6 +1115,9 @@ ChatComposer {
   void cycleProjectChatsWithTheSidebarHidden() {
     checkMainWindow(WindowCheck::CycleChats);
   }
+  void switchChatsAcrossProjects() {
+    checkMainWindow(WindowCheck::SwitchChats);
+  }
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
@@ -1140,6 +1143,7 @@ private:
     Resize,
     Caption,
     CycleChats,
+    SwitchChats,
     Commands,
     Export,
     Find,
@@ -1553,6 +1557,70 @@ private:
       QCOMPARE(mainBar->property("current").toInt(), 1);
       QVERIFY(sideEditor->hasActiveFocus());
       QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
+      return;
+    }
+    if (check == WindowCheck::SwitchChats) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto notes = workspace.activeId();
+      const auto original = workspace.activeProject()["sessionId"].toString();
+      workspace.setDraft("Notes draft@");
+      QVERIFY(workspace.createSession(notes));
+      const auto hidden = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(workspace.archiveSession(notes, hidden));
+      QVERIFY(workspace.createProject("Journal", directory.filePath("book")));
+      const auto journal = workspace.activeId();
+      workspace.setDraft("Before the fork");
+      QVERIFY(workspace.saveRequest(""));
+      auto *editor = find("requestComposer");
+      QVERIFY(editor);
+      editor->forceActiveFocus();
+      editor->setProperty("text", "Journal draft");
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(!window->property("projectsVisible").toBool());
+      QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+      QTRY_VERIFY(find("chatSwitchQuery"));
+      auto *query = find("chatSwitchQuery");
+      auto *rows = find("chatSwitchRows");
+      QVERIFY(rows && query->hasActiveFocus());
+      QCOMPARE(rows->property("count").toInt(), 2);
+      const int active = rows->property("currentIndex").toInt();
+      QTest::keyClick(window, Qt::Key_Up);
+      workspace.workspaceChanged();
+      QCOMPARE(rows->property("currentIndex").toInt(), 1 - active);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(workspace.activeId(), journal);
+      QCOMPARE(workspace.draft(), "Journal draft");
+      auto *button = find("switchConversation");
+      QVERIFY(button);
+      QTest::mouseClick(
+          window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+      QTRY_VERIFY(query->hasActiveFocus());
+      query->setProperty("text", "no such title");
+      QTRY_COMPARE(rows->property("count").toInt(), 0);
+      QTest::keyClick(window, Qt::Key_Return);
+      QCOMPARE(workspace.activeId(), journal);
+      QVERIFY(query->hasActiveFocus());
+      // Identical names and original session ids in two projects. The
+      // search combines title and project terms without opening a sidebar.
+      query->setProperty("text", "FoRk");
+      QTRY_COMPARE(rows->property("count").toInt(), 2);
+      query->setProperty("text", "FoRk notES");
+      QTRY_COMPARE(rows->property("count").toInt(), 1);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.activeId(), notes);
+      QCOMPARE(workspace.activeProject()["sessionId"].toString(), original);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Notes draft@");
+      QVERIFY(!window->property("projectsVisible").toBool());
+      QCOMPARE(sends.count(), 0);
+      QVERIFY(workspace.selectProject(journal));
+      QCOMPARE(workspace.draft(), "Journal draft");
       return;
     }
     if (check == WindowCheck::CycleChats) {
@@ -3563,6 +3631,93 @@ ApplicationWindow {
       QVERIFY(selected.isEmpty());
     }
     QCOMPARE(closed.size(), 4);
+  }
+
+  void modelPickerWheelAndTrackpad() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQuickWindow window;
+    window.resize(640, 480);
+    QQuickItem field(window.contentItem());
+    field.setSize({540, 36});
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVariantList models;
+    for (int i = 0; i < 40; ++i)
+      models.append(QVariantMap{{"id", QString("model-%1").arg(i)}});
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelPicker.qml")));
+    std::unique_ptr<QObject> picker(component.createWithInitialProperties(
+        {{"parent", QVariant::fromValue(&field)},
+         {"fetching", false},
+         {"currentId", "model-0"},
+         {"models", models}}));
+    QVERIFY2(picker, qPrintable(component.errorString()));
+    QVERIFY(QMetaObject::invokeMethod(picker.get(), "show"));
+    auto *filter = picker->findChild<QQuickItem *>("modelFilter");
+    auto *list = picker->findChild<QQuickItem *>("modelChoices");
+    QVERIFY(list && filter);
+    QTRY_VERIFY(filter->hasActiveFocus() && list->height() > 0);
+    QTRY_COMPARE(list->property("count").toInt(), 40);
+    QTRY_COMPARE(list->height(),
+                 7 * list->property("contentHeight").toReal() / models.size());
+    QCoreApplication::processEvents();
+    const auto scroll = [&](int angle, int pixels,
+                            Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+      const auto point = list->mapToScene(list->boundingRect().center());
+      QWheelEvent event(point, window.mapToGlobal(point), {0, pixels},
+                        {0, angle}, Qt::NoButton, Qt::NoModifier, phase, false);
+      QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto offset = [&] {
+      return list->property("contentY").toReal() -
+             list->property("originY").toReal();
+    };
+    const qreal row = list->property("contentHeight").toReal() / models.size();
+    QVERIFY(row > 0);
+    // One detent may also report a tiny pixel delta. Advance several
+    // rows with overlap, without moving the keyboard or saved selection.
+    scroll(-120, -3);
+    QTRY_VERIFY(offset() >= 3 * row && !list->property("scrolling").toBool());
+    const qreal notch = offset();
+    QVERIFY(notch >= 3 * row && notch < list->height());
+    for (int i = 0; i < 4; ++i)
+      scroll(-30, 0);
+    QTRY_VERIFY(qAbs(offset() - 2 * notch) < 1);
+    // Opposite input discards any queued travel at once.
+    scroll(-240, 0);
+    scroll(120, 0);
+    QTRY_VERIFY(qAbs(offset() - notch) < 1);
+    // Precision input interrupts an outstanding notch, including momentum.
+    scroll(-120, 0);
+    const auto before = offset();
+    scroll(120, 17, Qt::ScrollUpdate);
+    QCOMPARE(offset(), before - 17);
+    scroll(0, -8, Qt::ScrollMomentum);
+    QTRY_VERIFY(!list->property("scrolling").toBool());
+    QCOMPARE(offset(), before - 9);
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    QCOMPARE(picker->property("currentId").toString(), "model-0");
+    QVERIFY(filter->hasActiveFocus());
+    scroll(-12000, 0);
+    QTRY_VERIFY(list->property("atYEnd").toBool());
+    scroll(-120, 0);
+    QVERIFY(list->property("atYEnd").toBool());
+    scroll(120, 0);
+    QTest::keyClick(&window, Qt::Key_PageDown);
+    QTRY_VERIFY(!list->property("scrolling").toBool());
+    QCOMPARE(list->property("currentIndex").toInt(), 7);
+    QVERIFY(offset() <= 7 * row && offset() >= row);
+    scroll(-120, 0);
+    filter->setProperty("text", "model-21");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(!list->property("scrolling").toBool());
+    QCOMPARE(offset(), 0);
+    QCOMPARE(picker->property("currentId").toString(), "model-0");
+    QVERIFY(QMetaObject::invokeMethod(picker.get(), "close"));
   }
 
   void modelLimitFollowsOnlyTheCurrentSelection() {

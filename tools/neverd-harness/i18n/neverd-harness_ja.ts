@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>会話を切り替え · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>プロジェクトと会話を検索</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>一致する会話はありません</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>文字サイズ · %1 px</translation>
     </message>

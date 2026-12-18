@@ -2024,6 +2024,13 @@ the workbench.
   as a newly typed context request. Put the caret after a restored draft;
   a repeat notification with the same text must not move it or clear a
   selection.
+- Keep switching chats distinct from Find in chat and Jump to question.
+  Use the small chevron beside the existing title and Ctrl+K (⌘K in
+  the main input on macOS); leave bare caption space draggable. Snapshot
+  open project and unarchived session titles when the picker opens, not
+  messages. Show the project even when two titles match. Activate by the
+  project/session pair, never by title or a live sidebar index. Check
+  the empty original session ID, a progress update, Escape and both drafts.
 - Check the smallest window with a saved wide project list and the largest
   interface font. Search must stay on the conversation side of the grip.
   Keep the rate, context meter and send controls together. If the input tools
@@ -2062,6 +2069,17 @@ the workbench.
   On a cold fetch with the saved ID second, press Enter without moving.
   The ID must not change. Set the index when the view accepts its rows,
   not before the model reset.
+- In model, conversation, command and history results, share the wheel
+  input rule with the transcript, not its prose distance. Move several
+  rows per detent with overlap. Accumulate fractional steps toward the
+  pending destination, reverse from the visible position and clamp to
+  the list. Follow trackpad pixels and momentum directly, with no second
+  easing pass. Cancel wheel travel on filtering, key navigation, thumb
+  drag and close. Never move the checkmark or commit a result on scroll.
+  Test a long list with a tiny pixel hint alongside a full angle step,
+  an interrupted glide and both ends. Keep the scrollbar clear of the
+  checkmark in mirrored layouts. Use the same quiet edge and text hierarchy
+  across pickers, with an explicit high-contrast keyboard outline.
 - In the goal form, size the dialog to its contents, leave long progress
   scrollable and keep the actions visible. Name the empty budget **Unlimited**;
   invalid text must never mean unlimited. Keep the round limit positive and

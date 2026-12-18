@@ -1056,6 +1056,18 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Switch conversation · %1</source>
+        <translation>Switch conversation · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>Search projects and conversations</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>No matching conversations</translation>
+    </message>
+    <message>
         <source>Reading size · %1 px</source>
         <translation>Reading size · %1 px</translation>
     </message>

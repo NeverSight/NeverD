@@ -351,33 +351,19 @@ ListView {
             if (point) messageList.destination = {row: point.row, point: point}
         }
     }
-    // Mouse wheels can send a tiny pixel hint alongside an angle. A
-    // trackpad, on the other hand, already includes system acceleration
-    // and momentum. Apply exactly one delta, even for partial notches.
-    WheelHandler {
+    VerticalWheel {
         id: readingWheel
         enabled: !messageList.editorHovered
-        target: null
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        acceptedModifiers: Qt.NoModifier
-        onWheel: event => {
-            const pixels = event.pixelDelta.y
-            const angle = event.angleDelta.y
-            const precise = pixels && (!angle || event.phase !== Qt.NoScrollPhase
-                                        || event.device.type === PointerDevice.TouchPad)
-            // Two lines of prose per system scroll line, with overlap on
-            // short panes. Angle deltas are eighths of a degree (15°/step).
-            const step = Math.min(messageList.height * 0.75,
-                                  2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
-            const dy = precise ? pixels : angle / 120 * step
-            if (!dy) return
-            event.accepted = true
+        // Two lines of prose per system scroll line with overlap on short panes.
+        step: Math.min(messageList.height * 0.75,
+                       2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
+        onScroll: distance => {
             messageList.destination = null
             messageList.cancelFlick()
             const top = messageList.originY
             const end = top + Math.max(0, messageList.contentHeight - messageList.height)
             messageList.followTail = false
-            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY - dy))
+            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + distance))
             messageList.followTail = messageList.atYEnd
         }
     }
