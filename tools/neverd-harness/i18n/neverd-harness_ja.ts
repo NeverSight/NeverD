@@ -3215,24 +3215,64 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>バックアップ履歴</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1：選択したゲートウェイ設定を復元しました。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1：設定を変更しましたが、最も古いバックアップを削除できませんでした。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>変更のたびにファイルをローカルにバックアップします。復元の対象はゲートウェイのみです。</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>復元前</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>接続前</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>切断前</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>ゲートウェイは既にこのバージョンと一致しています。復元は不要です。</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>このバージョンを安全に復元できません。バックアップと現在のゲートウェイ設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>ツールセンターが作成し、その後変更されていないファイルを削除します。</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>ゲートウェイのみを含むファイルを再作成します。</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>ゲートウェイを追加します。他の設定は保持されます。</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>ゲートウェイを削除します。他の設定は保持されます。</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>ゲートウェイの差分</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>復元</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>%1 への直前の接続を取り消す</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>%1 から切断したゲートウェイを復元</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1：以前のゲートウェイ設定を復元しました。クライアントを再起動してください。</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1：ゲートウェイ設定は復元しましたが、バックアップを削除できません。クライアントを再起動してください。</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1：バックアップに失敗しました。Harness のデータディレクトリ内の client-backups を確認してください。クライアントの設定は変更していません。</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>接続・切断前に設定ファイル全体をローカルにバックアップします。復元時に変更するのはゲートウェイ項目のみです。</translation>
     </message>
     <message>
         <source>Add MCP server</source>

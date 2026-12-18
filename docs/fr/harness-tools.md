@@ -56,11 +56,13 @@ Utilisez les mêmes variables d’environnement pour Qt et le client. Le centre 
 
 Les entrées manuelles ou anciennes sans marqueur ne sont pas gérées, même si elles sont identiques. Les entrées personnalisées, désactivées ou en conflit sont également protégées. N’utilisez `codex mcp remove neverd` ou `claude mcp remove --scope user neverd` qu’après avoir vérifié l’entrée à supprimer manuellement.
 
-### Sauvegarder et restaurer un enregistrement
+### Historique des sauvegardes et aperçu
 
-Avant toute modification par **Connecter** ou **Déconnecter**, Harness sauvegarde le fichier entier ou note qu’il n’existait pas. Il conserve une sauvegarde par enregistrement dans `client-backups`, dans le dossier de données de Harness. En cas d’échec, le fichier du client reste intact. L’actualisation, le test de connexion et les opérations répétées sans changement ne remplacent pas la sauvegarde.
+Avant toute modification par **Connecter**, **Déconnecter** ou **Restaurer**, Harness sauvegarde le fichier entier ou note son absence. Il conserve les 10 dernières versions par enregistrement dans `client-backups`, sous le répertoire de données de Harness. L’ancienne sauvegarde unique reste lisible. En cas d’échec, le fichier reste intact. L’actualisation, l’aperçu, les tests et les actions sans effet ne créent pas de version.
 
-Cliquez sur **Restaurer** dans la ligne concernée pour annuler la dernière modification, puis redémarrez le client. Sans autre changement, Harness rétablit le fichier à l’octet près ou supprime le fichier créé lors de la connexion. Sinon, il ne modifie que `neverd` : les serveurs ajoutés depuis sont conservés. Si la passerelle a changé, si le nom est pris, si le fichier a été supprimé ou si la sauvegarde ne correspond plus, Harness s’arrête. Une restauration réussie supprime la sauvegarde.
+Ouvrez **Historique des sauvegardes** à côté du client. Choisissez la date et l’action, de la plus récente à la plus ancienne. Chaque version correspond à l’état **avant** l’action. Vérifiez l’ajout (`+`) ou la suppression (`-`) de `neverd`, cliquez sur **Restaurer**, puis redémarrez le client. L’aperçu exclut les autres paramètres et les variables d’environnement. Les serveurs ajoutés et les modifications ultérieures sont conservés. Pour annuler une restauration, choisissez « Avant restauration ».
+
+Si le fichier change après l’aperçu, actualisez et vérifiez à nouveau. Rien n’est écrit si l’état correspond déjà, si l’entrée est protégée, si le fichier a été supprimé manuellement ou si la sauvegarde est invalide. Seule l’annulation de la dernière opération sur un fichier resté intact peut rétablir les octets d’origine ou supprimer le fichier créé par le Centre d’outils.
 
 **Gardez la sauvegarde privée.** Le fichier peut contenir des identifiants. Base64 n’est pas un chiffrement. Ne publiez pas la sauvegarde et ne l’utilisez pas pour écraser les paramètres actuels.
 

@@ -321,12 +321,15 @@ struct FunctionBody {
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
   bool UnverifiedReturn = false;
+  /// A proved PUSH/RET transfer must keep the word supplying its target.
+  /// Other unverified exits only expose stores at or above the entry ESP.
+  int64_t FirstReturnSlot = 0;
   /// A listing can continue conditionally after a displaced callee, or
   /// stop before it. Both can expose words in the caller's argument area.
   bool ConditionalStack = false;
   bool StoppedAtGap = false;
   bool keepsIncomingStore(int64_t Offset) const {
-    return Offset >= 0 &&
+    return Offset >= FirstReturnSlot &&
            (UnverifiedReturn || ConditionalStack || StoppedAtGap);
   }
   /// An unplaced floating instruction may read any frame slot.
@@ -362,6 +365,7 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     UnverifiedReturn = false;
+    FirstReturnSlot = 0;
     ConditionalStack = false;
     StoppedAtGap = false;
     OpaqueFloating = false;

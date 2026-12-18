@@ -5378,9 +5378,12 @@ void HighCWriter::writeImageObjects() {
 
 void HighCWriter::writeBackingBytes(const ImageBacking &Backing) {
   // The bytes after the alignment padding are the image's; a byte it does
-  // not hold is zero.
-  std::vector<uint8_t> Bytes(Backing.Pad + (Backing.End - Backing.Base));
-  for (va_t Addr = Backing.Base; Addr < Backing.End; ++Addr)
+  // not hold is zero, and so is every byte past the last it holds, which is
+  // not read.
+  const uint64_t Total = Backing.Pad + (Backing.End - Backing.Base);
+  const va_t Held = imageBytesEnd(Backing.Base, Backing.End);
+  std::vector<uint8_t> Bytes(Backing.Pad + (Held - Backing.Base));
+  for (va_t Addr = Backing.Base; Addr < Held; ++Addr)
     if (const uint8_t *Byte = Opts.Image->readVA(Addr, 1))
       Bytes[Backing.Pad + (Addr - Backing.Base)] = *Byte;
   // C zeroes what an initializer leaves out, so it stops at the last nonzero
@@ -5411,7 +5414,7 @@ void HighCWriter::writeBackingBytes(const ImageBacking &Backing) {
   // array needs a byte to spare (C++ and GCC's
   // -Wunterminated-string-initialization require it).
   if (Used <= ::neverd::limits::backend::kHighCEmitterImageStringMaxBytes &&
-      Used < Bytes.size()) {
+      Used < Total) {
     std::string Escaped;
     std::vector<size_t> Ends(Used);
     for (size_t I = 0; I < Used; ++I) {

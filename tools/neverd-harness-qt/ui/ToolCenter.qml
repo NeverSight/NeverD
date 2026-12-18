@@ -16,6 +16,10 @@ Dialog {
     property var clients: []
     property var probe: ({})
     property var testing: ({})
+    property var historyClient: ({})
+    property var versions: []
+    property var preview: ({})
+    readonly property bool canRestore: preview.registration === "preview" && !!preview.revision
     property int probeId: 0
     readonly property var discovered: probe.scope === "timeout" ? [] : (probe.tools || [])
     property string page: "list"
@@ -36,6 +40,7 @@ Dialog {
         text: dialog.page === "mcp" ? qsTr("Add MCP server")
             : dialog.page === "plugin" ? qsTr("Add process plugin")
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
+            : dialog.page === "history" ? qsTr("Backup history") + " · " + (dialog.historyClient.title || "")
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
         color: Theme.text
@@ -81,18 +86,36 @@ Dialog {
         }
     }
 
+    function showHistory(info) {
+        const selected = versions[versionPicker.currentIndex]?.id
+        changePage("history")
+        historyClient = info
+        const reply = backend.manageTools(["history", info.id, info.path])
+        versions = reply.versions || []
+        if (versions.length) {
+            versionPicker.currentIndex = Math.max(0, versions.findIndex(v => v.id === selected))
+            previewVersion(versionPicker.currentIndex)
+            versionPicker.forceActiveFocus()
+        }
+    }
+    function previewVersion(index) {
+        const info = historyClient
+        preview = backend.manageTools(["preview", info.id, info.path, versions[index].id])
+        diffScroll.ScrollBar.vertical.position = 0
+    }
     function changeClient(info, action) {
         const title = info.title
         const args = [action, info.id, info.path]
-        if (action === "restore") args.push(info.restoreId)
+        if (action === "restore") args.push(versions[versionPicker.currentIndex].id, preview.revision)
         const result = backend.manageTools(args)
-        refreshClients()
+        if (action === "restore") changePage("gateway")
+        else refreshClients()
         switch (result.registration) {
         case "restored":
-            registration = qsTr("%1: previous gateway setting restored. Restart the client.").arg(title)
+            registration = qsTr("%1: selected gateway setting restored. Restart the client.").arg(title)
             break
-        case "restored-retained":
-            problem = qsTr("%1: gateway setting restored, but the backup could not be deleted. Restart the client.").arg(title)
+        case "history-retained":
+            problem = qsTr("%1: settings changed, but the oldest backup could not be deleted. Restart the client.").arg(title)
             break
         case "restore-blocked":
             problem = qsTr("%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.").arg(title)
@@ -130,6 +153,9 @@ Dialog {
         probeId = 0
         probe = ({})
         testing = ({})
+        historyClient = ({})
+        versions = []
+        preview = ({})
         registration = ""
         page = next
         problem = ""
@@ -176,6 +202,20 @@ Dialog {
         }
         fileMode: FileDialog.OpenFile
         onAccepted: field.text = dialog.backend.pathFromUrl(selectedFile.toString())
+    }
+
+    component GatewayText: TextArea {
+        id: gatewayText
+        textFormat: TextEdit.PlainText
+        readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+        font.family: "JetBrains Mono NL"
+        color: Theme.text; padding: 12
+        selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
+        ContextMenu.menu: EditMenu { editor: gatewayText }
+        background: Rectangle {
+            color: Theme.content; radius: Theme.controlRadius
+            border.color: gatewayText.activeFocus ? Theme.focusBorder : Theme.inputBorder
+        }
     }
 
     component ClientRow: GridLayout {
@@ -232,7 +272,7 @@ Dialog {
             rowSpacing: Theme.spaceTiny
             columns: row.width >= testButton.implicitWidth + changeButton.implicitWidth
                      + restoreButton.implicitWidth + 2 * columnSpacing ? 3 : 2
-            visible: row.info.testable || row.code === "missing"
+            visible: row.info.testable || row.code === "missing" || !!row.info.hasHistory
             ActionButton {
                 id: testButton
                 objectName: "test" + row.suffix
@@ -253,11 +293,10 @@ Dialog {
             ActionButton {
                 id: restoreButton
                 objectName: "restore" + row.suffix
-                visible: !!row.info.restoreId
-                text: qsTr("Restore")
-                hint: row.registered ? qsTr("Undo the last connection to %1").arg(row.info.title)
-                    : qsTr("Restore the gateway disconnected from %1").arg(row.info.title)
-                onClicked: dialog.changeClient(row.info, "restore")
+                visible: !!row.info.hasHistory
+                text: qsTr("Backup history")
+                hint: text + " · " + row.info.title
+                onClicked: dialog.showHistory(row.info)
             }
         }
     }
@@ -465,7 +504,7 @@ Dialog {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.")
-                    + "\n" + qsTr("Connect and disconnect back up the whole file locally. Restore only changes the gateway.")
+                    + "\n" + qsTr("Each change backs up the file locally. Restore only changes the gateway.")
                 color: Theme.secondary
                 wrapMode: Text.Wrap
             }
@@ -498,21 +537,64 @@ Dialog {
                     model: dialog.clients
                     ClientRow {}
                 }
-                TextArea {
+                GatewayText {
                     id: configuration
                     Layout.fillWidth: true
-                    textFormat: TextEdit.PlainText
                     text: dialog.gateway
                     Accessible.name: qsTr("MCP configuration")
-                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                    font.family: "JetBrains Mono NL"
-                    color: Theme.text; padding: 12
-                    selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
-                    ContextMenu.menu: EditMenu { editor: configuration }
-                    background: Rectangle {
-                        color: Theme.content; radius: Theme.controlRadius
-                        border.color: configuration.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                }
+            }
+        }
+        ColumnLayout {
+            visible: dialog.page === "history"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            spacing: Theme.spaceMedium
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: dialog.historyClient.path || ""
+                color: Theme.secondary
+                wrapMode: Text.WrapAnywhere
+            }
+            ChoiceField {
+                id: versionPicker
+                objectName: "backupVersion"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Backup history")
+                enabled: count > 0
+                model: dialog.versions.map(v => Qt.formatDateTime(new Date(v.created), "yyyy-MM-dd hh:mm:ss.zzz")
+                    + " · " + (v.restore ? qsTr("Before restore")
+                        : v.action === "connect" ? qsTr("Before connecting") : qsTr("Before disconnecting")))
+                onActivated: index => dialog.previewVersion(index)
+            }
+            Label {
+                objectName: "restoreSummary"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: dialog.canRestore || dialog.preview.registration === "unchanged" ? Theme.text : Theme.error
+                text: {
+                    if (dialog.preview.registration === "unchanged")
+                        return qsTr("The gateway already matches this version. Nothing to restore.")
+                    if (!dialog.canRestore)
+                        return qsTr("Cannot safely restore this version. Check the backup and the current gateway settings.")
+                    switch (dialog.preview.operation) {
+                    case "delete": return qsTr("Remove the unchanged file created by Tool Center.")
+                    case "create": return qsTr("Recreate the file with only the gateway.")
+                    case "add": return qsTr("Add the gateway. Keep all other settings.")
+                    default: return qsTr("Remove the gateway. Keep all other settings.")
                     }
+                }
+            }
+            ScrollView {
+                id: diffScroll
+                Layout.fillWidth: true; Layout.fillHeight: true
+                clip: true
+                ScrollBar.vertical: ThemedScrollBar {}
+                GatewayText {
+                    objectName: "restoreDiff"
+                    text: dialog.preview.diff || ""
+                    Accessible.name: qsTr("Gateway changes")
                 }
             }
         }
@@ -613,11 +695,25 @@ Dialog {
                 enabled: !!dialog.gateway
                 onClicked: dialog.changePage("gateway")
             }
+            ActionButton {
+                objectName: "refreshPreview"
+                visible: dialog.page === "history"
+                text: qsTr("Refresh"); glyph: "refresh"
+                onClicked: dialog.showHistory(dialog.historyClient)
+            }
             Item { Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
                 text: dialog.adding || dialog.probeId ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
-                onClicked: dialog.page === "list" ? dialog.close() : dialog.changePage(dialog.page === "probe" ? "gateway" : "list")
+                onClicked: dialog.page === "list" ? dialog.close()
+                    : dialog.changePage(["probe", "history"].includes(dialog.page) ? "gateway" : "list")
+            }
+            ActionButton {
+                objectName: "confirmRestore"
+                visible: dialog.page === "history"
+                text: qsTr("Restore"); primary: true
+                enabled: dialog.canRestore
+                onClicked: dialog.changeClient(dialog.historyClient, "restore")
             }
             ActionButton {
                 objectName: "retestClient"

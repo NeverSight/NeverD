@@ -74,14 +74,19 @@ bool sameNode(const ValueNode &L, const ValueNode &R) {
   return Left[0] == Right[0] && Left[1] == Right[1];
 }
 
+size_t valueIndexSlots(size_t Expected) {
+  size_t Slots = fast::limits::kInitialValueIndexSlots;
+  while (Slots < Expected * 2)
+    Slots *= 2;
+  return Slots;
+}
+
 } // namespace
 
 ValueGraph::ValueGraph() { clear(); }
 
 void ValueGraph::clear(size_t Expected) {
-  size_t Slots = limits::kInitialValueIndexSlots;
-  while (Slots < Expected * 2)
-    Slots *= 2;
+  const size_t Slots = valueIndexSlots(Expected);
   // The workers see the largest functions first. Reclaim excess storage
   // once a function fits the initial index, keeping it across large walks.
   if (Slots == limits::kInitialValueIndexSlots) {
@@ -103,6 +108,8 @@ void ValueGraph::clear(size_t Expected) {
 
 void ValueGraph::rebuildIndex(size_t Slots) {
   // Rebuild from the dense node list, keeping node numbers unchanged.
+  if (!Slots)
+    Slots = valueIndexSlots(Nodes.size());
   Index.assign(Slots, NoValue);
   IndexEntries = true;
   const size_t Mask = Index.size() - 1;

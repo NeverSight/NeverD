@@ -3251,9 +3251,19 @@ ApplicationWindow {
     };
     test("testCodex");
     click("restoreCodex");
+    QCOMPARE(dialog->property("page").toString(), "history");
+    QCOMPARE(status("codex"), "connected");
+    auto *diff = visibleItem(window->contentItem(), "restoreDiff");
+    QVERIFY(diff);
+    QVERIFY(
+        diff->property("text").toString().contains("- [mcp_servers.neverd]"));
+    click("toolCenterBack");
+    QCOMPARE(status("codex"), "connected");
+    click("restoreCodex");
+    click("confirmRestore");
     QCOMPARE(status("codex"), "missing");
     QVERIFY(!QFileInfo::exists(config));
-    QVERIFY(!visibleItem(window->contentItem(), "restoreCodex"));
+    QVERIFY(visibleItem(window->contentItem(), "restoreCodex"));
     click("connectCodex");
     QCOMPARE(status("codex"), "connected");
     for (const auto &client : QStringList{"opencode", "omp"}) {
@@ -3277,10 +3287,35 @@ ApplicationWindow {
     QCOMPARE(status("claude-code"), "missing");
     QVERIFY(dialog->property("problem").toString().isEmpty());
     click("restoreClaude");
+    QCOMPARE(status("claude-code"), "missing");
+    QVERIFY(diff->property("text").toString().startsWith("+ "));
+    auto *picker = visibleItem(window->contentItem(), "backupVersion");
+    QVERIFY(picker);
+    QCOMPARE(picker->property("count").toInt(), 2);
+    auto *confirm = visibleItem(window->contentItem(), "confirmRestore");
+    QVERIFY(confirm && confirm->isEnabled());
+    picker->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(picker->property("currentIndex").toInt(), 1);
+    QVERIFY(!confirm->isEnabled());
+    QVERIFY(diff->property("text").toString().isEmpty());
+    QTest::keyClick(window, Qt::Key_Up);
+    QVERIFY(confirm->isEnabled());
+    click("confirmRestore");
     QCOMPARE(status("claude-code"), "connected");
-    QVERIFY(!visibleItem(window->contentItem(), "restoreClaude"));
     click("disconnectClaude");
     QCOMPARE(status("claude-code"), "missing");
+    click("restoreClaude");
+    QCOMPARE(picker->property("count").toInt(), 4);
+    picker->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(picker->property("currentIndex").toInt(), 2);
+    click("refreshPreview");
+    QCOMPARE(picker->property("currentIndex").toInt(), 2);
+    QVERIFY(confirm->isEnabled());
+    click("confirmRestore");
+    QCOMPARE(status("claude-code"), "connected");
 
     // Changing settings after the row was drawn must not allow stale removal.
     click("connectCodex");
@@ -3294,7 +3329,10 @@ ApplicationWindow {
     QVERIFY(!dialog->property("problem").toString().isEmpty());
     QVERIFY(!visibleItem(window->contentItem(), "disconnectCodex"));
     QVERIFY(!visibleItem(window->contentItem(), "connectCodex"));
-    QVERIFY(!visibleItem(window->contentItem(), "restoreCodex"));
+    click("restoreCodex");
+    QVERIFY(!confirm->isEnabled());
+    QVERIFY(diff->property("text").toString().isEmpty());
+    click("toolCenterBack");
     QVERIFY(file.remove());
     click("refreshClients");
     QTRY_VERIFY(visibleItem(window->contentItem(), "connectCodex"));

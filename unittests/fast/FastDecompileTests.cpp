@@ -654,6 +654,27 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
   };
   // A real NOP may be followed by different bytes at either occurrence.
   Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // These stores have identical first eight bytes. The tail contains
+  // part or all of the literal and must match as well.
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0,   0x48,
+           0xc7, 0x84, 0x24, 0,    1, 0, 0, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 1, 0xc3},
+          false);
+  // A long scalar load can still bind its own signed displacement.
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x10, 0x84, 0x24, 4, 1, 0, 0, 0xf3, 0x0f, 0x10, 0x84,
+           0x24, 0xfc, 0xfe, 0xff, 0xff, 0xc3});
+  // A long store relative to RIP has a different destination at each
+  // site. The displacement is followed by an immediate.
+  Compare(Arch::X64, false, {0x48, 0xc7, 5, 4, 1, 0, 0, 7, 0, 0, 0,   0x48,
+                             0xc7, 5,    4, 1, 0, 0, 7, 0, 0, 0, 0xc3},
+          false);
   // A short segment tail has no readable bytes beyond the return.
   Compare(Arch::X64, false, {0x59, 0x59, 0xc3});
   Compare(Arch::X64, false, {0xff, 0xd0, 0xff, 0xd0, 0xc3});
@@ -700,6 +721,18 @@ TEST(FastDecompile, ShortLookupDoesNotCompleteATruncatedOperandWithZeroes) {
   const auto Key = fast::X64Templates::word(Tail, std::size(Tail));
   EXPECT_EQ(Key, Slot.Bytes);
   EXPECT_FALSE(Slot.matches(Key, Tail, std::size(Tail), Delta));
+
+  // An exact long store differs only in the final byte. The key may
+  // match even when the entire trailing literal lies outside the range.
+  constexpr uint8_t Store[] = {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0};
+  Slot.Size = sizeof(Store);
+  Slot.Bytes = fast::X64Templates::word(Store, sizeof(Store));
+  Slot.Tail = 7;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Slot.Bytes), Delta));
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store) - 1, Delta));
+  EXPECT_TRUE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
+  Slot.Tail |= 1u << 24;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
@@ -3249,6 +3282,28 @@ TEST(FastDecompile, FindsIncomingCellsBeforeAndAfterIndexGrowth) {
     Values.constant(I, 8);
   EXPECT_EQ(Values.entry(3, 8, 8), Saved);
   EXPECT_NE(Values.entry(4, 8, 8), Saved);
+}
+
+TEST(FastDecompile, KeepsValueNumbersAfterReleasingTheLookupTable) {
+  fast::ValueGraph Values;
+  const auto First = Values.entryOnFirstCellRead(3, 8, 8);
+  const auto Word = Values.constant(42, 8);
+  for (size_t I = 0; I < fast::limits::kInitialValueIndexSlots; ++I)
+    Values.constant(I, 8);
+  const size_t Count = Values.size();
+
+  Values.releaseValueIndex();
+  Values.releaseValueIndex();
+  EXPECT_EQ(Values.constantBits(Word), 42u);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
+  EXPECT_EQ(Values.constant(42, 8), Word);
+  EXPECT_EQ(Values.size(), Count);
+  EXPECT_NE(Values.entry(3, 9, 8), First);
+
+  Values.releaseValueIndex();
+  Values.clear();
+  EXPECT_EQ(Values.entryOnFirstCellRead(3, 8, 8), First);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
 }
 
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
@@ -6252,6 +6307,63 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
+}
+
+TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
+  // The first jump supplies RCX + 1. The next function already reads
+  // RCX, but learns of XMM1 only through two more jumps.
+  // Repeat with a named stub that must follow the same definition.
+  constexpr uint8_t Code[] = {0x48, 0x8d, 0x49, 1,    0xeb, 2,    0xcc, 0xcc,
+                              0x48, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3, 0xcc,
+                              0xff, 0x25, 0xda, 0x1f, 0,    0};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_352");
+  std::vector<std::pair<va_t, std::string>> Functions = {
+      {0x401000, "nd_fixture_351"},
+      {0x401008, "nd_fixture_352"},
+      {0x401010, "nd_fixture_353"},
+      {0x401018, "nd_fixture_354"}};
+  for (bool Stub : {false, true}) {
+    if (Stub)
+      Functions.emplace_back(0x401020, "nd_fixture_355");
+    const std::string Text = fasttest::decompile(Image, Functions);
+    EXPECT_NE(Text.find("nd_fixture_351(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_352(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_353(rcx, xmm1_0)"), std::string::npos)
+        << Text;
+    if (Stub)
+      EXPECT_NE(Text.find("nd_fixture_355(uint64_t rcx, uint64_t xmm1_0)\n"),
+                std::string::npos)
+          << Text;
+  }
+}
+
+TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
+  // The store through R9 counts four positions. It does not read RDX.
+  // When the final conversion reveals XMM1, both earlier jumps must
+  // pass it in position 1, including the jump that supplies RCX from R8.
+  constexpr uint8_t Code[] = {0x4c, 0x89, 0xc1, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0x41, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_356");
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "nd_fixture_357"},
+                                  {0x401008, "nd_fixture_358"},
+                                  {0x401010, "nd_fixture_359"},
+                                  {0x401018, "nd_fixture_360"}});
+  for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n",
+                              "nd_fixture_358(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
 }
 
 // What the Windows headers declare a routine takes outranks what its body

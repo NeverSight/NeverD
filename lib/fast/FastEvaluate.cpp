@@ -1655,6 +1655,23 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
     return S.Stamp > lostTick(Saved.A) && !S.Part && S.Low == NoValue &&
            S.V == SavedCellValue;
   };
+  // PUSH r32 followed by RET imm16 transfers through the register.
+  // The nonzero adjustment advances ESP beyond its entry position,
+  // even though RET reads the word immediately below that position.
+  // Require both the exact adjacent push and its surviving stack word.
+  const auto AdjustedTransfer = [&] {
+    const int64_t Slot = -int64_t(Registers.AddressBytes);
+    if (!Insn.Pops || Insn.Size != 3 || Insn.Address != Function->Entry + 1 ||
+        Function->Instructions.size() != 2 || Values.stackOffset(Top) != Slot)
+      return false;
+    const auto &Word = Values.node(storedInFrame(Slot, 0));
+    if (Word.Kind != ValueKind::Entry || Word.B != Graph->Entry ||
+        Word.Size != Registers.AddressBytes || Word.A == Registers.StackPointer)
+      return false;
+    const auto Push = unrelocatedBytes(*FixedImage, FixedRelocations,
+                                       Function->Entry, 1, true);
+    return Push && (*Push & 0xf8) == 0x50;
+  };
   // ESP above the incoming address has already passed it. Below
   // it, require an independent effect or register value beyond frame setup.
   // With no frame origin, a complete register write or external store
@@ -1667,10 +1684,12 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
       return S.Kind == StatementKind::Call && S.A == NoValue;
     });
   };
+  const bool ThroughPush =
+      !Body->UnverifiedReturn && Values.isStack(Top) && AdjustedTransfer();
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
-           ? Values.stackOffset(Top) > 0 || CopiedReturn() ||
+           ? Values.stackOffset(Top) > 0 || CopiedReturn() || ThroughPush ||
                  preparedRegister(true) != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
@@ -1693,6 +1712,8 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
   Body->Statements[Id].Jump = JumpKind::Runtime;
   Body->UnverifiedReturn = true;
+  if (ThroughPush)
+    Body->FirstReturnSlot = Values.stackOffset(Top);
   return true;
 }
 

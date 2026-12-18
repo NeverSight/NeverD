@@ -62,7 +62,12 @@ public:
 
   struct Entry {
     uint64_t Bytes = 0;
-    uint64_t Mask = 0;
+    // An exact encoding longer than Bytes needs no mask. Its last four
+    // bytes complete the comparison, overlapping the first word if needed.
+    union {
+      uint64_t Mask = 0;
+      uint32_t Tail;
+    };
     enum State : uint8_t { Empty, Filling, Ready };
     std::atomic<State> Status = Empty;
     uint8_t Size = 0;
@@ -78,7 +83,12 @@ public:
 
     bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
                  int64_t &Delta) const {
-      if (!Size || (Word & Mask) != Bytes || Size > Available)
+      if (!Size || Size > Available)
+        return false;
+      if (Size > sizeof(Word) && !Field.Bytes)
+        return Word == Bytes && llvm::support::endian::read32le(
+                                    Code + Size - sizeof(Tail)) == Tail;
+      if ((Word & Mask) != Bytes)
         return false;
       if (!Field.Bytes)
         return true;
@@ -327,10 +337,11 @@ public:
     return nullptr;
   }
 
-  void remember(Entry &Slot, uint64_t Word, const DecodedInsn &DI,
-                llvm::ArrayRef<WalkOp> Ops, bool Floating, bool Calls,
-                bool Intrinsic) const {
-    if (DI.Size > sizeof(Word) || Ops.empty() ||
+  void remember(Entry &Slot, uint64_t Word, const uint8_t *Code,
+                const DecodedInsn &DI, llvm::ArrayRef<WalkOp> Ops,
+                bool Floating, bool Calls, bool Intrinsic) const {
+    if (DI.Size > sizeof(Word) + sizeof(Slot.Tail) ||
+        (!Cache->Wide && DI.Size > sizeof(Word)) || Ops.empty() ||
         Ops.size() > limits::kMaxX64TemplateOps ||
         Calls != (DI.Id == X86_INS_CALL))
       return;
@@ -430,6 +441,10 @@ public:
     const Displacement Field =
         displacement(Word, DI, Ops, Cache->Wide, SSEForm || Calls);
     const unsigned Matched = DI.Size - Field.Bytes;
+    // For a variable displacement the mask must still fit the first
+    // word. A longer exact instruction uses the tail instead.
+    if (Field.Bytes && Matched > sizeof(Word))
+      return;
     // Starting at six bytes, the same encoding can use a different PC.
     // Only the verified memory form knows how to move such an operand.
     if (Matched > ShortBytes) {
@@ -460,9 +475,14 @@ public:
     // the entire read. Wait for a repeated tag before copying the lift.
     // Races and tag collisions affect only admission. Readers still check
     // the complete encoding against the published mask.
-    const uint64_t Mask = UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
+    const bool Long = Matched > sizeof(Word);
+    const uint64_t Mask =
+        Long ? UINT64_MAX : UINT64_MAX >> ((sizeof(Word) - Matched) * 8);
     const uint64_t Bytes = Word & Mask;
-    const uint8_t Hash = (Bytes * 0x9e3779b97f4a7c15ULL) >> 56;
+    const uint32_t Tail = Long ? llvm::support::endian::read32le(
+                                     Code + DI.Size - sizeof(Slot.Tail))
+                               : 0;
+    const uint8_t Hash = ((Bytes ^ Tail) * 0x9e3779b97f4a7c15ULL) >> 56;
     const uint8_t Tag = Hash ? Hash : 1;
     if (Slot.Candidate.load(std::memory_order_relaxed) != Tag) {
       Slot.Candidate.store(Tag, std::memory_order_relaxed);
@@ -474,7 +494,10 @@ public:
     if (!Slot.Status.compare_exchange_strong(Expected, Entry::Filling,
                                              std::memory_order_relaxed))
       return;
-    Slot.Mask = Mask;
+    if (Long)
+      Slot.Tail = Tail;
+    else
+      Slot.Mask = Mask;
     Slot.Bytes = Bytes;
     Slot.Size = DI.Size;
     Slot.Field = Field;

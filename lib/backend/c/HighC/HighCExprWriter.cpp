@@ -10871,10 +10871,27 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
+  // Bytes the image does not hold are zero, for which C writes no
+  // initializer: a stretch of them costs nothing to declare, however long.
   if (Begin > Addr || End <= Addr ||
-      End - Begin > limits::kMaxSingleGlobalEmbedLen)
+      (End - Begin > limits::kMaxSingleGlobalEmbedLen &&
+       imageBytesEnd(Begin, End) != Begin))
     return std::nullopt;
   return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+}
+
+va_t HighCWriter::imageBytesEnd(va_t Begin, va_t End) const {
+  va_t Held = Begin;
+  if (!Opts.Image)
+    return Held;
+  for (const Segment &Seg : Opts.Image->Segments) {
+    // What readVA reads: the bytes the segment holds.
+    const uint64_t Bytes = Seg.Data.size();
+    if (!Bytes || Seg.VA >= End || Seg.VA + Bytes <= Begin)
+      continue;
+    Held = std::max(Held, std::min<va_t>(End, Seg.VA + Bytes));
+  }
+  return Held;
 }
 
 bool HighCWriter::objectOutgrowsLiteral(va_t Addr,

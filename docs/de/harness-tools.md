@@ -56,11 +56,13 @@ Verwenden Sie für Qt und den Client dieselben Umgebungsvariablen. Ungültige Da
 
 Manuelle und ältere Einträge ohne Markierung werden auch bei gleichem Ziel nicht verwaltet. Angepasste oder deaktivierte Einträge und Namenskonflikte sind ebenfalls geschützt. Verwenden Sie `codex mcp remove neverd` oder `claude mcp remove --scope user neverd` nur, wenn Sie den Eintrag geprüft haben und ihn manuell entfernen möchten.
 
-### Registrierung sichern und wiederherstellen
+### Sicherungsverlauf und Vorschau
 
-Vor einer Änderung durch **Verbinden** oder **Trennen** sichert Harness die gesamte Datei oder vermerkt, dass sie nicht existierte. Pro Registrierung bleibt eine Sicherung unter `client-backups` im Harness-Datenverzeichnis. Schlägt die Sicherung fehl, bleibt die Client-Datei unverändert. Aktualisieren, Verbindungstests und Wiederholungen ohne Änderung ersetzen die Sicherung nicht.
+Vor jeder Änderung durch **Verbinden**, **Trennen** oder **Wiederherstellen** sichert Harness die gesamte Datei oder vermerkt, dass sie fehlte. Unter `client-backups` im Harness-Datenverzeichnis bleiben die letzten 10 Versionen pro Registrierung erhalten. Die bisherige Einzelsicherung ist weiterhin lesbar. Schlägt die Sicherung fehl, unterbleibt die Änderung. Aktualisieren, Vorschau, Tests und Aktionen ohne Änderung erzeugen keine Version.
 
-Klicken Sie in der Zeile auf **Wiederherstellen**, um die letzte Änderung rückgängig zu machen, und starten Sie den Client neu. Ohne weitere Änderungen stellt Harness die ursprünglichen Bytes wieder her oder entfernt die neu erstellte Datei. Andernfalls ändert es nur `neverd`. Später hinzugefügte Server bleiben etwa erhalten. Bei einem geänderten Gateway, belegtem Namen, gelöschter Datei oder unpassender Sicherung bricht Harness ab. Nach erfolgreicher Wiederherstellung wird die Sicherung gelöscht.
+Öffnen Sie beim Client den **Sicherungsverlauf**. Wählen Sie anhand von Datum und Aktion den Zustand **vor** der Aktion aus. Die neueste Version steht oben. Prüfen Sie, ob `neverd` hinzugefügt (`+`) oder entfernt (`-`) wird, klicken Sie auf **Wiederherstellen** und starten Sie den Client neu. Die Vorschau zeigt weder andere Einstellungen noch Umgebungsvariablen. Später hinzugefügte Server und Änderungen bleiben erhalten. Mit „Vor Wiederherstellung“ nehmen Sie eine Wiederherstellung zurück.
+
+Hat sich die Datei seit der Vorschau geändert, aktualisieren und prüfen Sie sie erneut. Bei gleichem Zustand, geschütztem Eintrag, manuell gelöschter Datei oder ungültiger Sicherung wird nichts geschrieben. Nur beim Zurücknehmen der letzten Änderung an einer sonst unveränderten Datei werden die ursprünglichen Bytes wiederhergestellt oder die vom Tool-Center erstellte Datei gelöscht.
 
 **Halten Sie Sicherungen privat.** Die Datei kann Zugangsdaten enthalten. Base64 ist keine Verschlüsselung. Laden Sie die Sicherung nicht hoch und überschreiben Sie damit nicht Ihre aktuellen Einstellungen.
 

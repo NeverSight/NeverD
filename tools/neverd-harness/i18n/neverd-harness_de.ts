@@ -3215,24 +3215,64 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>ToolCenter</name>
     <message>
+        <source>Backup history</source>
+        <translation>Sicherungsverlauf</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: Die gewählte Gateway-Einstellung wurde wiederhergestellt. Starten Sie den Client neu.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: Einstellungen geändert, die älteste Sicherung konnte jedoch nicht gelöscht werden. Starten Sie den Client neu.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Vor jeder Änderung wird die Datei lokal gesichert. Nur das Gateway wird wiederhergestellt.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>Vor Wiederherstellung</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>Vor Verbindung</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>Vor Trennung</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>Das Gateway entspricht bereits dieser Version. Keine Wiederherstellung nötig.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>Diese Version lässt sich nicht sicher wiederherstellen. Prüfen Sie die Sicherung und die aktuellen Gateway-Einstellungen.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Die vom Tool-Center erstellte, unveränderte Datei wird gelöscht.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Die Datei wird nur mit dem Gateway neu erstellt.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>Das Gateway wird hinzugefügt. Alle anderen Einstellungen bleiben erhalten.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>Das Gateway wird entfernt. Alle anderen Einstellungen bleiben erhalten.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Gateway-Änderungen</translation>
+    </message>
+    <message>
         <source>Restore</source>
         <translation>Wiederherstellen</translation>
-    </message>
-    <message>
-        <source>Undo the last connection to %1</source>
-        <translation>Letzte Verbindung mit %1 rückgängig machen</translation>
-    </message>
-    <message>
-        <source>Restore the gateway disconnected from %1</source>
-        <translation>Das von %1 getrennte Gateway wiederherstellen</translation>
-    </message>
-    <message>
-        <source>%1: previous gateway setting restored. Restart the client.</source>
-        <translation>%1: Vorherige Gateway-Einstellung wiederhergestellt. Starten Sie den Client neu.</translation>
-    </message>
-    <message>
-        <source>%1: gateway setting restored, but the backup could not be deleted. Restart the client.</source>
-        <translation>%1: Gateway-Einstellung wiederhergestellt, die Sicherung ließ sich jedoch nicht löschen. Starten Sie den Client neu.</translation>
     </message>
     <message>
         <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
@@ -3241,10 +3281,6 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
         <translation>%1: Sicherung fehlgeschlagen. Prüfen Sie client-backups im Harness-Datenverzeichnis. Die Client-Einstellungen sind unverändert.</translation>
-    </message>
-    <message>
-        <source>Connect and disconnect back up the whole file locally. Restore only changes the gateway.</source>
-        <translation>Vor dem Verbinden und Trennen wird die ganze Datei lokal gesichert. Die Wiederherstellung ändert nur den Gateway-Eintrag.</translation>
     </message>
     <message>
         <source>Add MCP server</source>
