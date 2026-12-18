@@ -19,8 +19,8 @@
 
 namespace neverd {
 
-/// In each block of \p F whose one predecessor branches on whether a
-/// register is zero, and reaches it only where the register is nonzero,
+/// In each block of \p F where every incoming branch (including a loop
+/// back edge) establishes that the same register is nonzero,
 /// replace `SELECT d, (x == 0), a, b` on that register (or a wider view of
 /// it) by `COPY d, b` while the register keeps its value.  Returns the
 /// number of selects replaced.

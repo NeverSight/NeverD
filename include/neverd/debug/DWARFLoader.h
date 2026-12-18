@@ -131,6 +131,12 @@ public:
   embeddedVoidDefinitions(const BinaryImage &Image,
                           std::span<const va_t> Entries);
 
+  /// As above, but require an explicit C (void) parameter list. This
+  /// does not classify a hidden result pointer or any other ABI carrier.
+  static std::vector<va_t>
+  embeddedParameterlessDefinitions(const BinaryImage &Image,
+                                   std::span<const va_t> Entries);
+
   /// \p RequiredArch picks the slice of a universal file, a .dSYM's among
   /// them, and refuses an object of another architecture.
   static std::unique_ptr<DWARFDebugContext>

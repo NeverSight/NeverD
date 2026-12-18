@@ -225,6 +225,12 @@ TEST(BTFTypeImport, InlineRecordDoesNotRequireAnotherPointerLoad) {
     ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
     const auto Callback = btfIntegerCallback(**Index, "code", 0, {16}, 6);
     ASSERT_EQ(bool(Callback), Info == 0x04000001u);
+    EXPECT_EQ(bool(btfRecordCallback(**Index, "node", 24, 16, 6)),
+              bool(Callback));
+    EXPECT_FALSE(btfRecordCallback(**Index, "other", 24, 16, 6));
+    EXPECT_FALSE(btfRecordCallback(**Index, "node", 32, 16, 6));
+    EXPECT_FALSE(btfRecordCallback(**Index, "node", 24, 15, 6));
+    EXPECT_FALSE(btfRecordCallback(**Index, "node", 24, 16, 0));
     EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {8, 8}, 6));
     EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {15}, 6));
     EXPECT_FALSE(btfIntegerCallback(**Index, "code", 1, {8}, 6));

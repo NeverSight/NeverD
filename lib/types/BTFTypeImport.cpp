@@ -311,7 +311,8 @@ public:
   explicit TableIndex(const Table &Input) : Input(Input) {}
 
   llvm::Error
-  indexFunctions(llvm::DenseMap<llvm::StringRef, const Entry *> &Functions) {
+  indexCalls(llvm::DenseMap<llvm::StringRef, const Entry *> &Functions,
+             llvm::DenseMap<llvm::StringRef, const Entry *> &Records) {
     if (!index())
       return llvm::createStringError("invalid or oversized BTF type stream");
     for (uint32_t I = 1; I < Types.size(); ++I) {
@@ -319,8 +320,11 @@ public:
       if (!valid(T))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
-      if (T.Kind == BTF_KIND_FUNC && !T.Name.empty()) {
-        auto [It, Added] = Functions.try_emplace(T.Name, &T);
+      if (!T.Name.empty() &&
+          (T.Kind == BTF_KIND_FUNC || T.Kind == BTF_KIND_STRUCT ||
+           T.Kind == BTF_KIND_UNION)) {
+        auto &Map = T.Kind == BTF_KIND_FUNC ? Functions : Records;
+        auto [It, Added] = Map.try_emplace(T.Name, &T);
         if (!Added)
           It->second = nullptr;
       }
@@ -333,7 +337,7 @@ public:
 
 class BTFIntegerCallIndex final : private TableIndex {
   unsigned PointerBytes;
-  llvm::DenseMap<llvm::StringRef, const Entry *> Functions;
+  llvm::DenseMap<llvm::StringRef, const Entry *> Functions, Records;
 
   // Older producers encode all definitions as FUNC_STATIC. The ELF
   // owner must also require a unique binding before using a signature.
@@ -428,7 +432,7 @@ public:
   BTFIntegerCallIndex(const Table &Input, unsigned PointerBytes)
       : TableIndex(Input), PointerBytes(PointerBytes) {}
 
-  llvm::Error build() { return indexFunctions(Functions); }
+  llvm::Error build() { return indexCalls(Functions, Records); }
 
   void visit(BTFIntegerFunctionVisitor Visit) const {
     llvm::SmallVector<uint16_t, 8> Widths;
@@ -486,15 +490,8 @@ public:
     if (!T || T->Kind != BTF_KIND_PTR)
       return std::nullopt;
     const Entry *P = unqualified(T->Value);
-    BTFIntegerCallback Out;
-    bool Variadic;
-    // A typed member can explicitly point to int (*)(void) or
-    // void (*)(void). Unlike a named assembly placeholder, that prototype
-    // belongs to the field. A trailing type-zero parameter is still an
-    // ellipsis and must not authorize a nullary call.
-    if (!P || P->Kind != BTF_KIND_FUNC_PROTO ||
-        (!P->Count && Offsets.empty()) || P->Count > RegisterCount ||
-        !signature(*P, Out.Widths, Variadic) || Variadic)
+    auto Out = callbackSignature(P, RegisterCount, !Offsets.empty());
+    if (!Out)
       return std::nullopt;
     // A guarded alternative must have the very same prototype as the
     // member. Equal widths alone cannot identify a receiver type.
@@ -509,6 +506,35 @@ public:
           return std::nullopt;
       }
     }
+    return Out;
+  }
+
+  std::optional<BTFIntegerCallback>
+  recordCallback(llvm::StringRef Name, uint32_t Size, uint32_t Offset,
+                 unsigned RegisterCount) const {
+    const Entry *Record = Records.lookup(Name);
+    if (!Record || Record->Value != Size)
+      return std::nullopt;
+    const Entry *Field = pointerMember(Record, Offset);
+    if (!Field)
+      return std::nullopt;
+    return callbackSignature(unqualified(Field->Value), RegisterCount,
+                             /*Member=*/true);
+  }
+
+private:
+  std::optional<BTFIntegerCallback>
+  callbackSignature(const Entry *P, unsigned RegisterCount, bool Member) const {
+    BTFIntegerCallback Out;
+    bool Variadic;
+    // A typed member can explicitly point to int (*)(void) or
+    // void (*)(void). Unlike a named assembly placeholder, that prototype
+    // belongs to the field. A trailing type-zero parameter is still an
+    // ellipsis and must not authorize a nullary call.
+    if (!P || P->Kind != BTF_KIND_FUNC_PROTO || (!P->Count && !Member) ||
+        P->Count > RegisterCount || !signature(*P, Out.Widths, Variadic) ||
+        Variadic)
+      return std::nullopt;
     Out.ResultBytes = scalarBytes(P->Value, PointerBytes);
     return Out;
   }
@@ -805,6 +831,12 @@ btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned RegisterCount) {
   return Index.callback(Caller, Parameter, Offsets, RegisterCount,
                         BTFIntegerCallIndex::Source::Owner);
+}
+
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, uint32_t Offset, unsigned RegisterCount) {
+  return Index.recordCallback(Record, Size, Offset, RegisterCount);
 }
 
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,

@@ -108,6 +108,52 @@ std::optional<ZeroTest> zeroTestOf(const LowBlock &Block, size_t End,
   return std::nullopt;
 }
 
+/// On the edge to Block, which register is known to be nonzero?
+std::optional<NdVar> nonzeroOnEdge(const LowBlock &Pred,
+                                   const LowBlock &Block) {
+  if (Pred.Ops.empty() || Pred.Succs.size() != 2 ||
+      Pred.Succs[0] == Pred.Succs[1])
+    return std::nullopt;
+  const LowOp &Branch = Pred.Ops.back();
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+      !Branch.Inputs[0].isConst())
+    return std::nullopt;
+  const auto Test = zeroTestOf(Pred, Pred.Ops.size() - 1, Branch.Inputs[1]);
+  const bool Taken = Block.StartAddr == Branch.Inputs[0].Offset;
+  if (!Test || Taken == Test->TrueWhenZero)
+    return std::nullopt;
+  for (size_t K = Test->ReadAt + 1; K < Pred.Ops.size(); ++K)
+    if (mayWrite(Pred.Ops[K], Test->Reg))
+      return std::nullopt;
+  return Test->Reg;
+}
+
+/// A loop may scan a saved copy of the count while the entry test still
+/// uses the original. Require the last write to *either* register to be an
+/// exact copy between them. Look through one straight-line predecessor (a
+/// feature check can separate the prologue from the entry test).
+bool equalAtExit(const LowFunc &F, size_t Index,
+                 const std::vector<std::vector<size_t>> &Preds, const NdVar &A,
+                 const NdVar &B) {
+  if (A.Size != B.Size)
+    return false;
+  for (bool Previous : {false, true}) {
+    const LowBlock &Block = F.Blocks[Index];
+    for (const auto &Op : llvm::reverse(Block.Ops)) {
+      if (!mayWrite(Op, A) && !mayWrite(Op, B))
+        continue;
+      return Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+             ((same(Op.Output, A) && same(Op.Inputs[0], B)) ||
+              (same(Op.Output, B) && same(Op.Inputs[0], A)));
+    }
+    if (Previous || Block.StartAddr == F.Entry ||
+        !Block.ExceptionalPreds.empty() || Preds[Index].size() != 1)
+      break;
+    Index = Preds[Index].front();
+  }
+  return false;
+}
+
 } // namespace
 
 unsigned foldGuardedZeroSelects(LowFunc &F) {
@@ -130,28 +176,25 @@ unsigned foldGuardedZeroSelects(LowFunc &F) {
   unsigned Folded = 0;
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI) {
     LowBlock &Block = F.Blocks[BI];
-    if (Preds[BI].size() != 1 || Preds[BI].front() == BI ||
-        !Block.ExceptionalPreds.empty())
+    const auto &Incoming = Preds[BI];
+    if (Incoming.empty() || Block.StartAddr == F.Entry ||
+        !Block.ExceptionalPreds.empty() ||
+        llvm::none_of(Block.Ops, [](const LowOp &Op) {
+          return Op.Opcode == NdOp::SELECT;
+        }))
       continue;
-    const LowBlock &Pred = F.Blocks[Preds[BI].front()];
-    if (Pred.Ops.empty() || Pred.Succs.size() != 2 ||
-        Pred.Succs[0] == Pred.Succs[1])
-      continue;
-    const LowOp &Branch = Pred.Ops.back();
-    if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
-        !Branch.Inputs[0].isConst())
-      continue;
-    const std::optional<ZeroTest> Test =
-        zeroTestOf(Pred, Pred.Ops.size() - 1, Branch.Inputs[1]);
-    if (!Test)
-      continue;
-    // The register keeps the value the branch tested.
-    bool Kept = true;
-    for (size_t K = Test->ReadAt + 1; K < Pred.Ops.size() && Kept; ++K)
-      Kept = !mayWrite(Pred.Ops[K], Test->Reg);
-    const bool Taken = Block.StartAddr == Branch.Inputs[0].Offset;
-    // Only the edge on which the register is nonzero decides the selects.
-    if (!Kept || Taken == Test->TrueWhenZero)
+    // In a loop prefer the count tested by the back edge. On the first
+    // iteration a different register may still carry the same count.
+    const size_t First =
+        llvm::is_contained(Incoming, BI) ? BI : Incoming.front();
+    const auto Reg = nonzeroOnEdge(F.Blocks[First], Block);
+    if (!Reg || !llvm::all_of(Incoming, [&](size_t PI) {
+          if (PI == First)
+            return true;
+          const auto Other = nonzeroOnEdge(F.Blocks[PI], Block);
+          return Other && (same(*Reg, *Other) ||
+                           equalAtExit(F, PI, Preds, *Reg, *Other));
+        }))
       continue;
     size_t FirstWrite = std::numeric_limits<size_t>::max();
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
@@ -160,9 +203,9 @@ unsigned foldGuardedZeroSelects(LowFunc &F) {
         if (const std::optional<ZeroTest> Selects =
                 zeroTestOf(Block, I, Op.Inputs[0]);
             Selects && Selects->ReadAt < FirstWrite &&
-            Selects->Reg.Space == Test->Reg.Space &&
-            Selects->Reg.Offset == Test->Reg.Offset &&
-            Selects->Reg.Size >= Test->Reg.Size) {
+            Selects->Reg.Space == Reg->Space &&
+            Selects->Reg.Offset == Reg->Offset &&
+            Selects->Reg.Size >= Reg->Size) {
           // A nonzero register makes a wider view of it nonzero too.
           const NdVar Chosen =
               Selects->TrueWhenZero ? Op.Inputs[2] : Op.Inputs[1];
@@ -172,7 +215,7 @@ unsigned foldGuardedZeroSelects(LowFunc &F) {
           ++Folded;
         }
       if (FirstWrite == std::numeric_limits<size_t>::max() &&
-          mayWrite(Op, Test->Reg))
+          mayWrite(Op, *Reg))
         FirstWrite = I;
     }
   }
