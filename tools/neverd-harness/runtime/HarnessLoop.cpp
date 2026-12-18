@@ -454,13 +454,19 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       complete({}, tr("Analysis cancelled."));
       return;
     }
-    if (!audit({{"kind", Usage.Compacting ? "context_summary_response"
-                                          : "model_response"},
-                {"output", turn.Output},
-                {"usage", turn.Usage},
-                {"usageIncomplete", turn.UsageIncomplete},
-                {"outputLimited", turn.OutputLimited},
-                {"error", turn.Error}}))
+    QJsonObject response{{"kind", Usage.Compacting ? "context_summary_response"
+                                                   : "model_response"},
+                         {"output", turn.Output},
+                         {"usage", turn.Usage},
+                         {"usageIncomplete", turn.UsageIncomplete},
+                         {"outputLimited", turn.OutputLimited},
+                         {"error", turn.Error}};
+    if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
+      response["reportedModelHash"] = QString::fromLatin1(
+          QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
+                                   QCryptographicHash::Sha256)
+              .toHex());
+    if (!audit(response))
       return;
     if (Usage.Compacting) {
       acceptCompaction(turn);

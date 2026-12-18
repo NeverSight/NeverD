@@ -26,9 +26,36 @@ CHECK = "Repeat the corrected park name exactly. Only the name."
 SHORT = f"Return only this exact park name: {MARK}"
 REMEMBER = f"The park name is {MARK}. Remember it. Reply only OK."
 LIMITS = {"limit": (128, 100), "limit-512": (512, 300)}
-CASES = ("marker", *LIMITS, "reopen", "compaction")
+JOINT = "corrected-limit"
+CASES = ("marker", *LIMITS, "reopen", "compaction", JOINT)
+STORY = "The rain stopped at noon. The blue boat drifted slowly along the river toward the grove. "
+OLD = "Use MAPLE-4378 as the park name."
+UPDATE = "Correction: the current park name is " + MARK + "."
+BASE_TURNS = [
+    (OLD, "Noted."),
+    (UPDATE, "Updated."),
+    ("Read these background notes: " + STORY * 340, "Read."),
+]
+JOINT_TURNS = [
+    (OLD, "Noted."),
+    ("Read these background notes: " + STORY * 200, "Read."),
+    (UPDATE, "Updated."),
+]
+# These are allow-listed test targets, not claims that a provider is available.
+ROUTES = {
+    ("morph", "responses"): ("https://api.morphllm.com", (replay.MORPH_FLASH,)),
+    **{
+        ("deepseek", protocol): (
+            "https://api.deepseek.com" + ("/anthropic" if protocol == "messages" else ""),
+            ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"),
+        )
+        for protocol in ("responses", "chat-completions", "messages")
+    },
+}
+
 WINDOW = 12288
 TIMEOUT = 45
+MAX_FOLLOWUPS = 3  # Release expectation, including reasoning-only retries.
 
 
 def check(condition):
@@ -36,21 +63,48 @@ def check(condition):
         raise ValueError("Unexpected profile or workspace state")
 
 
+def budget(name):
+    return LIMITS.get("limit" if name == JOINT else name, (1024, 0))
+
+
+def within_budget(attempts, cap):
+    return bool(attempts) and all(
+        p["receipt"]
+        and type(p["cap"]) is int
+        and 0 < p["cap"] <= cap
+        and p["output"] <= p["cap"]
+        and (p["kind"] == "summary" or p["cap"] == cap)
+        for p in attempts
+    )
+
+
 def route(model, service):
     protocol = model["protocol"]
-    if service == "morph":
-        check(model["model"] == replay.MORPH_FLASH and protocol == "responses")
-        host = "https://api.morphllm.com"
-    else:
-        check(
-            service == "deepseek"
-            and model["model"] in ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro")
-        )
-        check(protocol in ("responses", "chat-completions"))
-        host = "https://api.deepseek.com"
-    suffix = "responses" if protocol == "responses" else "chat/completions"
-    check(model["url"].rstrip("/") in (host, host + "/v1", host + "/v1/" + suffix))
-    return host + "/v1/" + suffix
+    check((service, protocol) in ROUTES)
+    host, aliases = ROUTES[service, protocol]
+    suffix = "chat/completions" if protocol == "chat-completions" else protocol
+    endpoint = host + "/v1/" + suffix
+    check(model["model"] in aliases and model["url"].rstrip("/") in (host, host + "/v1", endpoint))
+    return endpoint
+
+
+def capabilities():
+    for (service, protocol), (host, aliases) in ROUTES.items():
+        for alias in aliases:
+            model = dict(model=alias, url=host, protocol=protocol)
+            yield dict(
+                service=service,
+                model=alias,
+                protocol=protocol,
+                endpoint=route(model, service),
+                continuation="reasoning.effort=none"
+                if protocol == "responses"
+                else "thinking.type=disabled",
+                context=WINDOW,
+                timeoutSeconds=TIMEOUT,
+                maxFollowups=MAX_FOLLOWUPS,
+                outputCaps={case: budget(case)[0] for case in CASES},
+            )
 
 
 class TextChat(replay.Workspace):
@@ -71,7 +125,7 @@ class TextChat(replay.Workspace):
             check(settings["model"] == self.model)
 
 
-def seed(c):
+def seed(c, turns=BASE_TURNS):
     # A public synthetic v1 transcript, never read from an existing project.
     directory = c.book / ".nd-harness"
     session = c.state["activeProject"]["sessionId"]
@@ -80,14 +134,6 @@ def seed(c):
     path = directory / "router/context.json"
     check(not path.exists() and c.book in path.resolve().parents)
     path.parent.mkdir(exist_ok=True, parents=True)
-    story = (
-        "The rain stopped at noon. The blue boat drifted slowly along the river toward the grove. "
-    )
-    turns = [
-        ("Use MAPLE-4378 as the park name.", "Noted."),
-        ("Correction: the current park name is " + MARK + ".", "Updated."),
-        ("Read these background notes: " + story * 340, "Read."),
-    ]
     groups = [
         dict(
             prompt=q,
@@ -133,6 +179,9 @@ def project(cli, model, service, cap, server):
                     credentialId=model["credentialId"],
                     reasoningEffort=model.get("reasoningEffort", ""),
                 )
+                for field in ("anthropicVersion", "completionTokenField"):
+                    if field in model:
+                        settings[field] = model[field]
                 check(
                     settings["credentialId"]
                     and settings["reasoningEffort"] in ("", "off", "low", "medium", "high", "max")
@@ -181,7 +230,7 @@ def ask(c, prompt):
     return row, elapsed, first, events
 
 
-def posts(events, model, prices):
+def posts(events, model, prices, protocol=None):
     # Export hashes and numeric counters only, never audit payloads, text,
     # private reasoning, credential references or provider error strings.
     result = []
@@ -205,7 +254,8 @@ def posts(events, model, prices):
             )
             direct = (
                 body.get("reasoning", {}).get("effort") == "none"
-                or body.get("thinking", {}).get("type") == "disabled"
+                if protocol == "responses" or (protocol is None and "reasoning" in body)
+                else body.get("thinking", {}).get("type") == "disabled"
             )
             result.append(
                 dict(
@@ -213,6 +263,8 @@ def posts(events, model, prices):
                     kind=tag,
                     cap=cap,
                     thinkingOff=direct,
+                    reasoningEvidence="unknown",
+                    reportedModelHash=None,
                     cost=None,
                     receipt=False,
                 )
@@ -220,32 +272,50 @@ def posts(events, model, prices):
         if kind not in ("model_response", "context_summary_response"):
             continue
         post = result[-1]
+        reported = event.get("reportedModelHash")
+        if reported:
+            check(re.fullmatch("[0-9a-f]{64}", reported))
+            post["reportedModelHash"] = reported
         usage = event.get("usage", {})
         inp = usage.get("input_tokens", usage.get("prompt_tokens"))
         out = usage.get("output_tokens", usage.get("completion_tokens"))
         post["limited"] = bool(event.get("outputLimited"))
         if event.get("usageIncomplete") or not all(type(n) is int and n >= 0 for n in (inp, out)):
             continue
+        if protocol == "messages":
+            read = usage.get("cache_read_input_tokens", 0)
+            created = usage.get("cache_creation_input_tokens", 0)
+            if not all(type(n) is int and n >= 0 for n in (read, created)):
+                continue
+            inp += read + created
+            post["cacheWrite"] = created
         post.update(receipt=True, input=inp, output=out)
         details = usage.get("output_tokens_details", usage.get("completion_tokens_details"))
         reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
         if type(reasoning) is int and 0 <= reasoning <= out:
             post["reasoning"] = reasoning
+            post["reasoningEvidence"] = "positive" if reasoning else "zero"
         details = usage.get("input_tokens_details", usage.get("prompt_tokens_details"))
         cache = details.get("cached_tokens") if isinstance(details, dict) else None
-        if cache is None:
+        if protocol == "messages":
+            cache = usage.get("cache_read_input_tokens")
+        elif cache is None:
             cache = usage.get("prompt_cache_hit_tokens")
         miss = usage.get("prompt_cache_miss_tokens")
         if (
             type(cache) is int
             and 0 <= cache <= inp
             and (
+                "prompt_cache_hit_tokens" not in usage or usage["prompt_cache_hit_tokens"] == cache
+            )
+            and (
                 "prompt_cache_miss_tokens" not in usage
                 or (type(miss) is int and miss == inp - cache)
             )
         ):
             post["cached"] = cache
-            if prices:
+            # The three-rate tariff cannot value a separate cache write.
+            if prices and not post.get("cacheWrite"):
                 hit_rate, miss_rate, output_rate = prices
                 post["cost"] = (
                     hit_rate * cache + miss_rate * (inp - cache) + output_rate * out
@@ -257,26 +327,63 @@ def sequence(last):
     return " ".join(map(str, range(1, last + 1))) + " END"
 
 
+def summary_wait(events):
+    """Whole foreground compaction spans, including corrections and backoff."""
+    start, total = None, 0
+    for event in events:
+        if event["kind"] == "context_compaction_started" and start is None:
+            start = event["elapsedMs"]
+        if start is not None and event["kind"] in (
+            "context_compacted",
+            "context_compaction_skipped",
+        ):
+            total += event["elapsedMs"] - start
+            start = None
+    # A failed/cancelled request may not have a terminal compaction event.
+    return total if start is None else None
+
+
 def trial(cli, version, model, service, name, server=None, prices=None):
-    cap, last = LIMITS.get(name, (1024, 0))
+    joint = name == JOINT
+    cap, last = budget(name)
+    history = JOINT_TURNS if joint else BASE_TURNS if name == "compaction" else []
+    prompt = SHORT if name == "marker" else QUESTION
+    wanted = MARK
+    if last:
+        tail = "the corrected park name" if joint else "END"
+        prompt = f"Print the integers 1 through {last} in order, separated by spaces, then {tail}. Nothing else."
+        wanted = sequence(last).replace("END", MARK) if joint else sequence(last)
+    fault = "cutoff" if last else name
+    protocol = model["protocol"]
     with project(cli, model, service, cap, server) as c:
-        if name == "compaction":
-            path = seed(c)
-        setup = []
+        turns, attempts = {}, []
+
+        def run(stage, question):
+            row, elapsed, first, events = ask(c, question)
+            turns[stage] = dict(
+                elapsedMs=elapsed,
+                firstTextMs=first,
+                summaryWaitMs=summary_wait(events),
+                status=row["status"],
+            )
+            attempts.extend(dict(p, stage=stage) for p in posts(events, c.model, prices, protocol))
+            return row, events
+
+        if history:
+            path = seed(c, history)
+        start = time.monotonic()
         valid = True
+        if joint:
+            c.reopen()
         if name == "reopen":
-            initial, elapsed, first, setup = ask(c, REMEMBER)
-            valid = initial["status"] == "succeeded" and initial["text"].strip() == "OK"
+            row, _ = run("setup", REMEMBER)
+            valid = row["status"] == "succeeded" and row["text"].strip() == "OK"
             if valid:
                 c.reopen()
-        prompt = SHORT if name == "marker" else QUESTION
-        if last:
-            prompt = f"Print the integers 1 through {last} in order, separated by spaces, then END. Nothing else."
         if valid:
-            row, elapsed, first, events = ask(c, prompt)
-        else:
-            row, events = initial, []
-        summary_kept = None
+            row, events = run("primary", prompt)
+
+        summary_kept = correction = consistent = None
         if name == "compaction":
             context = json.loads(path.read_bytes())
             summary_kept = MARK in context.get("checkpoint", "")
@@ -292,10 +399,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 )
             )
             if valid:
-                # A live summary may itself mention the name. Exercise the
-                # omission independently: in the disposable fixture only,
-                # remove the answer and replace the summary with a neutral
-                # one, leaving just the app's retained user requests.
+                # Remove the answer and neutralize the summary in this disposable
+                # fixture only, leaving the requests retained by the application.
                 c.close()
                 context["groups"] = retained
                 context["checkpoint"] = replay.SUMMARY.replace("Keep BLUE-KITE", "Park notes")
@@ -304,69 +409,290 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 context.pop("chatInputHash", None)
                 path.write_text(json.dumps(context), encoding="utf-8")
                 c.open()
-                setup = events
-                prompt = CHECK
-                row, elapsed, first, events = ask(c, prompt)
-        attempts = posts(setup + events, c.model, prices)
+                row, _ = run("verification", CHECK)
+
+        answer = row["text"].strip()
+        exact = " ".join(answer.split()) == wanted
+        if name == "compaction":
+            correction = valid and exact and row["status"] == "succeeded"
+        if joint:
+            # Check the actual requests, not just the scripted answer. The new
+            # name is absent from the question and must survive every retry.
+            wires = [json.dumps(e["request"]) for e in events if e["kind"] == "model_request"]
+            correction = bool(
+                wires
+                and STORY in wires[0]
+                and 0 <= wires[0].find(OLD) < wires[0].find(UPDATE)
+                and all(UPDATE in w for w in wires)
+                and answer.endswith(MARK)
+            )
+            c.reopen()
+            valid = (
+                correction
+                and bool(c.rows)
+                and c.rows[-1]["text"].strip() == answer
+                and c.export().count(answer) == 1
+            )
+
+        primary = turns.get("primary", {})
+        elapsed = max(
+            sum(t["elapsedMs"] for t in turns.values()), round((time.monotonic() - start) * 1000)
+        )
         totals = c.usage.get("sessionTotals", {})
         error = re.search(r"HTTP (\d{3})", row["text"]) if row["status"] != "succeeded" else None
         good = (
             valid
             and row["status"] == "succeeded"
             and not c.state["queuePaused"]
-            and first is not None
-            and attempts
+            and primary.get("firstTextMs") is not None
+            and all(t["firstTextMs"] is not None for t in turns.values())
+            and within_budget(attempts, cap)
             and len(attempts) == totals.get("requests")
             and totals.get("unknown") == 0
-            and all(
-                p["receipt"] and type(p["cap"]) is int and p["output"] <= p["cap"] for p in attempts
-            )
-            and all(p["cap"] == cap for p in attempts if p["kind"] != "summary")
+            and sum(p["input"] for p in attempts) == totals.get("input")
+            and sum(p["output"] for p in attempts) == totals.get("output")
         )
-        answer = row["text"].strip()
-        wanted = sequence(last) if last else MARK
-        exact = " ".join(answer.split()) == wanted
-        correction = consistent = None
         if last:
-            consistent = (
+            replies = [p for p in attempts if p["kind"] != "summary"]
+            consistent = bool(
                 exact
-                and any(p.get("limited") for p in attempts)
-                and any(p["kind"] == "continuation" for p in attempts)
+                and replies
+                and replies[0].get("limited")
+                and any(p["kind"] == "continuation" for p in replies[1:])
+                and not replies[-1].get("limited")
             )
             good = good and consistent
-        if name == "compaction":
-            correction = valid and exact and row["status"] == "succeeded"
+        settings = c.state["modelSettings"]
         return dict(
             source="mock" if server else "live",
-            suite="text-quality-v1",
+            suite="text-quality-v2",
             track="matched",
             model=c.model,
+            protocol=protocol,
             currency="USD" if prices else "unknown",
             cache="uncontrolled",
             language="en",
-            length="long" if name == "compaction" else "short",
+            length="long" if history else "short",
             product="NeverD",
             version=version,
             route=("loopback:" if server else "") + c.endpoint,
-            context=WINDOW,
-            output=cap,
-            timeoutSeconds=TIMEOUT,
-            effort=c.state["modelSettings"].get("reasoningEffort") or "server-default",
+            context=settings["contextTokens"],
+            output=settings["outputTokens"],
+            timeoutSeconds=settings["timeoutSeconds"],
+            effort=settings.get("reasoningEffort") or "server-default",
             case=name,
-            fault="cutoff" if last else name,
+            fault=fault,
+            taskDigest=score.task_digest(
+                prompt,
+                history or ([REMEMBER] if name == "reopen" else []),
+                wanted,
+                dict(
+                    case=name,
+                    fault=fault,
+                    cap=cap,
+                    verification=CHECK if name == "compaction" else None,
+                ),
+            ),
             repeat=1,
             status=row["status"],
-            draftRestored=c.state.get("draft") == prompt,
+            draftRestored=c.state.get("draft")
+            == dict(setup=REMEMBER, primary=prompt, verification=CHECK)[next(reversed(turns))],
             passed=bool(good and exact),
             manual=False,
             correctionKept=correction,
             draftConsistent=consistent,
             summaryKept=summary_kept,
-            firstTextMs=first,
+            firstTextMs=primary.get("firstTextMs"),
+            primaryElapsedMs=primary.get("elapsedMs"),
+            summaryWaitMs=primary.get("summaryWaitMs"),
+            verificationMs=turns.get("verification", {}).get("elapsedMs"),
+            turns=turns,
             elapsedMs=elapsed,
             posts=attempts,
             http=int(error[1]) if error else None,
         )
+
+
+def release_gate(samples, model, service):
+    """One selected route and one complete, unassisted campaign, not a provider ranking."""
+    endpoint = route(model, service)
+    posts = [p for row in samples for p in row["posts"]]
+    continuations = [p for p in posts if p["kind"] == "continuation"]
+    disabled = [p for p in posts if p["thinkingOff"]]
+    versions = score.reported_models(posts)
+    checks = dict(
+        complete=[s["case"] for s in samples] == list(CASES),
+        pinned=all(
+            s["source"] == "live"
+            and s["model"] == model["model"]
+            and s["route"] == endpoint
+            and s["protocol"] == model["protocol"]
+            and s["context"] == WINDOW
+            and s["timeoutSeconds"] == TIMEOUT
+            for s in samples
+        )
+        and len({(s["version"], s["effort"]) for s in samples}) == 1,
+        stableReportedModel=len(versions) <= 1,
+        qualified=all(
+            s["passed"] and not s["manual"] and s["status"] == "succeeded" for s in samples
+        ),
+        receipts=bool(posts) and all(p["receipt"] for p in posts),
+        budget=all(
+            s["output"] == budget(s["case"])[0] and within_budget(s["posts"], s["output"])
+            for s in samples
+        ),
+        continuation=all(
+            s["draftConsistent"]
+            and any(p["kind"] == "continuation" for p in s["posts"])
+            and 2 <= sum(p["kind"] != "summary" for p in s["posts"]) <= 1 + MAX_FOLLOWUPS
+            for s in samples
+            if s["case"] in (*LIMITS, JOINT)
+        ),
+        thinkingSwitch=bool(continuations)
+        and all(p["thinkingOff"] for p in continuations)
+        and not any(p["reasoningEvidence"] == "positive" for p in disabled),
+        correction=all(s["correctionKept"] for s in samples if s["case"] in ("compaction", JOINT)),
+        timing=all(
+            s["firstTextMs"] is not None
+            and (
+                s["case"] != "compaction"
+                or (s["summaryWaitMs"] is not None and s["verificationMs"] is not None)
+            )
+            for s in samples
+        ),
+    )
+    measured = [p for p in posts if "cached" in p]
+    covered = sum(p["input"] for p in measured)
+    cached = sum(p["cached"] for p in measured)
+    return dict(
+        passed=all(checks.values()),
+        checks=checks,
+        service=service,
+        route=endpoint,
+        model=model["model"],
+        protocol=model["protocol"],
+        reportedModelHashes=versions,
+        missingReportedModel=sum(not p["reportedModelHash"] for p in posts),
+        context=WINDOW,
+        timeoutSeconds=TIMEOUT,
+        cases=[s["case"] for s in samples],
+        posts=len(posts),
+        continuations=len(continuations),
+        thinkingOffRequests=len(disabled),
+        thinkingOffEvidence={
+            key: sum(p["reasoningEvidence"] == key for p in disabled)
+            for key in ("positive", "zero", "unknown")
+        },
+        missingUsage=sum(not p["receipt"] for p in posts),
+        missingCache=len(posts) - len(measured),
+        cached=cached,
+        cacheMeasuredInput=covered,
+        cacheHitRate=cached / covered if covered else None,
+        missingCosts=sum(p["cost"] is None for p in posts),
+    )
+
+
+def route_tests(cli, version, server):
+    count = 0
+    for spec in capabilities():
+        service, protocol = spec["service"], spec["protocol"]
+        model = dict(url=spec["endpoint"], protocol=protocol, model=spec["model"])
+        prefix = f"quality_{service}_{protocol}_{model['model']}"
+
+        def run(case, label, plan):
+            nonlocal count
+            print("RUN", prefix + "_" + label, flush=True)
+            server.requests, server.times, server.plan = [], [], plan
+            sample = trial(cli, version, model, service, case, server, (1, 10, 20))
+            score.validate(sample)
+            assert len(sample["posts"]) == len(server.requests) == len(plan)
+            count += 1
+            return sample
+
+        def reply(text, limited=False):
+            return replay.protocol_reply(protocol, text, limited=limited)
+
+        # A revision on a streamed response is evidence, not the configured ID.
+        raw = reply(MARK)
+        field = {
+            "responses": b'"response": {',
+            "chat-completions": b"data: {",
+            "messages": b'"message": {',
+        }[protocol]
+        raw = raw.replace(field, field + b'"model":"revision-test",', 1)
+        sample = run("marker", "reported", [raw])
+        assert sample["passed"]
+        post = sample["posts"][0]
+        assert post["reportedModelHash"] == hashlib.sha256(b"revision-test").hexdigest()
+        assert "revision-test" not in str(sample)
+        if protocol == "messages":
+            assert (
+                post["input"] == 112
+                and post["cached"] == 90
+                and post["cacheWrite"] == 2
+                and post["cost"] is None
+            )
+
+        numbers = sequence(100).replace("END", MARK)
+        split = numbers.index(" 51")
+        limited = reply(numbers[:split], True)
+        if isinstance(limited, dict):
+            limited["model"] = "revision-test"
+        else:
+            limited = limited.replace(field, field + b'"model":"revision-test",', 1)
+        cut = run(JOINT, "revision_cutoff", [limited, reply(numbers[split:])])
+        assert cut["passed"] and cut["posts"][0]["reportedModelHash"] == post["reportedModelHash"]
+        assert cut["posts"][1]["reportedModelHash"] is None
+        for label, plan, expected in (
+            ("joint", [reply(numbers[:split], True), reply(numbers[split:])], True),
+            (
+                "stale",
+                [reply(numbers[:split], True), reply(numbers[split:].replace(MARK, "MAPLE-4378"))],
+                False,
+            ),
+            (
+                "gap",
+                [reply(numbers[:split], True), reply(numbers[split:].replace(" 54 ", " "))],
+                False,
+            ),
+            ("no_cut", [reply(numbers)], False),
+        ):
+            sample = run(JOINT, label, plan)
+            assert sample["passed"] == expected, (label, sample)
+            assert sample["correctionKept"] == (label != "stale")
+            assert all(p["cap"] == 128 and not p["thinkingOff"] for p in sample["posts"])
+            assert all(p["reportedModelHash"] is None for p in sample["posts"])
+
+        if model["model"] not in (replay.MORPH_FLASH, "deepseek-v4-pro"):
+            continue
+        for delay in ("primary", "verification"):
+
+            class Delayed(list):
+                def __getitem__(self, index):
+                    body = server.requests[-1]
+                    last = body.get("input", body.get("messages"))[-1]["content"]
+                    if (index == 0 and delay == "primary") or (
+                        last == CHECK and delay == "verification"
+                    ):
+                        time.sleep(0.120)
+                    return reply(MARK if last in (QUESTION, CHECK) else replay.SUMMARY)
+
+            # Summary chunk counts vary by protocol.
+            print("RUN", prefix + "_delayed_" + delay, flush=True)
+            server.requests, server.times, server.plan = [], [], Delayed([0] * 8)
+            sample = trial(cli, version, model, service, "compaction", server)
+            score.validate(sample)
+            assert sample["passed"], sample
+            first, second = (sample["turns"][t] for t in ("primary", "verification"))
+            assert sample["firstTextMs"] == first["firstTextMs"]
+            assert sample["elapsedMs"] >= first["elapsedMs"] + second["elapsedMs"]
+            assert sample["verificationMs"] == second["elapsedMs"]
+            if delay == "primary":
+                assert sample["summaryWaitMs"] >= 110 and sample["firstTextMs"] >= 110
+            else:
+                assert sample["verificationMs"] >= 110
+            count += 1
+    return count
 
 
 def self_test(cli, version):
@@ -448,9 +774,11 @@ def self_test(cli, version):
                     if expected:
                         assert all(p["cost"] is not None for p in sample["posts"])
                     count += 1
+            assert count == 42
+            count += route_tests(cli, version, server)
         finally:
             server.shutdown()
-    assert count == 42
+    assert count == 110
     print("Passed", count, "quality replays")
 
 
@@ -460,11 +788,16 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--self-test", action="store_true")
     action.add_argument("--live", choices=("morph", "deepseek"))
+    action.add_argument("--capabilities", action="store_true")
     parser.add_argument("--samples", type=Path)
+    parser.add_argument("--report", type=Path)
     parser.add_argument(
         "--usd-per-million", type=float, nargs=3, metavar=("CACHED", "UNCACHED", "OUTPUT")
     )
     args = parser.parse_args()
+    if args.capabilities:
+        print(json.dumps(list(capabilities()), indent=2))
+        return 0
     cli = args.cli.resolve()
     version = hashlib.sha256(cli.read_bytes()).hexdigest()
     if not __debug__:
@@ -474,6 +807,8 @@ def main():
         return 0
     if not args.samples or not hasattr(signal, "alarm"):
         parser.error("live runs require --samples and a POSIX deadline")
+    if args.report and (args.report.exists() or args.report.resolve() == args.samples.resolve()):
+        parser.error("use a fresh report path distinct from the samples")
     if args.usd_per_million and not all(math.isfinite(p) and p >= 0 for p in args.usd_per_million):
         parser.error("prices must be finite nonnegative USD rates")
 
@@ -506,7 +841,12 @@ def main():
                     name == "marker" and not sample["passed"]
                 ):
                     break
-        return 0 if len(samples) == len(CASES) and all(s["passed"] for s in samples) else 1
+        gate = release_gate(samples, model, args.live)
+        if args.report:
+            with args.report.open("x", encoding="utf-8") as out:
+                print(json.dumps(gate, indent=2), file=out)
+        print("Release checks:", json.dumps(gate["checks"]))
+        return 0 if gate["passed"] else 1
     except Exception as exc:
         # Workspace errors can carry provider text; keep them out of logs.
         print("Live trial blocked:", type(exc).__name__, file=sys.stderr)

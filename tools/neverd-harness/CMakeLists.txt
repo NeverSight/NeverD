@@ -142,6 +142,10 @@ if(BUILD_TESTING)
             --replay "$<TARGET_FILE:neverd-harness>")
   add_test(NAME NeverDHarness.ChatScoreAccounting
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScoreTests.py")
+  add_test(NAME NeverDHarness.ChatPolicy
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPolicy.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 600)
   add_test(NAME NeverDHarness.ChatQuality
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatLive.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

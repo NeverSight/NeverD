@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import math
+import re
 import secrets
 from pathlib import Path
 import sys
@@ -19,6 +20,19 @@ import time
 DIMENSIONS = ("cache", "language", "length", "fault")
 STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
+
+
+def task_digest(prompt, initial_context, expected, fault_plan):
+    """Hash the planned task, never the product's answer, settings or random trial ID."""
+    plan = ["chat-task-v1", prompt, initial_context, expected, fault_plan]
+    data = json.dumps(
+        plan, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def reported_models(posts):
+    return sorted({p["reportedModelHash"] for p in posts if p.get("reportedModelHash")})
 
 
 def rate(values):
@@ -56,12 +70,19 @@ def validate(row):
             raise ValueError(f"invalid {key}")
     if row["track"] not in ("matched", "defaults") or row["source"] not in ("mock", "live"):
         raise ValueError("invalid track or source")
-    if type(row.get("repeat",1)) is not int or row.get("repeat",1) < 1:
+    if type(row.get("repeat", 1)) is not int or row.get("repeat", 1) < 1:
         raise ValueError("invalid repeat")
     if type(row.get("unsupported", False)) is not bool:
         raise ValueError("invalid support flag")
     if row.get("unsupported") is True:
         return
+    if "taskDigest" in row and (
+        not isinstance(row["taskDigest"], str)
+        or not re.fullmatch("[a-f0-9]{64}", row["taskDigest"])
+    ):
+        raise ValueError("invalid task digest")
+    if "publicPrompt" in row and not isinstance(row["publicPrompt"], str):
+        raise ValueError("invalid public prompt")
     if (
         not all(type(row[k]) is int and row[k] > 0 for k in ("context", "output", "timeoutSeconds"))
         or row["output"] >= row["context"]
@@ -79,6 +100,9 @@ def validate(row):
         first is not None and (not number(first) or first > row["elapsedMs"])
     ):
         raise ValueError("invalid timing")
+    for key in ("summaryWaitMs", "primaryElapsedMs", "verificationMs"):
+        if row.get(key) is not None and (not number(row[key]) or row[key] > row["elapsedMs"]):
+            raise ValueError(f"invalid {key}")
     if not isinstance(row["posts"], list) or (not row["posts"] and row["passed"]):
         raise ValueError("each attempt needs POST accounting")
     for post in row["posts"]:
@@ -88,23 +112,52 @@ def validate(row):
             or (post["cost"] is not None and not number(post["cost"]))
         ):
             raise ValueError("invalid POST accounting")
+        for key in ("input", "output", "cached"):
+            if key in post and (type(post[key]) is not int or post[key] < 0):
+                raise ValueError(f"invalid POST {key}")
+        if "cached" in post and post["cached"] > post.get("input", -1):
+            raise ValueError("invalid cache receipt")
+        revision = post.get("reportedModelHash")
+        if revision is not None and (
+            not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{64}", revision)
+        ):
+            raise ValueError("invalid reported model hash")
+
+
+def cost_sum(posts):
+    if any(p["cost"] is None for p in posts):
+        return None
+    return sum((Decimal(str(p["cost"])) for p in posts), Decimal(0))
 
 
 def measure(rows):
     accepted = rate([r["passed"] and not r["manual"] for r in rows])
-    costs = [p["cost"] for r in rows for p in r["posts"]]
-    total = None if None in costs else sum((Decimal(str(c)) for c in costs), Decimal(0))
+    posts = [p for r in rows for p in r["posts"]]
+    total = cost_sum(posts)
+    unused = [p for p in posts if p.get("kind") == "unused-summary"]
+    waste = cost_sum(unused)
     duplicates = sum(len(r["posts"]) - len({p["fingerprint"] for p in r["posts"]}) for r in rows)
     return dict(
         qualified=accepted,
+        falseSuccess=rate([not r["passed"] for r in rows if r.get("status") == "succeeded"]),
         correction=rate([r["correctionKept"] for r in rows]),
         consistency=rate([r["draftConsistent"] for r in rows]),
-        posts=len(costs),
+        posts=len(posts),
+        missingUsage=sum("input" not in p or "output" not in p for p in posts),
+        missingCache=sum("cached" not in p for p in posts),
+        unusedSummaryPosts=len(unused),
+        unusedSummaryTokens=sum(p["input"] + p["output"] for p in unused)
+        if all("input" in p and "output" in p for p in unused)
+        else None,
+        unusedSummaryCost=str(waste) if waste is not None else None,
         duplicatePosts=duplicates,
         firstTextP95=p95([r["firstTextMs"] for r in rows]),
+        summaryWaitP95=p95([r.get("summaryWaitMs") for r in rows]),
+        primaryElapsedP95=p95([r.get("primaryElapsedMs") for r in rows]),
+        verificationP95=p95([r.get("verificationMs") for r in rows]),
         elapsedP95=p95([r["elapsedMs"] for r in rows]),
         qualifiedElapsedP95=p95([r["elapsedMs"] for r in rows if r["passed"] and not r["manual"]]),
-        missingCosts=costs.count(None),
+        missingCosts=sum(p["cost"] is None for p in posts),
         totalCost=str(total) if total is not None else None,
         costPerQualified=str(total / accepted["passed"])
         if total is not None and accepted["passed"]
@@ -190,10 +243,22 @@ def panels(groups, unavailable, ratings, collect=None):
         # Never reward a missing hard case. Unequal panels get descriptive
         # results only; failures in the input stay in the denominator.
         panel = {tuple(sorted(cases)) for cases in products.values()}
+        # A repeat is another observation of the same task. Check across
+        # repeats as well as paired products. Legacy rows remain descriptive.
+        tasks = {}
+        matched = len(panel) == 1
+        for cases in products.values():
+            for trial, row in cases.items():
+                task = row.get("taskDigest"), row.get("publicPrompt")
+                if not task[0] or tasks.setdefault(trial[:-1], task) != task:
+                    matched = False
         coarse_group = tuple((k, v) for k, v in group if k in STRATA or k == "route")
         complete = group not in unavailable and coarse_group not in unavailable
-        comparable = complete and len(products) > 1 and len(panel) == 1
-        repeated = len(panel) == 1 and min(Counter(t[:-1] for t in next(iter(panel))).values()) >= 2
+        revisions = reported_models(
+            p for cases in products.values() for r in cases.values() for p in r["posts"]
+        )
+        comparable = complete and matched and len(products) > 1 and len(revisions) <= 1
+        repeated = matched and min(Counter(t[:-1] for t in next(iter(panel))).values()) >= 2
         board, pairs = [], []
         for settings, cases in sorted(products.items()):
             board.append({**dict(settings), **measure(list(cases.values()))})
@@ -204,6 +269,8 @@ def panels(groups, unavailable, ratings, collect=None):
         result.append(
             {
                 **dict(group),
+                "reportedModelHashes": revisions,
+                "tasksMatched": matched,
                 "comparable": comparable,
                 "repeated": repeated,
                 "rows": board,
@@ -269,6 +336,30 @@ def blind_ratings(rows, key, votes):
     return ratings
 
 
+def mock_posts(kinds, requests, replies):
+    posts = []
+    for kind, body, answer in zip(kinds, requests, replies, strict=True):
+        usage = answer["usage"]
+        # Fixture units only; never a provider tariff.
+        cost = (
+            usage["prompt_cache_hit_tokens"]
+            + 10 * usage["prompt_cache_miss_tokens"]
+            + 20 * usage["completion_tokens"]
+        ) / 1000000
+        wire = json.dumps(body, sort_keys=True, separators=(",", ":"))
+        posts.append(
+            dict(
+                kind=kind,
+                fingerprint=hashlib.sha256(wire.encode()).hexdigest(),
+                input=usage["prompt_tokens"],
+                cached=usage["prompt_cache_hit_tokens"],
+                output=usage["completion_tokens"],
+                cost=cost,
+            )
+        )
+    return posts
+
+
 def fixture(cli):
     # -I omits the script's directory; import just the sibling loopback fixture.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -306,7 +397,8 @@ def fixture(cli):
                 def reply(text, stop="stop"):
                     return replay.chat(text, stop, cached=cached, native=True)
 
-                replies = [reply("Noted. " * (1100 if long else 1))]
+                history = "Noted. " * (1100 if long else 1)
+                replies = [reply(history)]
                 kinds = ["setup"]
                 if long:
                     replies.append(reply(replay.SUMMARY))
@@ -320,15 +412,16 @@ def fixture(cli):
                     model=model,
                     useModelDefaults=track == "defaults",
                 ) as c:
+                    start = time.monotonic()
                     c.ask(correction)
                     if long:
                         assert c.manage("prepare")
                         c.wait_summary("ready")
                         assert c.manage("cancel")
                         assert c.usage["previewTotals"]["unused"] == 1
-                    start = time.monotonic()
+                    primary = time.monotonic()
                     row = c.ask(prompt)
-                    elapsed = round((time.monotonic() - start) * 1000)
+                    end = time.monotonic()
                     phases = row["turnUsage"]["phases"]
                     settings = c.state["modelSettings"]
                     actual = (settings["contextTokens"], settings["outputTokens"])
@@ -337,26 +430,7 @@ def fixture(cli):
                     assert (
                         sum(phases.get(k, {}).get("requests", 0) for k in ("answer", "retry")) == 2
                     )
-                    posts = []
-                    for kind, body, answer in zip(kinds, c.requests, replies, strict=True):
-                        usage = answer["usage"]
-                        # Fixture units only; never a provider tariff.
-                        cost = (
-                            usage["prompt_cache_hit_tokens"]
-                            + 10 * usage["prompt_cache_miss_tokens"]
-                            + 20 * usage["completion_tokens"]
-                        ) / 1000000
-                        wire = json.dumps(body, sort_keys=True, separators=(",", ":"))
-                        posts.append(
-                            dict(
-                                kind=kind,
-                                fingerprint=hashlib.sha256(wire.encode()).hexdigest(),
-                                input=usage["prompt_tokens"],
-                                cached=usage["prompt_cache_hit_tokens"],
-                                output=usage["completion_tokens"],
-                                cost=cost,
-                            )
-                        )
+                    posts = mock_posts(kinds, c.requests, replies)
                     samples.append(
                         dict(
                             source="mock",
@@ -377,6 +451,10 @@ def fixture(cli):
                             case="correct-and-continue",
                             repeat=repeat,
                             fault=fault,
+                            taskDigest=task_digest(
+                                prompt, [correction, history], draft + "37", [fault, draft, long]
+                            ),
+                            status=row["status"],
                             publicPrompt=correction + " " + prompt,
                             publicAnswer=row["text"],
                             passed=row["text"] == draft + "37",
@@ -388,7 +466,8 @@ def fixture(cli):
                                 else None
                             ),
                             firstTextMs=phases["firstTextMs"],
-                            elapsedMs=elapsed,
+                            elapsedMs=round((end - start) * 1000),
+                            primaryElapsedMs=round((end - primary) * 1000),
                             posts=posts,
                         )
                     )

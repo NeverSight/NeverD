@@ -448,6 +448,8 @@ bool ProviderCodec::event(const QByteArray &data,
     LastSequence = n;
   }
   if (Protocol == ModelProtocol::Responses) {
+    if (type == "response.created")
+      StreamModel = obj["response"].toObject()["model"].toString();
     if (type == "response.completed" || type == "response.incomplete" ||
         type == "response.failed") {
       const auto response = obj["response"].toObject();
@@ -553,6 +555,8 @@ bool ProviderCodec::event(const QByteArray &data,
          !obj["item"].toObject()["content"].toArray().isEmpty()))
       IdleBytes = 0;
   } else if (Protocol == ModelProtocol::ChatCompletions) {
+    if (StreamModel.isEmpty())
+      StreamModel = obj["model"].toString();
     if (obj["usage"].isObject())
       Usage = obj["usage"].toObject();
     const auto choices = obj["choices"].toArray();
@@ -606,9 +610,11 @@ bool ProviderCodec::event(const QByteArray &data,
     }
   } else {
     const int index = obj["index"].toInt(-1);
-    if (type == "message_start")
-      Usage = obj["message"].toObject()["usage"].toObject();
-    else if (type == "content_block_start") {
+    if (type == "message_start") {
+      const auto message = obj["message"].toObject();
+      StreamModel = message["model"].toString();
+      Usage = message["usage"].toObject();
+    } else if (type == "content_block_start") {
       if (index < 0 || Blocks.contains(index)) {
         Error = "Invalid content block index.";
         return false;
@@ -671,6 +677,7 @@ bool ProviderCodec::plainTextStream() const {
 ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Error.isEmpty()) {
     ModelTurn r;
+    r.ReportedModel = Final["model"].toString(StreamModel);
     r.Error = Error;
     r.MalformedResponse = MalformedResponse;
     r.ContextExceeded = !NonTextOutput && !ProgressEvents &&
@@ -709,6 +716,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   }
   if (!Completed) {
     ModelTurn r;
+    r.ReportedModel = StreamModel;
     r.Error = "Model stream ended without a completion event.";
     // Chat Completions can put all counters on the final choice, before
     // [DONE]. Keep the measurement without accepting an unfinished reply.
@@ -756,6 +764,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
 
 ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   ModelTurn result;
+  result.ReportedModel = object["model"].toString(StreamModel);
   result.Usage = object["usage"].toObject();
   if (object.contains("error") && !object["error"].isNull()) {
     result.ContextExceeded = contextExceeded(object["error"].toObject());

@@ -59,6 +59,8 @@ struct ModelTurn {
   // send the request again.
   bool BrokenOff = false;
   int RetryAfterSeconds = 0;
+  // A provider may return a revision, an alias or no model at all.
+  QString ReportedModel;
 };
 
 class ProviderCodec {
@@ -102,7 +104,7 @@ private:
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
   QByteArray Buffer, EventData;
-  QString Error, StopReason;
+  QString Error, StopReason, StreamModel;
   QJsonObject Final, Usage;
   QString Text, Reasoning;
   // Only public text, in display order. Never allocate by a wire index.

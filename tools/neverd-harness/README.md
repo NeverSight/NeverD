@@ -2680,6 +2680,22 @@ python3 -I -B "$score" --input samples.jsonl --report recomputed.json
 cmp scores.json recomputed.json
 ```
 
+`NeverDHarness.ChatPolicy` pairs three strategies on the same loopback Chat
+Completions task: summarize just the older fragment, reuse the matching
+request prefix when eligible, or prepare at most one summary on long histories.
+It runs 432 trials: Flash and Pro, cold and warm, English, Chinese and mixed
+prompts, short and two long histories (below and above the compaction
+trigger), cutoff and empty replies, three strategies and two repetitions
+in opposite order. It compares the actual setup and reply requests and the
+eligible prefix cuts. The simulated cache receipts are held fixed across
+strategies. A preview that isn't used still counts against that strategy.
+Neither preview scheduling nor prefix reuse is enabled by default.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatPolicy.py build-harness/bin/neverd-harness --samples policies.jsonl
+python3 -IB "$score" --input policies.jsonl --report policies.json
+```
+
 Use `--input a.jsonl b.jsonl` for independent runs of the same suite. Each
 JSON line identifies a `case`, `fault` and positive integer `repeat`
 (older samples default to `unspecified` and 1),
@@ -2688,11 +2704,19 @@ JSON line identifies a `case`, `fault` and positive integer `repeat`
 combinations with `unsupported: true` rather than substituting a model.
 For supported trials include:
 
+- `taskDigest` from `ChatScore.task_digest(prompt, initial_context, expected, fault_plan)`.
+  This hashes the UTF-8 JSON array beginning with `"chat-task-v1"` followed
+  by those four inputs, with sorted object keys, compact separators and
+  unescaped Unicode, using SHA-256. Use the planned task, not the product's
+  response. Missing digests, mismatched digests or differing public prompts
+  (even between repeats) make the board descriptive only, including for
+  blind review. A digest is not a reason to submit private tasks.
 - Effective `context`, `output`, `timeoutSeconds` and `effort`. The `matched`
   track requires identical budgets and route. The `defaults` track reports
   each product's settings separately, still requiring the same service.
   Routes, models, suites, currencies and real versus simulated runs never
-  share a board.
+  share a board. Conflicting provider model hashes behind a single alias
+  also block comparison.
 - Booleans `passed` (meets the suite's acceptance criteria) and `manual`
   (needed a user follow-up), plus `correctionKept` and `draftConsistent`
   (boolean or null when inapplicable), `firstTextMs` (nullable) and `elapsedMs`.
@@ -2708,7 +2732,11 @@ unassisted acceptance. `leftShare` is the fraction of decisive pairs won by
 the left configuration, not a success rate over all attempts. No decisive
 pairs means no interval. Rates include sample sizes and Wilson 95% intervals;
 timings use nearest-rank
-P95. Cost per qualified answer divides all costs by unassisted successes and
+P95. `falseSuccess` measures failed acceptance among trials reported as
+`status: "succeeded"`. Correction retention and draft consistency are
+separate from that status. Unused summary POSTs, tokens and cost, missing
+usage and missing cache counts are explicit. Cost per qualified answer
+divides all costs by unassisted successes and
 is null if costs are missing or none qualify. The fixture uses **test units**
 (1 cached input, 10 uncached input, 20 output per million tokens); its scripted
 answers, timings and prices are not evidence of live quality, cost or rank.
@@ -2729,32 +2757,39 @@ python3 -IB "$score" --input a.jsonl b.jsonl --blind-key private.json --judgment
 
 ### Opt-in text quality trials
 
-`NeverDHarness.ChatQuality` runs 42 loopback checks, including incomplete
-streams, missing usage and correct answers that miss or exceed the limit.
+`NeverDHarness.ChatQuality` runs 110 loopback checks, including incomplete
+streams, missing usage, revision receipts on cutoffs, delayed compaction
+and correct answers that miss or exceed the limit.
 CTest never reads a live profile for these trials. To make **billable**
 requests on a POSIX host with a saved Harness credential, select the exact
 profile in the app first. Run only a trusted local build:
 
 ```sh
 tests=tools/neverd-harness/tests
-python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --samples morph.jsonl
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --samples morph.jsonl --report morph-gate.json
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 ```
 
 `--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
 route at `api.morphllm.com`. `--live deepseek` instead requires the selected
-Flash or Pro profile at `api.deepseek.com` on Responses or Chat Completions.
-It does not switch endpoints. Only the app resolves the opaque credential
+Flash or Pro profile at `api.deepseek.com` on Responses, Chat Completions or
+[compatible Messages](https://api-docs.deepseek.com/guides/anthropic_api/) under
+`/anthropic`. `--capabilities` lists permitted targets and trial limits
+offline, not measured provider limits. The live run tests only the selected
+route; it does not switch endpoints. Only the app resolves the opaque credential
 reference. Each case uses an empty temporary project with titles and memory
 off and `NEVERD_HARNESS_CHAT_TEXT_ONLY=1` to omit tools for plain text trials.
 No user project is opened. Use a fresh output file; samples contain numeric
 usage, request hashes and outcome metadata, not messages or audit bodies.
 
 The suite uses a 12,288-token window, 45-second request timeout and 1,024
-output tokens except for two cutoff tests (128 for 100 numbers, 512 for
-300). Each is scored separately and requires a real length stop, a public
-continuation and the entire sequence in order, with no manual assistance.
-Every request records whether it explicitly disabled thinking. The configured
+output tokens except for three cutoff tests (128 for 100 numbers, 512 for
+300 and 128 for 100 followed by a corrected name after reopening a long
+history). The joint case checks the correction on each request and the
+single, persisted reply after another restart. Each cutoff requires a real
+length stop, a public continuation and the entire sequence in order, with
+no manual assistance and at most three follow-ups. The configured
 limit must match the test budget and reported output must not exceed it.
 Reasoning-only exhaustion is a failed trial even if the draft is recovered.
 The other tests check a short marker first,
@@ -2763,11 +2798,21 @@ For the last test the runner also reopens its disposable fixture with a neutral 
 no prior answer and only the requests retained by Harness. This checks
 correction recall independently of whether the real summary kept the name.
 A failed marker or HTTP 401/402/403/429 stops the run. A failed trial is
-not retried by the driver. Exit 1 means a quality failure; exit 2 means
-the runner was blocked. A correct answer without complete receipts is not
-qualified. First-text and qualified elapsed P95 measure the scored turn;
-setup requests still count towards cost. With no supplied price or no
-reliable cache split, cost is unknown. Supply `--usd-per-million HIT MISS OUT`
+not retried by the driver. Exit 1 means a failed release check; exit 2 means
+the runner was blocked. The optional `--report` checks all six cases, a
+single route and build, stable reported model hashes when present, budget,
+session receipts, timing, correction and continuation. A switch that requests
+no thinking is required on continuations. Positive reported reasoning on
+such a request fails the gate; a zero count and a missing counter are
+reported separately. No alias or unreported counter is inferred.
+
+In `text-quality-v2`, `firstTextMs` and `primaryElapsedMs` refer to the main
+question, not setup or a second check. `summaryWaitMs` covers foreground
+compaction including corrections. `verificationMs` is the additional check.
+`elapsedMs` measures the complete task including setup, restarts and checks;
+only unassisted passes enter qualified P95. All requests contribute to cost.
+With no price, no reliable cache split or separately billed cache writes,
+cost is unknown. Supply `--usd-per-million HIT MISS OUT`
 only for a verified, flat three-rate tariff on the selected route.
 
 ### Other checks

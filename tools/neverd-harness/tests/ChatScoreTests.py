@@ -28,6 +28,9 @@ def trial(**options):
         timeoutSeconds=10,
         effort="server-default",
         case="a",
+        taskDigest=score.task_digest(
+            options.get("publicPrompt", "Question"), [], "37", options.get("fault")
+        ),
         passed=True,
         manual=False,
         correctionKept=True,
@@ -44,6 +47,205 @@ def cell(*samples):
 
 
 class Scores(unittest.TestCase):
+    def test_pinned_messages_profile(self):
+        base = "https://api.deepseek.com/anthropic"
+        model = dict(model="deepseek-v4-flash", protocol="messages", url=base)
+        self.assertEqual(quality.route(model, "deepseek"), base + "/v1/messages")
+        for url in ("https://api.deepseek.com", base + "/v1/responses", base + "?q=/v1/messages"):
+            with self.assertRaises(ValueError):
+                quality.route(dict(model, url=url), "deepseek")
+        self.assertEqual(len(list(quality.capabilities())), 10)
+
+    def test_release_checks_are_not_just_answer_checks(self):
+        model = dict(
+            model=quality.replay.MORPH_FLASH, protocol="responses", url="https://api.morphllm.com"
+        )
+        endpoint = quality.route(model, "morph")
+
+        def make(name):
+            cap, last = quality.budget(name)
+            post = dict(
+                kind="answer",
+                receipt=True,
+                input=22,
+                output=13,
+                cap=cap,
+                cost=None,
+                reportedModelHash=None,
+                thinkingOff=False,
+                reasoningEvidence="unknown",
+            )
+            attempts = [post]
+            if last:
+                attempts.append(dict(post, kind="continuation", thinkingOff=True))
+            return trial(
+                case=name,
+                posts=attempts,
+                context=quality.WINDOW,
+                timeoutSeconds=quality.TIMEOUT,
+                source="live",
+                model=model["model"],
+                protocol="responses",
+                route=endpoint,
+                output=cap,
+                status="succeeded",
+                summaryWaitMs=10,
+                verificationMs=15,
+            )
+
+        def gate(rows):
+            return quality.release_gate(rows, model, "morph")
+
+        rows = [make(name) for name in quality.CASES]
+        report = gate(rows)
+        self.assertTrue(report["passed"])
+        self.assertIsNone(report["cacheHitRate"])
+        self.assertEqual(report["missingReportedModel"], report["posts"])
+        self.assertEqual(report["thinkingOffEvidence"], dict(positive=0, zero=0, unknown=3))
+        self.assertFalse(gate(rows[:-1])["passed"])
+        for bad in (
+            dict(manual=True),
+            dict(passed=False),
+            dict(source="mock"),
+            dict(output=512),
+            dict(route="other"),
+            dict(effort="low"),
+            dict(correctionKept=False),
+            dict(firstTextMs=None),
+            dict(draftConsistent=False),
+            dict(posts=rows[-1]["posts"] * 3),
+        ):
+            self.assertFalse(gate([*rows[:-1], dict(rows[-1], **bad)])["passed"], bad)
+        for bad in (
+            dict(receipt=False),
+            dict(cap=512),
+            dict(output=129),
+            dict(thinkingOff=False),
+            dict(reasoningEvidence="positive"),
+        ):
+            replacement = make(quality.JOINT)
+            replacement["posts"][-1].update(bad)
+            self.assertFalse(gate([*rows[:-1], replacement])["passed"], bad)
+        rows[0]["posts"][0]["reportedModelHash"] = "a" * 64
+        rows[-1]["posts"][0]["reportedModelHash"] = "b" * 64
+        self.assertFalse(gate(rows)["checks"]["stableReportedModel"])
+
+    def test_summary_spans_stop_on_terminal_event(self):
+        def event(kind, ms):
+            return dict(kind="context_" + kind, elapsedMs=ms)
+
+        events = [
+            event("compaction_started", 10),
+            event("summary_request", 20),
+            event("summary_request", 45),
+            event("compaction_skipped", 64),
+        ]
+        self.assertEqual(quality.summary_wait(events), 54)
+        events.append(event("compaction_started", 70))
+        self.assertIsNone(quality.summary_wait(events))
+        self.assertEqual(quality.summary_wait([*events, event("compacted", 100)]), 84)
+
+    def test_task_identity_must_match_automatic_and_blind_panels(self):
+        task = ["Question", [{"a": 1, "b": 2}], "37", ["cutoff", 128]]
+        digest = score.task_digest(*task)
+        self.assertEqual(
+            score.task_digest("Question", [{"b": 2, "a": 1}], "37", ["cutoff", 128]), digest
+        )
+        for track in ("matched", "defaults"):
+            rows = [
+                trial(
+                    track=track,
+                    product=p,
+                    repeat=i,
+                    publicPrompt="Question",
+                    publicAnswer=p,
+                    taskDigest=digest,
+                )
+                for p in ("one", "two")
+                for i in (1, 2)
+            ]
+            self.assertEqual(len(score.blind_sheet(rows)[0]), 2)
+            for index in range(4):
+                changed = task.copy()
+                changed[index] = "different"
+                other = score.task_digest(*changed)
+                # Vary a product or a whole repetition, even with matching IDs.
+                for key, value in (("product", "two"), ("repeat", 2)):
+                    different = [dict(r, taskDigest=other) if r[key] == value else r for r in rows]
+                    report = score.scoreboard(different)
+                    self.assertFalse(
+                        any(
+                            b["comparable"] or b["pairs"]
+                            for b in report["boards"] + report["overall"]
+                        )
+                    )
+                    with self.assertRaises(ValueError):
+                        score.blind_sheet(different)
+            rows[0]["publicPrompt"] = "stale digest"
+            self.assertFalse(score.scoreboard(rows)["overall"][0]["comparable"])
+
+    def test_legacy_task_is_descriptive_only(self):
+        old = trial()
+        del old["taskDigest"]
+        board = score.scoreboard([old, dict(old, product="two")])["overall"][0]
+        self.assertFalse(board["comparable"] or board["repeated"] or board["pairs"])
+        self.assertEqual(len(board["rows"]), 2)
+        for bad in ("z" * 64, None, "01", 1):
+            with self.assertRaises(ValueError):
+                score.scoreboard([trial(taskDigest=bad)])
+
+    def test_different_revisions_behind_one_alias(self):
+        rows = [
+            trial(product=p, posts=[dict(fingerprint="x", cost=None, reportedModelHash=p * 64)])
+            for p in ("a", "b")
+        ]
+        board = score.scoreboard(rows)["overall"][0]
+        self.assertFalse(board["comparable"] or board["pairs"])
+        self.assertEqual(len(board["reportedModelHashes"]), 2)
+
+    def test_false_success_and_wasted_work(self):
+        rows = [
+            trial(status="succeeded", summaryWaitMs=40, verificationMs=18, primaryElapsedMs=60),
+            trial(
+                status="succeeded",
+                case="wrong",
+                passed=False,
+                posts=[
+                    dict(
+                        kind="unused-summary",
+                        fingerprint="a",
+                        input=100,
+                        cached=5,
+                        output=7,
+                        cost=0.2,
+                    )
+                ],
+            ),
+            trial(status="interrupted", case="lost", passed=False),
+        ]
+        got = cell(*rows)
+        self.assertEqual(got["falseSuccess"]["rate"], 0.5)
+        self.assertEqual(got["qualified"]["rate"], 1 / 3)
+        self.assertEqual(got["summaryWaitP95"], {"n": 1, "ms": 40})
+        self.assertEqual(got["verificationP95"], {"n": 1, "ms": 18})
+        self.assertEqual(got["unusedSummaryTokens"], 107)
+        self.assertEqual(got["unusedSummaryCost"], "0.2")
+        self.assertEqual(got["costPerQualified"], "0.4")
+        self.assertEqual(got["missingCache"], 2)
+        rows[1]["posts"][0]["cost"] = None
+        self.assertIsNone(cell(*rows)["unusedSummaryCost"])
+        self.assertIsNone(cell(*rows)["costPerQualified"])
+
+    def test_invalid_phase_and_cache_counters(self):
+        for bad in (
+            dict(summaryWaitMs=-1),
+            dict(verificationMs=81),
+            dict(primaryElapsedMs=True),
+            dict(posts=[dict(fingerprint="a", cost=1, cached=12, input=10)]),
+        ):
+            with self.assertRaises(ValueError):
+                cell(trial(**bad))
+
     def test_quality_route_never_substitutes_another_service(self):
         model = dict(
             protocol="responses",
@@ -84,6 +286,10 @@ class Scores(unittest.TestCase):
         self.assertIsNone(
             post(dict(response, usage=dict(usage, prompt_cache_miss_tokens=10)))["cost"]
         )
+        conflicting = dict(
+            usage, prompt_tokens_details={"cached_tokens": 75}, prompt_cache_hit_tokens=10
+        )
+        self.assertIsNone(post(dict(response, usage=conflicting))["cost"])
         self.assertFalse(post(dict(response, usageIncomplete=True))["receipt"])
         self.assertFalse(post(dict(response, usage={}))["receipt"])
 
@@ -254,11 +460,13 @@ class Scores(unittest.TestCase):
             del unsupported[key]
         for track in ("matched", "defaults"):
             with self.subTest(track=track):
-                got = score.scoreboard([
-                    trial(case="easy", track=track),
-                    trial(case="easy", product="two", track=track),
-                    dict(unsupported, track=track),
-                ])
+                got = score.scoreboard(
+                    [
+                        trial(case="easy", track=track),
+                        trial(case="easy", product="two", track=track),
+                        dict(unsupported, track=track),
+                    ]
+                )
                 self.assertFalse(got["boards"][0]["comparable"])
                 self.assertFalse(got["overall"][0]["comparable"])
                 self.assertEqual([x["case"] for x in got["unsupported"]], ["hard"])
