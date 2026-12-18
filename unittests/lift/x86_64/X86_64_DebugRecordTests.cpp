@@ -13,6 +13,9 @@
 
 #include "NeverDLiftFixture.h"
 
+#include "neverd/types/TypeParse.h"
+#include "neverd/types/TypeRender.h"
+
 #include <fstream>
 #include <iterator>
 
@@ -323,6 +326,50 @@ int main(int c, char **v) { return use(c, v); }
               "-Werror=incompatible-pointer-types",
               "-Werror=incompatible-function-pointer-types", CFile.string()});
     EXPECT_TRUE(Checked.ok()) << Checked.err << Source;
+  }
+#endif
+}
+
+TEST_F(X86_64_DebugRecords, StdioRecordChecksArrayBoundsAcrossGlibcVersions) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "needs the Linux x86-64 data model";
+#else
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "needs a C compiler";
+  // A program's DWARF may describe a different glibc release from the
+  // bundled library. Both array bounds below leave sizeof and offsetof
+  // unchanged. The compiler's header has to agree on the member type too.
+  neverd::types::TypeLibrary Library(neverd::types::DataModel::LP64);
+  ASSERT_TRUE(neverd::types::parseCTypes(
+                  "struct _IO_FILE { char *buffer; char slot[1]; };", Library)
+                  .ok());
+  neverd::types::RenderOptions Options;
+  Options.Asserts = true;
+  const auto Rendered = neverd::types::renderEmbeddedC(
+      Library, {Library.find("_IO_FILE")}, Options);
+  const auto Source = tmpFile("stream.c");
+  std::ofstream(Source) << "#include <stdio.h>\n"
+                        << Rendered.Text << "\nstruct _IO_FILE object;\n";
+  const auto Header = tmpFile("stdio.h");
+  for (const int Bound : {0, 1, 2}) {
+    SCOPED_TRACE(Bound);
+    std::ofstream Out(Header);
+    if (Bound)
+      Out << "#pragma once\n#define __GLIBC__ 2\n"
+             "#define __struct_FILE_defined 1\n"
+          << "struct _IO_FILE { char *buffer; char slot[" << Bound << "]; };\n";
+    Out.close();
+    ASSERT_TRUE(Out);
+    const auto Checked = exec(NEVERD_TEST_CLANG,
+                              {"-std=c11", "-fsyntax-only", "-I",
+                               Header.parent_path().string(), Source.string()});
+    if (Bound == 2) {
+      EXPECT_FALSE(Checked.ok());
+      EXPECT_NE(Checked.err.find("_IO_FILE.slot type"), std::string::npos)
+          << Checked.err;
+    } else {
+      EXPECT_TRUE(Checked.ok()) << Checked.err;
+    }
   }
 #endif
 }

@@ -48,6 +48,11 @@
 NEVERD_PRELUDE_RECORD(_iobuf, "defined(_WIN32)", "stdio.h",
                       "defined(_FILE_DEFINED)")
 
+// glibc keeps the FILE tag across versions that reuse its padding for
+// different members. Check the compiling header against the program.
+NEVERD_PRELUDE_RECORD(_IO_FILE, "defined(__linux__)", "stdio.h",
+                      "defined(__GLIBC__) && defined(__struct_FILE_defined)")
+
 NEVERD_PRELUDE_TYPE(size_t, "1")
 NEVERD_PRELUDE_TYPE(ptrdiff_t, "1")
 NEVERD_PRELUDE_TYPE(max_align_t, "1")

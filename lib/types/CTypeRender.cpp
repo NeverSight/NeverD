@@ -923,11 +923,15 @@ void CWriter::record(const LocalType &Type, std::string &Out) {
       const std::string Member = memberName(Field.Name);
       const std::string Access = "((" + tagged(Type) + " *)0)->" + Member;
       const std::string Expected = declare(*Field.Type, "");
+      // Compare addresses in C so _Generic preserves array bounds and
+      // qualifiers instead of applying array and lvalue conversions.
+      const std::string AddressType = declare(
+          *makePointer(Field.Type, pointerBytes(Library.dataModel())), "");
       const std::string Message = stringLiteralBody(Type.Name + "." + Member);
       Out += "#if defined(__cplusplus)\nstatic_assert(std::is_same<decltype(" +
              Access + "), " + Expected + ">::value, \"" + Message +
-             " type\");\n#else\nstatic_assert(_Generic((" + Access + "), " +
-             Expected + ": 1, default: 0), \"" + Message +
+             " type\");\n#else\nstatic_assert(_Generic(&(" + Access + "), " +
+             AddressType + ": 1, default: 0), \"" + Message +
              " type\");\n#endif\n";
     }
   }
