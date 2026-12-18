@@ -3554,10 +3554,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
             },
             "emulation.linux-process": {
                 "c": [
-                    "neverd_emulate_process_json"
+                    "neverd_emulate_process_json",
+                    "neverd_elf_dependencies_json"
                 ],
                 "python": [
-                    "Session.emulate_process"
+                    "Session.emulate_process",
+                    "Session.elf_dependencies"
                 ],
                 "cli": [
                     "neverd emulate",
@@ -3565,7 +3567,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd emulate --options"
                 ],
                 "json": [
-                    "neverd_emulate_process_json"
+                    "neverd_emulate_process_json",
+                    "neverd_elf_dependencies_json"
                 ]
             },
             "emulation.build-features": {
