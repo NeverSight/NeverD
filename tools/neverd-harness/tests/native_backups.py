@@ -99,7 +99,7 @@ def require_pass(report, status, case):
         print("\n".join(lines[-24:]), flush=True)
         raise RuntimeError(f"{case} did not pass (exit {status})")
     for line in lines:
-        if "Native picker:" in line or line.startswith("PASS"):
+        if "Native picker:" in line or "Picker case:" in line or line.startswith("PASS"):
             print(line, flush=True)
 
 
@@ -156,6 +156,13 @@ def gui_round_trip(profile, peer=None):
     elif sys.platform == "darwin":
         gui = gui.with_suffix(".app") / "Contents/MacOS/neverd-harness-gui"
     plugins = Path("build-native/backup-tests/Release").resolve()
+    if not peer:
+        # No negative-case files, permissions or credentials enter the exchange.
+        with tempfile.TemporaryDirectory(dir=profile.parent) as tmp:
+            cases = Path(tmp)
+            (cases / "config.toml").write_bytes(b"# original-secret\n")
+            with native_command(gui) as (cmd, env):
+                run_gui(cmd, plugins, "pickerEdgeCases", cases, env)
     profile.mkdir(mode=0o700)
     (profile / "config.toml").write_bytes(b"# local-only\n" if peer else b"# original-secret\n")
     first, second = (("importPeer", "recoverAndRestore") if peer else

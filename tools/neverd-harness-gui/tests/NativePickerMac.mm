@@ -17,7 +17,8 @@
 #include <QtTest>
 #include <unistd.h>
 
-void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
+void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
+                       const QString &path) {
   auto *view = reinterpret_cast<NSView *>(owner->winId());
   QTRY_VERIFY([view.window.attachedSheet isKindOfClass:NSSavePanel.class]);
   auto *panel = static_cast<NSSavePanel *>(view.window.attachedSheet);
@@ -56,6 +57,7 @@ void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
     }
   };
   if (path.isEmpty()) {
+    QVERIFY(response == PickerResponse::Cancel);
     key(kVK_Escape);
     return;
   }
@@ -73,5 +75,5 @@ void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
     QTRY_COMPARE(QString::fromNSString(panel.nameFieldStringValue),
                  item.completeBaseName());
   }
-  key(kVK_Return);
+  key(response == PickerResponse::Cancel ? kVK_Escape : kVK_Return);
 }

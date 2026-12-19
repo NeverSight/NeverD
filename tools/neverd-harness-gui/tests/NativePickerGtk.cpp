@@ -31,7 +31,8 @@ GtkFileChooser *visibleChooser() {
 }
 } // namespace
 
-void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
+void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
+                       const QString &path) {
   QTRY_VERIFY2(visibleChooser(), "No mapped GTK file chooser");
   auto *chooser = visibleChooser();
   const auto action = kind == PickerMode::Save ? GTK_FILE_CHOOSER_ACTION_SAVE
@@ -59,8 +60,9 @@ void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
     QTRY_COMPARE(selected(), path);
   }
   auto *button = gtk_dialog_get_widget_for_response(
-      GTK_DIALOG(chooser),
-      path.isEmpty() ? GTK_RESPONSE_CANCEL : GTK_RESPONSE_OK);
+      GTK_DIALOG(chooser), response == PickerResponse::Cancel
+                               ? GTK_RESPONSE_CANCEL
+                               : GTK_RESPONSE_OK);
   QVERIFY(GTK_IS_BUTTON(button));
   QTRY_VERIFY(gtk_widget_is_sensitive(button));
   auto *display = gtk_widget_get_display(GTK_WIDGET(chooser));

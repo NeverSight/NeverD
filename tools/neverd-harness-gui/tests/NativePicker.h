@@ -15,8 +15,11 @@
 class QWindow;
 
 enum class PickerMode { Save, Open, Folder };
+enum class PickerResponse { Accept, Cancel };
 
-/// An empty path cancels the panel without choosing anything.
-void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path);
+/// Enter a nonempty path before responding, including when cancelling
+/// on an existing filename without authorizing replacement.
+void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
+                       const QString &path = {});
 
 #endif // NEVERD_TOOLS_HARNESS_TESTS_NATIVEPICKER_H

@@ -70,7 +70,8 @@ HWND nameField(HWND dialog, PickerMode kind) {
 }
 } // namespace
 
-void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
+void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
+                       const QString &path) {
   const auto parent = reinterpret_cast<HWND>(owner->winId());
   QTRY_VERIFY2(ownedDialog(parent), "No owned Windows Common Item Dialog");
   const auto dialog = ownedDialog(parent);
@@ -84,7 +85,8 @@ void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
            info.hwndActive == dialog && IsChild(dialog, info.hwndFocus);
   };
   QTRY_VERIFY(active());
-  const auto button = GetDlgItem(dialog, path.isEmpty() ? IDCANCEL : IDOK);
+  const auto button =
+      GetDlgItem(dialog, response == PickerResponse::Cancel ? IDCANCEL : IDOK);
   QVERIFY(button);
   if (!path.isEmpty()) {
     // Let the initial directory load finish before editing the name.
