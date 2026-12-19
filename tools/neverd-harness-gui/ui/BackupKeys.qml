@@ -57,6 +57,7 @@ FormScrollView {
 
     FileDialog {
         id: keyDialog
+        objectName: "backupKeyDialog"
         title: keyPath.Accessible.name
         fileMode: keys.issuing ? FileDialog.SaveFile : FileDialog.OpenFile
         defaultSuffix: "ndkey"
@@ -64,6 +65,7 @@ FormScrollView {
     }
     FolderDialog {
         id: folderDialog
+        objectName: "backupFolderDialog"
         title: folderPath.Accessible.name
         onAccepted: folderPath.text = keys.backend.pathFromUrl(selectedFolder.toString())
     }
@@ -113,6 +115,7 @@ FormScrollView {
             }
             ActionButton {
                 text: qsTr("Choose folder…")
+                objectName: "chooseBackupFolder"
                 onClicked: folderDialog.open()
             }
         }
@@ -129,6 +132,7 @@ FormScrollView {
             }
             ActionButton {
                 text: qsTr("Choose key file…")
+                objectName: "chooseBackupKey"
                 onClicked: keyDialog.open()
             }
         }

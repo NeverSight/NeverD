@@ -51,7 +51,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update
-            sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libsecret-1-dev gnome-keyring dbus-daemon \
+            sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libsecret-1-dev libgtk-3-dev gnome-keyring dbus-daemon \
               libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 xvfb xauth
           fi
           if [ "$RUNNER_OS" = Windows ]; then
@@ -83,7 +83,7 @@ jobs:
           pattern: public-${{ github.run_attempt }}-*
           merge-multiple: true
           path: ${{ runner.temp }}/native-backup-test/peers
-      - name: Tool Center GUI — back up, encrypt, rotate, restart, recover and export
+      - name: Tool Center GUI — native pickers, back up, encrypt, rotate, restart, recover and export
         run: python -IB tools/neverd-harness/tests/native_backups.py export
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -99,7 +99,7 @@ jobs:
         with:
           pattern: backup-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/native-backup-test/inbox
-      - name: Tool Center GUI — preview, import, recover and restore both peer exports
+      - name: Tool Center GUI — native pickers, preview, import, recover and restore both peer exports
         run: python -IB tools/neverd-harness/tests/native_backups.py restore
       - name: Remove the temporary keys and profile exchange
         if: always()

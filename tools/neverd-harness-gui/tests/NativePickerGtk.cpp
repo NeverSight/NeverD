@@ -1,0 +1,77 @@
+//===- NativePickerGtk.cpp - GtkFileChooserDialog automation -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Select files and directories in Qt's GTK 3 platform dialog.
+//===----------------------------------------------------------------------===//
+
+#include "NativePicker.h"
+
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QWindow>
+#include <QtTest>
+#include <gtk/gtk.h>
+
+namespace {
+GtkFileChooser *visibleChooser() {
+  GList *windows = gtk_window_list_toplevels();
+  GtkFileChooser *result = nullptr;
+  for (auto *item = windows; item; item = item->next) {
+    if (GTK_IS_FILE_CHOOSER_DIALOG(item->data) &&
+        gtk_widget_get_mapped(GTK_WIDGET(item->data))) {
+      result = GTK_FILE_CHOOSER(item->data);
+      break;
+    }
+  }
+  g_list_free(windows);
+  return result;
+}
+} // namespace
+
+void driveNativePicker(QWindow *owner, PickerMode kind, const QString &path) {
+  QTRY_VERIFY2(visibleChooser(), "No mapped GTK file chooser");
+  auto *chooser = visibleChooser();
+  const auto action = kind == PickerMode::Save ? GTK_FILE_CHOOSER_ACTION_SAVE
+                      : kind == PickerMode::Open
+                          ? GTK_FILE_CHOOSER_ACTION_OPEN
+                          : GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER;
+  QCOMPARE(gtk_file_chooser_get_action(chooser), action);
+  if (!path.isEmpty()) {
+    if (kind == PickerMode::Save) {
+      const QFileInfo info(path);
+      QVERIFY(gtk_file_chooser_set_current_folder(
+          chooser, qUtf8Printable(info.absolutePath())));
+      gtk_file_chooser_set_current_name(chooser,
+                                        qUtf8Printable(info.fileName()));
+    } else {
+      QVERIFY(gtk_file_chooser_select_filename(chooser, qUtf8Printable(path)));
+    }
+    // GTK resolves the new directory and selection asynchronously.
+    const auto selected = [chooser] {
+      auto *filename = gtk_file_chooser_get_filename(chooser);
+      const auto value = QString::fromUtf8(filename);
+      g_free(filename);
+      return value;
+    };
+    QTRY_COMPARE(selected(), path);
+  }
+  auto *button = gtk_dialog_get_widget_for_response(
+      GTK_DIALOG(chooser),
+      path.isEmpty() ? GTK_RESPONSE_CANCEL : GTK_RESPONSE_OK);
+  QVERIFY(GTK_IS_BUTTON(button));
+  QTRY_VERIFY(gtk_widget_is_sensitive(button));
+  auto *display = gtk_widget_get_display(GTK_WIDGET(chooser));
+  gtk_button_clicked(GTK_BUTTON(button));
+
+  // GTK and Qt use separate X connections. A response can reach QML
+  // before the unmap/focus events reach Qt. Xvfb has no window manager
+  // to reactivate the owner for the next click.
+  QTRY_VERIFY(!visibleChooser());
+  gdk_display_sync(display);
+  QGuiApplication::sync();
+  owner->requestActivate();
+  QVERIFY(QTest::qWaitForWindowActive(owner));
+}
