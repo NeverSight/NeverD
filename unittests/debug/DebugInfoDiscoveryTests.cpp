@@ -590,6 +590,98 @@ std::vector<uint8_t> makeELFDWARFCallbackFixture(
   return makeELFWithDWARF(Abbrev, Info);
 }
 
+/// A function returning a callback whose return and first parameter are
+/// vectors of two eight-byte lanes the source declares long long, by GCC's
+/// name for the signed one and Clang's for the unsigned one, and whose second
+/// parameter is a long.
+std::vector<uint8_t> makeELFDWARFLongLongFixture() {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev;
+  const auto declare =
+      [&](unsigned Code, Tag TheTag, bool Children,
+          std::initializer_list<std::pair<Attribute, Form>> Attributes) {
+        appendULEB(Abbrev, Code);
+        appendULEB(Abbrev, TheTag);
+        Abbrev.push_back(Children ? DW_CHILDREN_yes : DW_CHILDREN_no);
+        for (const auto &[Attr, Form] : Attributes)
+          appendAttributeSpec(Abbrev, Attr, Form);
+        appendULEB(Abbrev, 0);
+        appendULEB(Abbrev, 0);
+      };
+  declare(1, DW_TAG_compile_unit, true, {});
+  declare(2, DW_TAG_base_type, false,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_byte_size, DW_FORM_data1},
+           {DW_AT_encoding, DW_FORM_data1}});
+  declare(3, DW_TAG_subroutine_type, true, {{DW_AT_type, DW_FORM_ref4}});
+  declare(4, DW_TAG_formal_parameter, false, {{DW_AT_type, DW_FORM_ref4}});
+  declare(5, DW_TAG_pointer_type, false,
+          {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_type, DW_FORM_ref4}});
+  declare(6, DW_TAG_subprogram, false,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_low_pc, DW_FORM_addr},
+           {DW_AT_high_pc, DW_FORM_data4},
+           {DW_AT_type, DW_FORM_ref4}});
+  declare(
+      7, DW_TAG_array_type, true,
+      {{DW_AT_type, DW_FORM_ref4}, {DW_AT_GNU_vector, DW_FORM_flag_present}});
+  declare(8, DW_TAG_subrange_type, false, {{DW_AT_count, DW_FORM_data1}});
+  appendULEB(Abbrev, 0);
+
+  std::vector<uint8_t> Info;
+  appendU32LE(Info, 0);
+  appendU16LE(Info, 4);
+  appendU32LE(Info, 0);
+  Info.push_back(8);
+  appendULEB(Info, 1);
+  const auto here = [&] { return static_cast<uint32_t>(Info.size()); };
+  const auto base = [&](llvm::StringRef Name, uint8_t Encoding) {
+    const uint32_t Offset = here();
+    appendULEB(Info, 2);
+    Info.insert(Info.end(), Name.begin(), Name.end());
+    Info.push_back(0);
+    Info.push_back(8);
+    Info.push_back(Encoding);
+    return Offset;
+  };
+  const uint32_t Signed = base("long long int", DW_ATE_signed);
+  const uint32_t Unsigned = base("unsigned long long", DW_ATE_unsigned);
+  const uint32_t Long = base("long int", DW_ATE_signed);
+  const auto vector = [&](uint32_t Lane) {
+    const uint32_t Offset = here();
+    appendULEB(Info, 7);
+    appendU32LE(Info, Lane);
+    appendULEB(Info, 8);
+    Info.push_back(2);
+    Info.push_back(0);
+    return Offset;
+  };
+  const uint32_t SignedVector = vector(Signed);
+  const uint32_t UnsignedVector = vector(Unsigned);
+  const uint32_t Signature = here();
+  appendULEB(Info, 3);
+  appendU32LE(Info, UnsignedVector);
+  appendULEB(Info, 4);
+  appendU32LE(Info, SignedVector);
+  appendULEB(Info, 4);
+  appendU32LE(Info, Long);
+  Info.push_back(0);
+  const uint32_t Pointer = here();
+  appendULEB(Info, 5);
+  Info.push_back(8);
+  appendU32LE(Info, Signature);
+  appendULEB(Info, 6);
+  constexpr llvm::StringLiteral Name = "get_callback";
+  Info.insert(Info.end(), Name.begin(), Name.end());
+  Info.push_back(0);
+  appendU64LE(Info, 0x1000);
+  appendU32LE(Info, 0x10);
+  appendU32LE(Info, Pointer);
+  Info.push_back(0);
+  patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
+  return makeELFWithDWARF(Abbrev, Info);
+}
+
 std::vector<uint8_t> makeELFDWARFReturnFixture(DWARFReturnFixtureKind Kind,
                                                unsigned CompileUnits = 1) {
   using namespace llvm::dwarf;
@@ -3059,6 +3151,42 @@ TEST(DWARFSourceTypes, CallbackVectorsAreValuesRatherThanArrays) {
     EXPECT_EQ(Vector->ElemType->Size, 4);
     EXPECT_FALSE(equalSourceTypes(Vector, Vector));
   }
+}
+
+// int64_t is long on LP64, so a lane the source declares long long keeps
+// its spelling: a vector of int64_t is another type than the source's.
+// long, four bytes on LLP64, keeps the fixed width.
+TEST(DWARFSourceTypes, LongLongLanesKeepTheirSpelling) {
+  ScratchDir Dir;
+  const auto Bytes = makeELFDWARFLongLongFixture();
+  auto Context = DWARFDebugContext::load(Dir.writeBytes("longlong.elf", Bytes),
+                                         BinaryFormat::ELF,
+                                         DWARFLoadTrust::InImage, Bytes);
+  ASSERT_TRUE(Context);
+  const auto Function = Context->resolveFunction(0x1000);
+  ASSERT_TRUE(Function && Function->ReturnType &&
+              Function->ReturnType->Pointee);
+  const auto Callback = Function->ReturnType->Pointee;
+  ASSERT_TRUE(Callback->RetType);
+  ASSERT_EQ(Callback->ParamTypes.size(), 2u);
+  const auto lane = [](const TypeRef &Vector) -> TypeRef {
+    return Vector && Vector->Kind == NdTypeKind::Vector ? Vector->ElemType
+                                                        : nullptr;
+  };
+  const TypeRef Unsigned = lane(Callback->RetType);
+  const TypeRef Signed = lane(Callback->ParamTypes[0]);
+  ASSERT_TRUE(Unsigned && Signed);
+  EXPECT_EQ(Unsigned->Kind, NdTypeKind::Int);
+  EXPECT_FALSE(Unsigned->IsSigned);
+  EXPECT_EQ(Unsigned->SourceName, "unsigned long long");
+  EXPECT_EQ(Signed->Kind, NdTypeKind::Int);
+  EXPECT_TRUE(Signed->IsSigned);
+  EXPECT_EQ(Signed->SourceName, "long long");
+  const TypeRef Long = Callback->ParamTypes[1];
+  ASSERT_TRUE(Long);
+  EXPECT_EQ(Long->Kind, NdTypeKind::Int);
+  EXPECT_EQ(Long->Size, 8);
+  EXPECT_EQ(Long->SourceName, "");
 }
 
 TEST(DWARFSourceTypes, CallbackConventionsAreExplicitOrUnsupported) {
