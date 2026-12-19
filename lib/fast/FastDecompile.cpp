@@ -636,26 +636,34 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   return true;
 }
 
+// Only a fully decoded, immutable near indirect call can be quoted
+// here. An instruction-relative call would change at a different PC.
+static std::optional<std::vector<uint8_t>>
+indirectCallBytes(const BinaryImage &Image, const ExploredFunction &Function,
+                  const ExploredInstruction &Call) {
+  if (!Call.Calls || Call.Size < 2 || Call.CallNeverReturns ||
+      Call.FallsIntoEntry || Call.Leaves != Transfer::None ||
+      !Function.ExceptionEntries.empty() || Function.OverlappingStreams)
+    return std::nullopt;
+  const auto Ops = Function.Ops[Call];
+  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
+    return std::nullopt;
+  auto Bytes = readImmutableCodeBytes(Image, Call.Address, Call.Size);
+  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
+    return std::nullopt;
+  return Bytes;
+}
+
 // A contradictory cleanup can belong to the first instruction itself.
-// Keep a fully decoded indirect call as machine bytes, never its guessed
-// arguments, a successor or any of the rejected stack equations.
+// Keep only the call, never its guessed arguments or a successor.
 bool Worker::keepEntryCall() {
   const va_t Entry = Function.Entry;
   const uint32_t I = Function.indexOf(Entry);
-  if (I == UINT32_MAX || !Function.ExceptionEntries.empty() ||
-      Function.OverlappingStreams)
+  if (I == UINT32_MAX)
     return false;
-  const auto &First = Function.Instructions[I];
-  if (!First.Calls || First.Size < 2 || First.CallNeverReturns ||
-      First.FallsIntoEntry || First.Leaves != Transfer::None)
-    return false;
-  const auto Ops = Function.Ops[First];
-  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
-    return false;
-  // Only an unprefixed near FF /2 has the operand form accepted here.
-  // An instruction-relative call cannot be quoted at a different PC.
-  const auto Bytes = readImmutableCodeBytes(Image, Entry, First.Size);
-  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
+  const auto Bytes =
+      indirectCallBytes(Image, Function, Function.Instructions[I]);
+  if (!Bytes)
     return false;
 
   auto Why = std::move(Function.Refusal);
@@ -705,21 +713,30 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
              (Word.Kind == ValueKind::Entry && Word.B == S.Block &&
               Word.Size == S.Size && Word.A != Registers.StackPointer);
     };
-    // A lone word or a pair of register saves can be just frame setup.
-    // Keep a literal beside another literal or a full incoming word.
-    // Neither store proves that the callee consumes it.
+    // A lone word or a run of register saves can be just frame setup.
+    // A literal anywhere among contiguous full words is independent
+    // evidence. No store proves that the callee consumes it.
     if (IntegerStack && !CutReturn) {
       const int64_t Slot = -int64_t(Registers.AddressBytes);
-      for (size_t I = 2; I < Body.Statements.size(); ++I) {
-        const auto &Stop = Body.Statements[I];
-        const auto &First = Body.Statements[I - 2];
-        const auto &Second = Body.Statements[I - 1];
-        if (Stop.Kind == StatementKind::Gap &&
-            llvm::is_contained(StackCutPoints, Stop.Address) &&
-            First.Block == Stop.Block && Second.Block == Stop.Block &&
-            FrameWord(First, Slot) && FrameWord(Second, 2 * Slot) &&
-            (Values.isConstant(First.B) || Values.isConstant(Second.B)))
+      uint32_t Block = NoBlock;
+      int64_t Next = Slot;
+      bool Literal = false;
+      for (const auto &S : Body.Statements) {
+        if (S.Block == Block && Literal && Next < 2 * Slot &&
+            S.Kind == StatementKind::Gap &&
+            llvm::is_contained(StackCutPoints, S.Address))
           return true;
+        if (Block != S.Block || !FrameWord(S, Next)) {
+          if (!FrameWord(S, Slot)) {
+            Block = NoBlock;
+            continue;
+          }
+          Block = S.Block;
+          Next = Slot;
+          Literal = false;
+        }
+        Literal |= Values.isConstant(S.B);
+        Next += Slot;
       }
     }
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
@@ -765,6 +782,25 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
     KeepStackWork &= Evaluator.hasUnbalancedCallee() ||
                      FailedReturn == ReturnStackFailure::Displaced;
     CutReturn |= FailedReturn != ReturnStackFailure::None;
+    // A register-based pointer read is an independent effect even
+    // after a straight prefix of saves. A register call has no load,
+    // and a fixed slot can be an import with its own call evidence.
+    std::optional<std::vector<uint8_t>> MemoryCall;
+    if (IntegerStack && !CutReturn && StackCutPoints.empty() &&
+        !FloatingFailure && !CutShared && Index >= Start.First &&
+        Index - Start.First < Start.Count) {
+      MemoryCall =
+          indirectCallBytes(Image, Function, Function.Instructions[Index]);
+      if (MemoryCall) {
+        const uint8_t ModRM = (*MemoryCall)[1];
+        const unsigned Mode = ModRM >> 6;
+        const unsigned Base = (ModRM & 7) == 4 && MemoryCall->size() > 2
+                                  ? (*MemoryCall)[2] & 7
+                                  : ModRM & 7;
+        if (Mode == 3 || (!Mode && Base == 5))
+          MemoryCall.reset();
+      }
+    }
     StackCutPoints.push_back(Before);
     Reasons.push_back(std::move(Function.Refusal));
     // An interior cut on an x87 failure would preempt the opaque retry
@@ -773,8 +809,23 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                         /*AllowInteriorStackStops=*/IntegerStack);
     if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure))
       continue;
-    if (!Function.Gaps.contains(Before) || !HasIndependentWork())
+    if (!Function.Gaps.contains(Before))
       break;
+    if (!HasIndependentWork()) {
+      if (!MemoryCall || Graph.Order.size() != 1 ||
+          Function.OverlappingStreams || Function.MissingInstructions != 1 ||
+          Function.Instructions.empty())
+        break;
+      auto &Stop = Function.Instructions.back();
+      if (Stop.Address != Before || Stop.Size || !Stop.Gap ||
+          !Function.Gaps.find(Before)->second.StackBoundary)
+        break;
+      Stop.Size = static_cast<uint16_t>(MemoryCall->size());
+      --Function.MissingInstructions;
+      Function.RuntimeNotes[Before] = x86AssemblyBytes(*MemoryCall) +
+                                      " // Indirect call. Incomplete path, " +
+                                      Reasons.front() + ".";
+    }
     for (size_t I = 0; I < StackCutPoints.size(); ++I) {
       const auto Gap = Function.Gaps.find(StackCutPoints[I]);
       if (Gap != Function.Gaps.end() && Gap->second.StackBoundary)
