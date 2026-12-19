@@ -2940,8 +2940,10 @@ for a cross-object task, compare two builds and locate the first difference
 in accepted input. Keep ground truth separate. Have a second person blind to
 the route verify the answer, citations and proposed changes.
 
-From the repository root, generate an empty ledger and summarize completed
-rows with:
+Copy the [blank CSV worksheet](tests/fixtures/handoff-study-template.csv)
+outside version control, or generate the identical sheet with the first
+command below. Use a different anonymous block number per participant.
+Run the second command on completed rows from the repository root:
 
 ```sh
 python3 -IB tools/neverd-harness/tests/HandoffStudy.py --template > build-release/handoff.csv

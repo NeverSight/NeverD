@@ -21,7 +21,7 @@ FIELDS = ("block", "scope", "route", "day", "correct", "analysis_s", "review_s",
 
 
 def template(output):
-    writer = csv.DictWriter(output, FIELDS)
+    writer = csv.DictWriter(output, FIELDS, lineterminator="\n")
     writer.writeheader()
     for scope, route in product(SCOPES, ROUTES):
         writer.writerow(dict(block="1", scope=scope, route=route))
@@ -82,7 +82,11 @@ def self_test():
 
     blank = StringIO()
     template(blank)
-    assert len(list(summarize(StringIO(blank.getvalue())))) == 9
+    sheet = Path(__file__).parent / "fixtures" / "handoff-study-template.csv"
+    assert sheet.read_text(encoding="utf-8") == blank.getvalue()
+    empty = list(summarize(StringIO(blank.getvalue())))
+    assert len(empty) == 9
+    assert all(row.endswith(",0,NA,NA,NA,0,NA,0,NA") for row in empty[1:])
     header = ",".join(FIELDS) + "\n"
     one = "a,single_function,linked,2026-01-01,1,40,20,0,2026-01-02,15,0\n"
     two = "a,cross_object,linked,2026-01-01,0,12,3,1,,,\n"
