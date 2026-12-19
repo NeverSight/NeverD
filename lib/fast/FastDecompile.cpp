@@ -2629,9 +2629,11 @@ static void buildFastIndexes(size_t Count,
 enum class NameLifetime { Borrow, Copy };
 
 struct NativeFunctionIndex {
-  NativeFunctionIndex(const BinaryImage &Image,
-                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                      NameLifetime Lifetime);
+  NativeFunctionIndex(
+      const BinaryImage &Image,
+      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+      NameLifetime Lifetime,
+      llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready = nullptr);
 
   void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                         NameLifetime Lifetime);
@@ -2664,7 +2666,7 @@ private:
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-    NameLifetime Lifetime)
+    NameLifetime Lifetime, llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
     : Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
@@ -2675,7 +2677,11 @@ NativeFunctionIndex::NativeFunctionIndex(
       RelocatedAt = relocatedAddresses(Image);
     RelativeAt = relativeAddresses(Image);
   };
-  const auto Inventory = [&] { indexListedNames(Functions, Lifetime); };
+  const auto Inventory = [&] {
+    indexListedNames(Functions, Lifetime);
+    if (Ready)
+      Ready(Listed);
+  };
   buildFastIndexes(Functions.size(), {Targets, Code, Inventory, Relocations});
 }
 
@@ -2908,9 +2914,23 @@ llvm::Error run(const BinaryImage &Image,
     return llvm::Error::success();
   }
 
+  WalkStorage Walks;
+  std::vector<Summary> Summaries;
+  // The ordered entries suffice for the unwind scan and summary storage.
+  // Start both as soon as names are ready, alongside the other indexes.
+  // A bounded view learns the actual work set only after following calls.
+  const auto PrepareWalks = [&](llvm::ArrayRef<va_t> Entries) {
+    if (!Only) {
+      Walks.indexUnwind(Image.ExceptionMetadata, Entries);
+      Summaries.resize(Entries.size());
+    }
+  };
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
-    Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow);
+    Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
+                                   PrepareWalks);
+  else
+    PrepareWalks(Prepared->Listed);
   const auto &Listed = Prepared->Listed;
   const auto &Owners = *Prepared->Owners;
   const auto &NoReturn = *Prepared->NoReturn;
@@ -2933,9 +2953,7 @@ llvm::Error run(const BinaryImage &Image,
     return *(Only ? Prepared->Names.lookup(Entries[I])
                   : Prepared->Names.Spellings[I]);
   };
-  WalkStorage Walks;
-  if (!Only)
-    Walks.indexUnwind(Image.ExceptionMetadata, Listed);
+
   // The whole-image index is final here. A bounded view still discovers
   // its callees and records each query through its local explorer.
   if (!Only && Image.decodesImportThunks())
@@ -3356,7 +3374,8 @@ llvm::Error run(const BinaryImage &Image,
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
-  std::vector<Summary> Summaries(Count);
+  if (Only)
+    Summaries.resize(Count);
   std::vector<PairSummary> High(Registers.returnsPairs() ? Count : 0);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
@@ -3724,45 +3743,10 @@ llvm::Error run(const BinaryImage &Image,
   const auto HasArguments = [&](size_t I) {
     return Summaries[I].Read || Declared[I];
   };
-  // Count edges while the workers already have each summary in hand.
-  // Filtering during resolution may leave a shorter list.
-  std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
-  eachCallerRange(Count, [&](size_t Begin, size_t End) {
-    size_t Local = 0, Forwards = 0, Later = 0;
-    for (size_t I = Begin; I < End; ++I) {
-      SavesAll[I] = Summaries[I].Variadic;
-      Shape[I] = Summaries[I].Arguments;
-      if (SavesAll[I])
-        Shape[I] = ArgumentShape{Summaries[I].Named, 0,
-                                 Summaries[I].Arguments.ResultAddress, 0,
-                                 Summaries[I].Arguments.Stack};
-      if (const std::optional<ArgumentShape> Prototype =
-              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
-        Shape[I] = *Prototype;
-        SavesAll[I] = 0;
-        Declared[I] = 1;
-      }
-      Local += HasArguments(I);
-      if (!Declared[I]) {
-        Forwards += Summaries[I].Forwards.size();
-        if (!SavesAll[I])
-          Later += Summaries[I].LaterPasses.size();
-      }
-    }
-    ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
-    LaterCount.fetch_add(Later, std::memory_order_relaxed);
-    WithArguments.fetch_add(Local, std::memory_order_relaxed);
-  });
   // The integer positions counted only because ones after them are taken,
   // whose cells the function neither reads nor passes on itself: a floating
   // argument at such a position takes it.
   std::vector<uint8_t> Implied(Count);
-  if (Registers.SharesArgumentPositions)
-    for (size_t I = 0; I < Count; ++I)
-      if (!SavesAll[I] && !Declared[I])
-        Implied[I] = static_cast<uint8_t>(
-            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
-            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
   // Where each argument position has one register, a function that takes
   // words on the stack takes every position before them: the floating cell
   // at one where it takes that, and otherwise the integer cell, which it is
@@ -3781,8 +3765,41 @@ llvm::Error run(const BinaryImage &Image,
     }
     Of.Integers = std::max(Of.Integers, Positions);
   };
-  for (size_t I = 0; I < Count; ++I)
-    TakeStackPositions(I);
+  // Count edges while the workers already have each summary in hand.
+  // Filtering during resolution may leave a shorter list.
+  std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
+  eachCallerRange(Count, [&](size_t Begin, size_t End) {
+    size_t Local = 0, Forwards = 0, Later = 0;
+    for (size_t I = Begin; I < End; ++I) {
+      SavesAll[I] = Summaries[I].Variadic;
+      Shape[I] = Summaries[I].Arguments;
+      if (SavesAll[I])
+        Shape[I] = ArgumentShape{Summaries[I].Named, 0,
+                                 Summaries[I].Arguments.ResultAddress, 0,
+                                 Summaries[I].Arguments.Stack};
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
+      if (Registers.SharesArgumentPositions && !SavesAll[I] && !Declared[I])
+        Implied[I] = static_cast<uint8_t>(
+            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
+            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
+      TakeStackPositions(I);
+      sharedArgumentPositions(Registers, Shape[I]);
+      Local += HasArguments(I);
+      if (!Declared[I]) {
+        Forwards += Summaries[I].Forwards.size();
+        if (!SavesAll[I])
+          Later += Summaries[I].LaterPasses.size();
+      }
+    }
+    ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
+    LaterCount.fetch_add(Later, std::memory_order_relaxed);
+    WithArguments.fetch_add(Local, std::memory_order_relaxed);
+  });
   // Raises the words function I takes on the stack to the first \p Words
   // of those \p From takes, where it leaves for that function with them in
   // place: a word it takes itself is as wide as the wider of the two, and
@@ -3846,8 +3863,6 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Grew;
   };
-  for (ArgumentShape &Of : Shape)
-    sharedArgumentPositions(Registers, Of);
   // What each forward's callee takes, found once: the facts and the
   // definitions it is looked up in do not change below, only Shape does.
   // A callee is a definition whose Shape is read as it stands, or one whose

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <optional>
 
 using namespace neverd;
@@ -1132,12 +1133,35 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     return false;
   const size_t Nodes = Values.size();
   markUses(Graph, Body);
-  // A slot something reads, or whose address is a value of its own, is no
-  // such store's.
+  // Many calls can reuse the same few argument slots. If all candidate
+  // bytes fit in one mask, collect reads once and test each store once.
+  // Sparse or wide frames keep the individual overlap checks.
+  constexpr unsigned Width = std::numeric_limits<uint64_t>::digits;
+  const int64_t Base =
+      llvm::min_element(Candidates, [](const Candidate &A, const Candidate &B) {
+        return A.Offset < B.Offset;
+      })->Offset;
+  const bool Compact = llvm::all_of(Candidates, [&](const Candidate &C) {
+    return C.Size <= Width &&
+           uint64_t(C.Offset) - uint64_t(Base) <= Width - C.Size;
+  });
+  const auto Bytes = [&](int64_t Offset, unsigned Size) -> uint64_t {
+    // A read may start below the first store and still overlap it.
+    if (Offset < Base) {
+      const uint64_t Before = uint64_t(Base) - uint64_t(Offset);
+      return Before < Size ? byteMask(Size - Before) : 0;
+    }
+    const uint64_t Bit = uint64_t(Offset) - uint64_t(Base);
+    return Bit < Width ? byteMask(Size) << Bit : 0;
+  };
+  uint64_t Read = 0;
   const auto Spoil = [&](int64_t Offset, unsigned Size) {
+    if (Compact) {
+      Read |= Bytes(Offset, Size);
+      return;
+    }
     llvm::erase_if(Candidates, [&](const Candidate &C) {
-      return Offset < C.Offset + int64_t(C.Size) &&
-             C.Offset < Offset + int64_t(Size);
+      return frameSlotsOverlap(Offset, Size, C.Offset, C.Size);
     });
   };
   // The lowest frame address that is a value of its own, where any is.
@@ -1154,11 +1178,16 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       Lowest = Lowest ? std::min(*Lowest, At) : At;
     }
   }
-  if (Lowest)
+  if (Lowest || Read)
     llvm::erase_if(Candidates, [&](const Candidate &C) {
+      if (Read & Bytes(C.Offset, C.Size))
+        return true;
+      if (!Lowest)
+        return false;
       return C.What == Holds::ShownWord ||
              (C.What == Holds::TakenWord &&
-              C.Offset + int64_t(C.Size) > *Lowest);
+              (C.Offset >= *Lowest ||
+               uint64_t(*Lowest) - uint64_t(C.Offset) < C.Size));
     });
   if (Candidates.empty())
     return false;

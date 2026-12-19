@@ -1289,6 +1289,37 @@ TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
   EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
 }
 
+// Repeated calls can use the same argument slots. A read crossing into
+// just one byte of a slot keeps every matching store, but an adjacent
+// read does not. Include reads starting below and above the slots.
+TEST(FastDecompile, ChecksReadBoundariesAcrossRepeatedStackArguments) {
+  const auto Listing = [](uint8_t Offset) {
+    std::vector<uint8_t> Code{0x48, 0x83, 0xec, 0x68};
+    for (unsigned I = 0; I < 4; ++I) {
+      Code.insert(Code.end(), {0x48, 0xc7, 0x44, 0x24, 0x30, 0, 0, 0,    0,
+                               0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0,    0xc7,
+                               0x44, 0x24, 0x20, 3,    0,    0, 0, 0xff, 0x15});
+      const uint32_t Delta = 0x2000 - Code.size() - 4;
+      for (unsigned Byte = 0; Byte < 4; ++Byte)
+        Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    }
+    Code.insert(Code.end(),
+                {0x8b, 0x44, 0x24, Offset, 0x48, 0x83, 0xc4, 0x68, 0xc3});
+    const auto Image = win64Caller(Code, 3, "KERNEL32.dll", "CreateFileW");
+    return fasttest::decompile(Image, {{0x401000, "nd_fixture_367"}});
+  };
+  for (uint8_t Offset : {0x1c, 0x1d, 0x23, 0x24, 0x37, 0x38, 0x60}) {
+    SCOPED_TRACE(unsigned(Offset));
+    const auto Text = Listing(Offset);
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    const llvm::StringRef View(Text);
+    EXPECT_EQ(View.count(" = 3;"), Offset == 0x1d || Offset == 0x23 ? 4u : 0u)
+        << Text;
+    EXPECT_EQ(View.count(" = 0;"), Offset == 0x37 ? 4u : 0u) << Text;
+    EXPECT_EQ(View.count(" = 0x80;"), 0u) << Text;
+  }
+}
+
 // A Win64 caller stores two separate dwords into the fifth argument's
 // word. The call takes the low one. Its store also forms part of the
 // larger object, so the text must still show it.
