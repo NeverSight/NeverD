@@ -1091,6 +1091,20 @@ def kernel_sources(neverd, opts, entry, output):
         yield output.read_text()
 
 
+def check_returned_address(source, llvm, *, base, offset, section, size):
+    # HighC uses a section backing, LLVMC the original loaded image. Check
+    # the address in the return, not a number in the image initializer.
+    assert "__builtin_trap" not in source, source
+    if llvm:
+        expression = rf"\(unk_{base:X}\) \+ 0x{offset:X}ULL"
+        assert re.search(rf"(?m)^ +return [^;\n]*{expression}\);$", source), source
+    else:
+        assert 0 <= offset - section < size
+        backing = f"g_{base + section:X}_bytes"
+        assert f"unsigned char {backing}[{size}]" in source, source
+        assert f"return (uintptr_t)&{backing}[{offset - section}];" in source, source
+
+
 def check_flat_sections(neverd, folder):
     """Without EFI, require independent evidence for the ranges and file end."""
     path = folder / "flat.Image"
@@ -1185,11 +1199,13 @@ def check_flat_sections(neverd, folder):
         assert "__builtin_trap" not in source and "printk(" in source, source
         # LLVMC can refer to the original image object and its byte offset.
         assert r'"\0014kernel message\n"' in source or (index and "0x3800" in source), source
-    # A non-string with no object bound must keep its mapped address.
+    # A non-string with no individual object bound keeps its mapped address.
     struct.pack_into("<3I", stripped, 0x1FC0, adrp(0x1FC0, 0, 0x3900), 0x91240000, RET)
     path.write_bytes(stripped)
-    for source in kernel_sources(neverd, [str(path), *raw], 0x1FC0, output):
-        assert "__builtin_trap" not in source and "3900" in source, source
+    _, rodata, size, _ = expected[1]
+    for index, source in enumerate(kernel_sources(neverd, [str(path), *raw], 0x1FC0, output)):
+        check_returned_address(source, bool(index), base=0, offset=0x3900,
+                               section=rodata, size=size)
     for at, word in ((mapper, RET), (mapper + 16, branch(mapper + 16, helper)),
                      (mapper + 36, branch(mapper + 36, helper + 4) | 0x80000000),
                      (mapper + 48, 0xD2800001), (mapper + 96, RET)):
@@ -1330,7 +1346,8 @@ def check_efi_sections(neverd, folder):
     entry = 0x1100
     large = make_image(0x1000, text_only=True, extra_symbols=[(entry, "Ttake_address")])
     large.extend(bytes(0x4000 - len(large)))
-    add_stub(large, 0x3000, 0x203000, 0x2100)
+    data_start, extent = 0x3000, 0x203000
+    add_stub(large, data_start, extent, 0x2100)
     struct.pack_into("<6I", large, entry, 0xD0000000, 0x91002000, 0xD538D082,
                      0xB8626802, 0xB9000022, RET)
     path.write_bytes(large)
@@ -1338,8 +1355,9 @@ def check_efi_sections(neverd, folder):
         subprocess.run([neverd, "decompile", *opts, *route, f"--func={base + entry:#x}",
                         "-o", str(output)], check=True)
         source = output.read_text()
-        assert "tpidr_el1" in source and "__builtin_trap" not in source, source
-        assert ("0x3008" if route else f"&unk_{base + 0x3008:X}") in source, source
+        assert "tpidr_el1" in source, source
+        check_returned_address(source, bool(route), base=base, offset=0x3008,
+                               section=data_start, size=extent - data_start)
 
     # A raw early EFI mapping has the same unknown object extent after the
     # last text symbol as its native COFF counterpart.
@@ -2055,7 +2073,13 @@ def check_register_state(neverd, folder, start, base, *, elf=False):
         for entry, name in ((copy, "__memcpy"), (checked, "__fortify_panic")):
             view = decompile(entry)
             assert "__builtin_trap" not in view, view
-            assert re.search(rf"(?m)^ +[^\n;]*{name}\([^\n;,]+,[^\n;,]+,[^\n;,]+\);", view), view
+            # A colliding C identifier can carry its original linker name.
+            # Require the exact callee address and binding before using it.
+            if name == "__memcpy" and f'__asm__("{name}")' in view:
+                alias = f"{name}_{base + move:X}"
+                assert re.search(rf'\b{alias}\([^;\n]*\) __asm__\("{name}"\);', view), view
+                name = alias
+            assert re.search(rf"(?m)^ +[^\n;]*\b{name}\([^\n;,]+,[^\n;,]+,[^\n;,]+\);", view), view
         view = decompile(tables)
         assert "__builtin_trap" not in view, view
         for helper, arity in (("get_safe_page", 1), ("tlb_remove_table", 2), ("move_huge_pmd", 5)):
