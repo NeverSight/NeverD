@@ -96,6 +96,8 @@ Una vez activado el cifrado, abre **Claves y transferencia** en el resumen de co
 
 **Selectores del sistema.** En «Claves y transferencia», elige dónde guardar un nuevo archivo `.ndkey` o abre uno existente. Al exportar, selecciona la carpeta superior; al importar, selecciona la propia carpeta `client-backups`. La prueba comprueba las rutas devueltas y que al volver a abrir el selector y cancelar se conserve la selección. Requiere AppKit en macOS, el cuadro de diálogo común de Windows o GTK 3 en Linux. El selector alternativo de Qt Quick no cuenta como prueba superada.
 
+**Si se bloquea la operación.** Comprueba que la clave corresponda a la copia de seguridad. Guarda la clave con un nombre libre y exporta a una carpeta con permiso de escritura que aún no contenga `client-backups`. Las pruebas de la interfaz usan nombres con caracteres chinos, espacios, `#` y la cadena literal `%23`, y rutas de exportación de más de 300 caracteres. Verifican que una clave incorrecta no desbloquee el historial y que un nombre ya usado o la falta de permiso de escritura no alteren los archivos existentes, el historial ni la configuración de los clientes.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

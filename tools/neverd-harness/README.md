@@ -3275,13 +3275,26 @@ drivers. The GUI always uses the production CLI.
   for the native dialog. The test redirects `APPDATA`, the Harness data
   directory and all three writable client profiles, and checks their
   paths before connecting any client.
+- Look for `Picker case:` in each job. A separate temporary profile
+  tests a save target claimed between selection and **Apply changes**.
+  The driver cancels on the existing filename; it never approves an OS
+  overwrite. The workspace must still refuse the collision on Apply.
+  A separate Save loses write access to its temporary directory before
+  Apply. The test verifies that a real temporary key file cannot be
+  created, checks for leftovers and restores permissions before retrying.
+  The folder picker also targets a pre-existing export.
+  Blocked operations must show the error notice and preserve the protection
+  record, encrypted snapshots and client files.
 - Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
-  file. The test checks both the completion notices and the actual files.
+  file. Save and Open must preserve Chinese characters, spaces and
+  literal punctuation such as `#` and `%23`. The GUI exports all six
+  snapshots under a path longer than 300 characters before staging the
+  verified directory for the other runners.
 - A restart uses a new temporary macOS Keychain or a new GNOME Keyring on
   a private session bus. On Windows only the test profile’s DPAPI blob is
-  removed. The old recovery file must fail and the new one must restore
-  access before the GUI exports the encrypted histories.
+  removed. The test selects a wrong key in the native dialog, checks that
+  history stays locked, then selects the matching file to recover access.
 - Each runner imports both peer exports. For all six directions the GUI
   checks the preview and cancellation, skips existing Claude Code history
   and leaves live settings alone. After another restart without the native

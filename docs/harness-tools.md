@@ -94,6 +94,8 @@ History lists the last 50 batches that changed a client, newest first. It record
 
 **Native file pickers.** In **Keys and transfer**, use **Choose key file…** to save a new `.ndkey` or open an existing one. With **Choose folder…**, select the parent directory for export but the `client-backups` directory itself for import. The workflow checks the returned paths and that reopening and cancelling keeps the previous choice. It requires AppKit on macOS, the Windows Common Item Dialog or GTK 3 on Linux; the Qt Quick fallback does not count.
 
+**If the operation is blocked.** Check that the key matches the backup. When saving, choose an unused filename. For export, choose a writable folder that does not already contain `client-backups`. The GUI tests use filenames with Chinese characters, spaces, `#` and literal `%23`, and export paths longer than 300 characters. They check that a wrong key leaves the history locked and that a name collision or a lack of write permission leaves existing files, history and client settings unchanged.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

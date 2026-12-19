@@ -96,6 +96,8 @@ Dopo aver attivato la cifratura, apri **Chiavi e trasferimento** nella panoramic
 
 **Finestre di selezione di sistema.** In «Chiavi e trasferimento» scegli dove salvare un nuovo file `.ndkey` o aprine uno esistente. Per esportare seleziona la cartella superiore, per importare seleziona la cartella `client-backups` stessa. Il test verifica i percorsi restituiti e controlla che riaprendo la finestra e annullando si conservi la scelta precedente. Richiede AppKit su macOS, la finestra di dialogo comune di Windows o GTK 3 su Linux. La finestra alternativa di Qt Quick non basta per superare il test.
 
+**Se l’operazione è bloccata.** Verifica che la chiave corrisponda al backup. Salva la chiave con un nome libero ed esporta in una cartella scrivibile che non contenga già `client-backups`. I test dell’interfaccia usano nomi di file con caratteri cinesi, spazi, `#` e la sequenza letterale `%23`, oltre a percorsi di esportazione di oltre 300 caratteri. Verificano che una chiave errata non sblocchi la cronologia e che un nome già in uso o la mancanza dei permessi di scrittura non modifichino i file esistenti, la cronologia o le impostazioni dei client.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.

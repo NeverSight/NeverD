@@ -96,6 +96,8 @@ Après activation du chiffrement, ouvrez **Clés et transfert** dans la vue d’
 
 **Sélecteurs du système.** Dans « Clés et transfert », choisissez où enregistrer un nouveau fichier `.ndkey` ou ouvrez un fichier existant. Pour exporter, sélectionnez le dossier parent ; pour importer, sélectionnez le dossier `client-backups` lui-même. Le test vérifie les chemins obtenus et s’assure qu’une réouverture suivie d’une annulation conserve la sélection. Il exige AppKit sous macOS, la boîte de dialogue commune de Windows ou GTK 3 sous Linux. Le sélecteur de secours Qt Quick ne valide pas le test.
 
+**Si l’opération est bloquée.** Vérifiez que la clé correspond à la sauvegarde. Enregistrez la clé sous un nom libre. Pour l’exportation, choisissez un dossier accessible en écriture qui ne contient pas encore `client-backups`. Les tests de l’interface utilisent des noms avec des caractères chinois, des espaces, `#` et la chaîne littérale `%23`, ainsi que des chemins d’exportation de plus de 300 caractères. Ils vérifient qu’une mauvaise clé ne déverrouille pas l’historique et qu’un nom déjà pris ou un refus d’écriture ne modifie ni les fichiers existants, ni l’historique, ni les paramètres des clients.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.
