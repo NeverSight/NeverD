@@ -124,6 +124,14 @@
         <translation>تطبيق كل الحزم المطابقة من شجرة التوقيعات</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>تطبيق التوقيعات المرفقة(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>تطبيق كل الحزم المطابقة من مجلد signature بجانب الملف التنفيذي، دون اختيار مجلد</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>إنشاء ملف LST(&amp;L)...</translation>
     </message>
@@ -4761,6 +4769,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>تم تطبيق حزمة التوقيعات، عدد تطابقات البايتات: %1</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>جارٍ تطبيق التوقيعات المرفقة من %1</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>لا يوجد مجلد توقيعات مرفقة في %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
