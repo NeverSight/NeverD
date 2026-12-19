@@ -4152,6 +4152,20 @@ HighCWriter::calleeHeaders(const std::string &Name) const {
   std::vector<std::string> Headers;
   if (const char *Header = libc::headerFor(Name, Opts.Format))
     Headers.push_back(Header);
+  else if (Opts.Format == BinaryFormat::MachO) {
+    // A Darwin variant keeps its assembler name, but its signature still
+    // needs the base routine's types at file scope. A struct tag introduced
+    // inside an extern parameter list would be private to that prototype.
+    const auto Sources = ExternalCallSources.find(Name);
+    if (Sources != ExternalCallSources.end() && Sources->second.size() == 1) {
+      const llvm::StringRef Symbol =
+          cNameOfSymbol(*Sources->second.begin(), Opts.Format, Opts.TheArch);
+      const auto Routine = libc::routineOfSymbol(Symbol, Opts.libcVariant());
+      if (Routine != std::string_view(Symbol))
+        if (const char *Header = libc::headerFor(Routine, Opts.Format))
+          Headers.push_back(Header);
+    }
+  }
   // A C library prototype can name a type a header declares.
   if (const libc::LibCPrototype *Prototype = externalPrototype(Name);
       Prototype && !Prototype->Header.empty())

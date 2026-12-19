@@ -775,6 +775,34 @@ TEST(CImageObjects, LinkedMachOCallPreservesTheImportedSymbol) {
   EXPECT_TRUE(HasStub(Emit({Caller, Stub})));
 }
 
+TEST(CImageObjects, MachOVariantUsesTheOriginalRoutinesHeader) {
+  const auto Emit = [&](const char *Name) {
+    auto Image = objectImage();
+    Image.Format = BinaryFormat::MachO;
+    Image.Imports.push_back({"libSystem.B.dylib", Name, 0, CallSlot});
+    auto Caller = function("_read_status", NdType::makeInt(4, true), TextVA);
+    auto Call = HighExpr::makeCall(
+        Name, CallSlot, {HighExpr::makeConst(1, 4), HighExpr::makeConst(0, 8)});
+    Call->Type = Caller.ReturnType;
+    Caller.Body = {returnStatement(Call)};
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+    return Source;
+  };
+  // The header supplies the file-scope tag for the output buffer. Only
+  // the exact variant links as _fstat$INODE64.
+  const auto Variant = Emit("_fstat$INODE64");
+  EXPECT_NE(Variant.find("#include <sys/stat.h>"), NotFound) << Variant;
+  EXPECT_NE(Variant.find("__asm__(\"_fstat$INODE64\")"), NotFound) << Variant;
+  EXPECT_EQ(Emit("_fstat_INODE64").find("<sys/stat.h>"), NotFound);
+  EXPECT_EQ(Emit("_fstat$other").find("<sys/stat.h>"), NotFound);
+}
+
 TEST(CImageObjects, MachOSelectorsAndConstantStringsHaveRuntimeIdentity) {
   constexpr va_t Record = DataVA + 0x1000;
   BinaryImage Img;

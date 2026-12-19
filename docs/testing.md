@@ -29110,6 +29110,10 @@ The ELF stub stays callable and uses its header's routine only for the
 corresponding GOT slot and matching arguments. The Mach-O whole unit calls
 the imported link name directly. Check the stub separately, as an export,
 and without an import registration to verify that its body remains available.
+Run `CImageObjects.MachOVariantUsesTheOriginalRoutinesHeader` to check that
+`_fstat$INODE64` retains its exact link name and sees the file-scope tag
+from `<sys/stat.h>`. An underscore lookalike and an unrelated suffix do
+not select that header.
 
 `LegacyBound/*` covers signed word/dword BOUND in both protected code widths,
 legacy paging/PAE, all CPLs, segment choices, conditional upper-field access,
