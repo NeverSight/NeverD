@@ -4,6 +4,7 @@ import NeverD.Harness
 
 TextEdit {
     id: view
+    property Flickable viewport: null
     property string source: ""
     property bool markdown: true
     property bool streaming: false
@@ -11,7 +12,7 @@ TextEdit {
     signal linkRequested(string link)
     property bool canReference: false
     property bool canAskSide: false
-    signal referenceRequested(string text)
+    signal referenceRequested(string text, int start)
     signal sideQuestionRequested(string text)
     readOnly: true
     selectByMouse: true
@@ -51,7 +52,8 @@ TextEdit {
             select(backwards ? end : start, backwards ? start : end)
         }
     }
-    function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n")) }
+    function outline() { return renderer.outline() }
+    function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n"), selectionStart) }
     function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
     function copyMessage() { renderer.copySource() }
     function copyParts() { return renderer.copyParts() }
@@ -150,25 +152,15 @@ TextEdit {
                 topRightRadius: Theme.radius - 1
                 color: Theme.replyHeader
             }
-            // Software Shapes can escape an empty ancestor clip as a
-            // code header scrolls out of view. Isolate just its two small
-            // glyphs, not the message or the scrolling surface.
-            Icon {
-                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
-                anchors.left: parent.left
-                anchors.leftMargin: 12
-                y: (panel.modelData.headerHeight - height) / 2
-                name: "code"
-                color: Theme.quiet
-            }
             Label {
                 anchors.left: parent.left
-                anchors.leftMargin: 36
+                anchors.leftMargin: panel.modelData.padding
                 anchors.right: parent.right
-                anchors.rightMargin: 42
+                anchors.rightMargin: view.canReference ? 72 : 42
                 height: panel.modelData.headerHeight
                 textFormat: Text.PlainText
-                text: panel.modelData.language || qsTr("Code")
+                readonly property string language: panel.modelData.language || qsTr("Code")
+                text: width >= 160 ? language + "  ·  " + qsTr("Lines: %1").arg(panel.modelData.lines) : language
                 horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
@@ -184,21 +176,34 @@ TextEdit {
             }
         }
     }
-    // Only the button sits above the editor so dragging over code still
-    // selects text and the normal context menu remains available.
+    // Only the actions sit above the editor. Quote the rendered range
+    // directly, without changing the user's selection or clipboard.
+    component CodeAction: ActionButton {
+        required property int index
+        required property int inset
+        readonly property var modelData: view.panelData[index]
+        clipGlyph: Theme.clipsGlyph(this, view.viewport)
+        x: view.LayoutMirroring.enabled ? inset : view.width - width - inset
+        y: modelData.bounds.y + 3 + (modelData.headerHeight - height) / 2
+        width: 30
+        height: 28
+        z: 1
+    }
+    Repeater {
+        model: view.canReference ? view.panelData.length : 0
+        delegate: CodeAction {
+            objectName: "quoteCodeButton"
+            inset: 36
+            glyph: "quote"
+            hint: qsTr("Attach as reference")
+            onClicked: view.referenceRequested(view.getText(modelData.position, modelData.end).replace(/\u2029/g, "\n"), modelData.position)
+        }
+    }
     Repeater {
         model: view.panelData.length
-        delegate: ActionButton {
-            id: copyCode
-            clipGlyph: true
+        delegate: CodeAction {
             objectName: "copyCodeButton"
-            required property int index
-            readonly property var modelData: view.panelData[index]
-            x: view.LayoutMirroring.enabled ? 6 : view.width - width - 6
-            y: modelData.bounds.y + 3 + (modelData.headerHeight - height) / 2
-            width: 30
-            height: 28
-            z: 1
+            inset: 6
             glyph: copied.running ? "check" : "copy"
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy code block")
             onClicked: {

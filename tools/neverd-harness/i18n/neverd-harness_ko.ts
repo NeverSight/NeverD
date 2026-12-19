@@ -257,6 +257,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Reply outline</source>
+        <translation>답변 목차</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>답변 시작</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>답변 끝</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>이전 메시지 %1개 · 이후 메시지 %2개</translation>
     </message>
@@ -855,6 +867,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Show all · %1</source>
+        <translation>모두 보기 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>간략히 보기</translation>
+    </message>
+    <message>
         <source>Queued</source>
         <translation>대기 중</translation>
     </message>
@@ -1449,6 +1469,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1줄</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>코드</translation>

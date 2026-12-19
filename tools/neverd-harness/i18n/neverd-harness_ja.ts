@@ -257,6 +257,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Reply outline</source>
+        <translation>回答の目次</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回答の先頭</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回答の末尾</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>前のメッセージ：%1 件 · 後のメッセージ：%2 件</translation>
     </message>
@@ -855,6 +867,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Show all · %1</source>
+        <translation>すべて表示 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>折りたたむ</translation>
+    </message>
+    <message>
         <source>Queued</source>
         <translation>待機中</translation>
     </message>
@@ -1449,6 +1469,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1 行</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>コード</translation>

@@ -434,6 +434,17 @@ Navigation wraps. **Esc** closes Find and focuses the unchanged draft without
 sending it. If a match took you away from the middle of a reply, choose
 **Back to reading** to return to the line you left.
 
+For a finished answer taller than the reading pane, choose **Reply outline**
+at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
+in its composer. Filter by heading or code language and press **Enter** to
+jump. A reply without headings still has a start and end. **Back to reading**
+returns to your original line, even after several jumps.
+
+A code header shows the language and, when space permits, the line count.
+Use the quote icon to **Attach as reference** without replacing your
+selection or draft. **Copy code block** copies just the code, without the
+Markdown fences. Neither action sends a request.
+
 To **read an earlier answer**, use the history icon next to **+** in a
 longer conversation or press **Ctrl+Shift+O** (**⇧⌘O** on macOS) in either
 composer. Each question appears separately, newest first, with its original
@@ -2469,8 +2480,12 @@ A status line distinguishes waiting for the model, writing and tool activity.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
-New replies without execution records omit the empty log; older conversations
-keep their existing log access.
+Finished replies show the saved record count and any failures. Expand once
+to see the last four records plus earlier failed, stopped, skipped or
+unfinished calls. Choose **Show all** for the complete sequence. Click a
+row to inspect its request and result; the link icon opens saved evidence.
+Replies without records omit the empty log. Older logs without saved
+counts are still available; their counts appear after the first expansion.
 
 Each finished reply in the desktop app saves its own input and output token
 counts and elapsed time. Click the clock below the reply or focus it and

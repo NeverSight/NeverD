@@ -314,6 +314,11 @@ TextArea {
             if (!event.isAutoRepeat) copyReply("", true)
             return
         }
+        if (transcript?.longReply && event.key === Qt.Key_J && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) transcript.openOutline()
+            return
+        }
         if (transcript && event.key === Qt.Key_O && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) browseQuestions()

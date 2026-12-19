@@ -265,3 +265,11 @@ The 1.69 review compared [Codex prompt recall](https://learn.chatgpt.com/docs/re
 and [Claude Code's classic reverse search](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrl-r).
 NeverD keeps ↑ for its picker, limits recall to the active chat and never
 sends a result on selection. No external code or assets were imported.
+
+The 1.70 review compared [Codex conversation search](https://learn.chatgpt.com/docs/reference/commands)
+with the [Claude Code transcript viewer](https://code.claude.com/docs/en/interactive-mode#transcript-viewer)
+and [copy command](https://code.claude.com/docs/en/commands). The per-reply
+outline, compact trace policy and direct block references are
+NeverD choices. The list glyph reuses the repository's Microsoft Codicons
+list-unordered path from tools/neverd-gui/resources/icons/view_list.svg.
+No external implementation was imported.

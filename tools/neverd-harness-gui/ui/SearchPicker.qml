@@ -106,6 +106,9 @@ Popup {
                 required property int index
                 width: list.width
                 height: list.rowHeight
+                // Basic's default 12 px vertical padding leaves the contents
+                // too little height to center text and the check in a 30 px row.
+                topPadding: 0; bottomPadding: 0
                 leftPadding: mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 rightPadding: !mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 text: modelData[picker.titleRole]
@@ -141,6 +144,7 @@ Popup {
                         Layout.preferredHeight: Theme.iconSize
                         opacity: row.index === picker.checkedIndex ? 1 : 0
                         layer.enabled: opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
+                                       && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         color: titleLabel.color
                     }
                 }

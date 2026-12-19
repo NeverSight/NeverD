@@ -257,6 +257,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Reply outline</source>
+        <translation>回覆目錄</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回覆開頭</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回覆結尾</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>保留 %1 則較早訊息 · 此後還有 %2 則</translation>
     </message>
@@ -855,6 +867,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Show all · %1</source>
+        <translation>全部展開 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>收合部分</translation>
+    </message>
+    <message>
         <source>Queued</source>
         <translation>佇列中</translation>
     </message>
@@ -1449,6 +1469,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1 行</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>程式碼</translation>

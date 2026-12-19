@@ -2842,6 +2842,106 @@ ColumnLayout {
   }
 
 private slots:
+  void replyReadingTools() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 480; height: 420
+    property string attached: ""
+    property int reads: 0
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
+        function execution(id) {
+            list.reads++
+            let rows = []
+            for (let i = 0; i < 9; ++i)
+                rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded"})
+            return rows
+        }
+    }
+    messages: [{id:"a", runId:"run", role:"assistant", status:"succeeded",
+        turnUsage:{hasExecution:true, executionRows:9, failedTools:1},
+        text:"# First\n\n" + "Some text.\n\n".repeat(25) +
+             "## Code sample\n\n```js\nlet a = 1;\nlet b = 2;\n```\n\n" +
+             "More text.\n\n".repeat(30) + "## Final\n\nDone."}]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ReplyTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(480, 420);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto eval = [list](const QString &exp) {
+      return QQmlExpression(qmlContext(list), list, exp).evaluate();
+    };
+    const auto find = [&](const char *id) { return visibleItem(list, id); };
+    const auto click = [&](const char *id) {
+      // The delegate exists before the layouts have moved the target.
+      QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+      window.update();
+      QVERIFY(frame.wait());
+      auto *button = find(id);
+      QVERIFY(button);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
+    QTRY_VERIFY(find("executionToggle"));
+    QCOMPARE(find("executionToggle")->property("text").toString(),
+             "Execution · 9");
+    QCOMPARE(list->property("reads").toInt(), 0);
+    click("executionToggle");
+    QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
+    QVERIFY(!find("executionRow:r0"));
+    QCOMPARE(list->property("reads").toInt(), 1);
+    click("executionRange");
+    QTRY_VERIFY(find("executionRow:r0"));
+    click("executionRow:r1");
+    QTRY_VERIFY(find("executionDetail:r1"));
+    click("executionToggle");
+    QTRY_VERIFY(!find("executionRow:r1"));
+    QCOMPARE(list->property("reads").toInt(), 1);
+
+    QTRY_VERIFY(eval("atYEnd").toBool());
+    const auto departure = list->property("contentY").toReal();
+    click("replyOutline");
+    QTRY_VERIFY(window.activeFocusItem() &&
+                window.activeFocusItem()->objectName() == "replyOutlineSearch");
+    QTest::keyClick(&window, Qt::Key_J);
+    QTest::keyClick(&window, Qt::Key_S);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(find("returnToReading") && !eval("atYEnd").toBool());
+    QTRY_VERIFY(find("quoteCodeButton"));
+    const auto pos =
+        eval("itemAtIndex(0).messageBody.panelData[0].position").toInt();
+    QVERIFY(pos > 0);
+    eval("itemAtIndex(0).messageBody.select(0, 5)");
+    click("quoteCodeButton");
+    QTRY_COMPARE(list->property("attached").toString(),
+                 QString("a:%1:let a = 1;\nlet b = 2;").arg(pos));
+    QCOMPARE(eval("itemAtIndex(0).messageBody.selectedText").toString(),
+             "First");
+    click("returnToReading");
+    QTRY_VERIFY(!find("returnToReading"));
+    QTRY_VERIFY(qAbs(list->property("contentY").toReal() - departure) < 1);
+  }
+
   void actionsForSelectedText() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

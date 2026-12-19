@@ -2533,6 +2533,34 @@ dense tool window; a window that holds a conversation takes these instead
   disclosure. Never fetch full records for a folded row. Use themed text
   and a small signal, steady in both high contrast modes. Do not add empty
   execution sections to new text-only replies.
+- For finished work, show the saved row count and any failure count before
+  opening the trace. An old record with no counts must remain usable. First
+  expansion keeps the last four rows plus exceptional, ongoing and inspected
+  calls in their original order. Make the entire label a disclosure. Follow
+  a stable call ID through refreshes. Release the detail and rows on fold.
+  Do not load a log just to count it or copy arguments into the summary.
+- Offer an outline only when the finished reply spans more than one viewport.
+  Index the rendered document on demand. Headings and fences use text
+  positions, not a second Markdown parser or first-match string lookup.
+  An entry for plain text still needs a way back to the beginning or end.
+  Try duplicate headings, a heading-like code comment, a resize, and a chat
+  switch. Returning should recover the original reading line, not a pixel
+  offset from the old layout.
+- Mix emphasis with ordinary words in a heading and render it repeatedly.
+  Collect styles by position before applying them: changing formats during
+  a QTextBlock fragment walk can merge runs and invalidate the iterator.
+  Treat out-of-range QTextCursor warnings as a failed check even if the
+  first screenshot looks right.
+- Keep code selectable in the reply. One quiet header carries language,
+  line count when it fits, and two equal targets for reference and copy.
+  Align language to the code frame's own padding; omit decorative glyphs
+  that repeat the language label. Check for stray icons in the RTL sidebar
+  with the first fence scrolled out of sight.
+  Quoting uses the exact range without selecting it or sending a message.
+  Keep actions on the trailing side in RTL. In a software-rendered transcript,
+  isolate only glyphs at a clip boundary: a permanent layer can hide a
+  visible icon at 2×. Check the normal, hovered and copied states in all
+  four palettes.
 - Render the first chunk without a second debounce timer. Extend only
   literal tails in place. Split a keyword across updates inside an open
   fence and check its color, selection and current copy target. Reparse

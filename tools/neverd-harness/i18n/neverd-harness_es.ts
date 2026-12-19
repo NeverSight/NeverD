@@ -257,6 +257,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Reply outline</source>
+        <translation>Índice de la respuesta</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Inicio de la respuesta</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Fin de la respuesta</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>Mensajes anteriores: %1 · Posteriores: %2</translation>
     </message>
@@ -855,6 +867,14 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Show all · %1</source>
+        <translation>Ver todo · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Ver menos</translation>
+    </message>
+    <message>
         <source>Queued</source>
         <translation>En cola</translation>
     </message>
@@ -1449,6 +1469,10 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Líneas: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Código</translation>

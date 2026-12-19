@@ -10795,6 +10795,8 @@ private slots:
     const auto totals =
         controller.messages().last().toMap()["turnUsage"].toMap();
     QVERIFY(totals["hasExecution"].toBool());
+    QCOMPARE(totals["executionRows"].toInt(), 3);
+    QCOMPARE(totals["failedTools"].toInt(), 0);
     QCOMPARE(totals["input"].toLongLong(), 1236);
     QCOMPARE(totals["cached"].toLongLong(), 1018);
     QVERIFY(!totals["cacheIncomplete"].toBool());

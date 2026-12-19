@@ -257,6 +257,18 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Reply outline</source>
+        <translation>فهرس الرد</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>بداية الرد</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>نهاية الرد</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>الرسائل السابقة: %1 · اللاحقة: %2</translation>
     </message>
@@ -855,6 +867,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Show all · %1</source>
+        <translation>عرض الكل · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>عرض أقل</translation>
+    </message>
+    <message>
         <source>Queued</source>
         <translation>في قائمة الانتظار</translation>
     </message>
@@ -1449,6 +1469,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>الأسطر: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>رمز برمجي</translation>

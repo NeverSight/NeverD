@@ -52,6 +52,16 @@ QtObject {
     // conversation the fill of views and lists, a step apart. Only the high
     // contrast themes, where the two fills are one, part them with a line.
     readonly property bool graphite: !light && !highContrast
+    // A software Shape can bleed through an empty clip, but caching a
+    // fully visible glyph in a layer can make it disappear at 2x. Track
+    // vertical layout changes as well as scrolling in the transcript.
+    function clipsGlyph(item, viewport) {
+        if (!viewport || item.GraphicsInfo.api !== GraphicsInfo.Software) return false
+        let top = -viewport.contentY
+        for (let node = item; node && node !== viewport.contentItem; node = node.parent)
+            top += node.y
+        return top < 0 || top + item.height > viewport.height
+    }
     function tint(c, opacity) { return Qt.rgba(c.r, c.g, c.b, opacity) }
     readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
     readonly property color surface: graphite ? Qt.darker(chrome("Base"), 1.45) : chrome("Window")

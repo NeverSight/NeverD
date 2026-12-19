@@ -725,6 +725,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                  {"cacheIncomplete", totals.CacheIncomplete},
                  {"estimated", totals.Estimated},
                  {"incomplete", totals.Incomplete}};
+    if (TraceRevision) {
+      TurnUsage["executionRows"] = Trace.size();
+      TurnUsage["failedTools"] = FailedTools;
+    }
     if (totals.Cached)
       TurnUsage["cached"] = *totals.Cached;
     if (totals.Summaries && !totals.SummaryIncomplete) {

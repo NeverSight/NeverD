@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.69"
+  version: "1.70"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep recall local to each chat, show the search hit in long prompts and restore the full text in one undoable edit."
+  changelog: "Keep failures visible in folded work, navigate a reply by rendered section and quote code without disturbing selection."
 ---
 # Qt UI Design
 
@@ -43,6 +43,12 @@ confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long
 reply. Check headings, wrapped tables and code at two reading sizes.
+Open a long reply's outline, filter by language and jump to a fence.
+Return to the same line. Quote that block with a different phrase selected:
+the phrase, clipboard and draft must survive. In a tool-heavy reply, check
+the folded counts without loading the trace. Expand once to find an early
+failure and expand again for the full list. Scroll its glyphs off both edges
+in the software renderer, including at 2×.
 Select the third occurrence of a word in code and open **Find**. Check the
 highlight as well as the count. With both searches open, step from each
 draft without moving the other pane or taking focus from the composer.
