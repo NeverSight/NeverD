@@ -10879,6 +10879,39 @@ TEST(X86LinuxKernelSource, EntryLoopCapturesItsInitialRegisterOnlyOnce) {
   }
 }
 
+TEST(X86LinuxKernelSource, EntrySnapshotsAreNotBackedgeTargets) {
+  // Publish the inherited word, advance the cursor, then either publish
+  // again or skip a word. The backedge must not reset either live-in.
+  // mov [rdi],r12; jmp next; skip: add r13,8;
+  // next: mov r12,[r13+8]; add r13,8; test r12,r12; jz done;
+  // test r12b,1; jnz entry; cmp r12,4; jb entry; jmp skip;
+  // done: mov rax,r13; ret.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x4c, 0x89, 0x27, 0xeb, 4,    0x49, 0x83, 0xc5, 8,    0x4d,
+                  0x8b, 0x65, 8,    0x49, 0x83, 0xc5, 8,    0x4d, 0x85, 0xe4,
+                  0x74, 14,   0x41, 0xf6, 0xc4, 1,    0x75, 0xe4, 0x49, 0x83,
+                  0xfc, 4,    0x72, 0xde, 0xeb, 0xe1, 0x4c, 0x89, 0xe8, 0xc3});
+  markLinkedKernel(I);
+  llvm::LLVMContext Ctx;
+  PipelineOptions O;
+  O.EmitDumpOutput = false;
+  O.SourceProjection = true;
+  O.OnlyFunctionEntries.insert(Entry);
+  auto R = Pipeline().run(I, Ctx, O);
+  ASSERT_TRUE(R.Success) << R.Error;
+  ASSERT_EQ(R.HighFuncs.size(), 1u);
+  unsigned Captures = 0;
+  for (const auto &S : R.HighFuncs.front().Body) {
+    if (S.Kind != StmtKind::Assign || !S.Val ||
+        S.Val->Kind != ExprKind::EntryRegister)
+      continue;
+    EXPECT_EQ(S.Val->EntryVA, Entry);
+    EXPECT_EQ(S.Addr, InvalidVA);
+    ++Captures;
+  }
+  EXPECT_EQ(Captures, 2u);
+}
+
 TEST(X86LinuxKernelSource, RealignedPushRequiresAnUnobservedSave) {
   for (bool Observed : {false, true}) {
     SCOPED_TRACE(Observed);

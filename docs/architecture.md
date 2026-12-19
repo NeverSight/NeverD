@@ -18641,6 +18641,9 @@ template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
 register live-ins from the one-time preheader, not from the backedge.
+HighIR keeps the original PC on the register expression. The synthetic
+capture and incoming stack-home stores have no branch-target address;
+otherwise a jump to the machine header can restart the traversal.
 For a native GPR snapshot into memory, declare the source register as an
 asm clobber as well. Otherwise the register allocator can keep a C argument
 in that register across the snapshot, replacing the incoming value before
