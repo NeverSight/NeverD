@@ -280,7 +280,8 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else if (Reply->error() != QNetworkReply::NoError) {
       interrupted = true;
       turn.Error = Reply->errorString();
-      turn.Transient = transientFailure(Reply->error());
+      // A truncated JSON success body may already contain an answer.
+      turn.Transient = Body.isEmpty() && transientFailure(Reply->error());
     } else
       turn = Codec->finish(Streaming, Body);
     // Transport errors and cancellation can skip finish() after a usage

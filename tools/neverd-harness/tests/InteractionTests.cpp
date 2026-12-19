@@ -1238,9 +1238,13 @@ private slots:
         server.respond(1, protocol, {}, {"unexpected"});
       else if (outcome == "echo")
         server.respond(1, protocol, "First line");
-      else if (outcome == "busy")
+      else if (outcome == "busy") {
         server.sendJson(1, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
-      else {
+        QTRY_COMPARE(server.Requests.size(), 3);
+        QCOMPARE(server.Requests[2], retry);
+        server.sendJson(2, {{"error", QJsonObject{{"message", "denied"}}}},
+                        401);
+      } else {
         const QString draft = "First line\nSecond";
         server.cutOff(1, protocol, outcome == "suffix" ? "\nSecond" : draft);
         QTRY_COMPARE(server.Requests.size(), 3);
@@ -1257,7 +1261,8 @@ private slots:
       if (outcome == "cut" || outcome == "suffix")
         QVERIFY(reply["text"].toString().startsWith("First line\nSecond"));
     }
-    const int attempts = outcome == "cut" || outcome == "suffix" ? 3 : 2;
+    const int attempts =
+        outcome == "cut" || outcome == "suffix" || outcome == "busy" ? 3 : 2;
     QCOMPARE(server.Requests.size(), attempts);
     if (outcome == "cut" || outcome == "suffix" || outcome == "busy" ||
         outcome == "echo") {

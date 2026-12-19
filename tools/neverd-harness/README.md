@@ -1801,6 +1801,13 @@ one read cannot turn an unfinished reply into a success or an automatic
 continuation. The visible draft remains available. These checks do not guess
 sequence numbers for unnumbered streams, or deduplicate repeated words.
 
+Chat Completions and Messages distinguish the end of content from the
+transport terminator. A final frame can contain the last text. After a
+finish or stop reason, a conflicting reason or another content delta
+interrupts the reply without appending that delta, running a tool, or
+starting a continuation. Matching repeated reasons, keep-alives and usage
+trailers are allowed. A trailer cannot erase a length stop.
+
 **Check server limits** (or **Follow model context limit** in manual mode)
 starts enabled for new configurations. Selecting a model can use limits in
 the fetched list without another request. Without a server response, known
@@ -2297,6 +2304,13 @@ is shown as 0%. If only some calls report cache usage, Harness labels the
 reported subtotal as partial and omits the rate. If none report it, the
 cache value is unavailable. The app leaves older usage lines unchanged.
 
+For DeepSeek Chat, the detailed `prompt_tokens_details.cached_tokens`
+and the top-level `prompt_cache_hit_tokens` represent the same hits. If
+both are present, both must be valid and equal. A reported miss count must
+also add up with hits to the total prompt tokens. The context meter and
+quality scorer treat conflicting or malformed counts as unknown, not a
+zero hit rate or a basis for a price. Valid input and output totals stand.
+
 The ring measures the current context against the compaction trigger.
 The per-question total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
@@ -2340,6 +2354,15 @@ closed without completing is not sent again. Completed tool
 calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.
+
+A temporary rejection of a tool-free follow-up (a concise retry, the
+smaller request after input overflow, or a continuation) can retry just
+that request before any new output. Retries use the same backoff,
+`Retry-After`, deadline and remaining budget as the original answer. The
+two transient retries are shared across segments, not renewed on every
+cutoff. A pending continuation keeps its boundary marker. On exhaustion
+Harness keeps the visible draft; with no text the question is available
+for manual retry.
 
 For ordinary chat, `runs/<run-id>/retry.json` records the session, operation
 ID, due time, attempt and phase, not a key, prompt or request body. Reopening
@@ -2390,7 +2413,11 @@ the missing text, without raising the per-request limit. This applies to
 ordinary main and side chats without project objects, attached context,
 workbench attachments or tool calls. If another cutoff adds new public
 text, Harness can continue again, up to three follow-ups in total. A
-context summary before the reply does not use this allowance.
+context summary before the reply does not use this allowance. If an
+empty-answer retry or the smaller post-overflow request now produces
+public text but reaches the output limit, that draft can continue too.
+Only new text advances a draft. A second input rejection, no progress,
+or insufficient window space does not restart the original request.
 
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
@@ -2406,7 +2433,9 @@ draft or final Markdown section starting at a complete heading. Section
 matching includes whitespace and is disabled for fenced code. For DeepSeek
 chats with code fences, explicit repetition requests or multiline joins
 sensitive to leading whitespace, Harness can request a separate one-use
-boundary marker instead. In that mode only an exact marker at the beginning
+boundary marker instead. For repetition requests it also identifies the
+current line and a bounded, quoted tail, so earlier copies count toward
+the requested total. In that mode only an exact marker at the beginning
 is removed. A missing marker leaves the text literal, even if it repeats a
 whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
@@ -2881,7 +2910,10 @@ and 48 route-policy comparisons. Another 195 cover 66 Responses consistency
 cases, 3 long-stream frame widths, 24 edits around the summary boundary,
 72 cross-turn backoff cases and 30 short draft joins. They check request
 contents and counts, visible status, drafts, exports and subsequent turns.
-No provider account or live endpoint is needed.
+`NeverDHarness.ChatRecovery` adds 125 scenarios: 24 nested recoveries, 27
+follow-up retry and cancellation cases, 28 stream endings, 40 cache
+receipts and 6 mid-line repetition cases. The runtime and the scorer use
+the same fixture counters. No provider account or live endpoint is needed.
 
 The `route_policy` group varies one setting at a time on loopback:
 70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier

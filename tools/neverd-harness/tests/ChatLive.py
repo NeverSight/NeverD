@@ -230,6 +230,33 @@ def ask(c, prompt):
     return row, elapsed, first, events
 
 
+def chat_cache(usage, inp):
+    # Match ContextUsage's exact, nonnegative JSON counters. A boolean is
+    # not a counter even though Python compares True equal to 1.
+    def count(value):
+        if type(value) is float and value.is_integer():
+            value = int(value)
+        if type(value) is int and 0 <= value <= 2**53 - 1:
+            return value
+        return None
+
+    details = usage.get("prompt_tokens_details", {})
+    if not isinstance(details, dict):
+        return None
+    alias = count(usage.get("prompt_cache_hit_tokens"))
+    hits = count(details.get("cached_tokens", alias))
+    if "prompt_cache_hit_tokens" in usage and alias != hits:
+        return None
+    if hits is None or hits > inp:
+        return None
+    if (
+        "prompt_cache_miss_tokens" in usage
+        and count(usage["prompt_cache_miss_tokens"]) != inp - hits
+    ):
+        return None
+    return hits
+
+
 def posts(events, model, prices, protocol=None):
     # Export hashes and numeric counters only, never audit payloads, text,
     # private reasoning, credential references or provider error strings.
@@ -295,24 +322,14 @@ def posts(events, model, prices, protocol=None):
         if type(reasoning) is int and 0 <= reasoning <= out:
             post["reasoning"] = reasoning
             post["reasoningEvidence"] = "positive" if reasoning else "zero"
-        details = usage.get("input_tokens_details", usage.get("prompt_tokens_details"))
-        cache = details.get("cached_tokens") if isinstance(details, dict) else None
         if protocol == "messages":
             cache = usage.get("cache_read_input_tokens")
-        elif cache is None:
-            cache = usage.get("prompt_cache_hit_tokens")
-        miss = usage.get("prompt_cache_miss_tokens")
-        if (
-            type(cache) is int
-            and 0 <= cache <= inp
-            and (
-                "prompt_cache_hit_tokens" not in usage or usage["prompt_cache_hit_tokens"] == cache
-            )
-            and (
-                "prompt_cache_miss_tokens" not in usage
-                or (type(miss) is int and miss == inp - cache)
-            )
-        ):
+        elif protocol == "chat-completions" or (protocol is None and "prompt_tokens" in usage):
+            cache = chat_cache(usage, inp)
+        else:
+            details = usage.get("input_tokens_details")
+            cache = details.get("cached_tokens") if isinstance(details, dict) else None
+        if type(cache) is int and 0 <= cache <= inp:
             post["cached"] = cache
             # The three-rate tariff cannot value a separate cache write.
             if prices and not post.get("cacheWrite"):
