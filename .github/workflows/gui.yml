@@ -2,6 +2,11 @@ name: Desktop GUI
 
 on:
   workflow_dispatch:
+    inputs:
+      handoff_only:
+        description: Run linked Harness with the real engine on Windows and Linux
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ concurrency:
 jobs:
   desktop:
     name: Qt Widgets (${{ matrix.runner }})
-    if: ${{ github.event.action != 'closed' }}
+    if: ${{ !inputs.handoff_only && github.event.action != 'closed' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # Leave runner slots for the main builds in the shared organization pool.
@@ -26,6 +31,8 @@ jobs:
           - {runner: windows-latest, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, library: neverd_fixture.dll}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       # The Harness builds its sandbox interpreter from this submodule.
       - name: Check out the Monty source
         shell: bash
@@ -413,3 +420,76 @@ jobs:
           retention-days: 7
       # These binaries use a deterministic fixture, not the NeverD engine.
       # Intentionally do not upload or publish them as product artifacts.
+
+  handoff:
+    name: Harness handoff (${{ matrix.runner }})
+    if: ${{ inputs.handoff_only }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
+          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: cl, cxx: cl}
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Install Qt and build the non-executed fixture
+        run: |
+          git submodule update --init --depth 1 third_party/capstone third_party/monty
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install 'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' ninja==1.11.1.3
+            echo "QT_QPA_FONTDIR=$WINDIR/Fonts" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update
+            sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libsecret-1-dev lld clang
+            python -m pip install aqtinstall==3.3.0 ninja==1.11.1.3
+          fi
+          python -m aqt install-qt '${{ matrix.host }}' desktop 6.12.0 '${{ matrix.arch }}' -O "$RUNNER_TEMP/Qt"
+          echo "$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}/bin" >> "$GITHUB_PATH"
+          clang --target=x86_64-pc-windows-msvc -O1 -c tools/neverd-harness/tests/fixtures/message_codec.c -o codec.obj
+          MSYS2_ARG_CONV_EXCL='*' lld-link /dll /noentry /out:codec.dll codec.obj
+      - name: Build the desktop and worker with the matching C ABI
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Cargo needs the MSVC linker rather than Git Bash's link.
+            export PATH="$(dirname "$(command -v cl.exe)"):$PATH"
+          fi
+          cmake -S . -B build-handoff -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF \
+            -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DBUILD_TESTING=ON \
+            -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=ON -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON
+          python scripts/build.py build-handoff --parallel 3 --target \
+            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui
+      - name: Verify real handoff, review history and gateway isolation (no skips)
+        run: |
+          set -eo pipefail
+          suffix=''
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          export NEVERD_HARNESS_ND_WORKER="$GITHUB_WORKSPACE/build-handoff/bin/neverd-worker$suffix"
+          export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
+          ctest --test-dir build-handoff -C Release --no-tests=error -V \
+            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log
+          grep -F 'HandoffTests::evidenceRouting()' handoff.log
+          grep -F 'HandoffTests::roundTrip()' handoff.log
+          grep -F 'ChangeReviewTests::markedRenameRejectsReuseAndInterveningHistory()' handoff.log
+          grep -F '0 tests failed out of 4' handoff.log
+          if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi

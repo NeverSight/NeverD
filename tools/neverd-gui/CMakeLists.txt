@@ -521,7 +521,9 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDGuiDocking PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
-  if(TARGET neverd-harness-gui AND TARGET neverd-harness-ui AND TARGET neverd-worker)
+  # The fixture SDK cannot load the PE or publish real worker history.
+  if(NEVERD_WORKER_REAL_ENGINE_TESTS AND TARGET neverd-harness-gui AND
+     TARGET neverd-harness-ui AND TARGET neverd-worker)
     find_package(Qt6 6.12 REQUIRED COMPONENTS Quick)
     set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
     set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
