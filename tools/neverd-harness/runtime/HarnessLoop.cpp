@@ -79,9 +79,35 @@ qsizetype replayLength(QStringView draft, QStringView reply,
              : 0;
 }
 
-// Preserve the edges of a paste and short standalone lines between large
-// paragraphs. Never guess which sentence is a correction. Keep source order,
-// mark gaps, and don't split a UTF-16 surrogate pair.
+// A cue selects a window of source text, never a replacement value. Keep
+// surrounding context (including negations and quotes) as data. Prefer the
+// latest explicit revision at a sentence boundary, outside Markdown fences.
+qsizetype revisionOffset(QStringView text) {
+  static const QRegularExpression cue(
+      QStringLiteral(
+          R"((?m)^\h*(\x60{3,}|~{3,})|(?:^|[.?!;。！？；])\h*)"
+          R"((\b(?:correction|corrected to|update|amendment|change to)\b)"
+          R"(|更正|修正|现改为|改为|更新为|訂正|現改為|改為))"),
+      QRegularExpression::CaseInsensitiveOption);
+  QChar fence;
+  qsizetype offset = -1;
+  for (auto it = cue.globalMatchView(text); it.hasNext();) {
+    const auto match = it.next();
+    if (match.hasCaptured(1)) {
+      const auto marker = match.capturedView(1).front();
+      if (fence.isNull())
+        fence = marker;
+      else if (fence == marker)
+        fence = {};
+    } else if (fence.isNull()) {
+      offset = match.capturedStart(2);
+    }
+  }
+  return offset;
+}
+
+// Preserve the edges of a paste and one bounded middle excerpt. Keep
+// source order, mark gaps, and don't split a UTF-16 surrogate pair.
 QString requestExcerpt(QStringView text) {
   constexpr qsizetype span = model_limits::kChatExcerptCharacters;
   if (text.size() <= 3 * span)
@@ -93,7 +119,22 @@ QString requestExcerpt(QStringView text) {
     ++tail;
   QString result = text.first(head).toString();
   const auto gap = QStringLiteral("\n[… omitted …]\n");
-  // Work backwards so the latest complete lines get the remaining space.
+  const auto offset = revisionOffset(text);
+  if (offset >= 0 && offset < tail && offset + span / 4 >= head) {
+    auto start = std::clamp(offset - span / 4, head, tail - span);
+    auto end = start + span;
+    if (text[start].isLowSurrogate())
+      ++start;
+    if (text[end].isLowSurrogate())
+      --end;
+    if (start != head)
+      result += gap;
+    result += text.sliced(start, end - start);
+    if (end != tail)
+      result += gap;
+    return result + text.sliced(tail);
+  }
+  // Otherwise work backwards so the latest complete lines get the space.
   const auto middle = text.sliced(head, tail - head);
   auto end = middle.lastIndexOf(u'\n');
   QString lines;
@@ -563,6 +604,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                          {"usageIncomplete", turn.UsageIncomplete},
                          {"outputLimited", turn.OutputLimited},
                          {"error", turn.Error}};
+    if (turn.ReportedModelChanged)
+      response["reportedModelChanged"] = true;
     if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
       response["reportedModelHash"] = QString::fromLatin1(
           QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
@@ -2825,6 +2868,7 @@ void HarnessLoop::sendTurn(ModelProfile requestProfile,
             ? stateHash(request)
             : QString{};
   if (!audit({{"kind", "model_request"},
+              {"estimatedInput", RequestEstimate},
               {"profile", Profile.toJson()},
               {"phase", RecoveringOverflow             ? "after_input_overflow"
                         : ContinuationPrefix.isEmpty() ? "analysis"
@@ -3491,6 +3535,7 @@ void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
   ++Steps;
   ++Budget->Steps;
   if (!audit({{"kind", "context_summary_request"},
+              {"estimatedInput", RequestEstimate},
               {"offset", CompactOffset},
               {"end", CompactEnd},
               {"request", request}}))

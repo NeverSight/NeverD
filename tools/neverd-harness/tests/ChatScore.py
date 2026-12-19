@@ -165,8 +165,10 @@ def measure(rows):
         correction=rate([r["correctionKept"] for r in rows]),
         consistency=rate([r["draftConsistent"] for r in rows]),
         posts=len(posts),
-        missingUsage=sum("input" not in p or "output" not in p for p in posts),
-        missingCache=sum("cached" not in p for p in posts),
+        missingUsage=sum(
+            p.get("receipt") is False or "input" not in p or "output" not in p for p in posts
+        ),
+        missingCache=sum(p.get("receipt") is False or "cached" not in p for p in posts),
         observedCacheHitRate=sum(p["cached"] for p in posts) / inputs if inputs else None,
         wastedPosts=len(wasted),
         knownWastedTokens=tokens,
@@ -282,6 +284,27 @@ def compare(products, left, right, ratings, collect):
     return pair
 
 
+def evidence_gaps(rows):
+    """Unpriced or incomplete live records are still descriptive observations."""
+    gaps = set()
+    for row in rows:
+        if row["source"] != "live" or row["track"] != "matched":
+            continue
+        posts = row["posts"]
+        if row.get("status") == "succeeded" and (not posts or posts[-1].get("failed")):
+            gaps.add("missing-successful-post")
+        for p in posts:
+            if not p.get("reportedModelHash") or p.get("reportedModelChanged"):
+                gaps.add("unverified-model")
+            if type(p.get("cap")) is not int or p["cap"] != row["output"]:
+                gaps.add("unverified-cap")
+            if p.get("receipt") is not True or "input" not in p or "output" not in p:
+                gaps.add("missing-usage")
+            elif p["output"] > row["output"]:
+                gaps.add("exceeded-budget")
+    return sorted(gaps)
+
+
 def panels(groups, unavailable, ratings, collect=None):
     result = []
     for group, products in sorted(groups.items()):
@@ -302,7 +325,8 @@ def panels(groups, unavailable, ratings, collect=None):
         revisions = reported_models(
             p for cases in products.values() for r in cases.values() for p in r["posts"]
         )
-        comparable = complete and matched and len(products) > 1 and len(revisions) <= 1
+        gaps = evidence_gaps(row for cases in products.values() for row in cases.values())
+        comparable = complete and matched and len(products) > 1 and len(revisions) <= 1 and not gaps
         repeated = matched and min(Counter(t[:-1] for t in next(iter(panel))).values()) >= 2
         board, pairs = [], []
         for settings, cases in sorted(products.items()):
@@ -315,6 +339,7 @@ def panels(groups, unavailable, ratings, collect=None):
             {
                 **dict(group),
                 "reportedModelHashes": revisions,
+                "evidenceGaps": gaps,
                 "tasksMatched": matched,
                 "comparable": comparable,
                 "repeated": repeated,

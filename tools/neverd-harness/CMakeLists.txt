@@ -174,7 +174,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
   endforeach()
-  foreach(suite Replay Continuity Reliability Recovery Memory Preview Integrity)
+  foreach(suite Replay Continuity Reliability Recovery Memory Preview Integrity Evidence)
     string(TOLOWER "${suite}" selection)
     add_test(NAME NeverDHarness.Chat${suite}
       COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"

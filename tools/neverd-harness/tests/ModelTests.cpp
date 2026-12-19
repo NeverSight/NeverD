@@ -9703,6 +9703,114 @@ private slots:
     a.Model += "-other";
     QCOMPARE(chatCooldownMs(a), 0);
   }
+  void deepSeekRouteContract_data() {
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<ModelProtocol>("protocol");
+    QTest::addColumn<int>("cap");
+    using P = ModelProtocol;
+    for (const auto *model : {"deepseek-flash", "deepseek-v4-flash",
+                              "deepseek-v4-pro", "morph-dsv41flash-1214"})
+      for (auto protocol : {P::Responses, P::ChatCompletions, P::Messages}) {
+        if (QString(model).startsWith("morph-") && protocol != P::Responses)
+          continue;
+        for (int cap : {128, 256000})
+          QTest::addRow("%s-%d-%d", model, int(protocol), cap)
+              << QString(model) << protocol << cap;
+      }
+  }
+  void deepSeekRouteContract() {
+    QFETCH(QString, model);
+    QFETCH(ModelProtocol, protocol);
+    QFETCH(int, cap);
+    using P = ModelProtocol;
+    const bool morph = model.startsWith("morph-");
+    const bool responses = protocol == P::Responses;
+    ModelProfile base;
+    base.BaseUrl = morph ? "https://api.morphllm.com/v1"
+                   : protocol == P::Messages
+                       ? "https://api.deepseek.com/anthropic"
+                       : "https://api.deepseek.com";
+    base.Model = model;
+    base.Protocol = protocol;
+    base.OutputTokens = cap;
+    base.ContextTokens = cap == 128 ? 12288 : 1048576;
+    const QJsonArray input{
+        ProviderCodec::message("user", "Return the current label.")};
+    for (bool disabled : {false, true}) {
+      base.ReasoningEffort = disabled ? (morph ? "" : "off") : "high";
+      for (const QString phase : {"summary", "answer", "continuation"}) {
+        auto request = base;
+        if (phase == "summary") {
+          request.OutputTokens = base.compactionOutputTokens();
+          request.useShortReplyEffort(true);
+        } else if (phase == "continuation") {
+          request.useTextContinuationEffort();
+        }
+        const auto wire = ProviderCodec::request(request, {}, input, {});
+        QCOMPARE(wire["model"].toString(), model);
+        QCOMPARE(wire[responses ? "input" : "messages"].toArray(), input);
+        QCOMPARE(wire[responses ? "max_output_tokens" : "max_tokens"].toInt(),
+                 request.OutputTokens);
+        QVERIFY(request.OutputTokens > 0 && request.OutputTokens <= cap);
+        QCOMPARE(wire.contains("include"), morph);
+        QVERIFY(!wire.contains("tools"));
+        const bool off = (disabled && !morph) || phase == "continuation";
+        const auto effort =
+            protocol == P::ChatCompletions
+                ? wire["reasoning_effort"].toString()
+                : wire[responses ? "reasoning" : "output_config"]
+                      .toObject()["effort"]
+                      .toString();
+        QCOMPARE(effort, off ? QString(responses ? "none" : "")
+                         : disabled
+                             ? QString{}
+                             : QString(phase == "summary" ? "low" : "high"));
+        if (!responses)
+          QCOMPARE(wire["thinking"].toObject()["type"].toString(),
+                   off ? "disabled" : "enabled");
+      }
+    }
+
+    // A synthetic round trip, not a text continuation or an executed tool.
+    const QJsonObject echo{{"name", "echo"}, {"arguments", "{}"}};
+    QJsonObject reply;
+    if (responses)
+      reply = response({QJsonObject{{"type", "function_call"},
+                                    {"call_id", "one"},
+                                    {"name", "echo"},
+                                    {"arguments", "{}"}}});
+    else if (protocol == P::Messages)
+      reply = {{"stop_reason", "tool_use"},
+               {"content", QJsonArray{QJsonObject{{"type", "tool_use"},
+                                                  {"id", "one"},
+                                                  {"name", "echo"},
+                                                  {"input", QJsonObject{}}}}}};
+    else {
+      const QJsonObject call{
+          {"type", "function"}, {"id", "one"}, {"function", echo}};
+      const QJsonObject message{{"role", "assistant"},
+                                {"tool_calls", QJsonArray{call}}};
+      reply = {
+          {"choices", QJsonArray{QJsonObject{{"finish_reason", "tool_calls"},
+                                             {"message", message}}}}};
+    }
+    ProviderCodec codec(protocol);
+    const auto turn = codec.finish(false, QJsonDocument(reply).toJson());
+    QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
+    QCOMPARE(turn.Calls.size(), 1);
+    QCOMPARE(turn.Calls.first().Id, "one");
+    auto items = turn.Output;
+    ProviderCodec::toolResults(protocol, items, turn.Calls,
+                               {QJsonObject{{"text", "label"}}});
+    const auto wire = ProviderCodec::request(
+        base, {}, items,
+        {QJsonObject{{"name", "echo"},
+                     {"input_schema", QJsonObject{{"type", "object"}}}}});
+    QCOMPARE(wire["tools"].toArray().size(), 1);
+    const auto history = wire[responses ? "input" : "messages"].toArray();
+    QCOMPARE(history, items);
+    QCOMPARE(QJsonDocument(history).toJson().count("\"one\""), 2);
+  }
   void deepSeekThinking_data() {
     QTest::addColumn<QString>("effort");
     for (const auto *name :

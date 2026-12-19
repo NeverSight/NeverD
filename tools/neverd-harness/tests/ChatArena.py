@@ -188,7 +188,8 @@ def qualify(plan, samples):
         ):
             raise ValueError("the public study uses unpriced receipts")
         if any(
-            p.get("cap", row["output"]) != row["output"] or p.get("output", 0) > row["output"]
+            ("cap" in p and (type(p["cap"]) is not int or p["cap"] != row["output"]))
+            or ("output" in p and p["output"] > row["output"])
             for p in row["posts"]
         ):
             raise ValueError("trial exceeded or changed the registered output budget")
@@ -238,22 +239,25 @@ def evaluate(plan, samples):
                 metrics=score.measure(rows),
             )
             if track == "matched":
+                gaps = score.evidence_gaps(rows)
+                info["evidenceGaps"] = gaps
+                info["evidence"] = (
+                    "fixture"
+                    if plan["source"] == "mock"
+                    else "descriptive"
+                    if set(gaps) - {"unverified-model"}
+                    else "budget-verified"
+                )
                 matched.extend(rows)
     board = score.scoreboard(matched) if matched else None
     # A shared alias is insufficient if the live server revision is unknown.
     reason = "no-complete-matched-arms"
     if board:
         overall = board["overall"][0]
-        verified = plan["source"] == "mock" or (
-            len(overall["reportedModelHashes"]) == 1
-            and all(
-                p.get("reportedModelHash")
-                for r in matched
-                for p in r["posts"]
-                if p.get("receipt") or (r["status"] == "succeeded" and not p.get("failed"))
-            )
-        )
-        if not verified:
+        gaps = set(overall["evidenceGaps"])
+        if gaps - {"unverified-model"}:
+            reason = "unverified-output-budget"
+        elif plan["source"] == "live" and (len(overall["reportedModelHashes"]) != 1 or gaps):
             reason = "unverified-or-conflicting-model-revision"
         elif (
             overall["comparable"]
@@ -261,6 +265,9 @@ def evaluate(plan, samples):
             and any(r["product"] == "neverd" for r in matched)
         ):
             reason = None
+            for info in coverage:
+                if info.get("evidence") == "budget-verified":
+                    info["evidence"] = "rankable"
         else:
             reason = "no-shared-complete-panel"
     if reason:

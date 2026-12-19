@@ -1943,6 +1943,16 @@ missing numbers, conflicting final text and contradictory terminal events in
 one read cannot turn an unfinished reply into a success or an automatic
 continuation. The visible draft remains available. These checks do not guess
 sequence numbers for unnumbered streams, or deduplicate repeated words.
+Native DeepSeek Responses requests omit the unsupported `include` field;
+other Responses gateways retain their existing request format.
+
+When supplied, a response ID must be stable across events, including usage
+trailers. Chat Completions can omit choice metadata or send usage without
+choices. A content frame must not mix choices, change the integer choice
+index, or name a non-assistant role. A conflict interrupts the reply before
+the new fragment is shown. Earlier public deltas can survive as an unfinished
+draft, never a completed reply. A change in the reported model name alone
+is logged, not treated as a different reply: aliases can resolve mid-stream.
 
 Chat Completions and Messages distinguish the end of content from the
 transport terminator. A final frame can contain the last text. After a
@@ -2063,9 +2073,12 @@ keeps recent earlier user requests verbatim, marked as historical requests.
 In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
-and recent short standalone lines between them. This keeps a correction
-attached to a paste in its original position relative to an earlier request,
-even when the summary omits it. When that retained public prefix includes
+and a middle selection (up to 256 UTF-16 code units each). The middle
+selection prefers a verbatim window around the last explicit revision cue
+at a sentence boundary, such as “Correction:” or “更正”, outside fenced
+code. Otherwise it keeps recent short standalone lines. This is a selection
+hint, not a parser: it neither substitutes a value nor promotes an example
+to an instruction. Implicit or unrecognized revisions can still be missed. When that retained public prefix includes
 excerpts, the next request and any continuation send the original questions
 and excerpts together as an ordered historical record, not separate new
 instructions. Excerpts retain their source identity and edit state. Editing
@@ -3184,6 +3197,14 @@ invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
 
+`ChatIntegrity` covers 162 cold preflight, structured continuation and stream
+framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
+reopening and repeated compaction), 34 stream identity cases and 40 combined
+preflight failures followed by a separate 128-token text cutoff. The latter
+use loopback aliases, not a live service. `Models` checks the actual outgoing
+wire fields on ten route/alias combinations at two budgets, and a synthetic
+tool exchange without executing a tool.
+
 The `route_policy` group varies one setting at a time on loopback:
 70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier
 requests, or one explicit background preview instead of waiting. The
@@ -3353,7 +3374,14 @@ with null prices. Record failures too. Unassisted acceptance requires
 `succeeded` and the exact target after trimming outer whitespace. A missing
 trial excludes the entire arm, not just the difficult task. An unsupported
 or differently budgeted arm has no matched score. Defaults are descriptive
-only. A live comparison also requires a consistent reported model hash.
+only. For a matched live arm each POST needs its own integer `cap`, a true
+`receipt`, actual `input` and `output`, and a stable `reportedModelHash`.
+There is no inherited cap or imputed zero output. Explicit overages and
+changed caps are invalid. Missing proof keeps the arm descriptive, with
+`evidenceGaps`; unmetered failures remain in the denominator. A proven budget
+is `budget-verified`, not `rankable` until the complete matched panel and
+reported revision also agree. The same evidence check applies to scoreboards
+and blind review. Unmeasured latency and price are not comparative results.
 With at least two eligible arms including NeverD, use `matched.jsonl` in
 the two `ChatScore.py` blind-review commands above. Only a moderator sees
 the mapping. Fixtures, version detection and unpaired observations do not
@@ -3372,6 +3400,8 @@ profile in the app first. Run only a trusted local build:
 tests=tools/neverd-harness/tests
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --samples morph.jsonl --report morph-gate.json
+# Offline: replay the evidence checks against one recorded campaign.
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities --samples morph.jsonl
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 ```
 
@@ -3380,8 +3410,16 @@ route at `api.morphllm.com`. `--live deepseek` instead requires the selected
 Flash or Pro profile at `api.deepseek.com` on Responses, Chat Completions or
 [compatible Messages](https://api-docs.deepseek.com/guides/anthropic_api/) under
 `/anthropic`. `--capabilities` lists permitted targets and trial limits
-offline, not measured provider limits. The live run tests only the selected
-route; it does not switch endpoints. Only the app resolves the opaque credential
+offline, not measured provider limits. Supply a single campaign with
+`--samples` to see verified observations by service, endpoint, protocol,
+configured model, reported model hash, Harness build and contract revision.
+The report separates summary, answer and continuation POSTs by cap and
+requested thinking settings. Counts, measured usage, estimation error and
+delivered cases apply only to that configuration. A missing counter is not
+measured zero; a requested switch is not proof the service honored it.
+Unmeasured, incomplete or inconsistent routes stay `unknown`. These checks
+test internally consistent receipts, not the authenticity of imported data.
+The live run tests only the selected route; it does not switch endpoints. Only the app resolves the opaque credential
 reference. Each case uses an empty temporary project with titles and memory
 off and `NEVERD_HARNESS_CHAT_TEXT_ONLY=1` to omit tools for plain text trials.
 No user project is opened. Use a fresh output file; samples contain numeric
@@ -3404,13 +3442,18 @@ correction recall independently of whether the real summary kept the name.
 A failed marker or HTTP 401/402/403/429 stops the run. A failed trial is
 not retried by the driver. Exit 1 means a failed release check; exit 2 means
 the runner was blocked. The optional `--report` checks all six cases, a
-single route and build, stable reported model hashes when present, budget,
-session receipts, timing, correction and continuation. A switch that requests
+single route and build, stable reported model hashes on every request, budget,
+session receipts, timing, correction and continuation. It recomputes task and
+normalized answer digests, checks ordered stages, actual length stops and
+post-restart delivery. Only the compaction task requires a capacity-triggered
+summary, commit and separate verification request. The long corrected cutoff
+task is not proof of compaction. Earlier v2 samples lack delivery evidence
+and cannot qualify a v3 campaign. A switch that requests
 no thinking is required on continuations. Positive reported reasoning on
 such a request fails the gate; a zero count and a missing counter are
 reported separately. No alias or unreported counter is inferred.
 
-In `text-quality-v2`, `firstTextMs` and `primaryElapsedMs` refer to the main
+In `text-quality-v3`, `firstTextMs` and `primaryElapsedMs` refer to the main
 question, not setup or a second check. `summaryWaitMs` covers foreground
 compaction including corrections. `verificationMs` is the additional check.
 `elapsedMs` measures the complete task including setup, restarts and checks;

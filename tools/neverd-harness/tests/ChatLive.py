@@ -2,6 +2,7 @@
 """Opt-in text quality checks. CTest runs only --self-test, without any user profile."""
 
 import argparse
+from collections import defaultdict
 from contextlib import contextmanager
 import hashlib
 import json
@@ -53,6 +54,10 @@ ROUTES = {
     },
 }
 
+# Version the measured contract independently of the configured alias or
+# the server-reported model. Older samples remain descriptive only.
+SUITE = "text-quality-v3"
+CONTRACT = "deepseek-text-1"
 WINDOW = 12288
 TIMEOUT = 45
 MAX_FOLLOWUPS = 3  # Release expectation, including reasoning-only retries.
@@ -69,8 +74,9 @@ def budget(name):
 
 def within_budget(attempts, cap):
     return bool(attempts) and all(
-        p["receipt"]
-        and type(p["cap"]) is int
+        p.get("receipt") is True
+        and all(type(p.get(k)) is int and p[k] >= 0 for k in ("input", "output"))
+        and type(p.get("cap")) is int
         and 0 < p["cap"] <= cap
         and p["output"] <= p["cap"]
         and (p["kind"] == "summary" or p["cap"] == cap)
@@ -88,12 +94,25 @@ def route(model, service):
     return endpoint
 
 
-def capabilities():
+def capabilities(samples=()):
+    # Each supplied file is a campaign. Never pool missing cases from
+    # different runs, models, routes or builds to qualify a capability.
     for (service, protocol), (host, aliases) in ROUTES.items():
         for alias in aliases:
             model = dict(model=alias, url=host, protocol=protocol)
+            observed = [
+                s
+                for s in samples
+                if s.get("route") == route(model, service)
+                and s.get("model") == alias
+                and s.get("protocol") == protocol
+            ]
+            gate = release_gate(observed, model, service) if observed else None
             yield dict(
                 service=service,
+                contract=CONTRACT,
+                evidence="verified" if gate and gate["passed"] else "unknown",
+                campaign=gate,
                 model=alias,
                 protocol=protocol,
                 endpoint=route(model, service),
@@ -185,7 +204,8 @@ def project(cli, model, service, cap, server, *, join=False):
                         settings[field] = model[field]
                 check(
                     settings["credentialId"]
-                    and settings["reasoningEffort"] in ("", "off", "low", "medium", "high", "xhigh", "max")
+                    and settings["reasoningEffort"]
+                    in ("", "off", "low", "medium", "high", "xhigh", "max")
                 )
                 home = c.root / "home"
                 home.mkdir(mode=0o700)
@@ -280,16 +300,23 @@ def posts(events, model, prices, protocol=None):
             cap = body.get(
                 "max_output_tokens", body.get("max_tokens", body.get("max_completion_tokens"))
             )
+            effort = body.get("reasoning", body.get("output_config", {})).get(
+                "effort", body.get("reasoning_effort")
+            )
+            thinking = body.get("thinking", {}).get("type")
             direct = (
-                body.get("reasoning", {}).get("effort") == "none"
-                if protocol == "responses" or (protocol is None and "reasoning" in body)
-                else body.get("thinking", {}).get("type") == "disabled"
+                effort == "none"
+                if protocol == "responses" or "reasoning" in body
+                else thinking == "disabled"
             )
             result.append(
                 dict(
                     fingerprint=fingerprint,
                     kind=tag,
                     cap=cap,
+                    requestedEffort=effort,
+                    requestedThinking=thinking,
+                    estimatedInput=event.get("estimatedInput"),
                     thinkingOff=direct,
                     reasoningEvidence="unknown",
                     reportedModelHash=None,
@@ -299,7 +326,10 @@ def posts(events, model, prices, protocol=None):
             )
         if kind not in ("model_response", "context_summary_response"):
             continue
+        check(result and "limited" not in result[-1])
         post = result[-1]
+        check((post["kind"] == "summary") == (kind == "context_summary_response"))
+        post["reportedModelChanged"] = event.get("reportedModelChanged", False)
         reported = event.get("reportedModelHash")
         if reported:
             check(re.fullmatch("[0-9a-f]{64}", reported))
@@ -318,7 +348,8 @@ def posts(events, model, prices, protocol=None):
             if not all(type(n) is int and n >= 0 for n in (read, created)):
                 continue
             inp += read + created
-            post["cacheWrite"] = created
+            if "cache_creation_input_tokens" in usage:
+                post["cacheWrite"] = created
         post.update(receipt=True, input=inp, output=out)
         details = usage.get("output_tokens_details", usage.get("completion_tokens_details"))
         reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
@@ -335,7 +366,7 @@ def posts(events, model, prices, protocol=None):
         if type(cache) is int and 0 <= cache <= inp:
             post["cached"] = cache
             # The three-rate tariff cannot value a separate cache write.
-            if prices and not post.get("cacheWrite"):
+            if prices and (protocol != "messages" or post.get("cacheWrite") == 0):
                 hit_rate, miss_rate, output_rate = prices
                 post["cost"] = (
                     hit_rate * cache + miss_rate * (inp - cache) + output_rate * out
@@ -363,7 +394,12 @@ def summary_wait(events):
     return total if start is None else None
 
 
-def trial(cli, version, model, service, name, server=None, prices=None):
+def answer_digest(text):
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+def task(name):
+    check(name in CASES)
     joint = name == JOINT
     cap, last = budget(name)
     history = JOINT_TURNS if joint else BASE_TURNS if name == "compaction" else []
@@ -374,6 +410,19 @@ def trial(cli, version, model, service, name, server=None, prices=None):
         prompt = f"Print the integers 1 through {last} in order, separated by spaces, then {tail}. Nothing else."
         wanted = sequence(last).replace("END", MARK) if joint else sequence(last)
     fault = "cutoff" if last else name
+    digest = score.task_digest(
+        prompt,
+        history or ([REMEMBER] if name == "reopen" else []),
+        wanted,
+        dict(case=name, fault=fault, cap=cap, verification=CHECK if name == "compaction" else None),
+    )
+    return prompt, history, wanted, digest
+
+
+def trial(cli, version, model, service, name, server=None, prices=None):
+    joint = name == JOINT
+    cap, last = budget(name)
+    prompt, history, wanted, digest = task(name)
     protocol = model["protocol"]
     with project(cli, model, service, cap, server) as c:
         turns, attempts = {}, []
@@ -385,6 +434,12 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 firstTextMs=first,
                 summaryWaitMs=summary_wait(events),
                 status=row["status"],
+                answerDigest=answer_digest(row["text"]) if row["status"] == "succeeded" else None,
+                capacityStarts=sum(
+                    e["kind"] == "context_compaction_started" and e.get("trigger") == "capacity"
+                    for e in events
+                ),
+                compacted=sum(e["kind"] == "context_compacted" for e in events),
             )
             attempts.extend(dict(p, stage=stage) for p in posts(events, c.model, prices, protocol))
             return row, events
@@ -446,13 +501,15 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 and all(UPDATE in w for w in wires)
                 and answer.endswith(MARK)
             )
+            valid = correction
+        if last and row["status"] == "succeeded":
+            # Check the delivered reply after a restart, not only the live widget.
             c.reopen()
-            valid = (
-                correction
-                and bool(c.rows)
-                and c.rows[-1]["text"].strip() == answer
-                and c.export().count(answer) == 1
-            )
+            saved = c.rows[-1]["text"].strip() if c.rows else ""
+            if saved and saved == answer and c.export().count(saved) == 1:
+                turns["primary"]["persistedDigest"] = answer_digest(saved)
+            else:
+                valid = False
 
         primary = turns.get("primary", {})
         elapsed = max(
@@ -485,7 +542,9 @@ def trial(cli, version, model, service, name, server=None, prices=None):
         settings = c.state["modelSettings"]
         return dict(
             source="mock" if server else "live",
-            suite="text-quality-v2",
+            suite=SUITE,
+            contract=CONTRACT,
+            sessionReceipt={k: totals.get(k) for k in ("requests", "input", "output", "unknown")},
             track="matched",
             model=c.model,
             protocol=protocol,
@@ -501,18 +560,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             timeoutSeconds=settings["timeoutSeconds"],
             effort=settings.get("reasoningEffort") or "server-default",
             case=name,
-            fault=fault,
-            taskDigest=score.task_digest(
-                prompt,
-                history or ([REMEMBER] if name == "reopen" else []),
-                wanted,
-                dict(
-                    case=name,
-                    fault=fault,
-                    cap=cap,
-                    verification=CHECK if name == "compaction" else None,
-                ),
-            ),
+            fault="cutoff" if last else name,
+            taskDigest=digest,
             repeat=1,
             status=row["status"],
             draftRestored=c.state.get("draft")
@@ -533,45 +582,210 @@ def trial(cli, version, model, service, name, server=None, prices=None):
         )
 
 
+def verified_turns(sample):
+    """Replay the public task contract from the ordered POSTs and transcript digests."""
+    name = sample["case"]
+    cap, last = budget(name)
+    _, _, expected, digest = task(name)
+    if sample.get("taskDigest") != digest or sample["fault"] != ("cutoff" if last else name):
+        return False
+    stages = {
+        "reopen": ["setup", "primary"],
+        "compaction": ["primary", "verification"],
+    }.get(name, ["primary"])
+    turns = sample.get("turns", {})
+    if set(turns) != set(stages):
+        return False
+    attempts = sample["posts"]
+    ordered = []
+    for stage in stages:
+        turn = turns[stage]
+        wanted = answer_digest("OK" if stage == "setup" else expected)
+        compact = name == "compaction" and stage == "primary"
+        if (
+            turn.get("status") != "succeeded"
+            or turn.get("answerDigest") != wanted
+            or not score.number(turn.get("firstTextMs"))
+            or not score.number(turn.get("elapsedMs"))
+            or turn["firstTextMs"] > turn["elapsedMs"]
+            or any(
+                type(turn.get(k)) is not int or turn[k] != int(compact)
+                for k in ("capacityStarts", "compacted")
+            )
+        ):
+            return False
+        group = [p for p in attempts if p.get("stage") == stage]
+        summaries = [p for p in group if p.get("kind") == "summary"]
+        if bool(summaries) != compact or (summaries and summaries[-1].get("limited") is not False):
+            return False
+        replies = group[len(summaries) :]
+        if (
+            group[: len(summaries)] != summaries
+            or not replies
+            or replies[0].get("kind") != "answer"
+        ):
+            return False
+        if last:
+            # An empty, reasoning-only first window permits one shorter
+            # answer before the real text continuation. Never restart later.
+            kinds = [p.get("kind") for p in replies]
+            if (
+                not 2 <= len(kinds) <= 1 + MAX_FOLLOWUPS
+                or kinds[-1] != "continuation"
+                or any(k != "continuation" for k in kinds[2:])
+                or kinds[1] not in ("answer", "continuation")
+                or turn.get("persistedDigest") != wanted
+            ):
+                return False
+        elif len(replies) != 1:
+            return False
+        if any(p.get("limited") is not (i < len(replies) - 1) for i, p in enumerate(replies)):
+            return False
+        if any(p.get("thinkingOff") is not True for p in replies[1:]):
+            return False
+        ordered.extend(group)
+    primary = turns["primary"]
+    return (
+        ordered == attempts
+        and sample["output"] == cap
+        and sample["firstTextMs"] == primary["firstTextMs"]
+        and sample.get("primaryElapsedMs") == primary["elapsedMs"]
+        and sample.get("summaryWaitMs") == primary.get("summaryWaitMs")
+        and sample.get("verificationMs") == turns.get("verification", {}).get("elapsedMs")
+        and sum(t["elapsedMs"] for t in turns.values()) <= sample["elapsedMs"]
+    )
+
+
+def measured_post(post, protocol):
+    # Do not promote an absent reasoning counter to measured zero.
+    effort = post.get("requestedEffort")
+    thinking = post.get("requestedThinking")
+    off = effort == "none" if protocol == "responses" else thinking == "disabled"
+    reasoning = post.get("reasoning")
+    if reasoning is not None and (
+        type(reasoning) is not int or not 0 <= reasoning <= post.get("output", -1)
+    ):
+        return False
+    return (
+        "requestedEffort" in post
+        and "requestedThinking" in post
+        and effort in (None, "none", "low", "medium", "high", "xhigh", "max")
+        and thinking in (None, "enabled", "disabled")
+        and post.get("thinkingOff") is off
+        and post.get("reasoningEvidence")
+        == ("unknown" if reasoning is None else "positive" if reasoning else "zero")
+        and post.get("failed", False) is False
+        and type(post.get("limited")) is bool
+        and bool(re.fullmatch("[a-f0-9]{64}", post["fingerprint"]))
+    )
+
+
+def session_matches(sample):
+    receipt = sample.get("sessionReceipt", {})
+    posts = sample["posts"]
+    return (
+        all(type(receipt.get(k)) is int for k in ("requests", "input", "output", "unknown"))
+        and receipt["unknown"] == 0
+        and receipt["requests"] == len(posts)
+        and all(receipt[k] == sum(p.get(k, -1) for p in posts) for k in ("input", "output"))
+    )
+
+
+def observations(samples):
+    # Within one qualified build/route/reported revision only. A delivered
+    # task is not evidence that the provider honored every requested knob.
+    groups = defaultdict(list)
+    for row in samples:
+        for p in row["posts"]:
+            groups[p["kind"], p["cap"], p["requestedEffort"], p["requestedThinking"]].append(
+                (row["case"], p)
+            )
+    for (kind, cap, effort, thinking), group in groups.items():
+        posts = [p for _, p in group]
+        yield dict(
+            kind=kind,
+            cap=cap,
+            effort=effort,
+            thinking=thinking,
+            deliveredCases=sorted({case for case, _ in group}),
+            requests=len(posts),
+            limited=sum(p["limited"] for p in posts),
+            input=sum(p["input"] for p in posts),
+            output=sum(p["output"] for p in posts),
+            reasoning=sum(p["reasoning"] for p in posts)
+            if all("reasoning" in p for p in posts)
+            else None,
+            cached=sum(p["cached"] for p in posts) if all("cached" in p for p in posts) else None,
+            absoluteInputError=sum(abs(p["estimatedInput"] - p["input"]) for p in posts)
+            if all(type(p.get("estimatedInput")) is int for p in posts)
+            else None,
+        )
+
+
 def release_gate(samples, model, service):
     """One selected route and one complete, unassisted campaign, not a provider ranking."""
     endpoint = route(model, service)
+    try:
+        for row in samples:
+            score.validate(row)
+            if row["case"] not in CASES or row.get("unsupported"):
+                raise ValueError("unexpected trial")
+        return campaign(samples, model, service, endpoint)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        # A malformed imported sample is never a successful measurement.
+        return dict(passed=False, checks=dict(validSamples=False), observations=[])
+
+
+def campaign(samples, model, service, endpoint):
     posts = [p for row in samples for p in row["posts"]]
-    continuations = [p for p in posts if p["kind"] == "continuation"]
-    disabled = [p for p in posts if p["thinkingOff"]]
+    continuations = [p for p in posts if p.get("kind") == "continuation"]
+    disabled = [p for p in posts if p.get("thinkingOff")]
     versions = score.reported_models(posts)
     checks = dict(
         complete=[s["case"] for s in samples] == list(CASES),
         pinned=all(
             s["source"] == "live"
+            and s["suite"] == SUITE
+            and s.get("contract") == CONTRACT
+            and s["product"] == "NeverD"
+            and s["track"] == "matched"
+            and s["repeat"] == 1
             and s["model"] == model["model"]
             and s["route"] == endpoint
             and s["protocol"] == model["protocol"]
             and s["context"] == WINDOW
             and s["timeoutSeconds"] == TIMEOUT
+            and re.fullmatch("[a-f0-9]{64}", s["version"])
             for s in samples
         )
         and len({(s["version"], s["effort"]) for s in samples}) == 1,
-        stableReportedModel=len(versions) <= 1,
-        qualified=all(
-            s["passed"] and not s["manual"] and s["status"] == "succeeded" for s in samples
+        stableReportedModel=len(versions) == 1
+        and all(
+            p.get("reportedModelHash") and p.get("reportedModelChanged") is False for p in posts
         ),
-        receipts=bool(posts) and all(p["receipt"] for p in posts),
+        qualified=all(
+            s["passed"]
+            and not s["manual"]
+            and s["status"] == "succeeded"
+            and s.get("draftRestored") is False
+            and s.get("http") is None
+            for s in samples
+        ),
+        receipts=bool(posts)
+        and all(p.get("receipt") is True and measured_post(p, model["protocol"]) for p in posts)
+        and all(session_matches(s) for s in samples),
         budget=all(
             s["output"] == budget(s["case"])[0] and within_budget(s["posts"], s["output"])
             for s in samples
         ),
-        continuation=all(
-            s["draftConsistent"]
-            and any(p["kind"] == "continuation" for p in s["posts"])
-            and 2 <= sum(p["kind"] != "summary" for p in s["posts"]) <= 1 + MAX_FOLLOWUPS
-            for s in samples
-            if s["case"] in (*LIMITS, JOINT)
-        ),
+        delivery=all(verified_turns(s) for s in samples),
+        continuation=all(s.get("draftConsistent") is True for s in samples if budget(s["case"])[1]),
         thinkingSwitch=bool(continuations)
-        and all(p["thinkingOff"] for p in continuations)
-        and not any(p["reasoningEvidence"] == "positive" for p in disabled),
-        correction=all(s["correctionKept"] for s in samples if s["case"] in ("compaction", JOINT)),
+        and all(p.get("thinkingOff") for p in continuations)
+        and not any(p.get("reasoningEvidence") == "positive" for p in disabled),
+        correction=all(
+            s.get("correctionKept") is True for s in samples if s["case"] in ("compaction", JOINT)
+        ),
         timing=all(
             s["firstTextMs"] is not None
             and (
@@ -581,18 +795,24 @@ def release_gate(samples, model, service):
             for s in samples
         ),
     )
-    measured = [p for p in posts if "cached" in p]
+    passed = all(checks.values())
+    measured = [p for p in posts if p.get("receipt") and "cached" in p]
     covered = sum(p["input"] for p in measured)
-    cached = sum(p["cached"] for p in measured)
+    cached = sum(p["cached"] for p in measured) if measured else None
     return dict(
-        passed=all(checks.values()),
+        passed=passed,
         checks=checks,
+        contract=CONTRACT,
+        build=samples[0]["version"] if checks["pinned"] else None,
+        effort=samples[0]["effort"] if checks["pinned"] else None,
+        observations=list(observations(samples)) if passed else [],
         service=service,
         route=endpoint,
         model=model["model"],
         protocol=model["protocol"],
         reportedModelHashes=versions,
-        missingReportedModel=sum(not p["reportedModelHash"] for p in posts),
+        missingReportedModel=sum(not p.get("reportedModelHash") for p in posts),
+        changedReportedModel=sum(bool(p.get("reportedModelChanged")) for p in posts),
         context=WINDOW,
         timeoutSeconds=TIMEOUT,
         cases=[s["case"] for s in samples],
@@ -600,13 +820,13 @@ def release_gate(samples, model, service):
         continuations=len(continuations),
         thinkingOffRequests=len(disabled),
         thinkingOffEvidence={
-            key: sum(p["reasoningEvidence"] == key for p in disabled)
+            key: sum(p.get("reasoningEvidence") == key for p in disabled)
             for key in ("positive", "zero", "unknown")
         },
-        missingUsage=sum(not p["receipt"] for p in posts),
+        missingUsage=sum(not p.get("receipt") for p in posts),
         missingCache=len(posts) - len(measured),
         cached=cached,
-        cacheMeasuredInput=covered,
+        cacheMeasuredInput=covered if measured else None,
         cacheHitRate=cached / covered if covered else None,
         missingCosts=sum(p["cost"] is None for p in posts),
     )
@@ -816,7 +1036,12 @@ def main():
     )
     args = parser.parse_args()
     if args.capabilities:
-        print(json.dumps(list(capabilities()), indent=2))
+        rows = (
+            [json.loads(line) for line in args.samples.read_bytes().splitlines()]
+            if args.samples
+            else []
+        )
+        print(json.dumps(list(capabilities(rows)), indent=2))
         return 0
     cli = args.cli.resolve()
     version = hashlib.sha256(cli.read_bytes()).hexdigest()
