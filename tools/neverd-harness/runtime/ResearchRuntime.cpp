@@ -170,7 +170,7 @@ bool ResearchRuntime::recoverChat(const Project &project,
   // No provider response was committed. Use only the autosaved public
   // pair, never the request log, a partial call, or private reasoning.
   const auto prompt = user["text"].toString();
-  const auto answer = "Unfinished reply:\n" + reply["text"].toString();
+  const auto answer = HarnessLoop::UnfinishedReply + reply["text"].toString();
   const QJsonArray items{ProviderCodec::message("user", prompt),
                          ProviderCodec::message("assistant", answer)};
   context.remove("committedChat");
@@ -725,6 +725,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                  {"cacheIncomplete", totals.CacheIncomplete},
                  {"estimated", totals.Estimated},
                  {"incomplete", totals.Incomplete}};
+    if (TraceRevision) {
+      TurnUsage["executionRows"] = Trace.size();
+      TurnUsage["failedTools"] = FailedTools;
+    }
     if (totals.Cached)
       TurnUsage["cached"] = *totals.Cached;
     if (totals.Summaries && !totals.SummaryIncomplete) {
@@ -739,6 +743,11 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                                   : Root->StopReason.isEmpty()
                                       ? QString("failed")
                                       : Root->StopReason;
+      if (!Root->ReplyRecovery.isEmpty()) {
+        TurnUsage["recovery"] = Root->ReplyRecovery;
+        if (Root->SavedCharacters)
+          TurnUsage["savedCharacters"] = Root->SavedCharacters;
+      }
       auto phases = totals.Phases.toJson();
       if (!compactOnly() && !phases.contains("firstTextMs") &&
           !text.isEmpty() && error.isEmpty() && !cancelled)

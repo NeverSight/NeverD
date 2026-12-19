@@ -172,6 +172,8 @@ public:
                                  const QString &sessionId,
                                  const QString &sideChatId,
                                  const QString &name);
+  Q_INVOKABLE bool setSessionPinned(const QString &projectId, const QString &id,
+                                    bool pinned);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool restoreSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool deleteSession(const QString &projectId, const QString &id);
@@ -265,6 +267,8 @@ public:
   Q_INVOKABLE bool createSideChat();
   Q_INVOKABLE QVariantMap previewNextContext(bool side);
   Q_INVOKABLE QVariantMap previewBranch(const QString &id, bool side);
+  Q_INVOKABLE bool prepareReplyRecovery(const QString &id, bool side,
+                                        bool repair);
   Q_INVOKABLE bool rewindSession(const QString &id, bool side,
                                  const QString &revision);
   Q_INVOKABLE bool branchFromMessage(const QString &id, bool side,

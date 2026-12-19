@@ -1244,6 +1244,19 @@ void FunctionFlow::computeLiveness(const FunctionGraph &Graph,
 // to a block already visited, including a block's edge to itself.
 template <bool Forward, typename Transfer>
 static void propagate(const FunctionGraph &Graph, Transfer Update) {
+  const auto InOrder = [&](auto &Visit) {
+    if constexpr (Forward) {
+      for (uint32_t Id : Graph.Order)
+        Visit(Id);
+    } else {
+      for (uint32_t Id : llvm::reverse(Graph.Order))
+        Visit(Id);
+    }
+  };
+  if (Graph.Topological) {
+    InOrder(Update);
+    return;
+  }
   llvm::SmallVector<uint8_t> Pending(Graph.Blocks.size(), 1);
   for (bool Again = true; Again;) {
     Again = false;
@@ -1266,13 +1279,7 @@ static void propagate(const FunctionGraph &Graph, Transfer Update) {
         for (uint32_t Pred : Graph.preds(B))
           Schedule(Pred);
     };
-    if constexpr (Forward) {
-      for (uint32_t Id : Graph.Order)
-        Visit(Id);
-    } else {
-      for (uint32_t Id : llvm::reverse(Graph.Order))
-        Visit(Id);
-    }
+    InOrder(Visit);
   }
 }
 

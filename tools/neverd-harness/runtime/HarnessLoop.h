@@ -108,6 +108,9 @@ public:
   bool joiningPreview() const { return PreviewWait.isValid(); }
   void resolvePreview(const QString &summary);
   QString RejectedPrompt, StopReason;
+  static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
+  QString ReplyRecovery;
+  qsizetype SavedCharacters = 0;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
@@ -231,6 +234,7 @@ private:
   bool structured() const { return Format != TextFormat::Plain; }
   bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
   NphTools Tools;

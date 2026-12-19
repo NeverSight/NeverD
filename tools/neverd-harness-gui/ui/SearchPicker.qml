@@ -13,6 +13,7 @@ Popup {
     required property var matches
     required property int checkedIndex
     property alias input: filter
+    property Component filters
     property alias results: list
     property int maximumRows: 7
     property alias filterName: filter.objectName
@@ -82,13 +83,18 @@ Popup {
                 onAccepted: picker.choose(list.currentIndex)
             }
             Label {
-                visible: list.count > 1 && picker.availableWidth >= Math.max(360,
+                visible: list.count > 1 && list.currentIndex >= 0 && picker.availableWidth >= Math.max(360,
                     Theme.baseMetrics.advanceWidth(picker.placeholder) + implicitWidth + Theme.iconSize + 4 * Theme.spaceSmall)
                 textFormat: Text.PlainText
                 text: (list.currentIndex + 1) + " / " + list.count
                 color: Theme.quiet
                 font.pointSize: Theme.smallPointSize
             }
+        }
+        Loader {
+            Layout.fillWidth: true
+            visible: !!sourceComponent
+            sourceComponent: picker.filters
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         PickerList {
@@ -106,6 +112,9 @@ Popup {
                 required property int index
                 width: list.width
                 height: list.rowHeight
+                // Basic's default 12 px vertical padding leaves the contents
+                // too little height to center text and the check in a 30 px row.
+                topPadding: 0; bottomPadding: 0
                 leftPadding: mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 rightPadding: !mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 text: modelData[picker.titleRole]
@@ -141,6 +150,7 @@ Popup {
                         Layout.preferredHeight: Theme.iconSize
                         opacity: row.index === picker.checkedIndex ? 1 : 0
                         layer.enabled: opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
+                                       && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         color: titleLabel.color
                     }
                 }

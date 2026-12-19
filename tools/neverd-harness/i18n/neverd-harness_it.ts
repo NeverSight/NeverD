@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>Salvati %1 caratteri. Continua in una nuova risposta o correggi una copia. Controlla la bozza prima di inviarla.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>Salvati %1 caratteri. Formato non verificato. Controlla la bozza di correzione in una copia prima di inviarla.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>Nessuna richiesta di risposta inviata. Controlla la domanda prima di inviarla di nuovo.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>Nessuna risposta visibile. Controlla la domanda prima di inviarla di nuovo.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>Il fornitore ha rifiutato la richiesta. Controlla l’errore prima di riprovare.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Prepara continuazione</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Correggi in una copia</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Indice della risposta</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Inizio della risposta</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Fine della risposta</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>Messaggi precedenti: %1 · Successivi: %2</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>Tutte</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Fissate</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>In corso</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Da approvare</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Revisione dell’analisi %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>Mostra tutto · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Mostra meno</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>In coda</translation>
@@ -1159,6 +1226,14 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>Fissa conversazione</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Rimuovi fissaggio</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>Cambia conversazione · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Revisione dell’analisi %3 · %4</translation>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Righe: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Codice</translation>
@@ -2377,6 +2456,14 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Prosegui dalla fine della risposta incompleta senza ripeterla.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Correggi la risposta incompleta e restituisci il risultato completo nel formato richiesto.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>Controlla la richiesta di consulto e riprova.</translation>

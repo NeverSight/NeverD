@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>No answer request was sent. Check the question before resending.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>No visible answer. Review the question before resending.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>The provider rejected the request. Check the error before retrying.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Draft continuation</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Repair in a copy</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Reply outline</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Start of reply</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>End of reply</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>Earlier messages: %1 · Later messages: %2</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Pinned</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Running</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Needs approval</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>Show all · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Show less</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>Queued</translation>
@@ -1159,6 +1226,14 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>Pin conversation</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Unpin conversation</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>Switch conversation · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Lines: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Code</translation>
@@ -2377,6 +2456,14 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Continue from the end of the unfinished reply without repeating it.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Repair the unfinished reply and return the complete result in the requested format.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>Check the advisor request and try again.</translation>

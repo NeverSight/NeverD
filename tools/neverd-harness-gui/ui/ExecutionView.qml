@@ -7,10 +7,23 @@ ColumnLayout {
     id: trace
     required property var backend
     required property string runId
+    property Flickable viewport: null
     property bool active: false
     property bool hasReply: false
     property bool expanded: false
+    property var summary: ({})
     property var records: []
+    property int loadedCount: 0
+    property int loadedFailures: 0
+    readonly property int recordCount: expanded ? records.length : summary.executionRows ?? loadedCount
+    readonly property int failures: summary.failedTools ?? loadedFailures
+    property string detailId: ""
+    property bool showAll: false
+    // Retain exceptions, work in progress and the inspected call alongside
+    // the latest four. A new result must not move details to a different call.
+    readonly property var recent: records.filter((entry, index) =>
+        index >= records.length - 4 || entry.state !== "succeeded" || (!showAll && entry.id === detailId))
+    readonly property var shownRows: showAll ? records : recent
     property var usage: ({})
     readonly property var run: active && runId && usage.run && usage.run.id === runId ? usage.run : null
     readonly property int revision: run ? run.revision : -1
@@ -23,9 +36,25 @@ ColumnLayout {
     function refresh() {
         if (!expanded || !runId || !backend) return
         records = backend.execution(runId)
+        loadedCount = records.length
+        loadedFailures = records.filter(entry => entry.state === "failed").length
         if (revealPending) { revealPending = false; Qt.callLater(trace.opened) }
     }
-    onExpandedChanged: { revealPending = expanded; refresh() }
+    onRunIdChanged: {
+        expanded = false
+        loadedCount = loadedFailures = 0
+    }
+    onExpandedChanged: {
+        revealPending = expanded
+        if (expanded) {
+            refresh()
+        } else {
+            refreshTimer.stop()
+            records = []
+            detailId = ""
+            showAll = false
+        }
+    }
     onActiveChanged: if (!active) refresh()
     // An unchanged trace must not block the UI on a synchronous CLI read.
     onRevisionChanged: if (expanded && active && !refreshTimer.running) refreshTimer.start()
@@ -37,8 +66,9 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 10
             Icon {
+                id: analystGlyph
                 name: "file"
-                layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                layer.enabled: Theme.clipsGlyph(analystGlyph, trace.viewport)
                 Layout.preferredWidth: 14; Layout.preferredHeight: 14
                 color: Theme.quiet
             }
@@ -121,48 +151,87 @@ ColumnLayout {
         }
         ActionButton {
             objectName: "executionToggle"
-            clipGlyph: true
+            clipGlyph: Theme.clipsGlyph(this, trace.viewport)
             visible: !trace.active || trace.revision > 0
             Layout.fillWidth: !trace.active
             Layout.minimumWidth: trace.active ? implicitHeight : 0
             glyph: trace.expanded ? "chevron_down" : "chevron_right"
-            text: trace.active ? "" : trace.records.length
-                ? qsTr("Execution · %1").arg(trace.records.length) : qsTr("Execution")
-            hint: !trace.active ? text : trace.records.length
-                ? qsTr("Running · Show tool and object progress · %1").arg(trace.records.length)
+            text: trace.active ? "" : executionRange.visible && !trace.showAll ? qsTr("Execution")
+                : trace.recordCount ? qsTr("Execution · %1").arg(trace.recordCount) : qsTr("Execution")
+            hint: !trace.active ? text : trace.recordCount
+                ? qsTr("Running · Show tool and object progress · %1").arg(trace.recordCount)
                 : qsTr("Running · Show tool and object progress")
             font.pointSize: Theme.smallPointSize
             onClicked: trace.expanded = !trace.expanded
         }
+        Label {
+            visible: !trace.active && !trace.expanded && trace.failures > 0
+            textFormat: Text.PlainText
+            text: qsTr("Failed") + ": " + trace.failures
+            color: Theme.error
+            font.pointSize: Theme.smallPointSize
+        }
+        ActionButton {
+            id: executionRange
+            objectName: "executionRange"
+            visible: trace.expanded && trace.recent.length < trace.records.length
+            text: trace.showAll ? qsTr("Show less") : qsTr("Show all · %1").arg(trace.records.length)
+            quiet: true
+            implicitHeight: Theme.navigationHeight
+            Layout.maximumWidth: trace.width / 2
+            font.pointSize: Theme.smallPointSize
+            onClicked: trace.showAll = !trace.showAll
+        }
     }
     ColumnLayout {
         visible: trace.expanded
-        Layout.fillWidth: true; spacing: 8
+        Layout.leftMargin: appearance.rightToLeft ? 0 : Theme.spaceMedium
+        Layout.rightMargin: appearance.rightToLeft ? Theme.spaceMedium : 0
+        Layout.fillWidth: true; spacing: Theme.spaceTiny
         Repeater {
-            model: trace.records
+            model: trace.shownRows.length
             ColumnLayout {
                 id: row
-                required property var modelData
-                property bool detail: false
+                required property int index
+                readonly property var modelData: trace.shownRows[index] || ({})
+                readonly property bool detail: !!trace.detailId && trace.detailId === modelData.id
                 readonly property bool advisor: modelData.name === "ask_advisor"
-                Layout.fillWidth: true; spacing: 4
+                Layout.fillWidth: true; spacing: Theme.spaceTiny
                 RowLayout {
                     Layout.fillWidth: true
-                    Label {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: (row.modelData.label || "") + " · " + (row.advisor ? qsTranslate("AdvisorDialog", "Advisor") : row.modelData.name || "") + (row.modelData.address ? " · " + row.modelData.address : "")
-                        color: Theme.text; font.pointSize: Theme.smallPointSize
+                    spacing: Theme.spaceTiny
+                    ActionButton {
+                        objectName: "executionRow:" + row.modelData.id
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: Theme.navigationHeight
+                        clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                        glyph: row.detail ? "chevron_down" : "chevron_right"
+                        text: [row.modelData.label, row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
+                                           : row.modelData.name || row.modelData.tool, row.modelData.address].filter(Boolean).join(" · ")
+                        hint: (row.detail ? qsTr("Hide details") : qsTr("Details")) + " · " + text
+                        font.pointSize: Theme.smallPointSize
+                        onClicked: trace.detailId = row.detail ? "" : row.modelData.id
+                    }
+                    ActionButton {
+                        visible: !!row.modelData.evidenceId
+                        clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                        glyph: "link"
+                        hint: qsTr("Evidence")
+                        implicitHeight: Theme.navigationHeight
+                        onClicked: trace.backend.openEvidence(row.modelData.evidenceId)
                     }
                     Label {
                         textFormat: Text.PlainText
+                        Layout.maximumWidth: trace.width * 0.45
+                        elide: Text.ElideRight
                         text: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "") + (row.modelData.elapsedMs ? " · " + qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : "")
                         color: row.modelData.state === "failed" ? Theme.error : Theme.quiet; font.pointSize: Theme.smallPointSize
                     }
-                    ActionButton { quiet: true; text: row.detail ? qsTr("Hide details") : qsTr("Details"); implicitHeight: 24; onClicked: row.detail = !row.detail }
-                    ActionButton { visible: !!row.modelData.evidenceId; quiet: true; text: qsTr("Evidence"); implicitHeight: 24; onClicked: trace.backend.openEvidence(row.modelData.evidenceId) }
                 }
                 Loader {
+                    objectName: "executionDetail:" + row.modelData.id
+                    visible: active
                     Layout.fillWidth: true; Layout.preferredHeight: active ? 180 : 0
                     active: row.detail
                     sourceComponent: ScrollPane {

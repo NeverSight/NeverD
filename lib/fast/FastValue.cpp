@@ -823,16 +823,14 @@ Value ValueGraph::simplifiedBool(NdOp Opcode, Value A, Value B) {
   return Match(B, A);
 }
 
-Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
-                            Value C) {
+Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
+                           Value C) {
   const auto Generic = [&] {
     return make(ValueKind::Operation, Opcode, Size, 0, A, B, C);
   };
-  if (A == NoValue)
+  if (A == NoValue || Opcode == NdOp::COPY)
     return Generic();
   const unsigned ASize = Nodes[A].Size;
-  if (Opcode == NdOp::COPY)
-    return ASize == Size ? A : Generic();
   const std::optional<uint64_t> KA = asConstant(A);
   const std::optional<uint64_t> KB =
       B == NoValue ? std::nullopt : asConstant(B);

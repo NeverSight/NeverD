@@ -121,7 +121,7 @@ inline constexpr int kCompactTargetPercent = 50;
 // Reserve part of retained history for exact earlier user requests.
 inline constexpr int kCompactUserPercent = 25;
 // For an oversized public request, bound each edge and the intervening
-// standalone lines separately. The serialized retention budget still wins.
+// source span separately. The serialized retention budget still wins.
 inline constexpr int kChatExcerptCharacters = 256;
 inline constexpr int kTrialUserPercent = 40;
 inline constexpr int kTrialAutoCompactPercent = 70;

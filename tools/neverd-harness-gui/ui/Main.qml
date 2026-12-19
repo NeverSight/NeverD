@@ -159,6 +159,13 @@ ApplicationWindow {
         autoRepeat: false
         onActivated: chatSwitcher.browse(projectSidebar.conversationChoices())
     }
+    Shortcut {
+        sequence: chatSwitcher.pinSequence
+        autoRepeat: false
+        enabled: switchChat.enabled && !chatSwitcher.visible
+        onActivated: backend.setSessionPinned(backend.activeId, backend.activeProject.sessionId,
+                                               !backend.activeProject.sessionPinned)
+    }
     ConversationPicker {
         id: chatSwitcher
         parent: heading
@@ -261,11 +268,12 @@ ApplicationWindow {
             onAddObjectRequested: objectFileDialog.open()
             onSettingsRequested: window.showSettings()
             onMenuRequested: (projectId, objectId, origin) => window.showContext(projectId, objectId, origin)
-            onSessionMenuRequested: (projectId, sessionId, title, busy, origin) => {
+            onSessionMenuRequested: (projectId, sessionId, title, busy, pinned, origin) => {
                 sessionMenu.projectId = projectId
                 sessionMenu.sessionId = sessionId
                 sessionMenu.sessionTitle = title
                 sessionMenu.busy = busy
+                sessionMenu.pinned = pinned
                 window.popupAt(sessionMenu, origin)
             }
             onUnavailableMenuRequested: (name, directory, records, origin) => {
@@ -359,12 +367,14 @@ ApplicationWindow {
                         readonly property string path: (backend.activeProject.name || "") + (session ? "  /  " + session : "")
                         readonly property int iconSpace: Theme.iconSize + Theme.spaceSmall
                         readonly property real titleWidth: width - (switchButton.visible ? switchButton.width : 0)
-                        readonly property bool fits: measure.advanceWidth + (window.projectsVisible ? iconSpace : 0) <= titleWidth
+                        readonly property bool pinned: !!backend.activeProject.sessionPinned
+                        readonly property bool showIcon: window.projectsVisible || pinned
+                        readonly property bool fits: measure.advanceWidth + (showIcon ? iconSpace : 0) <= titleWidth
                         TextMetrics { id: measure; font: titleLabel.font; text: heading.path }
                         Icon {
                             id: projectIcon
-                            visible: !!backend.activeId && window.projectsVisible && heading.fits
-                            name: "folder"
+                            visible: !!backend.activeId && heading.showIcon && heading.fits
+                            name: heading.pinned ? "pin" : "folder"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.secondary
@@ -632,6 +642,12 @@ ApplicationWindow {
         property string sessionId
         property string sessionTitle
         property bool busy
+        property bool pinned
+        ThemedMenuItem {
+            objectName: "pinSession"
+            text: sessionMenu.pinned ? qsTr("Unpin conversation") : qsTr("Pin conversation")
+            onTriggered: backend.setSessionPinned(sessionMenu.projectId, sessionMenu.sessionId, !sessionMenu.pinned)
+        }
         ThemedMenuItem {
             objectName: "renameSession"
             text: qsTr("Rename conversation") + "…"

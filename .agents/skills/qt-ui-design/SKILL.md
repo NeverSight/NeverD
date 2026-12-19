@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.69"
+  version: "1.71"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep recall local to each chat, show the search hit in long prompts and restore the full text in one undoable edit."
+  changelog: "Pin chats without switching, filter by activity and keep the keyboard target stable when rows change."
 ---
 # Qt UI Design
 
@@ -43,6 +43,12 @@ confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long
 reply. Check headings, wrapped tables and code at two reading sizes.
+Open a long reply's outline, filter by language and jump to a fence.
+Return to the same line. Quote that block with a different phrase selected:
+the phrase, clipboard and draft must survive. In a tool-heavy reply, check
+the folded counts without loading the trace. Expand once to find an early
+failure and expand again for the full list. Scroll its glyphs off both edges
+in the software renderer, including at 2×.
 Select the third occurrence of a word in code and open **Find**. Check the
 highlight as well as the count. With both searches open, step from each
 draft without moving the other pane or taking focus from the composer.
@@ -68,6 +74,10 @@ project conversations with the sidebar hidden and verify each draft.
 Switch across two projects with identically named chats and a hidden sidebar.
 Check the project qualifier, the checkmark, the moving highlight and Escape.
 Rename the highlighted chat without switching and check it after restart.
+Pin a background result and check the active draft and selection. Test the
+first conversation in two projects, archive and restore a pin, and remove
+the highlighted match from Pinned. Enter must not open its neighbor.
+Cycle activity filters with the search intact and inspect narrow RTL rows.
 Rewind the second of two identical questions. Verify the previous chat,
 the new draft and the actual next model input. Save an advisor without
 sending anything. Check one explicit consultation and one requested by

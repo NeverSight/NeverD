@@ -42,9 +42,9 @@
 
 namespace neverd {
 
-/// Each frame may carry several language models, but most of their
-/// tables are absent in a given image. Allocate only the populated
-/// tables. A copied frame must still own independent, mutable records.
+/// Keep the common unwind record small. Allocate language tables and
+/// independent decode history only for frames that carry them. A copied
+/// frame must still own independent, mutable records.
 template <typename T> class ExceptionPayload {
 public:
   ExceptionPayload() = default;
@@ -105,12 +105,12 @@ struct ExceptionFunction {
   va_t HandlerDataVA = 0;
   ExceptionPersonality Personality = ExceptionPersonality::None;
   std::string PersonalityName;
-  std::optional<SEHExceptionInfo> SEH;
-  std::optional<CxxExceptionInfo> Cxx;
-  std::optional<GSCookieInfo> GSCookie;
+  ExceptionPayload<SEHExceptionInfo> SEH;
+  ExceptionPayload<CxxExceptionInfo> Cxx;
+  ExceptionPayload<GSCookieInfo> GSCookie;
 
   /// Itanium model: the DWARF frame description and its LSDA.
-  std::optional<DwarfFDE> Dwarf;
+  ExceptionPayload<DwarfFDE> Dwarf;
   ExceptionPayload<ItaniumEHInfo> Itanium;
   /// ARM EHABI model: the index entry and the `.ARM.extab` entry it reached.
   /// Present beside \ref Itanium rather than instead of it, because a C++
@@ -153,7 +153,7 @@ struct ExceptionFunction {
   /// positional aggregate initializers retain their field mapping.  Records
   /// produced by older decoders may leave this empty; their existing status
   /// and diagnostics then remain authoritative.
-  std::optional<ExceptionFunctionDecodeProvenance> DecodeProvenance;
+  ExceptionPayload<ExceptionFunctionDecodeProvenance> DecodeProvenance;
 
   /// Set once language personalities and handler tables have been resolved
   /// for this record, so a later `--func` request can decode another entry

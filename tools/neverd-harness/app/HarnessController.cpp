@@ -432,16 +432,21 @@ QVariantList HarnessController::projects() const {
   QVariantList values;
   for (const auto &project : Projects) {
     auto view = projectView(project);
-    QVariantList sessions, archived;
+    QVariantList pinned, sessions, archived;
     const auto index = SessionIndexes.value(project.Id);
     for (const auto &id : index.Ids) {
       const SessionKey key{project.Id, id};
       const bool hidden = index.Archived.contains(id);
-      auto &list = hidden ? archived : sessions;
+      const bool pin = index.Pinned.contains(id);
+      // Number blank or duplicate titles before moving pinned rows to the top.
+      const auto number = pinned.size() + sessions.size() + 1;
+      auto &list = hidden ? archived : pin ? pinned : sessions;
       const auto conversation = Conversations.value(key);
       const auto messages = conversation["messages"].toArray();
       list.prepend(QVariantMap{
           {"id", id},
+          {"pinned", pin},
+          {"number", hidden ? 0 : number},
           {"title", conversationTitle(conversation)},
           {"lastMessageAt",
            messages.isEmpty()
@@ -449,7 +454,7 @@ QVariantList HarnessController::projects() const {
                : messages.last().toObject()["createdAt"].toString()},
           {"running", !hidden && sessionBusy(key)}});
     }
-    view["sessions"] = sessions;
+    view["sessions"] = pinned.isEmpty() ? sessions : pinned + sessions;
     view["archived"] = archived;
     values.append(view);
   }
@@ -476,7 +481,9 @@ QVariantMap HarnessController::activeProject() const {
   if (!project)
     return {};
   auto view = projectView(*project);
-  view["sessionId"] = activeSession().Id;
+  const auto index = SessionIndexes.value(project->Id);
+  view["sessionId"] = index.Active;
+  view["sessionPinned"] = index.Pinned.contains(index.Active);
   view["sessionTitle"] = conversationTitle(activeConversation());
   return view;
 }
@@ -891,6 +898,30 @@ bool HarnessController::renameSession(const QString &projectId,
   return true;
 }
 
+bool HarnessController::setSessionPinned(const QString &projectId,
+                                         const QString &id, bool pinned) {
+  const auto *project = findProject(projectId);
+  auto index = SessionIndexes.value(projectId);
+  if (!project || !WorkbenchAttachment.isEmpty() || !index.visible(id)) {
+    emit operationError(tr("This conversation is no longer available."));
+    return false;
+  }
+  if (index.Pinned.contains(id) == pinned)
+    return true;
+  if (pinned)
+    index.Pinned.insert(id);
+  else
+    index.Pinned.remove(id);
+  QString error;
+  if (!index.save(*project, error)) {
+    emit operationError(error);
+    return false;
+  }
+  SessionIndexes[projectId] = std::move(index);
+  emit workspaceChanged();
+  return true;
+}
+
 bool HarnessController::archiveSession(const QString &projectId,
                                        const QString &id) {
   return changeSession({projectId, id}, SessionAction::Archive);
@@ -947,6 +978,7 @@ bool HarnessController::changeSession(const SessionKey &session,
     index.Archived.insert(session.Id);
   } else {
     index.Archived.remove(session.Id);
+    index.Pinned.remove(session.Id);
     index.Ids.removeOne(session.Id);
   }
 

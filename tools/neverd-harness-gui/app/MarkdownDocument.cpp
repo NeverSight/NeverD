@@ -25,6 +25,7 @@
 #include <QTextTable>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -252,6 +253,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       spacer.setBlockFormat(spacerFormat);
     }
   }
+  QList<QTextLayout::FormatRange> formats;
   bool previousCode = false;
   for (auto block = Document.begin(); block.isValid(); block = block.next()) {
     auto format = block.blockFormat();
@@ -365,13 +367,16 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
           character.setFontPointSize(font.pointSizeF() * scale);
         }
       }
-      cursor.setPosition(fragment.position());
-      cursor.setPosition(fragment.position() + fragment.length(),
-                         QTextCursor::KeepAnchor);
-      cursor.setCharFormat(character);
+      formats.append({fragment.position(), fragment.length(), character});
     }
-    // Merging foreground ranges splits fragments. Do this only after the
-    // fragment walk, without changing the text, selection or copy ranges.
+    // Restyling a heading can merge adjacent plain and emphasized runs,
+    // invalidating the block iterator. Apply by position after the walk.
+    for (const auto &range : std::as_const(formats)) {
+      cursor.setPosition(range.start);
+      cursor.setPosition(range.start + range.length, QTextCursor::KeepAnchor);
+      cursor.setCharFormat(range.format);
+    }
+    formats.clear();
     if (fenced && !syntax.isEmpty())
       colorCode(
           block,
@@ -560,12 +565,36 @@ QVariantList MarkdownDocument::codePanels() const {
       continue;
     const auto bounds = Document.documentLayout()->frameBoundingRect(frame);
     const auto language = format.stringProperty(kCodeLanguageProperty);
+    const int end = block.End - 1;
+    const int lines =
+        Document.findBlock(end).blockNumber() - cursor.blockNumber() + 1;
     panels.append(QVariantMap{{"position", block.Begin},
+                              {"end", end},
+                              {"lines", lines},
                               {"language", language},
                               {"bounds", bounds},
+                              {"padding", format.padding()},
                               {"headerHeight", format.topMargin()}});
   }
   return panels;
+}
+
+QVariantList MarkdownDocument::outline() const {
+  // Use rendered positions, not offsets in the Markdown source. Duplicate
+  // headings and heading-like text inside fences must remain unambiguous.
+  QMap<int, QVariant> entries;
+  for (auto block = Document.begin(); block.isValid(); block = block.next()) {
+    const int level = block.blockFormat().headingLevel();
+    if (level && !block.text().trimmed().isEmpty())
+      entries.insert(block.position(),
+                     QVariantMap{{"position", block.position()},
+                                 {"level", level},
+                                 {"text", block.text().trimmed()}});
+  }
+  const auto panels = codePanels();
+  for (const auto &panel : panels)
+    entries.insert(panel.toMap()["position"].toInt(), panel);
+  return entries.values();
 }
 
 QVariantList MarkdownDocument::quoteBars() const {

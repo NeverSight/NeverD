@@ -866,7 +866,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Unrelocated(Cur, Slot->Size) &&
             (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
              Slot->Field.Relative ||
-             Slot->ops()[Slot->Field.Add].Inputs[1].Offset ==
+             Slot->ops()[Slot->Field.Operation].Inputs[1].Offset ==
                  static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;

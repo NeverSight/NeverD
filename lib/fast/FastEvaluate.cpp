@@ -22,15 +22,19 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/GraphCycles.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
+#include "llvm/Support/Compiler.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -45,7 +49,7 @@ namespace {
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
 /// Whether an operation only computes a value from its inputs.
-bool isPure(NdOp Opcode) {
+constexpr bool computesValue(NdOp Opcode) {
   switch (Opcode) {
   case NdOp::LOAD:
   case NdOp::STORE:
@@ -65,6 +69,16 @@ bool isPure(NdOp Opcode) {
   default:
     return true;
   }
+}
+
+bool isPure(NdOp Opcode) {
+  static constexpr auto Pure = [] {
+    std::array<bool, UINT8_MAX + 1> Flags{};
+    for (size_t I = 0; I < Flags.size(); ++I)
+      Flags[I] = computesValue(static_cast<NdOp>(I));
+    return Flags;
+  }();
+  return Pure[static_cast<uint8_t>(Opcode)];
 }
 
 /// Cells covered by a register output. A partial write touches its
@@ -103,6 +117,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
       ResultPlace[Cell] = static_cast<uint8_t>(K);
   for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
     if (Registers.TruthValued[Cell]) {
+      AllFlags |= uint64_t(1) << Cell;
       const uint64_t Begin = Registers.cellOffset(Cell);
       FlagBytesBegin = std::min(FlagBytesBegin, Begin);
       FlagBytesEnd = std::max(FlagBytesEnd, Begin + Registers.cellBytes(Cell));
@@ -265,7 +280,7 @@ Value BlockEvaluator::entryValue(uint32_t Cell) {
   return Values.entryOnFirstCellRead(Cell, Current, Registers.cellBytes(Cell));
 }
 
-void BlockEvaluator::settle(uint32_t Cell) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::settle(uint32_t Cell) {
   CellState &S = Cells[Cell];
   if (!S.Touched) {
     S.Touched = true;
@@ -323,7 +338,8 @@ Value BlockEvaluator::cell(uint32_t Cell) {
   return Whole;
 }
 
-void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE void
+BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
   CellState &S = Cells[Cell];
   if (!S.Touched) {
     S.Touched = true;
@@ -345,7 +361,7 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
                              ImportSlots->ImportStubs.end(), Address));
 }
 
-void BlockEvaluator::noteRead(uint32_t Cell) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
   if (Cell == Registers.ResultAddress && AddressWriter != Instruction)
     AddressRead = true;
   if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
@@ -374,7 +390,7 @@ void BlockEvaluator::noteRead(uint32_t Cell) {
     ReadSinceWritten |= Bit;
 }
 
-void BlockEvaluator::noteWrite(uint32_t Cell) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteWrite(uint32_t Cell) {
   if (Cell == Registers.ResultAddress) {
     AddressWriter = Instruction;
     AddressRead = false;
@@ -391,7 +407,7 @@ void BlockEvaluator::noteWrite(uint32_t Cell) {
   ReadSinceWritten &= ~(uint16_t(1) << (Position - 1));
 }
 
-Value BlockEvaluator::read(const NdVar &Var) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const NdVar &Var) {
   if (Var.isConst())
     return Values.constant(Var.Offset, Var.Size,
                            isAddressProvenance(Var.Provenance) ? 1 : 0);
@@ -407,6 +423,10 @@ Value BlockEvaluator::read(const NdVar &Var) {
     fail("a temporary is read before it is written");
     return NoValue;
   }
+  return readRegister(Var);
+}
+
+Value BlockEvaluator::readRegister(const NdVar &Var) {
   if (!Var.isReg()) {
     fail("an operand names memory directly");
     return NoValue;
@@ -418,8 +438,11 @@ Value BlockEvaluator::read(const NdVar &Var) {
     return NoValue;
   }
   const unsigned Width = Registers.cellBytes(Cell);
-  for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
-    noteRead(Cell + K);
+  if (Within + Var.Size <= Width && Var.Size)
+    noteRead(Cell);
+  else
+    for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
+      noteRead(Cell + K);
   // A duplicated stack value can have moved to another slot. Only the
   // original top may come from the entry, and only for a proven consumer.
   if (StackNamed && Cell >= Registers.StackCellBegin &&
@@ -464,7 +487,8 @@ Value BlockEvaluator::read(const NdVar &Var) {
   return Joined;
 }
 
-bool BlockEvaluator::write(const NdVar &Var, Value V) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE bool BlockEvaluator::write(const NdVar &Var,
+                                                        Value V) {
   if (V == NoValue)
     return false;
   if (Values.node(V).Size != Var.Size)
@@ -473,6 +497,10 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
     Temps.emplace_back(Var.Offset, V);
     return true;
   }
+  return writeRegister(Var, V);
+}
+
+bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
   if (!Var.isReg())
     return fail("an operation writes something other than a register");
   uint32_t Cell = 0;
@@ -480,8 +508,11 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
   if (!Registers.locate(Var.Offset, Cell, Within))
     return fail("a register outside the register file is written");
   const unsigned Width = Registers.cellBytes(Cell);
-  for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
-    noteWrite(Cell + K);
+  if (Within + Var.Size <= Width && Var.Size)
+    noteWrite(Cell);
+  else
+    for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
+      noteWrite(Cell + K);
   // Another stack pointer has another slot for the module register.
   if (Cell == Registers.StackPointer && Registers.ModuleSave != UINT32_MAX &&
       !(Within == 0 && Var.Size == Width && V == cell(Cell)))
@@ -1211,17 +1242,23 @@ void BlockEvaluator::snapshotResults(Statement &S) {
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
 }
 
+TemplateLiveness::TemplateLiveness(const RegisterModel &Registers,
+                                   const X64Templates::Table &Templates)
+    : Registers(Registers), Templates(Templates),
+      Slots(std::make_unique<Mark[]>(Templates->scalarCount() +
+                                     X64Templates::X64ControlSlots)) {}
+
 void BlockEvaluator::markAllUnseen() {
   const FunctionGraph &G = *Graph;
   Unseen.assign(Function->Ops.size(), 0);
-  if (Marked != Function->Ops.templates()) {
-    Marked = Function->Ops.templates();
-    Marks.clear();
-    if (Marked)
-      Marks.resize(limits::kScalarLivenessSlots);
-  }
+  // The number of a template is local to its table. A module save can
+  // also change Extra, which the cached transfer does not record.
+  Marks = Shared && Shared->Templates == Function->Ops.templates() &&
+                  Registers.ModuleSave >= 64
+              ? Shared->Slots.get()
+              : nullptr;
   // Until the reverse walk reaches a successor, it may read every flag.
-  FlagsIn.assign(G.Blocks.size(), ~uint64_t(0));
+  FlagsIn.assign(G.Blocks.size(), AllFlags);
   BlockWrites.assign(G.Blocks.size(), 0);
   RegisterWrites = 0;
   SeenOperations = 0;
@@ -1239,7 +1276,7 @@ uint64_t BlockEvaluator::flagsOut(uint32_t Id) const {
   // What a block of the function may read where it starts; every flag for
   // one not reached yet, which only an edge that closes a loop leads to.
   const auto At = [&](uint32_t To) {
-    return To != NoBlock ? FlagsIn[To] : ~uint64_t(0);
+    return To != NoBlock ? FlagsIn[To] : AllFlags;
   };
   // A way out of the function, by a return, a jump or a fall into another
   // function, a call that does not come back or a stop, passes on only
@@ -1258,7 +1295,7 @@ uint64_t BlockEvaluator::flagsOut(uint32_t Id) const {
   case Transfer::IndirectJump:
     break;
   }
-  return ~uint64_t(0);
+  return AllFlags;
 }
 
 uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
@@ -1274,7 +1311,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
     if (Insn.Gap) {
       // Keep potential flag inputs alive and invalidate loop facts for
       // every cell the unknown operation may have written.
-      LiveFlags = ~uint64_t(0);
+      LiveFlags = AllFlags;
       if (Insn.Leaves == Transfer::Stop)
         continue;
       for (uint64_t Offset : Function->Gaps.find(Insn.Address)->second.Writes) {
@@ -1302,37 +1339,35 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
         return 0;
       return uint64_t(1) << (Delta / TmpStride);
     };
-    // Only the shared immutable lift has the same register and temporary
-    // operands on every visit. Its live flags on exit must match as well.
-    // A module save could also change Extra, which the memo does not store.
-    Mark *Cached = nullptr;
-    if (Insn.Template && Registers.ModuleSave >= 64) {
-      // Different live flag sets at the same lift otherwise evict one
-      // another. Mix both into the index, then compare both in full.
-      constexpr size_t Slots = limits::kScalarLivenessSlots;
-      static_assert(Slots > 1 && llvm::has_single_bit(Slots));
-      const auto Flags = static_cast<uint32_t>(LiveFlags ^ (LiveFlags >> 32));
-      const uint32_t Hash = Insn.Template * 0x9e3779b9u ^ Flags * 0x85ebca77u;
-      Cached = &Marks[Hash >> (32 - llvm::countr_zero(Slots))];
-      if (Cached->Template == Insn.Template && Cached->Out == LiveFlags) {
-        // The occurrence carries the count. A hit need not dereference
-        // the lift, or even locate its skip bytes if all outputs live.
-        if (Cached->Seen != Insn.Count)
-          std::memcpy(Unseen.data() + Function->Ops.offset(Insn), Cached->Dead,
+    using Mark = TemplateLiveness::Mark;
+    Mark *Publish = nullptr;
+    if (Insn.Template && Marks) {
+      Mark &M = Marks[Insn.Template - 1];
+      auto Status = M.Status.load(std::memory_order_acquire);
+      // Only the flags written by the lift can change which operations
+      // survive. Other live flags flow through unchanged.
+      if (Status == Mark::Ready && (LiveFlags & M.Own) == M.Out) {
+        if (M.Seen != Insn.Count)
+          std::memcpy(Unseen.data() + Function->Ops.offset(Insn), M.Dead,
                       Insn.Count);
-        SeenOperations += Cached->Seen;
-        LiveFlags = Cached->In;
-        Own |= Cached->Own;
+        SeenOperations += M.Seen;
+        LiveFlags = (LiveFlags & ~M.Own) | M.In;
+        Own |= M.Own;
         continue;
       }
-      Cached->Template = Insn.Template;
-      Cached->Out = LiveFlags;
+      // Never wait on a worker or overwrite a published result.
+      if (Status == Mark::Empty &&
+          M.Status.compare_exchange_strong(Status, Mark::Filling,
+                                           std::memory_order_relaxed)) {
+        Publish = &M;
+        M.Out = LiveFlags;
+      }
     }
     const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
     const size_t First = Function->Ops.offset(Insn);
     uint64_t LiveSlots = 0;
     LiveTemps.clear();
-    uint64_t LocalWrites = 0;
+    uint64_t LocalWrites = 0, Reads = 0;
     unsigned Dead = 0;
     const uint64_t Prior = SeenOperations;
     for (size_t K = Ops.size(); K-- > 0;) {
@@ -1384,25 +1419,26 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
                     In.Offset + In.Size > FlagBytesBegin)) {
           uint32_t Cell = 0;
           unsigned Within = 0;
-          if (Registers.locate(In.Offset, Cell, Within) && Cell < 64 &&
-              Registers.TruthValued[Cell])
-            LiveFlags |= uint64_t(1) << Cell;
-          if (In.Size > 1)
-            for (uint64_t Byte = In.Offset + 1; Byte < In.Offset + In.Size;
-                 ++Byte)
-              if (Registers.locate(Byte, Cell, Within) && Cell < 64 &&
-                  Registers.TruthValued[Cell])
-                LiveFlags |= uint64_t(1) << Cell;
+          for (unsigned Byte = 0; Byte < In.Size; ++Byte)
+            if (Registers.locate(In.Offset + Byte, Cell, Within) && Cell < 64 &&
+                Registers.TruthValued[Cell]) {
+              Reads |= uint64_t(1) << Cell;
+              LiveFlags |= uint64_t(1) << Cell;
+            }
         }
       }
     }
     Own |= LocalWrites;
-    if (Cached) {
-      Cached->In = LiveFlags;
-      Cached->Own = LocalWrites;
-      Cached->Seen = static_cast<uint8_t>(SeenOperations - Prior);
-      if (Cached->Seen != Ops.size())
-        std::memcpy(Cached->Dead, Unseen.data() + First, Ops.size());
+    if (Publish) {
+      // A read may require a flag even when it was dead on exit. Do not
+      // cache unrelated live-through bits from the first occurrence.
+      Publish->Out &= LocalWrites;
+      Publish->In = LiveFlags & (LocalWrites | Reads);
+      Publish->Own = LocalWrites;
+      Publish->Seen = static_cast<uint8_t>(SeenOperations - Prior);
+      if (Publish->Seen != Ops.size())
+        std::memcpy(Publish->Dead, Unseen.data() + First, Ops.size());
+      Publish->Status.store(Mark::Ready, std::memory_order_release);
     }
   }
   RegisterWrites |= Own;
@@ -1511,6 +1547,59 @@ static bool readsReturnSlot(const ValueGraph &Values, const ValueNode &N,
          Values.isStack(N.A) && Values.stackOffset(N.A) == 0;
 }
 
+// A register assignment has no statement of its own. Mark the actual
+// write while the lift is available, never a zero-length stop.
+static va_t lastWriter(const ExploredFunction &Function,
+                       const RegisterModel &Registers, uint32_t Cell,
+                       llvm::ArrayRef<ExploredInstruction> Prefix) {
+  if (Cell < 64)
+    for (const auto &Insn : llvm::reverse(Prefix))
+      for (const WalkOp &Op : Function.Ops[Insn]) {
+        uint32_t First;
+        if (Op.Output.isReg() && Op.Output.Size &&
+            (outputCells(Registers, Op.Output, First) & (uint64_t(1) << Cell)))
+          return Insn.Address;
+      }
+  return InvalidVA;
+}
+
+void FunctionBody::recordIncomingCopy(const ExploredFunction &Function,
+                                      const ValueGraph &Values,
+                                      const RegisterModel &Registers,
+                                      bool KeepStackWork) {
+  if (Statements.size() != 1 || Statements.front().Kind != StatementKind::Gap)
+    return;
+  uint32_t Copy = UINT32_MAX;
+  for (const auto &Out : Outs) {
+    if (KeepStackWork && Out.Cell == Registers.StackPointer &&
+        Values.isStack(Out.V) && Values.stackOffset(Out.V) > 0)
+      continue;
+    const auto &N = Values.node(Out.V);
+    const bool Argument =
+        llvm::is_contained(Registers.IntegerArguments, Out.Cell);
+    if (Copy != UINT32_MAX || Out.Cell == Registers.StackPointer ||
+        Registers.cellBytes(Out.Cell) != Registers.AddressBytes ||
+        N.Size != Registers.AddressBytes)
+      return;
+    // A whole preserved input copied to an argument register stands on
+    // its own when the frame is untouched. It proves no callee signature.
+    const bool Forwarded =
+        Argument && Outs.size() == 1 && N.Kind == ValueKind::Entry &&
+        N.B == Statements.front().Block && N.A != Out.Cell &&
+        N.A != Registers.StackPointer && Registers.CallPreserved[N.A];
+    if (!Forwarded &&
+        !(KeepStackWork && (Registers.CallPreserved[Out.Cell] || Argument) &&
+          readsReturnSlot(Values, N, Registers.AddressBytes)))
+      return;
+    Copy = Out.Cell;
+  }
+  const auto Prefix =
+      llvm::ArrayRef<ExploredInstruction>(Function.Instructions).drop_back();
+  if (const va_t At = lastWriter(Function, Registers, Copy, Prefix);
+      At != InvalidVA)
+    BeforeCall = {Statements.front().Block, Copy, At};
+}
+
 // At a runtime exit the flow keeps written registers live. Require a
 // complete value from this block that survives up to the transfer.
 uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
@@ -1527,19 +1616,32 @@ uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
     // incoming return word, or an argument register takes a different
     // preserved register. A register copy by itself is insufficient.
     const auto &N = Values.node(S.V);
+    // This assignment precedes the call. An incoming argument still
+    // supplies its value here even if the call could later destroy it.
+    const auto IsArgument = [&](uint32_t C) {
+      return llvm::is_contained(Registers.IntegerArguments, C);
+    };
     if (!readsReturnSlot(Values, N, Registers.AddressBytes) &&
         !(N.Kind == ValueKind::Entry && N.B == Current && N.A != Cell &&
-          Registers.CallPreserved[N.A] && N.A != Registers.StackPointer &&
-          llvm::is_contained(Registers.IntegerArguments, Cell)))
+          N.A != Registers.StackPointer && IsArgument(Cell) &&
+          (Registers.CallPreserved[N.A] || IsArgument(N.A))))
       return false;
     const CellState &Stack = Cells[Registers.StackPointer];
     const int64_t Slot = -int64_t(Registers.AddressBytes);
     if (Stack.Part || Stack.Low != NoValue || !Values.isStack(Stack.V) ||
         Values.stackOffset(Stack.V) > Slot)
       return false;
-    const ValueNode &Saved = Values.node(storedInFrame(Slot, 0));
-    return Saved.Kind == ValueKind::Entry && Saved.A == Cell &&
-           Saved.B == Current && Saved.Size == N.Size;
+    const auto SavedAt = [&](int64_t At) {
+      const ValueNode &Saved = Values.node(storedInFrame(At, 0));
+      return Saved.Kind == ValueKind::Entry && Saved.A == Cell &&
+             Saved.B == Current && Saved.Size == N.Size;
+    };
+    // The register receiving the original return word may itself be
+    // the last one pushed. An unrelated save proves nothing about it.
+    const int64_t At = Values.stackOffset(Stack.V);
+    return SavedAt(Slot) ||
+           (At < Slot && At % Slot == 0 &&
+            readsReturnSlot(Values, N, Registers.AddressBytes) && SavedAt(At));
   };
   for (uint32_t Cell : Registers.IntegerArguments)
     if (Prepared(Cell))
@@ -1563,33 +1665,53 @@ uint32_t BlockEvaluator::preparedRegister(bool IncludeSaved) const {
   return UINT32_MAX;
 }
 
+bool BlockEvaluator::copiedReturnAt(Value Top) const {
+  if (!Values.isStack(Top))
+    return false;
+  const int64_t Slot = -int64_t(Registers.AddressBytes);
+  // Other saves may separate the restored register from the word RET
+  // consumes. Prove the copy at the actual top of the stack.
+  const int64_t At = Values.stackOffset(Top);
+  if (At > 2 * Slot || At % Slot ||
+      !readsReturnSlot(Values, Values.node(storedInFrame(At, 0)),
+                       Registers.AddressBytes))
+    return false;
+  const Value SavedCellValue = storedInFrame(Slot, 0);
+  const auto &Saved = Values.node(SavedCellValue);
+  if (Saved.Kind != ValueKind::Entry || Saved.B != Current ||
+      Saved.Size != Registers.AddressBytes)
+    return false;
+  const CellState &S = Cells[Saved.A];
+  return S.Stamp > lostTick(Saved.A) && !S.Part && S.Low == NoValue &&
+         S.V == SavedCellValue;
+}
+
 void BlockEvaluator::recordRegisterWriter() {
   const auto Gap = Function->Gaps.find(InstructionAt);
-  const uint32_t Cell = preparedRegister(Gap != Function->Gaps.end() &&
-                                         Gap->second.StackBoundary);
+  const bool StackStop =
+      Gap != Function->Gaps.end() && Gap->second.StackBoundary;
+  if (StackStop && Body->Unknowns.empty() &&
+      Registers.StackPointer < Cells.size()) {
+    const CellState &Stack = Cells[Registers.StackPointer];
+    if (!Stack.Part && Stack.Low == NoValue && copiedReturnAt(Stack.V))
+      Body->FirstExposedSlot = Values.stackOffset(Stack.V);
+  }
+  const uint32_t Cell = preparedRegister(StackStop);
   if (Cell >= 64)
     return;
-  // A register assignment has no statement of its own. Find the actual
-  // write while the lift is still available. The stop has no addressable
-  // bytes and must never become a navigation anchor.
   const Block &B = Graph->Blocks[Current];
-  for (uint32_t I = Instruction - 1; I > B.First;) {
-    const auto &Insn = Function->Instructions[--I];
-    for (const WalkOp &Op : Function->Ops[Insn]) {
-      uint32_t First;
-      if (Op.Output.isReg() && Op.Output.Size &&
-          (outputCells(Registers, Op.Output, First) & (uint64_t(1) << Cell))) {
-        Body->BeforeCall = {Current, Cell, Insn.Address};
-        return;
-      }
-    }
-  }
+  const auto Prefix =
+      llvm::ArrayRef<ExploredInstruction>(Function->Instructions)
+          .slice(B.First, Instruction - 1 - B.First);
+  if (const va_t At = lastWriter(*Function, Registers, Cell, Prefix);
+      At != InvalidVA)
+    Body->BeforeCall = {Current, Cell, At};
 }
 
 // Check the surviving register writes while the failing block still owns
 // its cells. The next attempt rebuilds from the entry and must establish
 // an independent effect again, without the disputed return.
-bool BlockEvaluator::canStopBeforeReturn() const {
+bool BlockEvaluator::canStopBeforeReturn(Value Top) const {
   if (!AllowSymbolicStack)
     return false;
   // Pending cleanups can still depend on the return. In that case
@@ -1597,9 +1719,24 @@ bool BlockEvaluator::canStopBeforeReturn() const {
   if (!Body->Unknowns.empty())
     return Body->hasIndependentEffect(Values, false);
   // A later arm may not have been evaluated yet.
-  return Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true) ||
-         (FailedReturn == ReturnStackFailure::Displaced &&
-          preparedRegister(true) != UINT32_MAX);
+  if (Graph->Order.size() > 1 || Body->hasIndependentEffect(Values, true))
+    return true;
+  if (FailedReturn != ReturnStackFailure::Displaced)
+    return false;
+  if (preparedRegister(true) != UINT32_MAX || copiedReturnAt(Top))
+    return true;
+  // An explicit adjustment can stand alone even where RET cannot be
+  // quoted. Exclude implicit movement such as a pop or frame teardown.
+  if (Values.stackOffset(Top) <= 0 || Instruction < 2 ||
+      Instruction != Function->Instructions.size())
+    return false;
+  for (const auto &Insn :
+       llvm::ArrayRef<ExploredInstruction>(Function->Instructions).drop_back())
+    if (Insn.Gap || Insn.Calls || Insn.Leaves != Transfer::None ||
+        !llvm::all_of(Function->Ops[Insn],
+                      [](const WalkOp &Op) { return isPure(Op.Opcode); }))
+      return false;
+  return true;
 }
 
 // The listing may encounter a shared epilogue with a different incoming
@@ -1680,21 +1817,6 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   // A copy of the return word can sit below a register save. The
   // saved register must again hold that word and the copy
   // must still occupy the exact word consumed by RET.
-  const auto CopiedReturn = [&] {
-    const int64_t Slot = -int64_t(Registers.AddressBytes);
-    if (Values.stackOffset(Top) != 2 * Slot ||
-        !readsReturnSlot(Values, Values.node(storedInFrame(2 * Slot, 0)),
-                         Registers.AddressBytes))
-      return false;
-    const Value SavedCellValue = storedInFrame(Slot, 0);
-    const auto &Saved = Values.node(SavedCellValue);
-    if (Saved.Kind != ValueKind::Entry || Saved.B != Current ||
-        Saved.Size != Registers.AddressBytes)
-      return false;
-    const CellState &S = Cells[Saved.A];
-    return S.Stamp > lostTick(Saved.A) && !S.Part && S.Low == NoValue &&
-           S.V == SavedCellValue;
-  };
   // PUSH r32 followed by RET imm16 transfers through the register.
   // The nonzero adjustment advances ESP beyond its entry position,
   // even though RET reads the word immediately below that position.
@@ -1708,9 +1830,8 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
     if (Word.Kind != ValueKind::Entry || Word.B != Graph->Entry ||
         Word.Size != Registers.AddressBytes || Word.A == Registers.StackPointer)
       return false;
-    const auto Push = unrelocatedBytes(*FixedImage, FixedRelocations,
-                                       Function->Entry, 1, true);
-    return Push && (*Push & 0xf8) == 0x50;
+    const auto Push = readImmutableCodeBytes(*FixedImage, Function->Entry, 1);
+    return Push && (Push->front() & 0xf8) == 0x50;
   };
   // ESP above the incoming address has already passed it. Below
   // it, require an independent effect or register value beyond frame setup.
@@ -1737,8 +1858,8 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   const bool KeepEffects =
       !Body->UnverifiedReturn &&
       (Values.isStack(Top)
-           ? Values.stackOffset(Top) > 0 || CopiedReturn() || ThroughPush ||
-                 preparedRegister(true) != UINT32_MAX ||
+           ? Values.stackOffset(Top) > 0 || copiedReturnAt(Top) ||
+                 ThroughPush || preparedRegister(true) != UINT32_MAX ||
                  Body->hasIndependentEffect(Values, true)
            : !basedStack(Top) && (preparedRegister() != UINT32_MAX ||
                                   Body->hasIndependentEffect(Values, false) ||
@@ -1751,17 +1872,20 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
         return Last.Leaves == Transfer::ConditionalJump || B.CaseCount;
       }))
     return false;
-  const auto Bytes = unrelocatedBytes(*FixedImage, FixedRelocations,
-                                      Insn.Address, Insn.Size, true);
-  const uint64_t Encoding =
-      Insn.Size == 1 ? 0xc3 : 0xc2 | (uint64_t(Insn.Pops) << 8);
-  if (!Bytes || *Bytes != Encoding)
+  // The loader knows the extent of PE32 fixups. A preceding four-byte
+  // field can end just before this instruction without changing its bytes.
+  const auto Bytes =
+      readImmutableCodeBytes(*FixedImage, Insn.Address, Insn.Size);
+  if (!Bytes || (Insn.Size == 1 ? Bytes->front() != 0xc3
+                                : Bytes->front() != 0xc2 ||
+                                      llvm::support::endian::read16le(
+                                          Bytes->data() + 1) != Insn.Pops))
     return false;
   const uint32_t Id = addStatement(StatementKind::Gap, Insn.Address);
   Body->Statements[Id].Jump = JumpKind::Runtime;
   Body->UnverifiedReturn = true;
   if (ThroughPush)
-    Body->FirstReturnSlot = Values.stackOffset(Top);
+    Body->FirstExposedSlot = Values.stackOffset(Top);
   return true;
 }
 
@@ -1817,14 +1941,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         if (Op.NumInputs == 3 && (C = read(Op.Inputs[2])) == NoValue)
           return false;
-      } else if (Op.Bind == WalkOp::Binding::NextPC) {
+      } else if (Op.Bind == WalkOp::Binding::NextPC ||
+                 Op.Bind == WalkOp::Binding::Immediate32) {
         A = read(WalkOperations::boundInput(Insn, Op));
       } else {
         if ((A = read(Op.Inputs[0])) == NoValue)
           return false;
         B = read(WalkOperations::boundInput(Insn, Op));
       }
-      if (Op.NumInputs == 2)
+      if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
+                                Values.node(B).Size != Op.Output.Size))
         level(Op, A, B);
       if (!write(Op.Output,
                  Values.operation(Op.Opcode, Op.Output.Size, A, B, C)))
@@ -2305,7 +2431,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             break;
           FailedReturn = Values.isStack(Top) ? ReturnStackFailure::Displaced
                                              : ReturnStackFailure::Unplaced;
-          if (canStopBeforeReturn())
+          if (canStopBeforeReturn(Top))
             ConflictAt = Insn.Address;
           return fail("the stack pointer at the return at " +
                       hex(Insn.Address) + " is not where the function started");

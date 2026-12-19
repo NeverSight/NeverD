@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>Сохранено символов: %1. Продолжите в новом ответе или исправьте копию. Проверьте черновик перед отправкой.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>Сохранено символов: %1. Формат не подтверждён. Проверьте черновик исправления в копии перед отправкой.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>Запрос ответа не отправлен. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>Нет видимого ответа. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>Провайдер отклонил запрос. Проверьте ошибку перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Запросить продолжение в черновике</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Исправить в копии</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Содержание ответа</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Начало ответа</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Конец ответа</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>Сообщений до: %1 · После: %2</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>Все</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Закреплены</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>В работе</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Ждут одобрения</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>Показать все · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Свернуть</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>В очереди</translation>
@@ -1159,6 +1226,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>Закрепить диалог</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Открепить диалог</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>Переключить диалог · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Строк: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Код</translation>
@@ -2377,6 +2456,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Продолжи незаконченный ответ с места остановки, не повторяя написанное.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Исправь незаконченный ответ и верни полный результат в запрошенном формате.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>Проверьте запрос советнику и повторите попытку.</translation>

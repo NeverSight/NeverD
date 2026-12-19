@@ -2035,6 +2035,29 @@ the workbench.
   hide the date before crowding them. F2 and the pencil edit the same
   snapshotted conversation without activating it. No automatic title may
   overwrite a manual name, even if its request finishes later.
+- A pin is a project preference, not an activation, a rename or a new
+  timestamp. Keep original IDs (including the empty first ID), display
+  numbers and the per-group order. Give pinned chats the existing leading
+  glyph slot in the sidebar, not an extra badge. Keep room for approval
+  status and for the active-chat check in the switcher. Try a hidden sidebar,
+  duplicate titles, a restart and a failed write. Restore pins on unarchive.
+- Separate the main input shortcut from the pop-up shortcut. Ctrl+Alt+P
+  (⌘⌥P on macOS) acts on the current chat in the first case and the
+  highlighted project/session pair in the second. Keep the switcher open
+  and the order stable after pinning. When removing a result from Pinned,
+  clear a lost highlight; Enter must wait for a new choice. Test both
+  a pointer click and key events, including IME composition.
+- Put activity filters in the switcher, not the caption. Count matches in
+  the snapshot without fetching messages. An approval takes precedence over
+  a running indicator. Tab and Shift+Tab should leave the query intact.
+  Allow icons with counts and named hints at larger text sizes. Check the
+  search line, focus, hit targets and last result in all four palettes.
+  Scroll past the keyboard selection before pinning the bottom result by
+  mouse. The viewport must not snap back. Check that offscreen row glyphs
+  don't paint over the filters at 2× with large text. For the switcher's
+  fixed-height rows, cull the centered glyphs without changing their slots
+  or switching layers on retiring delegates. Close the window immediately
+  after filtering across projects on the Qt software backend.
 - Rewind by saved question ID, not by matching text. Keep repeated questions
   distinct. Preview the cut and revalidate on confirmation. Start a peer
   chat with only earlier public messages and the unsent question; neither
@@ -2340,7 +2363,9 @@ the workbench.
   change, an edit or an updated count. Clear it on returning to the end.
 - For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
   while keeping the interface and saved size choices intact. Restore exact
-  fractional font sizes on reset. Check the same paragraph after reflow,
+  fractional font sizes on reset. Stop wheel glide before capturing the
+  visible line for zoom: its destination is in the old document's coordinates.
+  Check the same paragraph after reflow,
   not the same pixel offset: the document can change before the rows
   above it have their new heights. Test a thread longer than the row cache.
 - Keep elapsed time quiet and operable. Show token and cache details on
@@ -2533,6 +2558,34 @@ dense tool window; a window that holds a conversation takes these instead
   disclosure. Never fetch full records for a folded row. Use themed text
   and a small signal, steady in both high contrast modes. Do not add empty
   execution sections to new text-only replies.
+- For finished work, show the saved row count and any failure count before
+  opening the trace. An old record with no counts must remain usable. First
+  expansion keeps the last four rows plus exceptional, ongoing and inspected
+  calls in their original order. Make the entire label a disclosure. Follow
+  a stable call ID through refreshes. Release the detail and rows on fold.
+  Do not load a log just to count it or copy arguments into the summary.
+- Offer an outline only when the finished reply spans more than one viewport.
+  Index the rendered document on demand. Headings and fences use text
+  positions, not a second Markdown parser or first-match string lookup.
+  An entry for plain text still needs a way back to the beginning or end.
+  Try duplicate headings, a heading-like code comment, a resize, and a chat
+  switch. Returning should recover the original reading line, not a pixel
+  offset from the old layout.
+- Mix emphasis with ordinary words in a heading and render it repeatedly.
+  Collect styles by position before applying them: changing formats during
+  a QTextBlock fragment walk can merge runs and invalidate the iterator.
+  Treat out-of-range QTextCursor warnings as a failed check even if the
+  first screenshot looks right.
+- Keep code selectable in the reply. One quiet header carries language,
+  line count when it fits, and two equal targets for reference and copy.
+  Align language to the code frame's own padding; omit decorative glyphs
+  that repeat the language label. Check for stray icons in the RTL sidebar
+  with the first fence scrolled out of sight.
+  Quoting uses the exact range without selecting it or sending a message.
+  Keep actions on the trailing side in RTL. In a software-rendered transcript,
+  isolate only glyphs at a clip boundary: a permanent layer can hide a
+  visible icon at 2×. Check the normal, hovered and copied states in all
+  four palettes.
 - Render the first chunk without a second debounce timer. Extend only
   literal tails in place. Split a keyword across updates inside an open
   fence and check its color, selection and current copy target. Reparse

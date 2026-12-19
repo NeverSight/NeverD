@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>%1자를 저장했습니다. 새 답변에서 이어 쓰거나 사본에서 수정하세요. 전송 전에 초안을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>%1자를 저장했습니다. 형식을 확인하지 못했습니다. 사본에서 수정 초안을 확인한 후 전송하세요.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>답변 요청을 보내지 않았습니다. 다시 보내기 전에 질문을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>표시할 답변이 없습니다. 다시 보내기 전에 질문을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>제공자가 요청을 거부했습니다. 다시 시도하기 전에 오류를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>이어 쓰기 요청 작성</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>사본에서 수정</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>답변 목차</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>답변 시작</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>답변 끝</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>이전 메시지 %1개 · 이후 메시지 %2개</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>전체</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>고정됨</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>실행 중</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>승인 대기</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>모두 보기 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>간략히 보기</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>대기 중</translation>
@@ -1159,6 +1226,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>대화 고정</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>대화 고정 해제</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>대화 전환 · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1줄</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>코드</translation>
@@ -2377,6 +2456,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>이전 답변의 마지막 부분부터 반복 없이 이어서 작성해 주세요.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>미완성 답변을 수정하고 요청한 형식으로 전체 결과를 반환해 주세요.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>자문 요청을 확인하고 다시 시도하세요.</translation>

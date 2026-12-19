@@ -148,6 +148,7 @@ ListView {
         function onFrameSwapped() { messageList.settleJump() }
     }
     onSessionKeyChanged: {
+        outlinePicker.close()
         readingPoint = null
         destination = null
         flash.clear()
@@ -322,7 +323,9 @@ ListView {
                     && items[i].text && old.text !== items[i].text)
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
-                    || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
+                    || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
+                    || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
+                    || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
         }
         scheduleFollow()
@@ -368,6 +371,15 @@ ListView {
         onTriggered: {
             if (!messageList.followTail || messageList.atYEnd) return
             const end = messageList.originY + messageList.contentHeight - messageList.height
+            // Expanding a long log at the live edge should reveal its
+            // beginning, not scroll the disclosure and first failures away.
+            const log = messageList.itemAtIndex(messageList.count - 1)?.executionView
+            if (log?.expanded && log.height + 2 * Theme.rowHeight > messageList.height) {
+                messageList.followTail = false
+                const y = log.mapToItem(messageList, 0, 0).y
+                messageList.contentY += Math.max(0, y - Theme.spaceSmall)
+                return
+            }
             const distance = end - messageList.contentY
             const last = messageList.messages[messageList.messages.length - 1]
             if (last?.status === "running" && distance > 1 && distance < messageList.height / 3) {
@@ -386,6 +398,8 @@ ListView {
         target: appearance
         function onReadingSizeAboutToChange() {
             if (messageList.followTail || messageList.editingId || messageList.destination) return
+            // Don't let the next wheel frame restore a pre-zoom pixel offset.
+            messageList.stopReadingMotion()
             const point = messageList.visibleLine()
             if (point) messageList.destination = {row: point.row, point: point}
         }
@@ -435,57 +449,138 @@ ListView {
             messageList.followTail = !pressed && messageList.atYEnd
         }
     }
-    ActionButton {
-        id: backButton
+    // Track only the row under the viewport, never parse offscreen answers
+    // or rebuild a table of contents while streaming or scrolling.
+    readonly property Item longReply: {
+        if (!visible || editingId || height <= 0 || contentHeight <= height) return null
+        const row = itemAt(width / 2, contentY + height / 2)
+        return row && !row.fromUser && !row.messageBody.streaming
+               && row.messageBody.height > height ? row : null
+    }
+    function openOutline() {
+        const row = longReply
+        if (!row) return
+        stopReadingMotion()
+        const body = row.messageBody
+        const entries = []
+        let code = 0, depth = 0
+        for (const part of body.outline()) {
+            if (part.level) depth = part.level
+            const indent = "  ".repeat(part.level ? depth - 1 : depth)
+            const title = part.level ? part.text : qsTranslate("MarkdownView", "Code") + " " + (++code)
+            entries.push({title: indent + title, detail: part.language || "", position: part.position,
+                          inset: part.headerHeight || 0})
+        }
+        if (!entries.length || entries[0].position > 0)
+            entries.unshift({title: qsTr("Start of reply"), position: 0})
+        entries.push({title: qsTr("End of reply"), position: body.length})
+        outlinePicker.source = body.source
+        outlinePicker.messageId = row.entry.id
+        outlinePicker.entries = entries
+        const top = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, Theme.spaceMedium).y))
+        outlinePicker.current = Math.max(0, entries.filter(entry => entry.position <= top).length - 1)
+        outlinePicker.show()
+    }
+    SearchPicker {
+        id: outlinePicker
         parent: messageList
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: latest.visible ? -(latest.width + Theme.spaceSmall) / 2 : 0
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.spaceSmall
-        z: 2
-        objectName: "returnToReading"
-        visible: !messageList.editingId && !!messageList.readingPoint
-        glyph: "back"
-        round: true
-        text: messageList.width >= 400 ? qsTr("Back to reading") : ""
-        hint: qsTr("Back to reading")
-        font.pointSize: Theme.smallPointSize
-        width: Math.min(implicitWidth, Math.max(height, messageList.width / 2 - Theme.spaceSmall))
-        focusPolicy: Qt.TabFocus
-        onClicked: {
-            messageList.returnToReading()
+        x: (parent.width - width) / 2
+        y: parent.height - height - jumpStrip.height - 2 * Theme.spaceSmall
+        width: Math.min(440, parent.width - 2 * Theme.spaceSmall)
+        maximumRows: Math.max(1, Math.min(7, Math.floor((parent.height - jumpStrip.height - 88) / results.rowHeight)))
+        results.rowHeight: Theme.navigationHeight
+        filterName: "replyOutlineSearch"
+        listName: "replyOutlineResults"
+        placeholder: qsTr("Reply outline")
+        emptyMessage: qsTranslate("WorkspaceSettings", "No matches")
+        titleRole: "title"
+        detailRole: "detail"
+        property string source: ""
+        property string messageId: ""
+        property var entries: []
+        property int current: -1
+        matches: query ? entries.filter(entry => (entry.title + " " + (entry.detail || "")).toLowerCase().includes(query)) : entries
+        checkedIndex: query ? matches.indexOf(entries[current]) : current
+        // SearchPicker closes before delivering the choice. Release the
+        // snapshot once the selected range has been checked.
+        onClosed: Qt.callLater(() => {
+            if (visible) return
+            source = messageId = ""
+            entries = []
+        })
+        onChosen: entry => {
+            const row = messageList.longReply
+            if (!row || row.entry.id !== messageId || row.messageBody.source !== source) return
+            messageList.rememberReading()
+            messageList.stopReadingMotion()
+            messageList.destination = null
+            messageList.followTail = false
+            flash.clear()
+            selection.dismiss()
+            messageList.alignLine(row.messageBody, entry.position, Theme.spaceMedium + (entry.inset || 0))
             messageList.focusComposerRequested()
         }
-        background: JumpFace {}
     }
-    ActionButton {
-        id: latest
+    Row {
+        id: jumpStrip
         parent: messageList
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: backButton.visible ? (backButton.width + Theme.spaceSmall) / 2 : 0
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spaceSmall
         z: 2
-        objectName: "jumpToLatest"
-        visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
-        glyph: "latest"
-        round: true
-        font.pointSize: Theme.smallPointSize
-        text: messageList.newReply ? qsTr("New reply") : ""
-        leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
-        rightPadding: labelled ? Theme.spaceMedium : 7
-        width: Math.min(implicitWidth, Math.max(height, messageList.width - (messageList.readingPoint ? messageList.width / 2 : 0) - 2 * Theme.spaceSmall))
-        hint: qsTr("Jump to latest")
-        Accessible.description: text
-        onClicked: {
-            messageList.destination = null
-            messageList.readingPoint = null
-            messageList.stopReadingMotion()
-            messageList.followTail = true
-            messageList.positionViewAtEnd()
-            messageList.scheduleFollow()
+        spacing: Theme.spaceSmall
+        readonly property real available: messageList.width - 2 * spacing - (outlineButton.visible ? outlineButton.width + spacing : 0)
+        ActionButton {
+            id: outlineButton
+            objectName: "replyOutline"
+            visible: !!messageList.longReply
+            glyph: "outline"
+            hint: qsTr("Reply outline") + (Qt.platform.os === "osx" ? " · ⇧⌘J" : " · Ctrl+Shift+J")
+            round: true
+            focusPolicy: Qt.TabFocus
+            onClicked: messageList.openOutline()
+            background: JumpFace {}
         }
-        background: JumpFace {}
+        ActionButton {
+            id: backButton
+            objectName: "returnToReading"
+            visible: !messageList.editingId && !!messageList.readingPoint
+            glyph: "back"
+            round: true
+            text: messageList.width >= 400 ? qsTr("Back to reading") : ""
+            hint: qsTr("Back to reading")
+            font.pointSize: Theme.smallPointSize
+            width: Math.min(implicitWidth, Math.max(height, jumpStrip.available / 2 - Theme.spaceSmall))
+            focusPolicy: Qt.TabFocus
+            onClicked: {
+                messageList.returnToReading()
+                messageList.focusComposerRequested()
+            }
+            background: JumpFace {}
+        }
+        ActionButton {
+            id: latest
+            objectName: "jumpToLatest"
+            visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
+            glyph: "latest"
+            round: true
+            font.pointSize: Theme.smallPointSize
+            text: messageList.newReply ? qsTr("New reply") : ""
+            leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
+            rightPadding: labelled ? Theme.spaceMedium : 7
+            width: Math.min(implicitWidth, Math.max(height, jumpStrip.available - (backButton.visible ? backButton.width + Theme.spaceSmall : 0)))
+            hint: qsTr("Jump to latest")
+            Accessible.description: text
+            onClicked: {
+                messageList.destination = null
+                messageList.readingPoint = null
+                messageList.stopReadingMotion()
+                messageList.followTail = true
+                messageList.positionViewAtEnd()
+                messageList.scheduleFollow()
+            }
+            background: JumpFace {}
+        }
     }
     component JumpFace: Rectangle {
         radius: height / 2
@@ -502,6 +597,7 @@ ListView {
     delegate: Item {
         id: messageRow
         readonly property alias messageBody: messageText
+        readonly property alias executionView: execution
         required property var entry
         required property int index
         readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
@@ -517,6 +613,19 @@ ListView {
             fromUser ? (entry.goalId ? qsTr("Goal") : qsTr("You"))
                      : entry.goalRound > 0 ? qsTr("NeverD · Goal round %1").arg(entry.goalRound) : "NeverD")
         readonly property bool named: !!entry.inherited || !!entry.goalId || entry.goalRound > 0
+        readonly property string recovery: !fromUser && !entry.inherited && !entry.contextSkipped
+            && !entry.edited && (entry.status === "interrupted" || entry.status === "failed")
+            ? entry.turnUsage?.recovery || "" : ""
+        readonly property string recoveryText: {
+            switch (recovery) {
+            case "prefix": return qsTr("%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.").arg(entry.turnUsage.savedCharacters)
+            case "format": return qsTr("%1 characters saved. Format not verified. Review the repair draft in a copy before sending.").arg(entry.turnUsage.savedCharacters)
+            case "unsent": return qsTr("No answer request was sent. Check the question before resending.")
+            case "empty": return qsTr("No visible answer. Review the question before resending.")
+            case "rejected": return qsTr("The provider rejected the request. Check the error before retrying.")
+            default: return ""
+            }
+        }
         readonly property string interruptionText: entry.contextSkipped
             ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
             : qsTr("Interrupted. This turn will not resume automatically.")
@@ -716,14 +825,15 @@ ListView {
                     spacing: Theme.spaceMedium - Theme.spaceTiny
                     MarkdownView {
                         id: messageText
+                        viewport: messageList
                         Layout.fillWidth: true
                         source: messageRow.entry.text
                         visible: messageRow.fromUser || source.length > 0
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
-                        onReferenceRequested: text => {
+                        onReferenceRequested: (text, start) => {
                             messageList.backend.attachPassage(text, qsTr("Conversation selection"), messageList.sideContext,
-                                                              messageRow.entry.id, selectionStart)
+                                                              messageRow.entry.id, start)
                             messageList.focusComposerRequested()
                         }
                         // TextEdit finalizes the selection on release. Wait for it,
@@ -756,10 +866,12 @@ ListView {
                     }
                     ExecutionView {
                         id: execution
+                        viewport: messageList
                         // Old conversations predate hasExecution. Keep their
                         // logs accessible without opening each one to count it.
                         visible: !!runId && !messageRow.fromUser && backend !== null
                                  && (active || messageRow.entry.turnUsage?.hasExecution !== false)
+                        summary: messageRow.entry.turnUsage || ({})
                         hasReply: messageText.source.length > 0
                         Layout.fillWidth: true
                         backend: messageList.backend
@@ -784,14 +896,46 @@ ListView {
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
-                text: messageRow.statusText
+                text: messageRow.recoveryText || messageRow.statusText
                 color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
             }
+            Loader {
+                Layout.fillWidth: true
+                visible: active
+                active: messageRow.index === messageList.count - 1
+                        && (messageRow.recovery === "prefix" || messageRow.recovery === "format")
+                        && messageList.canEdit && !messageList.editingId
+                        && !messageList.owner?.draft && !messageList.owner?.draftContext?.length
+                        && !messageList.owner?.pendingInputs?.length
+                sourceComponent: Flow {
+                    spacing: Theme.spaceTiny
+                    ActionButton {
+                        objectName: "continueReply"
+                        visible: messageRow.recovery === "prefix"
+                        chip: true
+                        width: Math.min(implicitWidth, parent.width)
+                        text: qsTr("Draft continuation")
+                        onClicked: {
+                            if (messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, false))
+                                messageList.focusComposerRequested()
+                        }
+                    }
+                    ActionButton {
+                        objectName: "repairReply"
+                        chip: true
+                        width: Math.min(implicitWidth, parent.width)
+                        text: qsTr("Repair in a copy")
+                        onClicked: messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, true)
+                    }
+                }
+            }
             // Under a message, reveal its time and actions on hover or focus.
             RowLayout {
+                id: actions
+                readonly property bool clipped: Theme.clipsGlyph(actions, messageList)
                 visible: !messageRow.editing
                 Layout.fillWidth: true
                 Layout.leftMargin: messageRow.fromUser ? 0 : -Math.min(6, messageColumn.x)
@@ -807,7 +951,7 @@ ListView {
                 // away. Reserve the whole column for it, even in side chat.
                 ActionButton {
                     id: usageToggle
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     objectName: "usageToggle"
                     visible: stats.elapsed.length > 0
                     implicitHeight: Math.max(28, implicitContentHeight + 2 * Theme.spaceTiny)
@@ -834,7 +978,7 @@ ListView {
                 Item { visible: !messageRow.fromUser; Layout.fillWidth: true }
                 ActionButton {
                     id: copyButton
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     glyph: copyTimer.running ? "check" : "copy"
                     hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                     opacity: parent.shown ? 1 : 0
@@ -844,7 +988,7 @@ ListView {
                 }
                 ActionButton {
                     id: branchButton
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     objectName: "branchMessage:" + messageRow.entry.id
                     glyph: "graph"
                     hint: qsTr("Branch from this message")
@@ -859,7 +1003,7 @@ ListView {
                 }
                 ActionButton {
                     id: editButton
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     objectName: "editMessage:" + messageRow.entry.id
                     visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
                              && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
@@ -878,7 +1022,7 @@ ListView {
                 }
                 ActionButton {
                     id: reuseButton
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     objectName: "reusePrompt"
                     visible: messageList.isPrompt(messageRow.entry)
                     glyph: "reuse"
@@ -889,7 +1033,7 @@ ListView {
                 }
                 ActionButton {
                     id: quoteButton
-                    clipGlyph: true
+                    clipGlyph: actions.clipped
                     visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
                     glyph: "quote"
                     hint: qsTr("Quote in the main conversation draft")

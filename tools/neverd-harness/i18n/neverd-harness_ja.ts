@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>%1 文字を保存しました。新しい返信で続けるか、コピーで修正できます。送信前に下書きを確認してください。</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>%1 文字を保存しました。形式を確認できません。コピーで修正用の下書きを確認してから送信してください。</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>回答リクエストは未送信です。質問を確認してから再送してください。</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>表示できる回答がありません。再送する前に質問を確認してください。</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>プロバイダーがリクエストを拒否しました。エラーを確認してから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>続きの依頼を下書き</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>コピーで修正</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回答の目次</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回答の先頭</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回答の末尾</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>前のメッセージ：%1 件 · 後のメッセージ：%2 件</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>すべて</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>ピン留め</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>実行中</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>承認待ち</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>すべて表示 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>折りたたむ</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>待機中</translation>
@@ -1159,6 +1226,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>会話をピン留め</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>会話のピン留めを解除</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>会話を切り替え · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1 行</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>コード</translation>
@@ -2377,6 +2456,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>未完の回答の末尾から、既存の内容を繰り返さずに続けてください。</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>未完の回答を修正し、指定した形式で完全な結果を返してください。</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>相談内容を確認して、もう一度お試しください。</translation>

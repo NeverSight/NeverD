@@ -174,7 +174,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
   endforeach()
-  foreach(suite Replay Continuity Reliability Recovery Memory Preview Integrity)
+  foreach(suite Replay Continuity Reliability Recovery Memory Preview Integrity Evidence Resumption)
     string(TOLOWER "${suite}" selection)
     add_test(NAME NeverDHarness.Chat${suite}
       COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
@@ -186,6 +186,10 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatStudies
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
+            --self-test "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatStudies PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.ChatArena
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatArena.py"
             --self-test "$<TARGET_FILE:neverd-harness>")

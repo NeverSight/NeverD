@@ -11,6 +11,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextTable>
 #include <QtTest>
@@ -342,6 +343,42 @@ private slots:
     QVERIFY(size("Overview") > size("Notes"));
     QVERIFY(size("Notes") > size("Details"));
     QVERIFY(size("Details") >= font.pointSizeF());
+  }
+
+  void replyOutlineUsesDocumentPositions() {
+    QTest::failOnWarning(QRegularExpression("^QTextCursor::setPosition:"));
+    MarkdownDocument document;
+    const auto render = [&](const QString &source) {
+      document.render(source, true, Qt::lightGray, Qt::black, Qt::cyan,
+                      Qt::white);
+    };
+    render("# First **part**\n\n```python\n# Not a heading\nprint(1)\n```\n\n"
+           "## Same\n\nOne.\n\n## Same\n\nTwo.");
+    const auto panel = document.codePanels().first().toMap();
+    QCOMPARE(panel["lines"].toInt(), 2);
+    const int pos = panel["position"].toInt();
+    QTextCursor selection(document.textDocument().findBlock(pos));
+    QCOMPARE(panel["padding"].toReal(),
+             selection.currentFrame()->frameFormat().padding());
+    selection.setPosition(panel["end"].toInt(), QTextCursor::KeepAnchor);
+    QCOMPARE(selection.selectedText().replace(QChar::ParagraphSeparator, '\n'),
+             "# Not a heading\nprint(1)");
+    const auto outline = document.outline();
+    QCOMPARE(outline.size(), 4);
+    QCOMPARE(outline[0].toMap()["text"].toString(), "First part");
+    QCOMPARE(outline[1].toMap()["position"].toInt(), pos);
+    QCOMPARE(outline[1].toMap()["language"].toString(), "python");
+    for (int i : {2, 3}) {
+      const auto item = outline[i].toMap();
+      QCOMPARE(item["level"].toInt(), 2);
+      QCOMPARE(
+          document.textDocument().findBlock(item["position"].toInt()).text(),
+          "Same");
+    }
+    QVERIFY(outline[2].toMap()["position"].toInt() <
+            outline[3].toMap()["position"].toInt());
+    render("Plain text only.");
+    QVERIFY(document.outline().isEmpty());
   }
 
   void codePanelsTrackFencesAndCopyAcrossReflow() {

@@ -81,6 +81,8 @@ struct FunctionGraph {
   /// be Order.
   std::vector<uint32_t> EvaluationOrder;
   uint32_t Entry = NoBlock;
+  /// Every predecessor of a reachable block precedes it in Order.
+  bool Topological = false;
 
   /// Cuts \p Function into blocks. \p CaseTargets lists, for each computed
   /// jump that has cases, its instruction address and the addresses its

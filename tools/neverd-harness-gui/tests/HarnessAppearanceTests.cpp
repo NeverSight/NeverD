@@ -247,6 +247,9 @@ private slots:
     const auto before = line.evaluate().toReal();
     QVERIFY(!line.hasError());
     appearance.adjustReadingSize(3);
+    // A remaining wheel animation would still target the old document
+    // coordinates, even if the first reflow frame lands on the right line.
+    QVERIFY(!list->property("wheelGliding").toBool());
     QTRY_VERIFY(body->height() > height);
     QTRY_VERIFY(qAbs(before - line.evaluate().toReal()) < 30);
     QVERIFY(!list->property("followTail").toBool());
@@ -2045,11 +2048,33 @@ private:
       QTest::keyClick(window, Qt::Key_Up);
       workspace.workspaceChanged();
       QCOMPARE(rows->property("currentIndex").toInt(), 1 - active);
+      // Both projects have the original empty ID and the same title. Pin
+      // the highlighted background result, not the active conversation.
+      const auto pin = [&] {
+        QTest::keyClick(window, Qt::Key_P,
+                        Qt::ControlModifier | Qt::AltModifier);
+      };
+      pin();
+      QTRY_VERIFY(find("chatFilter:pinned") &&
+                  find("chatFilter:pinned")->property("count").toInt() == 1);
+      QVERIFY(!workspace.activeProject()["sessionPinned"].toBool());
+      QCOMPARE(rows->property("currentIndex").toInt(), 1 - active);
+      QTest::keyClick(window, Qt::Key_Tab);
+      QTRY_COMPARE(rows->property("count").toInt(), 1);
+      QTRY_VERIFY(query->hasActiveFocus());
+      pin();
+      QTRY_COMPARE(rows->property("count").toInt(), 0);
+      QTest::keyClick(window, Qt::Key_Return);
+      QVERIFY(query->hasActiveFocus());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(editor->hasActiveFocus());
       QCOMPARE(workspace.activeId(), journal);
       QCOMPARE(workspace.draft(), "Journal draft");
       auto *button = find("switchConversation");
+      pin();
+      QTRY_VERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(editor->hasActiveFocus());
+      QCOMPARE(workspace.draft(), "Journal draft");
       QVERIFY(button);
       QTest::mouseClick(
           window, Qt::LeftButton, {},
@@ -2842,6 +2867,168 @@ ColumnLayout {
   }
 
 private slots:
+  void filterConversationActivity() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ConversationPicker.qml");
+    component.setData(
+        R"(
+import QtQuick
+Item {
+    width: 480; height: 36
+    property string choice: ""
+    ConversationPicker {
+        id: picker
+        backend: ({ activeId: "a", activeProject: {sessionId:""} })
+        onChosen: entry => choice = entry.projectId
+    }
+    function browse() {
+        picker.browse([
+            {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
+            {projectId:"b", sessionId:"", project:"Notes", title:"Chapter", status:"waiting", pinned:true},
+            {projectId:"c", sessionId:"", project:"Book", title:"Index", status:"running"}
+        ], "chapt")
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ActivityTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickWindow window;
+    window.resize(480, 480);
+    qobject_cast<QQuickItem *>(root.get())->setParentItem(window.contentItem());
+    window.show();
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "browse"));
+    const auto find = [&](const char *id) {
+      return visibleItem(window.contentItem(), id);
+    };
+    QTRY_VERIFY(find("chatSwitchQuery") &&
+                find("chatSwitchQuery")->hasActiveFocus());
+    auto *input = find("chatSwitchQuery");
+    auto *rows = find("chatSwitchRows");
+    QVERIFY(rows);
+    QTRY_COMPARE(rows->property("count").toInt(), 2);
+    auto *running = find("chatFilter:running");
+    QVERIFY(running);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        running->mapToScene(running->boundingRect().center()).toPoint());
+    QTRY_COMPARE(rows->property("count").toInt(), 1);
+    QVERIFY(input->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Tab);
+    QTRY_VERIFY(find("chatFilter:waiting") &&
+                find("chatFilter:waiting")->property("checked").toBool());
+    QCOMPARE(input->property("text").toString(), "chapt");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(root->property("choice").toString(), "b");
+  }
+
+  void replyReadingTools() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 480; height: 420
+    property string attached: ""
+    property int reads: 0
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
+        function execution(id) {
+            list.reads++
+            let rows = []
+            for (let i = 0; i < 9; ++i)
+                rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded"})
+            return rows
+        }
+    }
+    messages: [{id:"a", runId:"run", role:"assistant", status:"succeeded",
+        turnUsage:{hasExecution:true, executionRows:9, failedTools:1},
+        text:"# First\n\n" + "Some text.\n\n".repeat(25) +
+             "## Code sample\n\n```js\nlet a = 1;\nlet b = 2;\n```\n\n" +
+             "More text.\n\n".repeat(30) + "## Final\n\nDone."}]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ReplyTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(480, 420);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto eval = [list](const QString &exp) {
+      return QQmlExpression(qmlContext(list), list, exp).evaluate();
+    };
+    const auto find = [&](const char *id) { return visibleItem(list, id); };
+    const auto click = [&](const char *id) {
+      // The delegate exists before the layouts have moved the target.
+      QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+      window.update();
+      QVERIFY(frame.wait());
+      auto *button = find(id);
+      QVERIFY(button);
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
+    QTRY_VERIFY(find("executionToggle"));
+    QCOMPARE(find("executionToggle")->property("text").toString(),
+             "Execution · 9");
+    QCOMPARE(list->property("reads").toInt(), 0);
+    click("executionToggle");
+    QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
+    QVERIFY(!find("executionRow:r0"));
+    QCOMPARE(list->property("reads").toInt(), 1);
+    click("executionRange");
+    QTRY_VERIFY(find("executionRow:r0"));
+    click("executionRow:r1");
+    QTRY_VERIFY(find("executionDetail:r1"));
+    click("executionToggle");
+    QTRY_VERIFY(!find("executionRow:r1"));
+    QCOMPARE(list->property("reads").toInt(), 1);
+
+    QTRY_VERIFY(eval("atYEnd").toBool());
+    const auto departure = list->property("contentY").toReal();
+    click("replyOutline");
+    QTRY_VERIFY(window.activeFocusItem() &&
+                window.activeFocusItem()->objectName() == "replyOutlineSearch");
+    QTest::keyClick(&window, Qt::Key_J);
+    QTest::keyClick(&window, Qt::Key_S);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(find("returnToReading") && !eval("atYEnd").toBool());
+    QTRY_VERIFY(find("quoteCodeButton"));
+    const auto pos =
+        eval("itemAtIndex(0).messageBody.panelData[0].position").toInt();
+    QVERIFY(pos > 0);
+    eval("itemAtIndex(0).messageBody.select(0, 5)");
+    click("quoteCodeButton");
+    QTRY_COMPARE(list->property("attached").toString(),
+                 QString("a:%1:let a = 1;\nlet b = 2;").arg(pos));
+    QCOMPARE(eval("itemAtIndex(0).messageBody.selectedText").toString(),
+             "First");
+    click("returnToReading");
+    QTRY_VERIFY(!find("returnToReading"));
+    QTRY_VERIFY(qAbs(list->property("contentY").toReal() - departure) < 1);
+  }
+
   void actionsForSelectedText() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -3193,6 +3380,71 @@ ChatTranscript {
       QTRY_COMPARE(root->property("selected").toString(),
                    side ? "a:true:stamp" : "a:false:stamp");
     }
+  }
+
+  void recoverOnlyTheLastReply() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 270; height: 540
+    property string chosen: ""
+    property string kind: "prefix"
+    property string unsent: ""
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        property string draft: list.unsent
+        property var progress: []
+        property var contextUsage: ({})
+        property var sideChat: ({running:false, draft:list.unsent, progress:[], contextUsage:{}})
+        function prepareReplyRecovery(id,side,repair) {
+            list.chosen = id + ":" + side + ":" + repair
+            return true
+        }
+    }
+    messages: [
+        {id:"q",role:"user",text:"Question",status:"saved"},
+        {id:"a",role:"assistant",text:"Hello",status:"interrupted",
+         turnUsage:{recovery:list.kind,savedCharacters:5,hasExecution:false}}
+    ]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ReplyTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(270, 540);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QSignalSpy focus(root.get(), SIGNAL(focusComposerRequested()));
+    const auto next = [&] { return visibleItem(list, "continueReply"); };
+    const auto copy = [&] { return visibleItem(list, "repairReply"); };
+    QTRY_VERIFY(next() && copy());
+    QVERIFY(QMetaObject::invokeMethod(next(), "click"));
+    QTRY_COMPARE(root->property("chosen").toString(), "a:false:false");
+    QCOMPARE(focus.size(), 1);
+    root->setProperty("unsent", "keep");
+    QTRY_VERIFY(!next() && !copy());
+    root->setProperty("sideContext", true);
+    root->setProperty("unsent", "");
+    root->setProperty("kind", "format");
+    QTRY_VERIFY(!next() && copy());
+    QVERIFY(copy()->mapToScene({0, 0}).x() + copy()->width() <= window.width());
+    QVERIFY(QMetaObject::invokeMethod(copy(), "click"));
+    QTRY_COMPARE(root->property("chosen").toString(), "a:true:true");
+    root->setProperty("kind", "rejected");
+    QTRY_VERIFY(!next() && !copy());
   }
 
   void editMessagesInline() {

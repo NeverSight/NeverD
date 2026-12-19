@@ -263,6 +263,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
+      turn.Rejected = status == 401 || status == 402 || status == 403;
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);

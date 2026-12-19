@@ -9,6 +9,10 @@ SearchPicker {
     id: picker
     required property var backend
     property var chats: []
+    readonly property alias pinSequence: pinShortcut.sequence
+    property string scope: "all"
+    readonly property bool searching: opened && input.activeFocus && !input.inputMethodComposing
+    readonly property bool hasTarget: searching && results.currentIndex >= 0
     signal renameRequested(var entry)
     filterName: "chatSwitchQuery"
     listName: "chatSwitchRows"
@@ -17,10 +21,29 @@ SearchPicker {
     titleRole: "title"
     detailRole: "project"
     function browse(entries, initialQuery = "") {
-        chats = entries
+        // Group pins across projects once. Don't move a row under the pointer
+        // when pinning it or while a different chat changes status.
+        scope = "all"
+        chats = entries.filter(chat => chat.pinned).concat(entries.filter(chat => !chat.pinned))
         showWithQuery(initialQuery)
     }
-    matches: {
+    function togglePin(index) {
+        const entry = matches[index]
+        const selected = matches[results.currentIndex]
+        const offset = results.contentY - results.originY
+        if (!entry || !backend.setSessionPinned(entry.projectId, entry.sessionId, !entry.pinned)) return
+        const updated = Object.assign({}, entry, {pinned: !entry.pinned})
+        chats = chats.map(chat => chat === entry ? updated : chat)
+        // If a pinned result just disappeared, require an explicit new
+        // choice instead of letting Enter open the next conversation.
+        results.currentIndex = matches.indexOf(selected === entry ? updated : selected)
+        // A pointer can pin a result far from the keyboard highlight.
+        // Replacing the snapshot must not jump back to that highlight.
+        results.contentY = results.originY + Math.min(offset, Math.max(0, results.contentHeight - results.height))
+    }
+    // Keep the filter strip in place when the first pin is added or the
+    // last one is removed. Searching changes counts, not the controls.
+    readonly property var found: {
         if (!query) return chats
         const terms = query.split(/\s+/)
         return chats.filter(chat => {
@@ -28,6 +51,68 @@ SearchPicker {
             return terms.every(term => text.includes(term))
         })
     }
+    readonly property var scopes: [
+        {id: "all", label: qsTr("All"), icon: "comment"},
+        {id: "pinned", label: qsTr("Pinned"), icon: "pin"},
+        {id: "running", label: qsTr("Running"), icon: "sync"},
+        {id: "waiting", label: qsTr("Needs approval"), icon: "clock"}
+    ].filter(item => item.id === "all" || (item.id === "pinned" ? chats.length > 1
+                                    : chats.some(chat => chat.status === item.id)))
+    function inScope(id) {
+        if (id === "all") return found
+        return found.filter(chat => id === "pinned" ? chat.pinned : chat.status === id)
+    }
+    function stepScope(delta) {
+        const i = scopes.findIndex(item => item.id === scope)
+        scope = scopes[(i + delta + scopes.length) % scopes.length].id
+    }
+    Shortcut {
+        id: pinShortcut
+        sequence: "Ctrl+Alt+P"
+        autoRepeat: false
+        enabled: picker.hasTarget
+        onActivated: picker.togglePin(picker.results.currentIndex)
+    }
+    Shortcut {
+        sequence: "Tab"
+        enabled: picker.searching && picker.scopes.length > 1
+        onActivated: picker.stepScope(1)
+    }
+    Shortcut {
+        sequence: "Shift+Tab"
+        enabled: picker.searching && picker.scopes.length > 1
+        onActivated: picker.stepScope(-1)
+    }
+    filters: scopes.length > 1 ? scopeBar : null
+    Component {
+        id: scopeBar
+        RowLayout {
+            id: strip
+            spacing: Theme.spaceTiny
+            readonly property bool compact: picker.scopes.reduce((width, item) =>
+                width + Theme.baseMetrics.advanceWidth(item.label + "  " + picker.chats.length) + 22, 0) > picker.availableWidth
+            Repeater {
+                model: picker.scopes
+                delegate: ActionButton {
+                    required property var modelData
+                    readonly property int count: picker.inScope(modelData.id).length
+                    objectName: "chatFilter:" + modelData.id
+                    implicitHeight: Theme.navigationHeight
+                    font.pointSize: Theme.smallPointSize
+                    quiet: true
+                    focusPolicy: Qt.NoFocus
+                    glyph: strip.compact ? modelData.icon : ""
+                    text: (strip.compact ? "" : modelData.label + "  ") + count
+                    hint: modelData.label + " · " + count + " · Tab"
+                    checked: picker.scope === modelData.id
+                    Accessible.selected: checked
+                    onClicked: picker.scope = modelData.id
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+    }
+    matches: inScope(scope)
     checkedIndex: matches.findIndex(chat => chat.projectId === backend.activeId
                                            && chat.sessionId === backend.activeProject.sessionId)
     onClosed: chats = []
@@ -38,8 +123,7 @@ SearchPicker {
     Shortcut {
         sequence: "F2"
         autoRepeat: false
-        enabled: picker.opened && picker.input.activeFocus && !picker.input.inputMethodComposing
-                 && picker.results.currentIndex >= 0
+        enabled: picker.hasTarget
         onActivated: picker.edit(picker.matches[picker.results.currentIndex])
     }
 
@@ -48,13 +132,24 @@ SearchPicker {
     results.rowHeight: 2 * Math.ceil(Theme.baseMetrics.height) + 12
     maximumRows: Math.min(6, Math.max(1, Math.floor(((Overlay.overlay?.height || 0)
                  - parent.height - Theme.controlHeight - 2 * margins - 2 * padding
+                 - (filters ? Theme.navigationHeight + Theme.spaceTiny : 0)
                  - 2 * Theme.spaceMedium) / results.rowHeight)))
     results.delegate: ItemDelegate {
         id: row
         required property var modelData
         required property int index
         readonly property bool current: index === picker.checkedIndex
-        readonly property bool hot: hovered || pencil.hovered
+        readonly property bool hot: hovered || pencil.hovered || pinButton.hovered
+        // Software Shapes can paint through an empty clip. Keep the slots
+        // but cull offscreen icons together: changing layers on delegates
+        // awaiting deletion can outlive the popup window.
+        readonly property bool showIcons: {
+            if (GraphicsInfo.api !== GraphicsInfo.Software) return true
+            const center = y + height / 2 - picker.results.contentY
+            return center > -Theme.iconSize / 2 && center < picker.results.height + Theme.iconSize / 2
+        }
+        readonly property string status: modelData.status === "waiting" ? qsTr("Needs approval")
+                                         : modelData.status === "running" ? qsTr("Running") : ""
         width: picker.results.width
         height: picker.results.rowHeight
         // The row already includes room around both lines. Basic's default
@@ -65,7 +160,7 @@ SearchPicker {
         text: modelData.title
         highlighted: ListView.isCurrentItem
         Accessible.selected: current
-        Accessible.description: detail.text
+        Accessible.description: detail.text + (modelData.pinned ? " · " + qsTr("Pinned") : "")
         onClicked: picker.choose(index)
         background: Rectangle {
             radius: Theme.toolRadius
@@ -76,6 +171,7 @@ SearchPicker {
         contentItem: RowLayout {
             spacing: Theme.spaceSmall
             Icon {
+                opacity: row.showIcons ? 1 : 0
                 name: row.current ? "check" : "comment"
                 color: row.current ? label.color : detail.color
             }
@@ -97,7 +193,7 @@ SearchPicker {
                     id: detail
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: row.modelData.project + (row.modelData.qualifier || "")
+                    text: row.modelData.project + (row.modelData.qualifier || "") + (row.status ? "  ·  " + row.status : "")
                     elide: Text.ElideMiddle
                     horizontalAlignment: Text.AlignLeft
                     font.pointSize: Theme.smallPointSize
@@ -121,17 +217,32 @@ SearchPicker {
                 color: detail.color
             }
             ActionButton {
+                id: pinButton
+                objectName: "pinChatRow"
+                implicitWidth: Theme.navigationHeight
+                implicitHeight: Theme.navigationHeight
+                glyph: "pin"
+                checked: !!row.modelData.pinned
+                opacity: row.showIcons && (checked || row.hot || row.highlighted) ? 1 : 0
+                hint: (checked ? qsTranslate("Main", "Unpin conversation") : qsTranslate("Main", "Pin conversation"))
+                      + " · " + pinShortcut.nativeText
+                focusPolicy: Qt.NoFocus
+                onClicked: picker.togglePin(row.index)
+            }
+            ActionButton {
                 id: pencil
+                implicitWidth: Theme.navigationHeight
+                implicitHeight: Theme.navigationHeight
                 objectName: "editChatName"
                 glyph: "edit"
                 hint: qsTranslate("Main", "Rename conversation") + " · F2"
-                opacity: row.hot || row.highlighted ? 1 : 0
+                opacity: row.showIcons && (row.hot || row.highlighted) ? 1 : 0
                 focusPolicy: Qt.NoFocus
                 onClicked: picker.edit(row.modelData)
             }
         }
         ThemedToolTip {
-            visible: row.hovered && !pencil.hovered && !picker.results.scrolling && (label.truncated || detail.truncated)
+            visible: row.hovered && !pencil.hovered && !pinButton.hovered && !picker.results.scrolling && (label.truncated || detail.truncated)
             text: label.text + "\n" + detail.text
         }
     }

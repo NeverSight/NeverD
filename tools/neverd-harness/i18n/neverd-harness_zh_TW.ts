@@ -257,6 +257,46 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>已儲存 %1 個字元。可另起一則回覆續寫，或在副本中修復。請確認草稿後再傳送。</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>已儲存 %1 個字元，格式未通過驗證。請在副本中確認修復草稿後再傳送。</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>尚未傳送正文請求。請檢查問題後再傳送。</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>未收到可見正文。請檢查問題後再傳送。</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>上游服務拒絕了請求。請先檢查錯誤，再決定是否重試。</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>起草續寫請求</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>在副本中修復</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回覆目錄</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回覆開頭</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回覆結尾</translation>
+    </message>
+    <message>
         <source>Earlier messages: %1 · Later messages: %2</source>
         <translation>保留 %1 則較早訊息 · 此後還有 %2 則</translation>
     </message>
@@ -761,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>已置頂</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>執行中</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>待核准</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -854,6 +913,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>全部展開 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>收合部分</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>佇列中</translation>
@@ -1159,6 +1226,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>置頂對話</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>取消置頂</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>切換對話 · %1</translation>
     </message>
@@ -1449,6 +1524,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1 行</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>程式碼</translation>
@@ -2377,6 +2456,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>請從上則未完成回覆的結尾繼續，不要重複已有內容。</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>請修復未完成的回覆，並按原要求的格式傳回完整結果。</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>請檢查顧問請求後再試。</translation>

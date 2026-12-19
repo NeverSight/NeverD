@@ -4,9 +4,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "ARMEHABITestsDetail.h"
 #include "gtest/gtest.h"
 
-#include "ARMEHABITestsDetail.h"
+#include "llvm/ADT/ArrayRef.h"
 
 namespace {
 
@@ -116,8 +117,9 @@ TEST(ARMEHABI, KeepsAnOpcodeItCannotModelRatherThanDroppingIt) {
   const ExceptionFunction &F = Img.ExceptionMetadata.Functions[0];
   ASSERT_EQ(F.UnwindOperations.size(), 2u);
   EXPECT_EQ(F.UnwindOperations[0].Kind, UnwindOperationKind::Opaque);
-  EXPECT_EQ(F.UnwindOperations[0].OperandBytes,
-            (std::vector<uint8_t>{0xC6, 0x21}));
+  constexpr uint8_t Opaque[] = {0xC6, 0x21};
+  EXPECT_EQ(llvm::ArrayRef<uint8_t>(F.UnwindOperations[0].OperandBytes),
+            llvm::ArrayRef<uint8_t>(Opaque));
   EXPECT_EQ(F.UnwindOperations[1].Kind, UnwindOperationKind::End);
 }
 

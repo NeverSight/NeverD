@@ -29,6 +29,7 @@ void FunctionGraph::build(const ExploredFunction &Function,
   CaseIndices.clear();
   Order.clear();
   Entry = NoBlock;
+  Topological = true;
   if (N == 0)
     return;
 
@@ -318,12 +319,15 @@ void FunctionGraph::build(const ExploredFunction &Function,
     for (uint32_t Id : Order) {
       uint32_t New = Unset;
       if (IsRoot(Id)) {
+        Topological &= Blocks[Id].PredCount == 0;
         New = NoBlock;
       } else {
         for (uint32_t Pred : preds(Blocks[Id])) {
           if (Blocks[Pred].OrderIndex == NoBlock ||
-              Blocks[Pred].Dominator == Unset)
+              Blocks[Pred].Dominator == Unset) {
+            Topological = false;
             continue;
+          }
           New = New == Unset ? Pred : Intersect(New, Pred);
         }
         if (New == Unset)
@@ -334,5 +338,9 @@ void FunctionGraph::build(const ExploredFunction &Function,
         Changed = true;
       }
     }
+    // On the first pass an unset predecessor is a back edge. If every
+    // input was final when visited, so is each computed dominator.
+    if (Topological)
+      break;
   }
 }

@@ -103,12 +103,14 @@ Surface {
             onEditRequested: conversation.goalRequested("")
         }
         ScrollPane {
+            id: previewPane
             visible: conversation.backend.previewTitle.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
             MarkdownView {
+                viewport: previewPane.contentItem
                 width: parent.width
                 source: conversation.backend.previewText
                 markdown: /\.(md|markdown)$/i.test(conversation.backend.previewTitle)

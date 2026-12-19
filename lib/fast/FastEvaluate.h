@@ -32,8 +32,10 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -321,15 +323,16 @@ struct FunctionBody {
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
   bool UnverifiedReturn = false;
-  /// A proved PUSH/RET transfer must keep the word supplying its target.
-  /// Other unverified exits only expose stores at or above the entry ESP.
-  int64_t FirstReturnSlot = 0;
+  /// A proved transfer or a sequence of frame writes can expose words
+  /// below the entry ESP. Other incomplete paths expose only the caller's
+  /// return slot and argument area.
+  int64_t FirstExposedSlot = 0;
   /// A listing can continue conditionally after a displaced callee, or
   /// stop before it. Both can expose words in the caller's argument area.
   bool ConditionalStack = false;
   bool StoppedAtGap = false;
   bool keepsIncomingStore(int64_t Offset) const {
-    return Offset >= FirstReturnSlot &&
+    return Offset >= FirstExposedSlot &&
            (UnverifiedReturn || ConditionalStack || StoppedAtGap);
   }
   /// An unplaced floating instruction may read any frame slot.
@@ -365,7 +368,7 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     UnverifiedReturn = false;
-    FirstReturnSlot = 0;
+    FirstExposedSlot = 0;
     ConditionalStack = false;
     StoppedAtGap = false;
     OpaqueFloating = false;
@@ -385,6 +388,11 @@ struct FunctionBody {
   /// followed. Frame setup alone gives no useful prefix.
   /// A cleanup conflict can implicate earlier calls and pushed words.
   bool hasIndependentEffect(const ValueGraph &Values, bool IncludeStack) const;
+  /// Find a surviving copy in a straight prefix ending before a call.
+  /// Use its actual register write for navigation, even across changes to ESP.
+  void recordIncomingCopy(const ExploredFunction &Function,
+                          const ValueGraph &Values,
+                          const RegisterModel &Registers, bool KeepStackWork);
   llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
     return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstKnown, B.KnownCount);
   }
@@ -433,10 +441,41 @@ struct Assumptions {
 /// different one. Both prevent an ordinary cleanup summary.
 enum class ReturnStackFailure : uint8_t { None, Unplaced, Displaced };
 
+/// Liveness belongs to one register model and one table of immutable
+/// lifts. Keep the first result for each lift. Other workers can reuse
+/// it when the same written flags are live on exit.
+class TemplateLiveness {
+public:
+  TemplateLiveness(const RegisterModel &Registers,
+                   const X64Templates::Table &Templates);
+
+private:
+  friend class BlockEvaluator;
+  struct Mark {
+    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
+    enum State : uint8_t { Empty, Filling, Ready };
+    std::atomic<State> Status{Empty};
+    uint8_t Seen;
+    uint8_t Dead[limits::kMaxX64TemplateOps];
+    uint64_t Out;
+    uint64_t In;
+    uint64_t Own;
+  };
+  const RegisterModel &Registers;
+  X64Templates::Table Templates;
+  std::unique_ptr<Mark[]> Slots;
+};
+
 /// Evaluates the blocks of functions of one image. One for each worker.
 class BlockEvaluator {
 public:
   BlockEvaluator(const RegisterModel &Registers, ValueGraph &Graph);
+
+  /// The reading owns the table for the lifetime of its workers.
+  void shareLiveness(const TemplateLiveness &Marks) {
+    if (&Registers == &Marks.Registers)
+      Shared = &Marks;
+  }
 
   /// What the evaluations that follow take for granted; null for
   /// nothing. An evaluation that finds a cell of it not to hold around a
@@ -564,9 +603,11 @@ private:
   uint64_t flagsOut(uint32_t Id) const;
 
   Value read(const NdVar &Var);
+  Value readRegister(const NdVar &Var);
   /// The address \p V is of the machine's width, where a lifter widened it.
   Value address(Value V) const;
   bool write(const NdVar &Var, Value V);
+  bool writeRegister(const NdVar &Var, Value V);
   /// The whole of \p Cell, as a value of the cell's width.
   Value cell(uint32_t Cell);
   /// Brings \p Cell's value up to date: its entry value before the block
@@ -765,19 +806,8 @@ private:
   /// Consecutive dead operations from this one within its instruction,
   /// capped at one byte. A live operation has count zero.
   std::vector<uint8_t> Unseen;
-  /// A template number names an immutable lift only within its table.
-  /// Retain that identity across evaluations, with no shared mutable state.
-  struct Mark {
-    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
-    uint64_t Out;
-    uint64_t In;
-    uint64_t Own;
-    uint16_t Template = 0;
-    uint8_t Seen;
-    uint8_t Dead[limits::kMaxX64TemplateOps];
-  };
-  X64Templates::Table Marked;
-  std::vector<Mark> Marks;
+  const TemplateLiveness *Shared = nullptr;
+  TemplateLiveness::Mark *Marks = nullptr;
   /// By block: the flags that may be read where it starts, once
   /// markAllUnseen() has reached it.
   std::vector<uint64_t> FlagsIn;
@@ -785,7 +815,8 @@ private:
   /// operand that covers more than one byte of them reads each flag it
   /// covers.
   uint64_t FlagBytesBegin = UINT64_MAX, FlagBytesEnd = 0;
-  /// The flags below cell 64 that calls keep.
+  /// The flags below cell 64, and those among them that calls keep.
+  uint64_t AllFlags = 0;
   uint64_t KeptFlags = 0;
   /// The operations of the blocks markAllUnseen() last marked that it did
   /// not mark.
@@ -806,8 +837,9 @@ private:
   va_t ConflictAt = InvalidVA;
   bool AllowSymbolicStack = false;
   uint32_t preparedRegister(bool IncludeSaved = false) const;
+  bool copiedReturnAt(Value Top) const;
   void recordRegisterWriter();
-  bool canStopBeforeReturn() const;
+  bool canStopBeforeReturn(Value Top) const;
   bool keepMachineReturn(const ExploredInstruction &Insn, Value Top);
   bool basedStack(Value V) const;
   /// The floating environments the function reads or sets itself

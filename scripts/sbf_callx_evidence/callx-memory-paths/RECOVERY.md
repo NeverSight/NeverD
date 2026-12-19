@@ -488,6 +488,44 @@ python3 tiers.py                           # 证据分层与 concolic 见证的�
 
 主网种子（`seeds-mainnet/`）保留全部夹具与 `source.json`：它们记录实际用到的链上状态，事后无法重新取回；轨迹只为见证根保留，其余可用重放器 `--replay` 重新生成。`chain.py` 只发送公开的程序与账户地址：`getSignaturesForAddress`、`getTransaction`、`getMultipleAccounts`。夹具用当前账户状态；路由器在同一交易内创建又关闭的代币账户，按该交易自己的代币余额以标准 SPL 布局重建（`rebuilt` 字段标明）。从不提交交易。
 
+## 类型化派发与抽象解释的修正（本轮新增）
+
+```sh
+E=$SBF_CALLX_EVIDENCE/callx-memory-paths
+cd "$E/relocated"
+# 1. 类型化派发：io::Error Custom 构造点与载荷 vtable（前提 C）、anyhow 函数指针表（前提 C2），逐条轨迹核对；
+#    写 out7/iotyped/<program>.json（iotyped.py）；v2 允许多路径的标签检验，写 out7/iotyped-v2/
+IOT_OUT="$E/relocated/out7/iotyped" python3 -B iotyped.py <program>...
+IOT_OUT="$E/relocated/out7/iotyped-v2" python3 -B iotyped-v2.py <program>...
+# 2. 抽象解释 v17（v15 + AITYPED 类型化目标 + 不可能是代码地址的目标原子结束路径），设置与上一节相同；
+#    运行结果里的 typed 与 typed_source（路径与哈希）说明用到了哪些类型化目标
+AITYPED="$E/relocated/out7/iotyped" AIOUT="$E/relocated/out7/absint-run" AIVALS=1 AIFALLBACK=0 AILIMIT=100000000 \
+  AIRELMIN=19 pypy3 -B absint-v17.py tessera-v
+# 3. 逐行核对（v2 把类型化处置也算作只有上界的位点）
+python3 -B ai_validate-v2.py "$E/relocated/out7/absint-run" "$E/relocated/out7/absint" tessera-v
+cd "$E" && sh rebuild-ledger.sh
+```
+
+- 账本重建对用到类型化目标的运行另外核对：运行记录的 `typed_source` 文件在证据树内且哈希一致，它由保存的 `relocated/iotyped*.py` 之一产生，且其轨迹核对为 0 例外。这类程序的位点计为 `abstract_interpretation_typed_unreachable` / `abstract_interpretation_typed_target`。
+- 解释器版本：`absint-v17.py`（类型化目标、出错的调用目标）、`absint-v18.py`（指针之差）、`absint-v19.py`（跨程序调用返回 0）、`absint-v20.py`（部分写入保留已知字节）、`absint-v21.py`（栈地址单元优先作分组键）、`absint-v22.py`（v18 的空区间）。运行结果的 `code_sha256` 指明所用版本，账本重建时在 `relocated/absint*.py` 中按哈希查找。
+- 各程序的设置见运行结果里的 `settings`（tessera-v：v17、`AIRELMIN=19`；orca-v1：v20、`AIRELMIN=13`、`AITYPED=relocated/out7/iotyped-v2`）。
+- 较大的程序用较小的分区预算：`AIDISJ=6 AIPARTMAX=6 AISMALLMAX=6 AITAGMAX=6 AIBUDGET=16 AIRELMIN=10 AILIMIT=150000000`。
+- 正在运行或者有类型化目标仍未通过的程序，其原始结果不计入，也不保存在 `out7/absint-run/`。
+
+## 账户取值推导的执行见证（本轮新增，`witness/w4`）
+
+```sh
+X=$SBF_CALLX_EVIDENCE/callx-synthetic-exec
+cd "$X/witness/tools"
+python3 -B perena_stables.py w4probe a46f8265d2acb63f 4 keep     # 探测集；保留的夹具移入 witness/w4/perena/fixtures
+# lifinity-v1：Pyth 价格账户（第 11 个账户）的聚合价格（偏移 208，expo −8）改为 1000.0
+python3 -B mutprobe.py w4probe lifinity-v1 concolic/c4/lifinity-v1/fixtures/f0f423f9f445c99c.json 11:208:00e8764817000000
+python3 -B collect4.py perena lifinity-v1                         # 写 witness/w4/<program>/result.json
+cd "$X/concolic" && python3 -B verify_hits.py --runs "$X/witness/w4" --out "$X/concolic/verify-w4"
+```
+
+`rebuild-ledger.sh` 经 `concolic/verify-*/ledger.jsonl` 读入 `verify-w4`。探测夹具在 `witness/w4probe`（不计入），与 `w2probe` 一样只作试验。
+
 ## 回退
 
 - 重定位闭包：`git revert -m 1 68175cb7988d416f9d7b49dd940a48cfff8cd1fc`

@@ -11,6 +11,7 @@ import sys
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatHoldout as holdout  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatScore as score  # noqa: E402
 
@@ -85,7 +86,9 @@ def tasks():
         )
 
 
-def freeze(pins, source):
+def freeze(pins, source, suite=SUITE):
+    if suite not in (SUITE, holdout.SUITE):
+        raise ValueError("unknown suite")
     if set(pins) != set(PRODUCTS):
         raise ValueError("declare all five products, including unavailable ones")
     for pin in pins.values():
@@ -106,13 +109,27 @@ def freeze(pins, source):
                 raise ValueError("pin the exact version, model, route and budget")
             score.validate_budget(settings)
     plan = dict(
-        suite=SUITE, source=source, products=pins, repeats=list(REPEATS), tasks=list(tasks())
+        suite=suite,
+        source=source,
+        products=pins,
+        repeats=list(REPEATS),
+        tasks=list(tasks()) if suite == SUITE else holdout.frozen(),
     )
+    if suite == holdout.SUITE:
+        plan.update(orderSeed=holdout.SEED, corpus=holdout.CORPUS)
     plan["digest"] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     return plan
 
 
 def roster(plan):
+    rows = scheduled_rows(plan)
+    if plan["suite"] == holdout.SUITE:
+        yield from sorted(rows, key=holdout.order)
+    else:
+        yield from rows
+
+
+def scheduled_rows(plan):
     # Never inject a fault into a remote service. Run that stratum through
     # identical scripted transports in a separate, explicitly mock study.
     for product, pin in plan["products"].items():
@@ -129,7 +146,8 @@ def roster(plan):
                         track=track,
                         **pin[track],
                         source=plan["source"],
-                        suite=SUITE,
+                        suite=plan["suite"],
+                        **({"script": task["script"]} if "script" in task else {}),
                         planDigest=plan["digest"],
                         repeat=i,
                         **{
@@ -152,7 +170,7 @@ def identifier(row):
 
 def qualify(plan, samples):
     scheduled = {identifier(r): r for r in roster(plan)}
-    expected = {t["case"]: t["expected"] for t in plan["tasks"]}
+    by_case = {t["case"]: t for t in plan["tasks"]}
     cells = {}
     for sample in samples:
         key = identifier(sample)
@@ -168,7 +186,10 @@ def qualify(plan, samples):
         if not isinstance(answer, str) or not isinstance(status, str) or not status:
             raise ValueError("a failed trial also requires status and public answer")
         # Recompute acceptance. Never trust a product-supplied pass flag.
-        exact = answer.strip() == expected[sample["case"]]
+        task = by_case[sample["case"]]
+        exact = (
+            holdout.exact(task, sample) if "script" in task else answer.strip() == task["expected"]
+        )
         row = dict(
             wanted,
             status=status,
@@ -177,18 +198,22 @@ def qualify(plan, samples):
             currency="unpriced",
             correctionKept=exact
             if sample["case"] in ("edition", "platform", "ferry", "park")
+            or sample["case"].startswith(("revision-", "withdraw-", "twice-"))
             else None,
             draftConsistent=None,
             passed=status == "succeeded" and exact,
             **{k: sample[k] for k in ("manual", "posts", "elapsedMs", "firstTextMs")},
         )
+        if "script" in task:
+            row["trace"] = sample["trace"]
         score.validate(row)
         if any(
             p["cost"] is not None or type(p.get("receipt", False)) is not bool for p in row["posts"]
         ):
             raise ValueError("the public study uses unpriced receipts")
         if any(
-            p.get("cap", row["output"]) != row["output"] or p.get("output", 0) > row["output"]
+            ("cap" in p and (type(p["cap"]) is not int or p["cap"] != row["output"]))
+            or ("output" in p and p["output"] > row["output"])
             for p in row["posts"]
         ):
             raise ValueError("trial exceeded or changed the registered output budget")
@@ -220,8 +245,14 @@ def evaluate(plan, samples):
             keys = [k for k in scheduled if k[:2] == (product, track)]
             rows = [cells[k] for k in keys if k in cells]
             info.update(planned=len(keys), received=len(rows))
+            info.update(
+                distinctTasks=len({k[2] for k in keys}),
+                qualifiedOfScheduled=score.rate(
+                    [k in cells and cells[k]["passed"] and not cells[k]["manual"] for k in keys]
+                ),
+            )
             if len(rows) != len(keys):
-                info["state"] = "incomplete"
+                info["state"] = "incomplete" if rows else "unmeasured"
                 info["missing"] = [k[2:] for k in keys if k not in cells]
                 continue
             if track == "matched" and settings != reference:
@@ -238,22 +269,25 @@ def evaluate(plan, samples):
                 metrics=score.measure(rows),
             )
             if track == "matched":
+                gaps = score.evidence_gaps(rows)
+                info["evidenceGaps"] = gaps
+                info["evidence"] = (
+                    "fixture"
+                    if plan["source"] == "mock"
+                    else "descriptive"
+                    if set(gaps) - {"unverified-model"}
+                    else "budget-verified"
+                )
                 matched.extend(rows)
     board = score.scoreboard(matched) if matched else None
     # A shared alias is insufficient if the live server revision is unknown.
     reason = "no-complete-matched-arms"
     if board:
         overall = board["overall"][0]
-        verified = plan["source"] == "mock" or (
-            len(overall["reportedModelHashes"]) == 1
-            and all(
-                p.get("reportedModelHash")
-                for r in matched
-                for p in r["posts"]
-                if p.get("receipt") or (r["status"] == "succeeded" and not p.get("failed"))
-            )
-        )
-        if not verified:
+        gaps = set(overall["evidenceGaps"])
+        if gaps - {"unverified-model"}:
+            reason = "unverified-output-budget"
+        elif plan["source"] == "live" and (len(overall["reportedModelHashes"]) != 1 or gaps):
             reason = "unverified-or-conflicting-model-revision"
         elif (
             overall["comparable"]
@@ -261,8 +295,16 @@ def evaluate(plan, samples):
             and any(r["product"] == "neverd" for r in matched)
         ):
             reason = None
+            for info in coverage:
+                if info.get("evidence") == "budget-verified":
+                    info["evidence"] = "rankable"
         else:
             reason = "no-shared-complete-panel"
+    if plan["suite"] == holdout.SUITE and any(
+        info["track"] == "matched" and info["state"] in ("incomplete", "unmeasured")
+        for info in coverage
+    ):
+        reason = "incomplete-matched-roster"
     if reason:
         board, matched = None, []
     return dict(
@@ -303,6 +345,25 @@ def fixture(task):
     return [limited, (429, "1"), resume]
 
 
+def smoke(c, task, server):
+    if server:
+        server.plan = fixture(task)
+        server.times, server.requests = [], []
+    message, elapsed, first, events = live.ask(c, task["publicPrompt"])
+    attempts = live.posts(events, c.model, None, "responses")
+    if server:
+        live.check(len(attempts) == len(server.requests) == len(server.plan))
+    status = message["status"]
+    return dict(
+        status=status,
+        publicAnswer=message["text"] if status == "succeeded" else "",
+        manual=False,
+        posts=attempts,
+        firstTextMs=first,
+        elapsedMs=elapsed,
+    )
+
+
 def record(plan, cli, model, server=None):
     pin = profile(cli, model)
     declared = plan["products"]["neverd"]
@@ -311,37 +372,24 @@ def record(plan, cli, model, server=None):
     for row in roster(plan):
         if (row["product"], row["track"]) != ("neverd", "matched"):
             continue
+        dialogue = "script" in row
         if server:
-            print(f"RUN arena_{row['case']}_{row['repeat']}", flush=True)
-            server.plan = fixture(by_case[row["case"]])
-            server.times, server.requests = [], []
+            prefix = "holdout" if dialogue else "arena"
+            print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
-            signal.alarm(150)
+            signal.alarm(180 if dialogue else 150)
         with live.project(cli, model, "morph", row["output"], server) as c:
             settings = c.state["modelSettings"]
             live.check((settings.get("reasoningEffort") or "server-default") == row["effort"])
-            message, elapsed, first, events = live.ask(c, row["publicPrompt"])
-            attempts = live.posts(events, c.model, None, "responses")
-            if server:
-                live.check(len(attempts) == len(server.requests) == len(server.plan))
-            live.check(all(p["cap"] == row["output"] for p in attempts))
-            status = message["status"]
-            # This opt-in adapter submits only the built-in public prompts.
-            # Never export error bodies, request headers or private state.
-            answer = message["text"] if status == "succeeded" else ""
-            result = dict(
-                row,
-                status=status,
-                publicAnswer=answer,
-                manual=False,
-                posts=attempts,
-                firstTextMs=first,
-                elapsedMs=elapsed,
-            )
+            # Only the built-in public scripts are runnable. Never export
+            # error bodies, request headers or private state.
+            play = holdout.play if dialogue else smoke
+            result = play(c, by_case[row["case"]], server)
+            live.check(all(p["cap"] == row["output"] for p in result["posts"]))
         if not server:
             signal.alarm(0)
-        yield result
-        if not server and status != "succeeded":
+        yield dict(row, **result)
+        if not server and result["status"] != "succeeded":
             break  # retain the failure; missing rows block the entire arm
 
 
@@ -407,6 +455,9 @@ def main():
     action.add_argument("--roster", action="store_true")
     action.add_argument("--input", type=Path, nargs="+", metavar="SAMPLES")
     action.add_argument("--live", choices=["morph"])
+    parser.add_argument(
+        "--suite", choices=(SUITE, holdout.SUITE), default=SUITE, help="task set for --freeze"
+    )
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--source", choices=("mock", "live"), default="live")
@@ -421,13 +472,15 @@ def main():
     if not args.plan:
         parser.error("provide a study --plan")
     if args.freeze:
-        plan = freeze(json.loads(args.freeze.read_bytes()), args.source)
+        plan = freeze(json.loads(args.freeze.read_bytes()), args.source, args.suite)
         with args.plan.open("x", encoding="utf-8") as out:
             print(json.dumps(plan, indent=2, ensure_ascii=False), file=out)
         print(plan["digest"])
         return 0
     plan = json.loads(args.plan.read_bytes())
-    if plan["source"] not in ("mock", "live") or plan != freeze(plan["products"], plan["source"]):
+    if plan["source"] not in ("mock", "live") or plan != freeze(
+        plan["products"], plan["source"], plan["suite"]
+    ):
         parser.error("study or tasks have changed")
     if args.roster:
         for row in roster(plan):
