@@ -1721,6 +1721,51 @@ TEST(TypeRender, UnitsSpellHeaderTypedefEnumerationsByTheirNames) {
   EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypedefs, "VISIT"));
 }
 
+TEST(TypeRender, AHeaderSuppliesThePrivateRecordsOfItsOwnUnion) {
+  // The public type is stable. An older implementation used a different
+  // member of its private struct in the padding now occupied by another.
+  TypeLibrary Library(DataModel::LP64);
+  ASSERT_TRUE(
+      parseCTypes("struct __pthread_mutex_s { long previous[5]; };"
+                  "union pthread_mutex_t { struct __pthread_mutex_s __data;"
+                  " char __size[40]; long __align; };"
+                  "struct lock { union pthread_mutex_t mutex; };"
+                  "struct snapshot { struct __pthread_mutex_s data; };",
+                  Library)
+          .ok());
+  const auto *Lock = Library.find("lock");
+  const auto *Detail = Library.find("__pthread_mutex_s");
+  const auto *Snapshot = Library.find("snapshot");
+  ASSERT_NE(Lock, nullptr);
+  ASSERT_NE(Detail, nullptr);
+  ASSERT_NE(Snapshot, nullptr);
+  RenderOptions Options = in(Language::C);
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  Options.Asserts = true;
+  const auto Unit = renderEmbeddedC(Library, {Lock}, Options);
+  const auto *System = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(System, nullptr);
+  const auto *Mutex = System->find("pthread_mutex_t");
+  ASSERT_NE(Mutex, nullptr);
+  ASSERT_FALSE(Mutex->Header.empty());
+  EXPECT_TRUE(contains(Unit.Text, "#include <" + Mutex->Header + ">"))
+      << Unit.Text;
+  EXPECT_TRUE(contains(Unit.Text, "sizeof(pthread_mutex_t) == 0x28"))
+      << Unit.Text;
+  EXPECT_FALSE(contains(Unit.Text, "__pthread_mutex_s")) << Unit.Text;
+  EXPECT_FALSE(llvm::is_contained(Unit.Types, Detail->Name));
+
+  // A separate root or a by-value dependency still needs this program's
+  // layout. The header cannot supply a mismatched private record.
+  for (auto *Root : {Detail, Snapshot}) {
+    const auto Both = renderEmbeddedC(Library, {Lock, Root}, Options);
+    EXPECT_TRUE(contains(Both.Text, "previous[5]")) << Both.Text;
+    EXPECT_TRUE(llvm::is_contained(Both.Types, Detail->Name));
+  }
+  const auto Alone = renderEmbeddedC(Library, {Lock}, in(Language::C));
+  EXPECT_TRUE(contains(Alone.Text, "previous[5]")) << Alone.Text;
+}
+
 TEST(TypeRender, UnitsTakeTheSystemsOwnTypesFromItsHeaders) {
   // A decompiled unit includes the C library's headers, which define what a
   // program's record holds, struct stat: defined again, it would not

@@ -22,9 +22,21 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/SymbolDecoration.h"
 
+#include "llvm/ADT/StringRef.h"
+
 #include <map>
 
 using namespace neverd;
+
+namespace {
+bool runtimeRecordTag(llvm::StringRef Name) {
+#define NEVERD_PRELUDE_RECORD(RecordName, Platform, Header, Declared)          \
+  if (Name == #RecordName)                                                     \
+    return true;
+#include "neverd/types/PreludeNames.def"
+  return false;
+}
+} // namespace
 
 void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
   if (!Opts.RecordDefinitions || !Opts.EmitIncludes)
@@ -47,14 +59,16 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
       Records.push_back(NdType::makeNamedRecord(Type->TypedefName));
     switch (Type->Kind) {
     case NdTypeKind::Ptr:
-      // An opaque pointee requires only its tag. A later member access asks
-      // for a complete definition through the existing WantedRecords pass.
-      // Completing every forwarded pointer would build the full local-type
-      // renderer even when the function never accesses the object itself.
+      // Opaque pointers and pointers to runtime-owned tags need only a
+      // declaration here. The debug record for a stream may belong to a
+      // different runtime release. A member access requests its full,
+      // checked layout through WantedRecords, as does a by-value use.
       if (const auto &Record = Type->Pointee;
           Record && Record->Kind == NdTypeKind::Struct && !Record->IsEnum &&
-          !Record->Size && Record->Fields.empty() &&
-          Record->FieldDisplayNames.empty() && !Record->SourceName.empty()) {
+          !Record->SourceName.empty() &&
+          ((!Record->Size && Record->Fields.empty() &&
+            Record->FieldDisplayNames.empty()) ||
+           (!Record->IsUnion && runtimeRecordTag(Record->SourceName)))) {
         if (PointerRecords.insert(Record->SourceName).second)
           Records.push_back(Type);
         return;

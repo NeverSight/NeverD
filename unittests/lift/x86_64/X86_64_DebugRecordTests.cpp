@@ -330,6 +330,39 @@ int main(int c, char **v) { return use(c, v); }
 #endif
 }
 
+TEST_F(X86_64_DebugRecords, OnlyStreamMemberAccessNeedsTheStdioLayout) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "needs x86-64 ELF support";
+  const auto Program = tmpFile("streams.c");
+  const auto Object = tmpFile("streams.o");
+  std::ofstream(Program) << R"c(
+struct _IO_FILE { char *buffer; char slot[1]; };
+struct _IO_FILE *pass_stream(struct _IO_FILE *stream) { return stream; }
+int read_stream(struct _IO_FILE *stream) { return stream->slot[0]; }
+)c";
+  const auto Built =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-g", "-O1", "-c",
+                               Program.string(), "-o", Object.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const auto Stream =
+      exec(ndBin(), {"decompile", "--func", "pass_stream", Object.string()});
+  ASSERT_TRUE(Stream.ok()) << Stream.err;
+  EXPECT_NE(Stream.out.find("_IO_FILE"), std::string::npos) << Stream.out;
+  EXPECT_EQ(Stream.out.find("sizeof(struct _IO_FILE)"), std::string::npos)
+      << Stream.out;
+  EXPECT_EQ(Stream.out.find("_IO_FILE.slot"), std::string::npos) << Stream.out;
+
+  // Asking for a field on the same pointer requires the full layout and
+  // the original member-type check against the compiling system's header.
+  const auto Read =
+      exec(ndBin(), {"decompile", "--func", "read_stream", Object.string()});
+  ASSERT_TRUE(Read.ok()) << Read.err;
+  EXPECT_NE(Read.out.find("->slot"), std::string::npos) << Read.out;
+  EXPECT_NE(Read.out.find("sizeof(struct _IO_FILE)"), std::string::npos)
+      << Read.out;
+  EXPECT_NE(Read.out.find("_IO_FILE.slot type"), std::string::npos) << Read.out;
+}
+
 TEST_F(X86_64_DebugRecords, StdioRecordChecksArrayBoundsAcrossGlibcVersions) {
 #if !defined(__linux__) || !defined(__x86_64__)
   GTEST_SKIP() << "needs the Linux x86-64 data model";

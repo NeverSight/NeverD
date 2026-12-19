@@ -1281,11 +1281,18 @@ const LocalType *systemsOwn(const TypeLibrary &Library, const LocalType &Type,
 /// value, and the typedefs and enumerations any of these names, which C
 /// cannot declare; what they only point to is declared.
 llvm::StringSet<> definedFor(const TypeLibrary &Library,
-                             llvm::ArrayRef<const LocalType *> Roots) {
+                             llvm::ArrayRef<const LocalType *> Roots,
+                             const TypeLibrary *System = nullptr) {
   llvm::StringSet<> Defined;
   std::vector<const LocalType *> Work(Roots.begin(), Roots.end());
   for (size_t I = 0; I < Work.size(); ++I) {
     if (!Defined.insert(Work[I]->Name).second)
+      continue;
+    // A header defining the outer type provides its private members too.
+    // Their names and layout can vary between library releases. A member
+    // type independently used by the unit is still a root or reachable
+    // through a local definition.
+    if (System && systemsOwn(Library, *Work[I], System))
       continue;
     std::vector<std::string> Names;
     mentionedTypes(*Work[I], Names);
@@ -1429,15 +1436,6 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
   EmbeddedC Result;
   if (Roots.empty())
     return Result;
-  llvm::StringSet<> Defined = definedFor(Library, Roots);
-  std::vector<const LocalType *> All;
-  for (const LocalType *Type : neededTypes(Library, Roots,
-                                           /*ThroughPointers=*/false))
-    All.push_back(Type);
-  // The typedefs and enumerations the closure names through pointers too.
-  for (const LocalType *Type : Library.types())
-    if (Defined.contains(Type->Name) && !llvm::is_contained(All, Type))
-      All.push_back(Type);
   // The system's own types, which a unit that includes its headers has from
   // them: the unit includes the headers and checks that they lay each type
   // out as the program does, and defines the rest.
@@ -1445,6 +1443,16 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
       Options.SystemLibrary && headerLibrarySystem(*Options.SystemLibrary)
           ? headerLibrary(*Options.SystemLibrary)
           : nullptr;
+  llvm::StringSet<> Defined = definedFor(Library, Roots, System);
+  std::vector<const LocalType *> All;
+  for (const LocalType *Type : neededTypes(Library, Roots,
+                                           /*ThroughPointers=*/false))
+    if (Defined.contains(Type->Name))
+      All.push_back(Type);
+  // The typedefs and enumerations the closure names through pointers too.
+  for (const LocalType *Type : Library.types())
+    if (Defined.contains(Type->Name) && !llvm::is_contained(All, Type))
+      All.push_back(Type);
   std::vector<const LocalType *> Theirs;
   std::set<std::string> TheirHeaders;
   llvm::erase_if(All, [&](const LocalType *Type) {

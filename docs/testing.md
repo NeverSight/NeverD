@@ -18147,6 +18147,14 @@ Run `NeverDI386CallContractTests`,
 `NeverDFPParameterMaskTests` and `NeverDLibCTests` together.
 Runtime stack-probe audits require the exact platform and stated name evidence.
 
+Run `TypeRender.AHeaderSuppliesThePrivateRecordsOfItsOwnUnion` in
+`NeverDTypesTests` to check an older pthread record under a compatible
+public union. A private record used separately retains its own layout.
+Run `X86_64_DebugRecords.OnlyStreamMemberAccessNeedsTheStdioLayout`
+and `X86_64_DebugRecords.StdioRecordChecksArrayBoundsAcrossGlibcVersions`
+in `NeverDLiftTests` to verify that passing a stream pointer needs only
+a declaration and reading a field checks the compiling header.
+
 `X86_64_DebugRecords.RecordsCCannotSpellKeepMachineTypes` compiles and executes
 the generated C at O0/O2: opaque record pointers retain their names, by-value
 arguments keep their carriers, and the callee returns both words used by its
