@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 1d833b4084bbf3f176764efa68387032cfa6bfcd4b4e0ca69b91511a6222c9c4 -->
+<!-- i18n-source: 7c261aebc397b5f7497ab11462ea22965c33e01bca20ed09a2326411413228c9 -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -31,6 +31,7 @@
 | [デスクトップワークベンチ](gui.md) | 従来の逆アセンブラ風レイアウト、独立ワーカー、プロジェクトデータベース、多言語対応、MCP 接続 |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | プロジェクト会話、モデルプロトコル、解析の委任、移植可能なメモリと GUI チャットプラグイン |
 | [Harness ツールセンターと MCP ゲートウェイ](harness-tools.md) | ローカルの MCP サーバーとプロセスプラグインを一元管理し、Harness と外部クライアントに個別に許可を与える |
+| [Harness とワークベンチのアーキテクチャ](harness-architecture.md) | 複数の解析対象にまたがる調査、根拠の確認、現在のプロジェクトでの変更レビューに関する提案 |
 | [解析イメージのセクション](analysis-sections.md) | C ABI、ワーカー、CLI、ワークベンチによるコードとデータの追加、ネイティブ表示とプロジェクトへの保存 |
 | [ライブラリ認識](library-recognition.md) | 証拠に基づく STL、ATL/MFC、COM、libc の識別、プロファイル、元に戻せる C コードの折りたたみ |
 | [デスクトップ検証記録](gui-qualification.md) | GUI の実測証拠、パッケージの境界、残るプラットフォーム検証 |

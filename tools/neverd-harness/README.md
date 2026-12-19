@@ -2894,8 +2894,10 @@ and **Change review**, in addition to files, object progress, memory and side ch
   resource serial against a replacement process. Open evidence links in answers
   or execution records; the inspector can request C, disassembly, xrefs or CFG
   directly. These are ND's results, not model-generated source. CFG currently
-  uses the native textual result. **Open in the NeverD workbench** opens the corresponding
-  object; the current GUI launch protocol does not expose an address jump.
+  uses the native textual result. **Open in the NeverD workbench** currently
+  passes only the file path. The workbench supports [location links](../../docs/gui.md#links),
+  but the standalone evidence button does not send one. See the
+  [proposed handoff](../../docs/harness-architecture.md#proposed-handoff).
 - **Research steps:** `read_research_plan` / `update_research_plan` maintain
   per-conversation steps, outcomes, evidence links and unresolved questions.
   The main goal is displayed separately. Completed steps without ND evidence
