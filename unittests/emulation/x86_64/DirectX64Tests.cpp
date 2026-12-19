@@ -725,13 +725,19 @@ TEST_F(DirectDriverX64, FSBaseWriteSurvivesAWatchAndResume) {
   llvm::cantFail(S->watchExecution({{Code + 14, 1}}));
   auto Exit = llvm::cantFail(S->run(Code, 1));
   ASSERT_EQ(Exit.Kind, SessionExitKind::ExecutionWatch)
-      << (Exit.CPU ? Exit.CPU->Diagnostic : "no CPU exit");
+      << (Exit.CPU ? Exit.CPU->Diagnostic : "no CPU exit")
+      << " PC=" << reg(*S, CPURegister::X64PC);
+  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 14);
+  EXPECT_EQ(reg(*S, CPURegister::X64AX), Data);
   EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
   llvm::cantFail(S->watchExecution({}));
   Exit = llvm::cantFail(S->run(Code + 14, 1));
   ASSERT_TRUE(Exit.CPU);
   EXPECT_EQ(Exit.CPU->Kind, ExecutionExitKind::GuestTrap)
       << Exit.CPU->Diagnostic;
+  ASSERT_TRUE(Exit.CPU->Fault);
+  EXPECT_EQ(Exit.CPU->Fault->Interrupt, 6u);
+  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 23);
   EXPECT_EQ(reg(*S, CPURegister::X64AX), Value);
   EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
 }
@@ -764,13 +770,19 @@ TEST_P(DirectWatchReplay, FSBaseWriteSurvivesAWatchAndResume) {
                   << " ax=" << reg(*S, CPURegister::X64AX);
   }
   ASSERT_EQ(Exit.Kind, SessionExitKind::ExecutionWatch)
-      << (Exit.CPU ? Exit.CPU->Diagnostic : "no CPU exit");
+      << (Exit.CPU ? Exit.CPU->Diagnostic : "no CPU exit")
+      << " PC=" << reg(*S, CPURegister::X64PC);
+  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 14);
+  EXPECT_EQ(reg(*S, CPURegister::X64AX), Data);
   EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
   llvm::cantFail(S->watchExecution({}));
   Exit = llvm::cantFail(S->run(Code + 14, 1));
   ASSERT_TRUE(Exit.CPU);
   EXPECT_EQ(Exit.CPU->Kind, ExecutionExitKind::GuestTrap)
       << Exit.CPU->Diagnostic;
+  ASSERT_TRUE(Exit.CPU->Fault);
+  EXPECT_EQ(Exit.CPU->Fault->Interrupt, 6u);
+  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 23);
   EXPECT_EQ(reg(*S, CPURegister::X64AX), Value);
   EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
 }

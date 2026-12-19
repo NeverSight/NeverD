@@ -56,15 +56,18 @@ void CheckedX64Backend::setExecutionWatches(
 
 llvm::Error CheckedX64Backend::stepDirectInstruction(uint64_t Root) {
   const uint64_t PC = CPU.reg(X64Register::PC);
+  const bool GuestStep = CPU.reg(X64Register::FLAGS) & x64::TrapFlag;
   auto Decoding = decodeInstruction(PC);
   if (!Decoding)
     return Decoding.takeError();
   if (*Decoding) {
     const auto &I = decodedInstruction();
+    // A synthetic TF would become guest data through PUSHF or change when
+    // POPF takes effect. A supervisor WRMSR can also retire under nested KVM
+    // without a single-step exit. Stop before the linear successor executes.
     if (I.id == X86_INS_PUSHF || I.id == X86_INS_PUSHFQ ||
-        I.id == X86_INS_POPF || I.id == X86_INS_POPFQ) {
-      // A synthetic TF would become guest data through PUSHF, or change when
-      // POPF takes effect. Stop at the linear successor without setting TF.
+        I.id == X86_INS_POPF || I.id == X86_INS_POPFQ ||
+        (I.id == X86_INS_WRMSR && !UserMode && !GuestStep)) {
       if (!Machine->supportsExecutionStops() || I.size > UINT64_MAX - PC)
         return diagnostic::error(diagnostic::DirectExecutionUnsupported);
       const uint64_t Next = PC + I.size;
@@ -73,7 +76,7 @@ llvm::Error CheckedX64Backend::stepDirectInstruction(uint64_t Root) {
   }
   // The guest's own single-step exception must not be consumed as a private
   // monitor trap. Native free execution delivers it with its actual context.
-  if (CPU.reg(X64Register::FLAGS) & x64::TrapFlag)
+  if (GuestStep)
     return Machine->run(CPU, Root, {Deadline, &StopRequested});
   return Machine->step(CPU, Root, {Deadline, &StopRequested});
 }
