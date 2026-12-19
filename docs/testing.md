@@ -29064,6 +29064,23 @@ as instructions.
 `CImageObjects.DeclaredObjectsHoldTheImageBytes` compiles and executes UTF-16
 image declarations without requiring `uchar.h`, which macOS SDKs lack.
 
+For ARM procedure returns and entry profiling, run `ARM32Control.*`,
+`ARM32_APCSFrame.*`, `ARM32_ProfilingHook.*`, `X86_64_ProfilingHook.*` and
+`CallRegisterEffects.ProfilingHookIndex*` in `NeverDLiftTests`. Check both C
+routes. The APCS restore must put the saved PC, SP and FP in their original
+roles. Only a push of LR alone proves the stack adjustment made by
+`__gnu_mcount_nc`. A local definition named `mcount` keeps its ordinary call.
+
+For Darwin, `AAPCS64CallContract.AnARCCallTakesTheObjectThePreviousCallReturned`
+covers consecutive ARC calls in `NeverDAAPCS64CallContractTests`.
+`NeverDLiftTests` covers the dispatch veneer in `FunctionDiscoveryAlignment`,
+the imported class and stream objects in `DataSymbolBindings` and the typed
+message callers in `ObjCCallHints`. Run `CImageObjects.MachOSelectors*` to
+execute a generated unit with a selector token distinct from the name
+pointer and a UTF-16 constant containing an interior zero. When checking
+whole programs against a Darwin SDK, also inspect undefined symbols in each
+compiled object for spurious address suffixes on runtime imports.
+
 `LegacyBound/*` covers signed word/dword BOUND in both protected code widths,
 legacy paging/PAE, all CPLs, segment choices, conditional upper-field access,
 16/32-bit offset wrap and original #BR/#PF repair/IRET/retry. Repeat on each
