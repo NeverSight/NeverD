@@ -1262,6 +1262,16 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
           uint8_t(A.Value >> (N * CHAR_BIT));
     }
   }
+  if (StateTransfer && *StateTransfer == Write) {
+    // FXSAVE can expose host-only control bits. Publish the mask FXRSTOR
+    // accepts before staging the write for observers or rollback. Alignment
+    // keeps this dword in one page even when the legacy area spans two.
+    const auto Address = Accesses.front().Address + x64::fp::MXCSRMaskOffset;
+    const auto &P = Memory->mappings().at(Address & ~(x64::PageSize - 1));
+    llvm::support::endian::write32le(
+        Memory->physicalPointer(P.Physical + Address % x64::PageSize),
+        Machine->mxcsrMask());
+  }
   if (auto E = (*Transaction)->stage())
     return E;
   if (StopRequested || FirstFault)

@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "arch/x86_64/CheckedX64Backend.h"
 #include "gtest/gtest.h"
 
 #include "neverd/emulation/CPU.h"
@@ -174,6 +175,73 @@ protected:
 bool operator==(const State &A, const State &B) {
   return A.Control == B.Control && A.Status == B.Status && A.Tags == B.Tags &&
          A.Registers == B.Registers && A.MXCSR == B.MXCSR && A.Xmm == B.Xmm;
+}
+
+// Reproduce a native save that advertises more control bits than the checked
+// processor accepts, independently of the CPU running this test.
+class WideMaskMachine final : public X64Machine {
+public:
+  explicit WideMaskMachine(MemoryProjection &Memory) : Memory(Memory) {}
+  uint32_t mxcsrMask() const override {
+    return x64::fp::ArchitecturalMXCSRMask;
+  }
+  llvm::Error step(X64MachineState &S, uint64_t, MachineRunControl) override {
+    const auto Address = S.reg(X64Register::DI) + x64::fp::MXCSRMaskOffset;
+    const auto &P = Memory.mappings().at(Address & ~(Page - 1));
+    llvm::support::endian::write32le(
+        Memory.physicalPointer(P.Physical + Address % Page), HostMXCSRMask);
+    S.reg(X64Register::PC) += sizeof(Save) - 1;
+    return llvm::Error::success();
+  }
+
+private:
+  MemoryProjection &Memory;
+};
+
+TEST(X64UserSave, ObserversAndRAMSeeTheGuestMaskAcrossPages) {
+  auto Memory = llvm::cantFail(MemoryProjection::create(Limit));
+  auto Machine = std::make_unique<WideMaskMachine>(*Memory);
+  auto CPU = llvm::cantFail(CheckedX64Backend::create(
+      std::move(Memory), std::move(Machine), /*UserMode=*/true));
+  llvm::cantFail(CPU->map(Code, Page, Read | Write | Execute | UserAccessible));
+  llvm::cantFail(CPU->map(Data, 2 * Page, Read | Write | UserAccessible));
+  llvm::cantFail(CPU->write(Code, Save));
+  // The mask lands in the second page. Observe the full word containing it.
+  const uint64_t Address = Data + Page - x64::VectorBytes;
+  const auto Mask =
+      llvm::cantFail(CPU->supportedControlBits(CPURegister::X64MXCSR))[0];
+  Image Before;
+  Before.fill(Fill);
+  llvm::cantFail(CPU->write(Address, Before));
+  llvm::cantFail(CPU->setReg(X64Register::DI, Address));
+  for (bool Cancel : {true, false}) {
+    BackendHooks Hooks;
+    Hooks.Instruction = [&](uint64_t PC, uint32_t) {
+      if (PC == Code + sizeof(Save) - 1)
+        CPU->stop();
+    };
+    unsigned Seen = 0;
+    Hooks.Write = [&](uint64_t A, uint32_t Size, uint64_t Value) {
+      if (A != Address + x64::fp::MXCSROffset)
+        return;
+      ++Seen;
+      EXPECT_EQ(Size, x64::WordBytes);
+      EXPECT_EQ(Value >> 32, Mask);
+      if (Cancel)
+        CPU->stop();
+    };
+    llvm::cantFail(CPU->installHooks(Hooks));
+    const auto Exit = llvm::cantFail(CPU->runUntilExit(Code, Timeout));
+    ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+    EXPECT_EQ(Seen, 1u);
+    Image After;
+    llvm::cantFail(CPU->snapshotBacking(Address, After));
+    Image Expected = Before;
+    if (!Cancel)
+      llvm::support::endian::write32le(&Expected[x64::fp::MXCSRMaskOffset],
+                                       Mask);
+    EXPECT_EQ(After, Expected);
+  }
 }
 
 TEST_P(X64UserState, SaveStoresTheLegacyAreaAndKeepsItsTail) {
