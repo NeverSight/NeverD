@@ -14,6 +14,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "MedParameterMemory.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/FloatingCallArguments.h"
@@ -2208,10 +2209,13 @@ public:
 static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             const EntryParameterValues &EntryValues) {
   std::map<std::pair<int, int>, const MedOp *> DefMap;
+  bool HasByteRead = false;
   for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
+    for (const auto &Op : Blk.Ops) {
+      HasByteRead |= Op.Opcode == NdOp::LOAD && Op.Output.Size == 1;
       if (Op.Output.Id >= 0 && Op.Output.Size > 0)
         DefMap[{Op.Output.Id, Op.Output.SSAVer}] = &Op;
+    }
 
   std::set<size_t> PtrParameters;
   std::set<size_t> RawAddressParameters;
@@ -2272,6 +2276,12 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     }
   }
 
+  std::map<size_t, bool> ByteParameters;
+  if (HasByteRead && TRI.TheArch == Arch::X64 && !Func.Params.empty())
+    ByteParameters = detail::ParameterMemory(Func, TRI, IndexParameters)
+                         .infer([&](const MedVar &V) {
+                           return EntryValues.parameterIndex(V);
+                         });
   Func.TypedParams.clear();
   for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
     const auto &MP = Func.Params[PI];
@@ -2280,9 +2290,13 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     const auto Scalar = MP.RegOff == kNoParamReg
                             ? Func.FPParamScalarBytes.end()
                             : Func.FPParamScalarBytes.find(MP.RegOff);
-    if (PtrParameters.count(PI) && !RawAddressParameters.count(PI) &&
-        !IndexParameters.count(PI) && !TRI.isFrameOrLinkReg(MP.RegOff)) {
-      TP.Type = NdType::makePtr();
+    const auto Bytes = ByteParameters.find(PI);
+    if ((PtrParameters.count(PI) || Bytes != ByteParameters.end()) &&
+        !RawAddressParameters.count(PI) && !IndexParameters.count(PI) &&
+        !TRI.isFrameOrLinkReg(MP.RegOff)) {
+      TP.Type = NdType::makePtr(Bytes == ByteParameters.end()
+                                    ? nullptr
+                                    : NdType::makeInt(1, Bytes->second));
       TP.Type->Size = TRI.PointerSize;
     } else if (isPowerPC(TRI.TheArch) && TRI.isVectorReg(MP.RegOff))
       TP.Type = ppc::byteVectorType();

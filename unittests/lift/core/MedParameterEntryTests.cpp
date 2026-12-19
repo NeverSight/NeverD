@@ -489,3 +489,387 @@ TEST(MedParameterEntry, RecordOutputsMustStaySeparateFromSavedArguments) {
       EXPECT_EQ(Result[0]->Pointee->Size, 1u);
   }
 }
+
+// A pointer use identifies the base. The way each loaded byte is extended
+// identifies its signedness. A conflicting use must lose the element type.
+TEST(MedParameterEntry, OnlyConsistentByteReadsSupplyAPointee) {
+  enum class Case {
+    Unsigned,
+    Signed,
+    Indexed,
+    TwoReads,
+    Packed,
+    MixedWidth,
+    MixedSign,
+    ConflictingExtension,
+    RawWord,
+    PartialLanes,
+    RepeatedLane,
+    NonzeroHigh,
+    Escaped,
+    OffsetBits,
+    Call,
+    Ordered,
+    UnknownStore,
+    PartialSpill,
+    SpillReload,
+    LowSigned,
+    LowUnsigned,
+    LowMixed,
+    LowBitsOnly,
+    AlternateSign,
+    BadConcat,
+    BadSlice,
+    UnknownIndex,
+    FrameIndex,
+    LowEscape,
+    RepeatSigned,
+    SelectSigned,
+    LaneSigned,
+    BadSignShift,
+    BadSignSource,
+    MaskFalse,
+    MaskSize,
+    MaskCondition,
+    NoSignShift,
+    OtherLane,
+    ExtraLaneRead,
+    AlternateLane,
+    UnsignedConflict
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  for (bool Spill : {false, true})
+    for (auto Shape : {Case::Unsigned,      Case::Signed,
+                       Case::Indexed,       Case::TwoReads,
+                       Case::Packed,        Case::MixedWidth,
+                       Case::MixedSign,     Case::ConflictingExtension,
+                       Case::RawWord,       Case::PartialLanes,
+                       Case::RepeatedLane,  Case::NonzeroHigh,
+                       Case::Escaped,       Case::OffsetBits,
+                       Case::Call,          Case::Ordered,
+                       Case::UnknownStore,  Case::PartialSpill,
+                       Case::SpillReload,   Case::LowSigned,
+                       Case::LowUnsigned,   Case::LowMixed,
+                       Case::LowBitsOnly,   Case::AlternateSign,
+                       Case::BadConcat,     Case::BadSlice,
+                       Case::UnknownIndex,  Case::FrameIndex,
+                       Case::LowEscape,     Case::RepeatSigned,
+                       Case::SelectSigned,  Case::LaneSigned,
+                       Case::BadSignShift,  Case::BadSignSource,
+                       Case::MaskFalse,     Case::MaskSize,
+                       Case::MaskCondition, Case::NoSignShift,
+                       Case::OtherLane,     Case::ExtraLaneRead,
+                       Case::AlternateLane, Case::UnsignedConflict}) {
+      if (!Spill && (Shape == Case::UnknownStore ||
+                     Shape == Case::PartialSpill || Shape == Case::SpillReload))
+        continue;
+      SCOPED_TRACE(Spill);
+      SCOPED_TRACE(unsigned(Shape));
+      MedFunc Function;
+      Function.FrameSize = Spill ? Word : 0;
+      auto &Block = Function.Blocks.emplace_back();
+      Block.Id = 0;
+      MedVar Param;
+      Param.Kind = MedVar::Param;
+      Param.Id = 0;
+      Param.TheArch = Arch::X64;
+      Param.RegOff = TRI.IntParamRegs[0];
+      Param.Size = Word;
+      Function.Params.push_back(Param);
+      auto Arg = Param;
+      Arg.Kind = MedVar::Reg;
+      Arg.Id = 1;
+      int Next = 2;
+      auto Emit = [&](NdOp Code, uint16_t Size,
+                      std::initializer_list<MedVar> Inputs) {
+        auto &Op = Block.Ops.emplace_back();
+        Op.Opcode = Code;
+        Op.Output.Kind = MedVar::Temp;
+        Op.Output.Id = Next++;
+        Op.Output.Size = Size;
+        Op.Output.TheArch = Arch::X64;
+        for (const auto &Input : Inputs)
+          Op.addInput(Input);
+        return Op.Output;
+      };
+      const auto Zero = MedVar::makeConst(0, 1);
+      auto Address = Arg;
+      if (Spill) {
+        auto SP = Arg;
+        SP.RegOff = TRI.StackPointer;
+        SP.Id = Next++;
+        const auto Slot =
+            Emit(NdOp::INT_SUB, Word, {SP, MedVar::makeConst(Word, Word)});
+        Emit(NdOp::STORE, 0, {Slot, Arg});
+        if (Shape == Case::PartialSpill)
+          Emit(NdOp::STORE, 0, {Slot, Zero});
+        if (Shape == Case::UnknownStore)
+          Emit(NdOp::STORE, 0, {MedVar::makeConst(0x4000, Word), Zero});
+        if (Shape == Case::SpillReload)
+          Emit(NdOp::LOAD, 1, {Slot});
+        Address = Emit(NdOp::LOAD, Word, {Slot});
+      }
+      if (Shape == Case::Indexed)
+        Address =
+            Emit(NdOp::INT_ADD, Word, {Address, MedVar::makeConst(3, Word)});
+      if (Shape == Case::UnknownIndex || Shape == Case::FrameIndex) {
+        auto Index = Arg;
+        Index.RegOff =
+            Shape == Case::FrameIndex ? TRI.StackPointer : TRI.IntParamRegs[1];
+        Index.Id = Next++;
+        Address = Emit(NdOp::INT_ADD, Word, {Address, Index});
+      }
+      const auto Byte = Emit(NdOp::LOAD, 1, {Address});
+      if (Shape == Case::Ordered)
+        Block.Ops.back().MemoryOrdering = NdMemoryOrdering::Acquire;
+      const bool Low = Shape == Case::LowSigned || Shape == Case::LowUnsigned ||
+                       Shape == Case::LowMixed || Shape == Case::LowBitsOnly ||
+                       Shape == Case::AlternateSign || Shape == Case::LowEscape;
+      const bool SignedVector = Shape >= Case::RepeatSigned;
+      auto Value =
+          Emit(Shape == Case::Signed ||
+                       (SignedVector && Shape != Case::UnsignedConflict)
+                   ? NdOp::INT_SEXT
+                   : NdOp::INT_ZEXT,
+               Low ? 4 : Word, {Byte});
+      if (Low) {
+        const auto Wide = Emit(NdOp::INT_ZEXT, Word, {Value});
+        if (Shape == Case::LowMixed)
+          Emit(NdOp::INT_ADD, Word, {Wide, Wide});
+        const auto LowByte = Emit(NdOp::SUBBYTES, 1, {Wide, Zero});
+        if (Shape == Case::LowEscape)
+          Emit(NdOp::STORE, 0, {MedVar::makeConst(0x5000, Word), LowByte});
+        Value = Shape == Case::LowBitsOnly
+                    ? LowByte
+                    : Emit(Shape == Case::LowUnsigned ? NdOp::INT_ZEXT
+                                                      : NdOp::INT_SEXT,
+                           Word, {LowByte});
+        if (Shape == Case::AlternateSign)
+          Emit(NdOp::INT_ZEXT, Word, {LowByte});
+      }
+      if (Shape == Case::TwoReads || Shape == Case::MixedWidth ||
+          Shape == Case::MixedSign) {
+        const auto Other =
+            Emit(NdOp::INT_ADD, Word, {Address, MedVar::makeConst(4, Word)});
+        const auto Loaded =
+            Emit(NdOp::LOAD, Shape == Case::MixedWidth ? 2 : 1, {Other});
+        Emit(Shape == Case::MixedSign ? NdOp::INT_SEXT : NdOp::INT_ZEXT, Word,
+             {Loaded});
+      }
+      if (Shape == Case::Packed || Shape == Case::RawWord ||
+          Shape == Case::PartialLanes || Shape == Case::RepeatedLane ||
+          Shape == Case::NonzeroHigh || Shape == Case::BadConcat ||
+          Shape == Case::BadSlice) {
+        const auto Pair = Emit(NdOp::LOAD, 2, {Address});
+        const auto Wide = Emit(NdOp::INT_ZEXT, Word, {Pair});
+        for (unsigned I : {0u, 1u}) {
+          if (I && Shape == Case::PartialLanes)
+            continue;
+          auto View = Wide;
+          if (Shape == Case::BadSlice)
+            View.Size = 1;
+          const auto Lane =
+              Emit(NdOp::SUBBYTES, 1,
+                   {View, MedVar::makeConst(Shape == Case::RepeatedLane ? 0 : I,
+                                            Word)});
+          Emit(NdOp::CONCAT, Shape == Case::BadConcat ? 3 : 2,
+               {MedVar::makeConst(Shape == Case::NonzeroHigh, 1), Lane});
+        }
+        if (Shape == Case::RawWord)
+          Emit(NdOp::INT_ADD, Word, {Wide, Value});
+      }
+      if (SignedVector) {
+        const auto Pair = Emit(NdOp::LOAD, 2, {Address});
+        const auto Wide = Emit(NdOp::INT_ZEXT, Word, {Pair});
+        for (unsigned I : {0u, 1u}) {
+          const auto Lane =
+              Emit(NdOp::SUBBYTES, 1, {Wide, MedVar::makeConst(I, Word)});
+          if (Shape == Case::LaneSigned || Shape == Case::UnsignedConflict ||
+              Shape == Case::AlternateLane) {
+            Emit((Shape == Case::AlternateLane && I) ? NdOp::INT_ZEXT
+                                                     : NdOp::INT_SEXT,
+                 4, {Lane});
+            continue;
+          }
+          const auto Sign = Emit(
+              NdOp::SUBBYTES, 1,
+              {Wide,
+               MedVar::makeConst(Shape == Case::OtherLane ? 1 - I : I, Word)});
+          if (Shape == Case::ExtraLaneRead)
+            Emit(NdOp::INT_ZEXT, Word, {Sign});
+          if (Shape == Case::SelectSigned || Shape == Case::MaskFalse ||
+              Shape == Case::MaskSize || Shape == Case::MaskCondition) {
+            const auto Z =
+                Emit(NdOp::SUBBYTES, 1, {MedVar::makeConst(0, 2), Zero});
+            const auto Negative = Emit(
+                Shape == Case::MaskCondition ? NdOp::INT_LESS : NdOp::INT_SLESS,
+                1, {Sign, Z});
+            const auto Mask =
+                Emit(NdOp::SELECT, 1,
+                     {Negative,
+                      MedVar::makeConst(Shape == Case::MaskSize ? 127 : 255, 1),
+                      MedVar::makeConst(Shape == Case::MaskFalse ? 1 : 0, 1)});
+            Emit(NdOp::CONCAT, 2, {Mask, Lane});
+          } else {
+            const auto Repeat = Emit(NdOp::CONCAT, 2, {Sign, Lane});
+            const auto Quad =
+                Emit(NdOp::CONCAT, 4,
+                     {Shape == Case::BadSignSource ? Pair : Repeat, Repeat});
+            const auto Amount = Emit(
+                NdOp::COPY, 4,
+                {MedVar::makeConst(Shape == Case::BadSignShift ? 23 : 24, 4)});
+            if (Shape != Case::NoSignShift)
+              Emit(NdOp::INT_ASHR, 4, {Quad, Amount});
+          }
+        }
+      }
+      if (Shape == Case::ConflictingExtension)
+        Emit(NdOp::INT_SEXT, Word, {Byte});
+      if (Shape == Case::Escaped)
+        Emit(NdOp::STORE, 0, {MedVar::makeConst(0x5000, Word), Address});
+      if (Shape == Case::OffsetBits)
+        Emit(NdOp::SUBBYTES, 1, {Address, Zero});
+      if (Shape == Case::Call)
+        Emit(NdOp::CALL, 0, {MedVar::makeConst(0x4000, Word), Address});
+      Emit(NdOp::RETURN, 0, {Value});
+      refreshInferredMedParameters(Function, Arch::X64);
+      ASSERT_EQ(Function.TypedParams.size(), 1u);
+      const auto &Type = Function.TypedParams[0].Type;
+      ASSERT_TRUE(Type);
+      const bool Typed = Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+                         Type->Pointee->Kind == NdTypeKind::Int &&
+                         Type->Pointee->Size == 1;
+      EXPECT_EQ(Typed,
+                Shape == Case::Unsigned || Shape == Case::Signed ||
+                    Shape == Case::Indexed || Shape == Case::TwoReads ||
+                    Shape == Case::Packed || Shape == Case::LowUnsigned ||
+                    Shape == Case::LowSigned || Shape == Case::RepeatSigned ||
+                    Shape == Case::SelectSigned || Shape == Case::LaneSigned);
+      if (Typed)
+        EXPECT_EQ(Type->Pointee->IsSigned, Shape == Case::Signed ||
+                                               Shape == Case::LowSigned ||
+                                               SignedVector);
+    }
+}
+
+// A cursor starts at the input, advances by the number of bytes read,
+// and is compared with the end of the same range. The low-register PHI
+// has no reader unless the function actually returns it.
+TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
+  enum class Case {
+    Loop,
+    ZeroTest,
+    OtherBase,
+    ForeignEnd,
+    UnknownIncoming,
+    NarrowIncoming,
+    DuplicateIncoming,
+    UsedLowBits,
+    TruncatedWord,
+    PartialVector
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  for (auto Shape :
+       {Case::Loop, Case::ZeroTest, Case::OtherBase, Case::ForeignEnd,
+        Case::UnknownIncoming, Case::NarrowIncoming, Case::DuplicateIncoming,
+        Case::UsedLowBits, Case::TruncatedWord, Case::PartialVector}) {
+    SCOPED_TRACE(unsigned(Shape));
+    MedFunc F;
+    F.Blocks.resize(3);
+    auto &Entry = F.Blocks[0];
+    auto &Loop = F.Blocks[1];
+    auto &Exit = F.Blocks[2];
+    Entry.Id = 0;
+    Entry.Succs = {1};
+    Loop.Id = 1;
+    Loop.StartAddr = 1;
+    Loop.Preds = {0, 1};
+    Loop.Succs = {1, 2};
+    Exit.Id = 2;
+    Exit.StartAddr = 2;
+    Exit.Preds = {1};
+    auto &P = F.Params.emplace_back();
+    P.Kind = MedVar::Param;
+    P.Id = 0;
+    P.TheArch = Arch::X64;
+    P.RegOff = TRI.IntParamRegs[0];
+    P.Size = Word;
+    int Next = 1;
+    auto Var = [&](uint16_t Size) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Arch::X64;
+      V.Size = Size;
+      V.Id = Next++;
+      return V;
+    };
+    const auto Emit = [&](MedBlock &Block, NdOp Code, MedVar Result,
+                          std::initializer_list<MedVar> Inputs) {
+      auto &Op = Block.Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Output = Result;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      return Op.Output;
+    };
+    const auto Foreign = Var(Word);
+    const auto End =
+        Emit(Entry, NdOp::INT_ADD, Var(Word), {P, MedVar::makeConst(32, Word)});
+    const auto Start = Emit(Entry, NdOp::COPY, Var(Word), {P});
+    auto &Join = Loop.Phis.emplace_back();
+    auto Cursor = Join.Output = Var(Word);
+    const auto Chunk = Emit(Loop, NdOp::LOAD, Var(16), {Cursor});
+    for (unsigned I = 0; I < Chunk.Size; ++I) {
+      if (Shape == Case::PartialVector && I == 0)
+        continue;
+      const auto Byte =
+          Emit(Loop, NdOp::SUBBYTES, Var(1), {Chunk, MedVar::makeConst(I, 1)});
+      Emit(Loop, NdOp::INT_ZEXT, Var(4), {Byte});
+    }
+    const auto Last = Emit(Loop, NdOp::LOAD, Var(1), {Cursor});
+    const auto Wide = Emit(Loop, NdOp::INT_ZEXT, Var(4), {Last});
+    auto Advance = Emit(Loop, NdOp::INT_ADD, Var(Word),
+                        {Cursor, MedVar::makeConst(16, Word)});
+    if (Shape == Case::NarrowIncoming)
+      Advance.Size = 4;
+    Join.Args.emplace_back(0, Start);
+    Join.Args.emplace_back(Shape == Case::DuplicateIncoming ? 0 : 1,
+                           Shape == Case::OtherBase ? Foreign
+                           : Shape == Case::UnknownIncoming
+                               ? MedVar::makeConst(0, Word)
+                               : Advance);
+    auto &Low = Exit.Phis.emplace_back();
+    Low.Output = Var(4);
+    Low.Args.emplace_back(1, Wide);
+    auto &Unobserved = Exit.Phis.emplace_back();
+    Unobserved.Output = Var(4);
+    auto Shadow = Var(4);
+    Shadow.Kind = MedVar::Reg;
+    Shadow.RegOff = TRI.IntParamRegs[1];
+    Emit(Loop, NdOp::SUBBYTES, Shadow, {Advance, MedVar::makeConst(0, 1)});
+    Unobserved.Args.emplace_back(1, Shadow);
+    const auto Test =
+        Emit(Loop, NdOp::INT_NOTEQUAL, Var(1),
+             {Advance, Shape == Case::ForeignEnd ? Foreign : End});
+    Emit(Loop, NdOp::COND_BR, {}, {MedVar::makeConst(1, Word), Test});
+    if (Shape == Case::TruncatedWord)
+      Emit(Exit, NdOp::RETURN, {}, {Chunk});
+    else if (Shape == Case::ZeroTest)
+      Emit(Exit, NdOp::RETURN, {},
+           {Emit(Exit, NdOp::INT_NOTEQUAL, Var(1),
+                 {P, MedVar::makeConst(0, Word)})});
+    else
+      Emit(Exit, NdOp::RETURN, {},
+           {Shape == Case::UsedLowBits ? Unobserved.Output : Test});
+    refreshInferredMedParameters(F, Arch::X64);
+    ASSERT_EQ(F.TypedParams.size(), 1u);
+    const auto &Type = F.TypedParams[0].Type;
+    ASSERT_TRUE(Type);
+    const bool BytePointer = Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+                             Type->Pointee->Size == 1 &&
+                             !Type->Pointee->IsSigned;
+    EXPECT_EQ(BytePointer, Shape == Case::Loop || Shape == Case::ZeroTest);
+  }
+}
