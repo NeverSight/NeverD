@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,8 @@ def native_command(binary):
             chain = str(Path(tmp).resolve() / "fixture.keychain-db")
             saved = subprocess.check_output(
                 ["security", "default-keychain", "-d", "user"], text=True).strip().strip('"')
+            search = shlex.split(subprocess.check_output(
+                ["security", "list-keychains", "-d", "user"], text=True))
             password = secrets.token_hex(24)
 
             def security(*args):
@@ -58,10 +61,14 @@ def native_command(binary):
 
             security("create-keychain", "-p", password, chain)
             try:
+                # Missing-key lookups must not search a locked login
+                # keychain, even when the temporary default is unlocked.
+                security("list-keychains", "-d", "user", "-s", chain)
                 security("default-keychain", "-d", "user", "-s", chain)
                 security("unlock-keychain", "-p", password, chain)
                 yield [binary], os.environ
             finally:
+                security("list-keychains", "-d", "user", "-s", *search)
                 security("default-keychain", "-d", "user", "-s", saved)
                 security("delete-keychain", chain)
         else:
@@ -95,7 +102,7 @@ def exchange(root, system, stage):
     with native_command(binary) as (cmd, env):
         if stage == "export":
             source = root / "source"
-            subprocess.run([*cmd, "recoverRotateAndTransfer"], check=True,
+            subprocess.run([*cmd, "recoverRotateAndTransfer", "-v2"], check=True, timeout=90,
                            env=dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
             # Stage only the encrypted directory, never the profile, DPAPI
             # blobs, unwrapped recovery file or transport private key.
@@ -117,7 +124,8 @@ def exchange(root, system, stage):
                     subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
                                     *OAEP, "-in", folder / f"{system}.sealed",
                                     "-out", key], check=True)
-                    subprocess.run([*cmd, "importPeer"], check=True, cwd=folder, env=env)
+                    subprocess.run([*cmd, "importPeer", "-v2"], check=True, timeout=90,
+                                   cwd=folder, env=env)
                 finally:
                     key.unlink(missing_ok=True)
                 print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",

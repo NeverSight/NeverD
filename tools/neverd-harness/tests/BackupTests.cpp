@@ -11,8 +11,12 @@
 #include <QDirListing>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 #include <functional>
+#if defined(Q_OS_MACOS) && defined(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+#include <Security/Security.h>
+#endif
 
 using namespace neverd::harness;
 
@@ -66,6 +70,24 @@ private slots:
     // Never use a developer's login keychain in the ordinary test build.
     QVERIFY(qgetenv("RUNNER_ENVIRONMENT") == "github-hosted");
     QVERIFY(qgetenv("GITHUB_ACTIONS") == "true");
+#ifdef Q_OS_MACOS
+    // Fail on a permission prompt instead of blocking a headless runner.
+    // This applies to the test process only, never to Harness itself.
+    QCOMPARE(SecKeychainSetUserInteractionAllowed(false), errSecSuccess);
+#endif
+#ifndef Q_OS_WIN
+    // Open the disposable credential service before redirecting the agent
+    // profiles. Report its own error, not a generic migration failure.
+    const auto id =
+        "backup:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString error;
+    QByteArray value;
+    QVERIFY2(keyring::store(id, "fixture", error), qPrintable(error));
+    const bool found = keyring::read(id, value, error);
+    QVERIFY(keyring::remove(id));
+    QVERIFY2(found, qPrintable(error));
+    QCOMPARE(value, "fixture");
+#endif
   }
 #endif
   void protectExistingAndFutureBackups() {
@@ -336,7 +358,7 @@ private slots:
     QVERIFY(!keyring::Keys.values().contains(offline.right(44)));
 #endif
     QCOMPARE(run({"rotate-backups", key}), "key-blocked");
-    QCOMPARE(readFile(key), offline);
+    QVERIFY(readFile(key) == offline);
     const auto originalPolicy = readFile(policy);
     loseKey();
     auto wrong = offline;
