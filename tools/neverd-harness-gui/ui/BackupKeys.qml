@@ -144,6 +144,7 @@ FormScrollView {
             model: keys.preview.rows || []
             delegate: Label {
                 required property var modelData
+                objectName: "backupImport-" + modelData.title
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap

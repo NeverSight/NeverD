@@ -1078,7 +1078,10 @@ bool issueBackupKey(const QString &home, const QString &path,
   const auto location = QFileInfo(path);
   const auto relative = QDir(home).relativeFilePath(path);
   if (!policy->Record.Exists || policy->Retiring || !policy->unchanged() ||
-      !validClientPath(path) || QDir::cleanPath(path) != path ||
+      !validClientPath(path) ||
+      // A pasted Windows path uses backslashes, unlike a file picker.
+      // Allow that spelling, but still reject redundant and dot segments.
+      QDir::cleanPath(path) != QDir::fromNativeSeparators(path) ||
       location.suffix().compare("ndkey", Qt::CaseInsensitive) != 0 ||
       location.exists() || location.isSymLink() ||
       (!QDir::isAbsolutePath(relative) &&

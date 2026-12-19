@@ -351,8 +351,15 @@ private slots:
     QCOMPARE(run({"encrypt-backups"}), "encrypted");
     const auto encrypted = records(folder);
     const auto history = edit("history", "codex");
-    QCOMPARE(run({"create-backup-key", folder + "/bad.ndkey"}), "key-blocked");
-    QCOMPARE(run({"create-backup-key", key}), "key-created");
+    QCOMPARE(run({"create-backup-key",
+                  QDir::toNativeSeparators(folder + "/bad.ndkey")}),
+             "key-blocked");
+    QCOMPARE(run({"create-backup-key",
+                  QDir::toNativeSeparators(first + "/../outside.ndkey")}),
+             "key-blocked");
+    QVERIFY(!QFileInfo::exists(root + "/outside.ndkey"));
+    QCOMPARE(run({"create-backup-key", QDir::toNativeSeparators(key)}),
+             "key-created");
     const auto offline = readFile(key);
     QVERIFY(offline.startsWith("NDK1:"));
     QVERIFY(!readFile(policy).contains(offline.right(44)));
@@ -386,7 +393,8 @@ private slots:
     QCOMPARE(records(folder), encrypted);
     BackupCipher previousKey;
     QVERIFY(openCurrent(previousKey));
-    QCOMPARE(run({"rotate-backups", next}), "rotated");
+    QCOMPARE(run({"rotate-backups", QDir::toNativeSeparators(next)}),
+             "rotated");
     BackupCipher retired;
     QVERIFY(!retired.unlock(arguments.last(), previousKey.id(),
                             previousKey.account()));

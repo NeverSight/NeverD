@@ -40,10 +40,29 @@ QMap<QString, QByteArray> snapshots(const QString &store) {
 class BackupGuiTests : public QObject {
   Q_OBJECT
 public:
-  explicit BackupGuiTests(QQuickWindow *window) : Window(window) {}
+  explicit BackupGuiTests(const QString &test) : Test(test) {
+    qApp->installEventFilter(this);
+  }
 
 private:
-  QQuickWindow *Window;
+  const QString Test;
+  QQuickWindow *Window = nullptr;
+
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if (event->type() == QEvent::Expose &&
+        object->objectName() == "harnessWindow") {
+      qApp->removeEventFilter(this);
+      Window = qobject_cast<QQuickWindow *>(object);
+      QTimer::singleShot(0, Window, [this] {
+        const auto status =
+            QTest::qExec(this, QStringList{"neverd-harness-gui", Test, "-v2",
+                                           "-o", "result.txt,txt"});
+        QCoreApplication::exit(status);
+      });
+    }
+    return false;
+  }
+
   const QString Root = QDir::currentPath();
   const QString Home = Root + "/Harness home";
   const QString Store = Home + "/client-backups";
@@ -105,9 +124,10 @@ private:
     // Commit a path as input, including spaces and non-ASCII characters.
     // No system clipboard, file dialog history, or binding replacement.
     QInputMethodEvent input;
-    input.setCommitString(path);
+    const auto typed = QDir::toNativeSeparators(path);
+    input.setCommitString(typed);
     QCoreApplication::sendEvent(Window->activeFocusItem(), &input);
-    QCOMPARE(field->property("text").toString(), path);
+    QCOMPARE(field->property("text").toString(), typed);
   }
 
   void confirm(const QString &expected) {
@@ -123,6 +143,19 @@ private:
     if (expected == "import-preview") {
       QCOMPARE(reply.value("available").toInt(), 2);
       QCOMPARE(reply.value("rows").toList().size(), 3);
+      for (const auto &row : reply.value("rows").toList()) {
+        const auto title = row.toMap().value("title").toString();
+        auto *label = control("backupImport-" + title);
+        const auto detail =
+            title == "Claude Code"
+                ? QCoreApplication::translate(
+                      "BackupKeys",
+                      "Skipped: local history or unavailable profile")
+                : QCoreApplication::translate("BackupKeys",
+                                              "Versions to import: %1")
+                      .arg(2);
+        QVERIFY(label->property("text").toString().endsWith(detail));
+      }
       QVERIFY(control("confirmEncryption")->isEnabled());
     } else {
       QVERIFY(
@@ -186,7 +219,18 @@ private:
 private slots:
   void initTestCase() {
     QVERIFY(QCoreApplication::arguments().contains("--data-dir=" + Home));
+    if (Test != "automaticBackup") {
+#ifdef Q_OS_MACOS
+      QCOMPARE(QGuiApplication::platformName(), "cocoa");
+#elif defined(Q_OS_WIN)
+      QCOMPARE(QGuiApplication::platformName(), "windows");
+#else
+      QCOMPARE(QGuiApplication::platformName(), "xcb");
+#endif
+    }
     QVERIFY(QTest::qWaitForWindowExposed(Window));
+    Window->requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(Window));
     QVERIFY(!Window->grabWindow().isNull());
     click("externalClients");
     auto *dialog = Window->findChild<QObject *>("toolCenter");
@@ -306,8 +350,23 @@ private slots:
           !control("batchDiff-" + id)->property("text").toString().isEmpty());
     QCOMPARE(readFile(Codex), "# local-only\n");
     QVERIFY(!QFileInfo::exists(Omp));
+    // An edit after review invalidates only this row. The other client
+    // must still restore, and a second review must preserve the new edit.
+    QFile file(Codex);
+    QVERIFY(file.open(QIODevice::Append));
+    const QByteArray later("# edited after preview\n");
+    QCOMPARE(file.write(later), later.size());
+    file.close();
+    const auto edited = readFile(Codex);
     click("confirmBackupBatch");
     QVERIFY(control("backupBatchNotice"));
+    QCOMPARE(readFile(Codex), edited);
+    QVERIFY(readFile(Omp).contains(Home.toUtf8()));
+    click("selectBackup-codex");
+    click("previewRestore");
+    QVERIFY(control("batchDiff-codex"));
+    click("confirmBackupBatch");
+    QVERIFY(readFile(Codex).startsWith(edited));
     click("toolCenterBack");
     for (const auto &suffix : QStringList{"Codex", "omp"})
       QVERIFY(control("disconnect" + suffix)->isEnabled());
@@ -332,27 +391,7 @@ public:
         (qgetenv("RUNNER_ENVIRONMENT") != "github-hosted" ||
          qgetenv("GITHUB_ACTIONS") != "true"))
       return nullptr;
-    Test = test;
-    qApp->installEventFilter(this);
-    return new QObject;
-  }
-
-private:
-  QString Test;
-  bool eventFilter(QObject *object, QEvent *event) override {
-    if (event->type() == QEvent::Expose &&
-        object->objectName() == "harnessWindow") {
-      qApp->removeEventFilter(this);
-      auto *window = qobject_cast<QQuickWindow *>(object);
-      QTimer::singleShot(0, window, [this, window] {
-        BackupGuiTests fixture(window);
-        const auto status =
-            QTest::qExec(&fixture, QStringList{"neverd-harness-gui", Test,
-                                               "-v2", "-o", "result.txt,txt"});
-        QCoreApplication::exit(status);
-      });
-    }
-    return false;
+    return new BackupGuiTests(test);
   }
 };
 
