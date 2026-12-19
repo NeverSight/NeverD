@@ -623,7 +623,7 @@ TEST(X86RepState, PipelinePreservesAllFamiliesAcrossModesAndFormats) {
 TEST(X86RepState, MixedNativeFeaturesRetainComparisonFlagSupport) {
   HighFunc F;
   for (auto Id : {Intrinsic::X86RepCmpsState, Intrinsic::X86Encls,
-                  Intrinsic::X86AMXState}) {
+                  Intrinsic::X86AMXState, Intrinsic::Xgetbv}) {
     HighStmt Statement;
     Statement.Kind = StmtKind::Call;
     Statement.CallExpr = HighExpr::makeCall("instruction", 0, {});
@@ -636,8 +636,8 @@ TEST(X86RepState, MixedNativeFeaturesRetainComparisonFlagSupport) {
     F.Body.push_back(Statement);
   }
   const auto Text = x86NativeFunctionPreamble(F, Arch::X64);
-  for (const char *Features :
-       {"amx-tile,sgx,sahf", "amx-tile,sahf", "sgx,sahf", "sahf"})
+  for (const char *Features : {"xsave,amx-tile,sgx,sahf", "xsave,amx-tile,sahf",
+                               "xsave,sgx,sahf", "xsave,sahf"})
     EXPECT_NE(Text.find(std::string("target(\"") + Features + "\")"),
               std::string::npos)
         << Text;

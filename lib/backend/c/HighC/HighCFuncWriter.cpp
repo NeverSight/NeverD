@@ -174,67 +174,6 @@ bool carriesWindowsLanguageSemantics(const ExceptionFunction &EH) {
   return false;
 }
 
-struct X86CIntrinsicFeatures {
-  unsigned GfniWidth = 0;
-  bool HasVdbpsadbw = false;
-  bool NeedsVdbpsadbwVL = false;
-  /// The features X86IntrinsicTargetFeatures.def names.
-  std::set<std::string> Named;
-};
-
-X86CIntrinsicFeatures collectX86CIntrinsicFeatures(const HighFunc &Func) {
-  X86CIntrinsicFeatures Features;
-  HighExprSet Seen;
-  std::function<void(const HighExpr &)> Visit = [&](const HighExpr &Expr) {
-    if (!Seen.insert(&Expr).second)
-      return;
-    using I = Intrinsic;
-    if (Expr.IntrinsicId == I::Gf2p8MulB ||
-        Expr.IntrinsicId == I::Gf2p8AffineQb ||
-        Expr.IntrinsicId == I::Gf2p8AffineInvQb) {
-      if (Expr.Type)
-        Features.GfniWidth =
-            std::max<unsigned>(Features.GfniWidth, Expr.Type->Size);
-    } else if (Expr.IntrinsicId == I::Vdbpsadbw) {
-      Features.HasVdbpsadbw = true;
-      if (Expr.Type && Expr.Type->Size != 64)
-        Features.NeedsVdbpsadbwVL = true;
-    }
-    switch (Expr.IntrinsicId) {
-#define NEVERD_X86_TARGET_FEATURE(Intrinsic, Feature)                          \
-  case I::Intrinsic:                                                           \
-    Features.Named.insert(Feature);                                            \
-    break;
-#include "neverd/backend/c/render/X86/X86IntrinsicTargetFeatures.def"
-    default:
-      break;
-    }
-    // A VEX.256 or EVEX.512 form of an SSE operation takes the features its
-    // own intrinsic's header declares it with (pshufb's _mm256_shuffle_epi8
-    // AVX2's), which GFNI's and vdbpsadbw's above choose by width already.
-    if (Expr.IntrinsicId != I::Gf2p8MulB &&
-        Expr.IntrinsicId != I::Gf2p8AffineQb &&
-        Expr.IntrinsicId != I::Gf2p8AffineInvQb &&
-        Expr.IntrinsicId != I::Vdbpsadbw && Expr.Type &&
-        Expr.Type->Kind == NdTypeKind::Int)
-      if (const auto Widened =
-              x86WidenedIntrinsic(Expr.IntrinsicId, Expr.Type->Size))
-        for (llvm::StringRef Feature :
-             llvm::split(llvm::StringRef(Widened->Features), ','))
-          Features.Named.insert(Feature.str());
-    for (const ExprPtr &Operand : Expr.Operands)
-      if (Operand)
-        Visit(*Operand);
-  };
-  walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    forEachExpr(Stmt, [&](const ExprPtr &Expr) {
-      if (Expr)
-        Visit(*Expr);
-    });
-  });
-  return Features;
-}
-
 /// The target features the Arm C intrinsics \p Func calls need
 /// (ARMIntrinsicTargetFeatures.def), comma separated.
 std::string armCIntrinsicTargetFeatures(const HighFunc &Func) {
@@ -265,32 +204,6 @@ std::string armCIntrinsicTargetFeatures(const HighFunc &Func) {
   std::string Result;
   for (const std::string &Feature : Features)
     Result += (Result.empty() ? "" : ",") + Feature;
-  return Result;
-}
-
-std::string x86CIntrinsicTargetFeatures(const HighFunc &Func) {
-  const X86CIntrinsicFeatures Required = collectX86CIntrinsicFeatures(Func);
-  std::vector<std::string> Features;
-  if (Required.GfniWidth == 32)
-    Features.emplace_back("avx");
-  else if (Required.GfniWidth == 64)
-    Features.emplace_back("avx512f");
-  if (Required.HasVdbpsadbw)
-    Features.emplace_back("avx512bw");
-  if (Required.NeedsVdbpsadbwVL)
-    Features.emplace_back("avx512vl");
-  if (Required.GfniWidth != 0)
-    Features.emplace_back("gfni");
-  for (const std::string &Feature : Required.Named)
-    if (!llvm::is_contained(Features, Feature))
-      Features.push_back(Feature);
-
-  std::string Result;
-  for (const std::string &Feature : Features) {
-    if (!Result.empty())
-      Result += ",";
-    Result += Feature;
-  }
   return Result;
 }
 
@@ -1848,8 +1761,6 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
         Opts.libcVariant(), Opts.TheArch, Opts.Format);
     return;
   }
-  if (EmitFunctionWrapper)
-    OS << x86NativeFunctionPreamble(Func, Opts.TheArch);
   if (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Func)) {
     writeAnalysisOnlyFunction(Func);
     return;
@@ -7491,6 +7402,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
 #endif
 )c";
     }
+    if (Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64)
+      OS << x86NativeFunctionPreamble(Func, Opts.TheArch);
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
@@ -7518,9 +7431,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       if (dispatchFrame(Func.Entry))
         c_stub::writeDispatchFramePreamble(OS);
     std::string TargetFeatures =
-        Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64
-            ? x86CIntrinsicTargetFeatures(Func)
-        : Opts.TheArch == Arch::ARM || Opts.TheArch == Arch::AArch64
+        Opts.TheArch == Arch::ARM || Opts.TheArch == Arch::AArch64
             ? armCIntrinsicTargetFeatures(Func)
             : std::string();
     if (NeedsAArch64ShadowStack &&

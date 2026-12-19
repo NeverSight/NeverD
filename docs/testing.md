@@ -1352,6 +1352,12 @@ original CPL3 fault/sigreturn comparisons in
 `X86SystemExtensionsSource.FaultsInputsAndFlagResultsMatchEveryRoute`.
 See [the recorded scope and limitations](evidence/x86-translation-controls-2026-11-08.json).
 
+`X86_64_Intrinsics.RepComparisonAndXgetbvShareOneTarget` in `NeverDLiftTests`
+checks that one x86-64 function retains both `sahf` and `xsave`. On x86-64
+Linux it compiles HighC into objects at `-O0` and `-O2` without global ISA
+flags. `X86RepState.MixedNativeFeaturesRetainComparisonFlagSupport` checks
+each conditional combination of native AMX and SGX with those requirements.
+
 `NeverDX86RepStateTests`, owned by `unittests/lift/x86/X86RepStateTests.cpp`,
 exports complete REP C/IR/object fixtures with `NEVERD_REP_EXPORT_DIR`.
 Run `scripts/verify_x86_rep_state.py --exports DIR --oracle

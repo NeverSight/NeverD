@@ -21,11 +21,14 @@
 #include "X86RepState.h"
 
 #include "neverd/backend/X86/X86InvpcidSource.h"
+#include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
@@ -55,6 +58,44 @@ std::string featureNames(const std::set<std::string> &Features) {
   }
   return Text;
 }
+/// Header intrinsics and native operations may occur in the same function.
+/// Collect their features before emitting any of the conditional attributes.
+void addHeaderFeatures(const HighExpr &Expr, std::set<std::string> &Required) {
+  using I = Intrinsic;
+  switch (Expr.IntrinsicId) {
+  case I::Gf2p8MulB:
+  case I::Gf2p8AffineQb:
+  case I::Gf2p8AffineInvQb:
+    if (Expr.Type && Expr.Type->Size) {
+      Required.insert("gfni");
+      if (Expr.Type->Size == 32)
+        Required.insert("avx");
+      else if (Expr.Type->Size == 64)
+        Required.insert("avx512f");
+    }
+    return;
+  case I::Vdbpsadbw:
+    Required.insert("avx512bw");
+    if (Expr.Type && Expr.Type->Size != 64)
+      Required.insert("avx512vl");
+    return;
+#define NEVERD_X86_TARGET_FEATURE(Intrinsic, Feature)                          \
+  case I::Intrinsic:                                                           \
+    Required.insert(Feature);                                                  \
+    break;
+#include "neverd/backend/c/render/X86/X86IntrinsicTargetFeatures.def"
+  default:
+    break;
+  }
+  // A widened SSE form also requires the features of the wider intrinsic.
+  if (Expr.Type && Expr.Type->Kind == NdTypeKind::Int)
+    if (const auto Wide =
+            x86WidenedIntrinsic(Expr.IntrinsicId, Expr.Type->Size))
+      for (llvm::StringRef Feature :
+           llvm::split(llvm::StringRef(Wide->Features), ','))
+        Required.insert(Feature.str());
+}
+
 /// The target feature the compiler's header declares a scalar intrinsic of
 /// intrinsics_x86_llvm_cnames.inc with: a function that calls it names the
 /// feature, since the header's definition is inlined into it.
@@ -173,9 +214,11 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
   bool Sgx = false, Rep = false, Compare = false, Bounded = false,
        BoundedEnclu = false, HasSite = false;
   std::set<std::string> Required;
+  HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E)
+    if (!E || !Seen.insert(E.get()).second)
       return;
+    addHeaderFeatures(*E, Required);
     HasSite |= E->IntrinsicId == Intrinsic::X86LinuxWarn ||
                E->IntrinsicId == Intrinsic::X86LinuxJumpLabel;
     Atomic |= isX86AtomicIntrinsic(E->IntrinsicId);

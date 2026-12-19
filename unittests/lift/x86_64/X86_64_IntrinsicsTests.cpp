@@ -377,6 +377,47 @@ TEST_F(X86_64_Intrinsics, Decompile_XgetbvUsesIntrinsic) {
       << content.substr(0, 3000);
 }
 
+TEST_F(X86_64_Intrinsics, RepComparisonAndXgetbvShareOneTarget) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "needs x86-64 ELF support";
+  const auto Assembly = tmpFile("features.S");
+  const auto Object = tmpFile("features.o");
+  std::ofstream(Assembly) << R"asm(
+    .text
+    .globl inspect_features
+    .type inspect_features, @function
+inspect_features:
+    movl $4, %ecx
+    repe cmpsb
+    xorl %ecx, %ecx
+    xgetbv
+    ret
+    .size inspect_features, .-inspect_features
+)asm";
+  const auto Built =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Assembly.string(), "-o", Object.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const auto Decompiled = decompileToHighC(Object);
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  const auto C = readDecompiledFile("decompiled_high.c");
+  EXPECT_NE(C.find("_xgetbv("), std::string::npos) << C;
+  EXPECT_NE(C.find("NEVERD_X86_REP("), std::string::npos) << C;
+  EXPECT_NE(C.find("target(\"xsave,sahf\")"), std::string::npos) << C;
+  EXPECT_EQ(C.find("target(\"sahf\")"), std::string::npos) << C;
+  EXPECT_EQ(C.find("target(\"xsave\")"), std::string::npos) << C;
+#if defined(__linux__) && defined(__x86_64__)
+  // Clang diagnoses a missing xsave feature only during code generation.
+  for (const auto *Level : {"-O0", "-O2"}) {
+    const auto Compiled =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=gnu11", Level, "-c", tmpFile("decompiled_high.c").string(),
+              "-o", tmpFile("compiled.o").string()});
+    EXPECT_TRUE(Compiled.ok()) << Compiled.err;
+  }
+#endif
+}
+
 // An ELF object's int3 is the GNU builtin: no header declares Microsoft's
 // __debugbreak there.
 TEST_F(X86_64_Intrinsics, Decompile_Int3UsesDebugTrapBuiltin) {
