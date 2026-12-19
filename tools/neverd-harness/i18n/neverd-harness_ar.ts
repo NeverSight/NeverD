@@ -2954,6 +2954,42 @@ Notes, scripts and reports appear here.</source>
         <source>Workbench linked. Use the chat panel to send a selection back.</source>
         <translation>رُبطت بيئة العمل. أعد إرسال التحديد من لوحة المحادثة.</translation>
     </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>أُوقفت الإضافة التلقائية للكائنات. اطلب الموافقة قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>تعذّر تأكيد اكتمال التسجيل الذي انقطع. افحص المشروع قبل المتابعة.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>تابع في مساحة عمل يمكنها عرض طلب الموافقة المعلّق.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>سجلّ الموافقة على الكائن في مساحة العمل مفقود أو غير مطابق. تحقّق من المحادثة والمشروع والنطاق الأصليين.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>لم يعد المشروع المستهدف مفتوحًا.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>تغيّر الملف الذي تمت الموافقة عليه. أعِد إرسال الطلب باستخدام المسار الحالي.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>تغيّر الكائن أو مصدره منذ طلب الموافقة.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>تغيّر الملف المطلوب.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>حالة الموافقة على الكائن غير معروفة.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3128,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>تعذّر استئناف الموافقة على هذا الكائن. تابع في مساحة العمل الأصلية باستخدام ملف تعريف النموذج الأصلي.</translation>
     </message>
 </context>
 <context>

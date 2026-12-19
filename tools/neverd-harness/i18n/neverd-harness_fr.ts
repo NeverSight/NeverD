@@ -2954,6 +2954,42 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Workbench linked. Use the chat panel to send a selection back.</source>
         <translation>Atelier lié. Renvoyez la sélection depuis le volet de discussion.</translation>
     </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>L’ajout automatique d’objets a été désactivé. Demandez une autorisation avant de réessayer.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Impossible de confirmer que l’enregistrement interrompu a abouti. Vérifiez le projet avant de continuer.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Continuez dans un espace de travail qui peut afficher la demande d’autorisation en attente.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>L’autorisation de l’objet est absente ou ne correspond pas à cet espace de travail. Vérifiez la conversation, le projet et le périmètre d’origine.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Le projet cible n’est plus ouvert.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Le fichier approuvé a changé. Renouvelez la demande avec le chemin actuel.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>L’objet ou sa source a changé depuis la demande d’autorisation.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Le fichier demandé a changé.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>État d’autorisation de l’objet inconnu.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3128,6 +3164,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>Le modèle n’a pas renvoyé de réponse textuelle.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Impossible de reprendre cette demande d’autorisation. Continuez avec l’espace de travail et le profil de modèle d’origine.</translation>
     </message>
 </context>
 <context>

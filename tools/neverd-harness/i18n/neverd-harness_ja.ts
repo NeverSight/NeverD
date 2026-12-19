@@ -2954,6 +2954,42 @@ Notes, scripts and reports appear here.</source>
         <source>Workbench linked. Use the chat panel to send a selection back.</source>
         <translation>ワークベンチと連携しました。チャットパネルから選択範囲を送り返せます。</translation>
     </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>オブジェクトの自動追加が無効になりました。承認をリクエストしてから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>中断された登録が完了したか確認できません。続行する前にプロジェクトを確認してください。</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>保留中の承認リクエストを表示できるワークスペースで続行してください。</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>ワークスペースのオブジェクト承認記録が見つからないか、一致しません。元の会話、プロジェクト、対象範囲を確認してください。</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>対象のプロジェクトはすでに閉じられています。</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>承認済みのファイルが変更されました。現在のパスで再度申請してください。</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>承認リクエストの送信後にオブジェクトまたはそのソースが変更されました。</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>リクエストしたファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>不明なオブジェクト承認状態です。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3128,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>モデルからテキストの応答がありませんでした。</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>このオブジェクトの承認を再開できません。元のワークスペースとモデルプロファイルで続行してください。</translation>
     </message>
 </context>
 <context>

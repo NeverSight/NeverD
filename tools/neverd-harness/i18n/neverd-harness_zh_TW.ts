@@ -2954,6 +2954,42 @@ Notes, scripts and reports appear here.</source>
         <source>Workbench linked. Use the chat panel to send a selection back.</source>
         <translation>已連結工作台，可從聊天面板傳回選取內容。</translation>
     </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>已停用自動新增物件。請先申請核准，再重試。</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>無法確認中斷的登錄是否完成。請先檢查專案，再繼續。</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>請在能顯示待核准請求的工作區中繼續。</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>工作區的物件核准記錄遺失或不符。請核對原始對話、專案和範圍。</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>目標專案已關閉。</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>已核准的檔案已變更。請以目前的路徑重新申請。</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>送出核准請求後，物件或其來源已變更。</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>要求的檔案已變更。</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>未知的物件核准狀態。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3128,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>模型未傳回文字回覆。</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>無法繼續此物件的核准程序。請使用原本的工作區和模型設定檔繼續。</translation>
     </message>
 </context>
 <context>

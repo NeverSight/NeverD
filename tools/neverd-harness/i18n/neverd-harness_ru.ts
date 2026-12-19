@@ -2954,6 +2954,42 @@ Notes, scripts and reports appear here.</source>
         <source>Workbench linked. Use the chat panel to send a selection back.</source>
         <translation>Рабочая среда подключена. Отправьте выделение обратно через панель чата.</translation>
     </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>Автоматическое добавление объектов отключено. Запросите разрешение перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Не удалось подтвердить завершение прерванной регистрации. Проверьте проект, прежде чем продолжить.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Продолжите в рабочей области, где можно отобразить ожидающий подтверждения запрос.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>Разрешение на добавление объекта в рабочей области отсутствует или не совпадает. Проверьте исходный диалог, проект и область действия.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Целевой проект уже закрыт.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Одобренный файл изменён. Отправьте запрос повторно с текущим путём.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>После запроса разрешения объект или его источник изменился.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Запрошенный файл изменён.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>Неизвестное состояние согласования объекта.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3128,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>Модель не вернула текстовый ответ.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Не удалось возобновить согласование этого объекта. Продолжите в исходной рабочей области с исходным профилем модели.</translation>
     </message>
 </context>
 <context>
