@@ -36,6 +36,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Add or fix an IR-reference entry (a LowIR or MedIR operation), example, translation or language; add an opcode to `NdOps.h`; change `neverd ir`, the IR-help API, the Explain-operation action or the IR reference window | [IR reference skill](.agents/skills/neverd-ir-reference/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
 | Change the Qt workbench | Match the surrounding view's theme and action names. See the [workbench layout](docs/gui.md#layout) and [keyboard shortcuts](docs/gui.md#keyboard). |
+| Change Harness, its workbench plugin, or ToolHub/MCP integration | [Harness and Workbench architecture](docs/harness-architecture.md). Keep the current default entry point pending comparative user trials. |
 | Change SDK/plugins or another subsystem | The matching guide in the [documentation index](docs/README.md) |
 | Prepare a PR, reuse external code, or update documentation | [Contributing](CONTRIBUTING.md) and [attribution](ATTRIBUTION.md) |
 | Prioritize or scope planned product work | [Roadmap](docs/roadmap.md); not required for ordinary fixes |
@@ -59,6 +60,15 @@ symbols with `rg -n`, then read the surrounding section.
 - Validate at the owning boundary; trust established internal guarantees.
   Avoid speculative defensive machinery and premature abstractions. Follow the
   [implementation principles](docs/development-principles.md) for detailed rules.
+- Keep `neverd-harness-gui` and `neverd-gui` independently usable even when
+  packaged together. `neverd-harness` is the standalone runtime that owns
+  investigation sessions, evidence and proposals. The optional workbench
+  plugin `neverd-harness-ui` is a client with its own chat, not the runtime.
+  Authorize ToolHub sources separately for Harness and the MCP gateway.
+  Never infer access to investigations, credentials or edits from tool access.
+  Verify evidence before navigation. Transfer a selection to a draft only
+  after confirmation. The workbench is the sole writer for approved live
+  edits. After a lost reply, check the receipt without replaying the write.
 - Preserve unrelated changes and diagnostic artifacts. Avoid unrelated
   formatting and submodule revision changes. Use a separate worktree when
   switching to the requested branch would disturb ongoing work.
