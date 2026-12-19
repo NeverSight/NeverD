@@ -7775,6 +7775,62 @@ TEST(X86LinuxKernelSource, I386ParavirtCalleeSaveKeepsOnlyCX) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ApicMethodKeepsTheRegisterAndValue) {
+  using llvm::support::endian::write32le;
+  for (bool Thunk : {false, true}) {
+    for (bool Match : {true, false}) {
+      SCOPED_TRACE(Thunk);
+      SCOPED_TRACE(Match);
+      // mov edx,value; mov eax,[apic]; mov ecx,[eax+8]; mov eax,reg
+      // A plain indirect call and a retpoline use the same member.
+      std::vector<uint8_t> Code{0xba, 37,   0,    0, 0,    0xa1, 0, 0, 0,
+                                0,    0x8b, 0x48, 8, 0xb8, 17,   0, 0, 0};
+      if (Thunk)
+        Code.insert(Code.end(), {0xe8, 2, 0, 0, 0});
+      else
+        Code.insert(Code.end(), {0xff, 0xd1});
+      Code.push_back(0xc3);
+      const auto Size = Code.size();
+      Code.push_back(0xc3);
+      if (Thunk)
+        Code.insert(Code.end(),
+                    {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x0c, 0x24, 0xc3});
+      auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 4);
+      I.Symbols.front().Size = Size;
+      write32le(I.Segments.front().Data.data() + 6, SiteData);
+      auto *Data = I.Segments.back().Data.data() + 0x100;
+      write32le(Data, SiteData + 4);
+      write32le(Data + 4,
+                Entry + Size); // EOI and write may share their initializer.
+      if (Match)
+        write32le(Data + 12, Entry + Size);
+      I.addSymbol("apic", SiteData, 4).Origin = NameOrigin::Stated;
+      I.addSymbol("apic_default", SiteData + 4, 12).Origin = NameOrigin::Stated;
+      I.addSymbol("native_apic_mem_write", Entry + Size, 1, true).Origin =
+          NameOrigin::Stated;
+      if (Thunk)
+        I.addSymbol("__x86_indirect_thunk_ecx", Entry + Size + 1, 10, true)
+            .Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+        const auto &CI = F.CallInfos.front();
+        const auto &Call = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+        EXPECT_EQ(Call.Opcode, NdOp::INDIR_CALL);
+        EXPECT_EQ(bool(CI.SourceCalleeType && CI.SourceCalleeType->RetType &&
+                       CI.SourceCalleeType->RetType->Kind == NdTypeKind::Void),
+                  Match)
+            << C.str();
+        if (Match) {
+          EXPECT_EQ(CI.Args.size(), 2u) << C.str();
+          EXPECT_EQ(Call.Output.Size, 0u);
+          EXPECT_FALSE(C.contains("no recovered semantics")) << C.str();
+          EXPECT_FALSE(C.contains("native_apic_mem_write(")) << C.str();
+        }
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, IcrReadRetainsBothLoadsAndHighResult) {
   using llvm::support::endian::write32le;
   for (bool Match : {true, false}) {

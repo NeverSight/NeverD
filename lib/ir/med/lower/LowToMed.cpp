@@ -2641,8 +2641,10 @@ MedFunc LowToMedConverter::convertFunction(
           (LinuxCalls->Callbacks ||
            (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL &&
             LinuxCalls->Direct.contains(Func.Entry)) ||
-           (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
-            Physical.Opcode == NdOp::CALL)) &&
+           (TheArch == Arch::X86 && !TailCall &&
+            ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
+             (Physical.Opcode == NdOp::INDIR_CALL &&
+              !LinuxCalls->ApicMethods.empty())))) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||
            (LinuxCalls->Callbacks && CachedTarget->ThroughSlot &&

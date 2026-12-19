@@ -1548,30 +1548,49 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
 // asm/apic.h: apic->icr_read() returns u64, not a single regparm word.
 // Derive the field from the linked initializer, not a configuration-specific
 // layout. The active table and callback remain two mutable loads.
-void indexIcrRead(const BinaryImage &Image, const Symbol &Root,
-                  const Symbol &Table, const Symbol &Read,
-                  X86LinuxCalls &Calls) {
+void indexApic(const BinaryImage &Image, const Symbol &Root,
+               const Symbol &Table, const Symbol *Read, X86LinuxCalls &Calls) {
   using llvm::support::endian::read32le;
   if (Root.Size != 4 || !Table.Size || Table.Size % 4 ||
       Table.Size > UINT32_MAX || !Image.isDataAddress(Root.Addr) ||
       !Image.isDataAddress(Table.Addr) || Image.hasBytePatchIn(Root.Addr, 4) ||
       Image.hasBytePatchIn(Table.Addr, Table.Size) ||
       Image.findSymbolAt(Root.Addr) != &Root ||
-      Image.findSymbolAt(Table.Addr) != &Table ||
-      !Calls.Pairs.contains(Read.Addr))
+      Image.findSymbolAt(Table.Addr) != &Table)
     return;
   const auto *Pointer = Image.readVA(Root.Addr, 4);
   const auto *Data = Image.readVA(Table.Addr, Table.Size);
   if (!Pointer || !Data || read32le(Pointer) != Table.Addr)
     return;
   std::optional<uint32_t> Offset;
-  for (uint32_t I = 0; I < Table.Size; I += 4)
-    if (read32le(Data + I) == Read.Addr) {
-      if (Offset)
-        return;
+  bool Duplicate = false;
+  for (uint32_t I = 0; I < Table.Size; I += 4) {
+    const auto Target = read32le(Data + I);
+    if (!Target || !Image.isCodeAddress(Target))
+      continue;
+    if (Read && Target == Read->Addr) {
+      Duplicate |= Offset.has_value();
       Offset = I;
+      continue;
     }
-  if (Offset) {
+    const auto *Method = Image.findSymbolAt(Target);
+    if (!Method || Method->Addr != Target || !Method->IsFunc ||
+        Method->Origin != NameOrigin::Stated || Method->IsBoundaryGuess ||
+        !Method->Size || !Image.isCodeRange(Target, Method->Size) ||
+        Image.functionHasBytePatch(Target))
+      continue;
+    // probe_32.c: eoi_write and write can point to the very same
+    // implementation. Each occurrence has the same two-word input.
+    if (Method->Name == "native_apic_mem_write" ||
+        Method->Name == "native_apic_icr_write")
+      Calls.ApicMethods.try_emplace(
+          I, registers({RAX, RDX}, std::nullopt, Volatile));
+    else if (Method->Name == "native_apic_mem_read")
+      Calls.ApicMethods.try_emplace(I, registers({RAX}, RAX, Volatile));
+  }
+  if (!Calls.ApicMethods.empty())
+    Calls.ApicPointer = Root.Addr;
+  if (Read && Offset && !Duplicate && Calls.Pairs.contains(Read->Addr)) {
     Calls.WideMember = X86LinuxCalls::Member{Root.Addr, Table.Addr, *Offset};
     Calls.WideSlots.try_emplace(Table.Addr + *Offset);
   }
@@ -1916,7 +1935,7 @@ void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
         auto Reg = x86LinuxRetpolineRegister(Image, Target.Offset);
         if (!Reg || *Reg == x86reg::RSP)
           continue;
-        Target = NdVar::reg(*Reg, 8);
+        Target = NdVar::reg(*Reg, Image.getPointerSize());
       } else if (Call.Opcode != NdOp::INDIR_CALL)
         continue;
       auto ABI = Calls.callback(Image, Low, Block, I, Target, Work);
@@ -1971,13 +1990,14 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)
         continue;
-      if (CI.IsIndirect && Image.Arch == Arch::X64 && !Op.Inputs[0].isConst()) {
+      if (CI.IsIndirect && !Op.Inputs[0].isConst() &&
+          (Image.Arch == Arch::X64 || CI.Args.size() == 2)) {
         // The argument signature deliberately carries no result evidence.
         // Recheck the original occurrence, not the renamed SSA target.
         if (!Slots)
           Slots = x86LinuxCalls(Image);
-        if (!Slots->Callbacks || Op.OriginSeq < 0 ||
-            CI.Args.size() + 1 != Op.NumInputs)
+        if ((!Slots->Callbacks && Slots->ApicMethods.empty()) ||
+            Op.OriginSeq < 0 || CI.Args.size() + 1 != Op.NumInputs)
           continue;
         if (!Callbacks) {
           Callbacks.emplace();
@@ -2764,6 +2784,20 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
     return std::nullopt;
   }
   if (Image.Arch == Arch::X86) {
+    // Follow the two mutable loads, not the contents of the table.
+    // Restrict the scan to the current block and a possible dispatch
+    // carrier; EAX supplies the register number, not the target.
+    if (!ApicMethods.empty() && Target.isReg() && Target.Offset != RAX) {
+      CallbackPath Path{Target, {}};
+      if (traceBlock(Image, *this, Func, Block, Index, Path, Work, true) &&
+          Path.Value.isConst() && Path.Value.Offset == ApicPointer &&
+          Path.Offsets.size() == 1) {
+        const auto It = ApicMethods.find(Path.Offsets.front());
+        if (It != ApicMethods.end() &&
+            (It->second.Result || Target.Offset != RDX))
+          return It->second;
+      }
+    }
     // vfs_llseek's only dispatch forwards its own arguments and loff_t
     // result. Require file->f_op->llseek and the same file in EAX.
     // Neither embedded offset is a stable property of the kernel build.
@@ -2937,8 +2971,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   }
   discardConflictingAliases(Image, *Calls, Selected);
   PV.publish(Image, *Calls);
-  if (Apic && Default && Read)
-    indexIcrRead(Image, *Apic, *Default, *Read, *Calls);
+  if (Apic && Default && !Image.IsRelocatable)
+    indexApic(Image, *Apic, *Default, Read, *Calls);
   return Calls;
 }
 

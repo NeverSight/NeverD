@@ -18969,10 +18969,12 @@ it has ordinary call clobbers. A helper name alone proves neither contract.
 For static preemption calls, only a verified save, call and restore
 sequence can keep register saves out of the caller's C parameter list.
 The trampoline still reads and writes those physical registers.
-The i386 APIC ICR callback
-uses the linked table initializer to prove its field and EDX:EAX result;
-both mutable pointer loads remain. Stack argument joins require every
-normal predecessor; an exact forward MOVS
+On i386 the linked APIC table initializer identifies each method's ABI.
+The ICR read has a unique slot and returns EDX:EAX. Memory reads take
+one register number. Writes take two words and return nothing, including
+when EOI and write share a native implementation. Require both mutable
+loads at the call site and keep them indirect, even through a retpoline.
+Stack argument joins require every normal predecessor; an exact forward MOVS
 copy supplies arguments from the completed outgoing area, not stale ECX.
 A call to a known non-returning kernel routine stays in the graph; its
 impossible fallthrough must not supply clobbered values to another path.
