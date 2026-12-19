@@ -205,6 +205,28 @@ TEST(BTFTypeImport, CallbackRequiresTheWholeTypedPointerPath) {
     }
 }
 
+TEST(BTFTypeImport, CallbackThroughNamedArgumentOfVariadicOwner) {
+  // show(ctx, fmt, ...) dispatches ctx->showfn(ctx, fmt, list).
+  // Only the owner is variadic. Its ellipsis is never a receiver.
+  const auto Data = section({
+      0,  0x02000000, 0,                    // 1 void *
+      0,  0x0d000003, 0, 0,  5, 0, 1, 0, 1, // 2 void(node *, void *, void *)
+      0,  0x02000000, 2,                    // 3 callback pointer
+      5,  0x04000001, 8, 10, 3, 0,          // 4 node
+      0,  0x02000000, 4,                    // 5 node *
+      0,  0x0d000003, 0, 0,  5, 0, 1, 0, 0, // 6 variadic owner
+      27, 0x0c000001, 6,                    // 7 code
+  });
+  auto Index = indexBTFIntegerCalls(Data, 8);
+  ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+  const auto CB = btfIntegerCallback(**Index, "code", 0, {0}, 6);
+  ASSERT_TRUE(CB);
+  EXPECT_EQ(CB->Widths.size(), 3u);
+  EXPECT_EQ(CB->ResultBytes, 0u);
+  EXPECT_FALSE(btfIntegerCallback(**Index, "code", 2, {0}, 6));
+  EXPECT_FALSE(btfGuardedSelfCallback(**Index, "code", 0, 0, 6));
+}
+
 TEST(BTFTypeImport, InlineRecordDoesNotRequireAnotherPointerLoad) {
   // The first parameter is in the first register regardless of a later
   // by-value aggregate. The aggregate itself cannot serve as a pointer.

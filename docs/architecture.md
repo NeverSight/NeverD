@@ -18895,6 +18895,15 @@ initial target.
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template
 can occupy address zero without supplying a format string.
+When the definition is selected too, object-name wrappers still access
+their first argument as a context. A variadic wrapper can dispatch a
+fixed-prototype callback through a named parameter, as when forwarding
+a prepared `va_list`. Neither the ellipsis nor a variadic callback proves
+such a dispatch. The register-save area does not add named parameters.
+After proving the frame, bind a missing named input only to its own
+full-width entry copy. In a linked amd64 kernel, a sparse callback
+that reads the sixth integer argument still needs the five preceding
+positions in C, even if the body leaves some of them unread.
 
 Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses

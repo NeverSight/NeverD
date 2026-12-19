@@ -3594,12 +3594,13 @@ static std::vector<uint8_t> sequenceLogger(bool Escape) {
 
 static void checkSequenceLogger(
     std::vector<uint8_t> Code,
-    llvm::function_ref<void(const MedFunc &, llvm::StringRef)> Check) {
+    llvm::function_ref<void(const MedFunc &, llvm::StringRef)> Check,
+    const char *Name = "seq_printf") {
   const size_t Wrapper = Code.size();
   Code.insert(Code.end(), {0x8b, 2, 0x03, 6, 0x03, 7, 0xc3});
   auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
   I.Symbols.front().Origin = NameOrigin::Stated;
-  I.Symbols.front().Name = "seq_printf";
+  I.Symbols.front().Name = Name;
   I.Symbols.front().Size = Wrapper;
   I.Symbols.push_back(Symbol::makeFunc(Entry + Wrapper, 7));
   I.Symbols.back().Name = "seq_vprintf";
@@ -3607,6 +3608,22 @@ static void checkSequenceLogger(
   markLinkedKernel(I);
   readX86LinuxPatchSites(I);
   checkKernelProjection(I, Check);
+}
+
+TEST(X86LinuxKernelSource, OptionalNameFormatStillUsesAContextVaList) {
+  // The kobject is a normal context parameter even though fmt can be
+  // absent. A selected definition must not turn its spills into formals.
+  for (bool Escape : {false, true})
+    checkSequenceLogger(
+        sequenceLogger(Escape),
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_EQ(F.NativeIntegerVaList, !Escape) << C.str();
+          if (!Escape) {
+            EXPECT_EQ(F.Params.size(), 2u);
+            EXPECT_TRUE(C.contains("__builtin_va_start(")) << C.str();
+          }
+        },
+        "kobject_set_name");
 }
 
 TEST(X86LinuxKernelSource, VaListClockAllocationKeepsTheListUpdate) {
@@ -10658,6 +10675,35 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
     else
       EXPECT_FALSE(Depth);
   }
+}
+
+TEST(X86LinuxKernelSource, SparseKernelArgumentsKeepTheirRegisterPositions) {
+  // Only RSI and R9 are used. They are the second and sixth arguments,
+  // not the first and second, even when the entire body is one log call.
+  auto I = linkedSiteImage(Arch::X64,
+                           {0x0f, 0xb6, 0x56, 7, // movzx edx, byte [rsi+7]
+                            0x4c, 0x89, 0xcf,    // mov rdi,r9
+                            0xbe, 0, 0, 0, 0,    // mov esi,format
+                            0xe8, 1, 0, 0, 0, 0xc3, 0xc3},
+                           ".rodata", 3);
+  llvm::support::endian::write32le(I.Segments.front().Data.data() + 8,
+                                   SiteTable);
+  I.Segments.back().Flags = SegmentFlags::Readable;
+  for (auto &Sec : I.Sections)
+    if (Sec.Name == ".rodata")
+      Sec.Flags = SegmentFlags::Readable;
+  I.Segments.back().Data[0] = '%';
+  I.Segments.back().Data[1] = 'u';
+  I.Symbols.front().Size = 18;
+  I.addSymbol("btf_show", Entry + 18, 1, true).Origin = NameOrigin::Stated;
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    EXPECT_EQ(F.Params.size(), 6u);
+    const auto Call = C.rsplit("btf_show(").second.split(';').first;
+    EXPECT_TRUE(Call.contains("arg5")) << C.str();
+    EXPECT_TRUE(Call.contains("\"%u\"")) << C.str();
+    EXPECT_FALSE(Call.contains("__builtin_trap")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, LinkedBTFBindsOnlyTheLoadedCallbackMember) {

@@ -472,10 +472,14 @@ public:
     const Entry *Owner = prototype(Functions.lookup(Caller));
     // Only the prefix through the root selects its register. An aggregate
     // after it cannot shift that register; an implicit result pointer can.
+    // A variadic owner may dispatch via a named parameter (e.g. a logger
+    // forwarding a va_list). Never treat the ellipsis as a parameter, or
+    // use a variadic owner as a matching peer or guard prototype.
     if (!Owner || Owner->Flag || Parameter >= Owner->Count ||
         Parameter >= RegisterCount ||
         (Owner->Value && !scalarBytes(Owner->Value, PointerBytes)) ||
-        !Owner->word((Owner->Count - 1) * BTFParamSize + 4))
+        (From != Source::Owner &&
+         !Owner->word((Owner->Count - 1) * BTFParamSize + 4)))
       return std::nullopt;
     for (unsigned I = 0; I < Parameter; ++I)
       if (!scalarBytes(Owner->word(I * BTFParamSize + 4), PointerBytes,
