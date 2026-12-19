@@ -3076,27 +3076,49 @@ rejection, key loss, rotation and cross-device restore with different
 commands and profiles. The keyring double also injects a rotation failure
 to test resumption. No personal credentials are required.
 
-**Native credential qualification.** Run
+**Tool Center GUI test.** With a shared Qt kit and `BUILD_TESTING=ON`, run
+the following from the repository root (replace `build-gui` with an existing
+Release build of `tools/neverd-harness-gui`):
+
+```sh
+python3 scripts/build.py build-gui --target NeverDHarnessBackupGuiTests --parallel 4
+ctest --test-dir build-gui -C Release -R '^NeverDHarness\.BackupGui$' --output-on-failure
+```
+
+This starts the built `neverd-harness-gui --show-tool-center` and its real
+`neverd-harness serve --stdio` child. A non-installed Qt Test plugin sends
+input to the rendered window. The ordinary offscreen test connects and
+disconnects temporary Codex, Claude Code and OMP profiles, cancels encryption
+and checks the diff, cancellation and confirmed restore. It does not request
+a system credential. The plugin is loaded only for the test launch.
+
+**Native GUI and credential qualification.** Run
 [`Harness native backup recovery`](../../.github/workflows/harness-native-backups.yml)
 with `gh workflow run harness-native-backups.yml --ref dev`. Run the whole
 workflow, not just one failed job: the three hosted runners create fresh
-transport identities for each attempt. The Release build sets
-`NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON` for the backup test only. It links
-the same credential backend as the CLI. Do not enable this on a personal
-machine. Normal CTest runs need no Keychain or Secret Service prompts.
+transport identities for each attempt. Use disposable runners, not a personal
+desktop. The Release build also sets `NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON`
+for the independent backend tests. The GUI always uses the production CLI.
 
-- macOS limits the search list to a temporary keychain and fails on an
-  interactive authorization prompt. Windows uses the hosted user's
-  DPAPI with blobs in the temporary profile. Linux starts a fresh GNOME
-  Keyring on a private session bus for each transfer. The fixture checks
-  key loss, re-enrollment, rotation, retirement of the previous credential
-  and rejection of a wrong recovery file before exchanging synthetic histories.
-- Each runner exports once and imports from the other two. All six routes
-  must pass. After import the fixture loses and recovers the **destination**
-  credential, checks that existing Claude Code history and settings are
-  intact, rejects a conflicting entry, then previews and restores Codex
-  and OMP with destination paths. These are configuration tests, not
-  interactive logins to the external clients.
+- The GUI uses native windows on macOS and Windows and X11 under Xvfb on
+  Linux. It submits file paths through the form, not native file pickers.
+  Each runner creates six versions, encrypts them, saves a recovery file,
+  checks that rotation refuses an existing filename and rotates to a new
+  file. The test checks both the completion notices and the actual files.
+- A restart uses a new temporary macOS Keychain or a new GNOME Keyring on
+  a private session bus. On Windows only the test profile’s DPAPI blob is
+  removed. The old recovery file must fail and the new one must restore
+  access before the GUI exports the encrypted histories.
+- Each runner imports both peer exports. For all six directions the GUI
+  checks the preview and cancellation, skips existing Claude Code history
+  and leaves live settings alone. After another restart without the native
+  credential, the source file must fail to unlock local history. The
+  destination recovery file restores access. Only a separate diff preview
+  and confirmation restore Codex and OMP using destination paths. A Codex
+  edit after preview must skip only that row; a fresh preview must retain
+  the edit. On Windows the form is tested with native backslashes.
+  The backend also checks conflicts and retirement of the old credential.
+  No external client login or model request is needed.
 - The workflow shares only ephemeral public keys, synthetic encrypted
   exports and a copy of the fixture key wrapped separately for each
   recipient. Private transport keys, raw `.ndkey` files and native

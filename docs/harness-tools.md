@@ -84,11 +84,13 @@ History lists the last 50 batches that changed a client, newest first. It record
 
 **Keys and transfer** is in Backup overview after encryption is enabled.
 
-- **Create recovery key** before losing access. Save a new `.ndkey` outside the Harness data directory and keep it private, separate from the backups. Anyone with both can read them. If you lose the system credential, use **Recover access** with this file and the intact protection marker. Without prior setup, a lost credential cannot be replaced to unlock the data.
+- **Create recovery key** before losing access. Save a new `.ndkey` outside the Harness data directory and keep it private, separate from the backups. Anyone with both can read them. If you lose the system credential, use **Recover access** with this file and the intact protection marker. Without prior setup, a lost credential cannot be replaced to unlock the data. On Windows you can type a local path such as `D:\Offline keys\recovery.ndkey` directly. Use a new filename and omit `..`.
 - **Rotate encryption key** re-encrypts protected histories and creates a new recovery file. If interrupted, keep the new file and choose **Resume rotation**. Older exports still require the key that matched them when exported.
 - **Export encrypted backups** creates a new `client-backups` folder for the current profiles. Transfer the complete folder and the key separately. Enable encryption on the new device, choose **Import from another device** and preview the import. Existing histories are skipped. Import re-encrypts versions locally without editing settings. To restore, preview and confirm separately: only the managed `neverd` entry changes, using local paths. Conflicts are skipped.
 
 **Moving between systems.** Harness uses macOS Keychain, Windows DPAPI or Linux Secret Service. On macOS, keep the account’s `HOME` unchanged when redirecting a client profile. On Linux, sign in to a desktop session with a running, unlocked Secret Service. On Windows, copying the `credentials` directory to another account does not move access. In either direction, use the encrypted export and its matching `.ndkey`, not the system credential. After import, create a recovery file for the destination if it does not have one. Keep the source copy until you have verified a restore.
+
+**Checking a restore in the GUI.** The source `.ndkey` opens the export, not the destination’s local history. To test without touching your own profiles, run `gh workflow run harness-native-backups.yml --ref dev`. The workflow drives `neverd-harness-gui` with temporary profiles on all three systems. It creates backups, rotates the key, restarts without the system credential and recovers access. For each of the six transfer directions it checks that import leaves settings alone, then previews and confirms a separate restore.
 
 ### Test connection
 
