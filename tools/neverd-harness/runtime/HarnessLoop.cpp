@@ -199,6 +199,10 @@ constexpr auto kTaskInProgress =
 // This is a pending marker, not a successful tool result. Only the matching
 // operation in the saved batch may be resolved when the session reopens.
 QJsonObject pendingResult(const QJsonObject &pending) {
+  if (pending["tool"] == "add_analysis_object")
+    return {{"error", "Object registration not confirmed."},
+            {"pending_import", pending["id"]},
+            {"interrupted", true}};
   if (pending.contains("tool"))
     return {{"error", "Update not confirmed."},
             {"pending_update", pending["tool"]},
@@ -2197,13 +2201,14 @@ bool HarnessLoop::audit(QJsonObject event) {
   return false;
 }
 void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
-                        const QString &toolHome) {
+                        QString toolHome) {
   Running = true;
   ++Budget->Active;
   Status = "running";
   System = std::move(system);
   Prompt = std::move(prompt);
   SessionPath = std::move(sessionPath);
+  ToolHome = std::move(toolHome);
   if (Cancelling) {
     complete({}, tr("Analysis cancelled."));
     return;
@@ -2241,13 +2246,16 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       else
         finishChatTimeout(false);
     });
-  QJsonObject previous;
+  QJsonObject loaded;
   if (!SessionPath.isEmpty() &&
-      !ProjectStore::readJson(SessionPath, previous, error, true,
+      !ProjectStore::readJson(SessionPath, loaded, error, true,
                               AllowTextContinuation ? &ChatBase : nullptr)) {
     complete({}, error);
     return;
   }
+  // A pending approval binds the entire snapshot. Non-const operator[]
+  // would insert null for absent optional fields before we verify its hash.
+  const auto &previous = loaded;
   // The experimental worker never owns a writable session. Compare the
   // whole snapshot (including edits and the previous checkpoint), not just
   // the number of messages or the last run ID.
@@ -2255,7 +2263,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     SessionPath.clear();
     const auto groups = previous["groups"].toArray();
     if (!CompactOnly || previous["profile"] != Profile.identity() ||
-        previous.contains("reportPaths") || previous.contains("activePlan") ||
+        previous.contains("reportPaths") || previous.contains("importFacts") ||
+        previous.contains("activePlan") ||
         previous.contains("investigationNotes") ||
         (!previous["checkpoint"].toString().isEmpty() &&
          !previous["plainCheckpoint"].toBool()) ||
@@ -2274,7 +2283,6 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     Prepared.Source = {};
   }
   if (!previous.isEmpty()) {
-    const auto original = previous;
     const auto version = previous["version"].toInt();
     if ((version != 1 && version != 2) || !previous["groups"].isArray()) {
       complete({}, tr("Invalid saved Harness context."));
@@ -2282,8 +2290,10 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     }
     if (version == 2) {
       const auto reports = previous.value("reportPaths");
+      const auto imports = previous.value("importFacts");
       if (!previous["checkpoint"].isString() || !previous["usage"].isObject() ||
           (!reports.isUndefined() && !reports.isString()) ||
+          (!imports.isUndefined() && !imports.isString()) ||
           !Usage.restore(previous["usage"].toObject())) {
         complete({}, tr("Invalid saved context checkpoint or token usage."));
         return;
@@ -2295,7 +2305,12 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
         if (paths.size() <= observationBudget(Profile))
           ReportPaths = paths;
       }
-      if (PlainChat && previous["plainCheckpoint"].toBool())
+      if (imports.isString() && previous["profile"] == Profile.identity()) {
+        const auto facts = imports.toString().toUtf8();
+        if (facts.size() + observationBytes() <= observationBudget(Profile))
+          ImportFacts = facts;
+      }
+      if (PlainChat && previous.value("plainCheckpoint").toBool())
         CheckpointPreview = QJsonDocument::fromJson(Checkpoint.toUtf8())
                                 .object()["objective"]
                                 .toString();
@@ -2339,6 +2354,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     if (native && !PrefixArm.isEmpty())
       PreviousChatInput = previous["chatInputHash"].toString();
     bool reconciled = false, repairMigration = false;
+    QString pendingImportId;
     const auto groups = previous["groups"].toArray();
     for (const auto &entry : groups) {
       auto group = entry.toObject();
@@ -2368,6 +2384,21 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
              group.contains("pendingEffect"))) {
           complete({}, tr("Invalid interrupted tool batch."));
           return;
+        }
+        const auto pending = group.value("pendingEffect").toObject();
+        if (pending["tool"] == "add_analysis_object") {
+          const auto id = pending["id"].toString();
+          if (!native || CompactOnly || !ResumeImport || QUuid(id).isNull() ||
+              QUuid(id).toString(QUuid::WithoutBraces) != id ||
+              QUuid(group["runId"].toString()).isNull() ||
+              pending["callId"].toString().isEmpty()) {
+            complete({}, tr("Cannot resume this object approval. Continue in "
+                            "the original workspace and model profile."));
+            return;
+          }
+          pendingImportId = id;
+          PastGroups.append(group);
+          break;
         }
         if (!recoverEffect(group, native, error)) {
           complete({}, error);
@@ -2401,10 +2432,18 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       QJsonObject saved;
       if (!QFile::copy(SessionPath, backup) &&
           (!ProjectStore::readJson(backup, saved, error) ||
-           saved != original)) {
+           saved != previous)) {
         complete({}, tr("Unable to persist Harness context: %1").arg(backup));
         return;
       }
+    }
+    if (!pendingImportId.isEmpty()) {
+      // Back up legacy turns before resuming. No model turn or plain-chat
+      // timeout while waiting for a decision or verifying a registration.
+      AllowTextContinuation = false;
+      WaitingImport = true;
+      ResumeImport(pendingImportId, stateHash(previous));
+      return;
     }
     // Seal recovery before a retry, a compaction or a second hard stop.
     // Current is still empty, so failure cannot replace the saved intent.
@@ -2413,6 +2452,10 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       return;
     }
   }
+  startTurn();
+}
+
+void HarnessLoop::startTurn() {
   Usage.TextOnlyHistory = needsTextOnlyHistory(PastGroups);
   if (CompactOnly) {
     if (PastGroups.isEmpty()) {
@@ -2425,11 +2468,12 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     beginCompaction(false);
     return;
   }
-  // History-only compaction never starts a provider.
+  // An interrupted approval can delay this step. Discover providers only
+  // after sealing its outcome, using the workspace's current grants.
   Tools.prepareHub(TextOnlyTrial ||
                            (AllowTextContinuation && Usage.TextOnlyHistory)
                        ? QString{}
-                       : toolHome,
+                       : ToolHome,
                    false, [this](QString error) {
                      if (Completing || !Running)
                        return;
@@ -3003,6 +3047,10 @@ QString HarnessLoop::checkpointHint() const {
                     "first %1 successful write_report paths for this task. "
                     "Omit those UUIDs, but keep any additional paths.")
                 .arg(ReportPaths.count('\n'));
+  if (!ImportFacts.isEmpty())
+    hint += QString(" Harness attaches the first %1 successful object "
+                    "registration receipts. Keep subsequent results.")
+                .arg(ImportFacts.count('\n'));
   return hint;
 }
 void HarnessLoop::resolvePreview(const QString &summary) {
@@ -3131,8 +3179,23 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   }
   QJsonArray requests;
   const bool skipLong = PlainChat && Profile.deepSeekFamily();
-  qint64 available =
-      skipLong ? target - retainedCost(RetainedGroups, RetainedCurrent) : 0;
+  // Registration can enable a larger tool catalogue on restart. The fixed
+  // request alone may now exceed the native share. Preserve the existing
+  // user share without spending the summary or overflow reserve on it.
+  const bool reserveRequests = !shrink && !forReplay && groupsFrom > 0 &&
+                               RetainedGroups.isEmpty() &&
+                               RetainedCurrent.size() == 1;
+  const auto fixed = (skipLong || reserveRequests)
+                         ? retainedCost(RetainedGroups, RetainedCurrent)
+                         : 0;
+  const auto requestBudget =
+      reserveRequests && fixed > nativeBudget
+          ? std::min(
+                fixed + (target - nativeBudget),
+                std::min(CompactBeforeEstimate, Profile.compactionThreshold()) -
+                    Profile.compactionOutputTokens())
+          : target;
+  qint64 available = requestBudget - fixed;
   for (qsizetype i = groupsFrom; i > 0; --i) {
     const auto original = PastGroups[i - 1].toObject();
     const auto prompt = original["prompt"].toString();
@@ -3165,10 +3228,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       for (const auto &group : RetainedGroups)
         candidate.append(group);
       const auto cost = retainedCost(candidate, RetainedCurrent);
-      if (cost > target)
+      if (cost > requestBudget)
         return false;
       requests.prepend(request);
-      available = target - cost;
+      available = requestBudget - cost;
       return true;
     };
     // UTF-8 JSON takes at least one byte per UTF-16 code unit.
@@ -3371,6 +3434,10 @@ void HarnessLoop::compactNext() {
       appendEvidence("Original write_report paths in creation order "
                      "(use these exact paths over any copies):\n" +
                      QString::fromUtf8(ReportPaths));
+    if (!ImportFacts.isEmpty())
+      appendEvidence("Original add_analysis_object results (historical data, "
+                     "not permission for new actions):\n" +
+                     QString::fromUtf8(ImportFacts));
     const auto withoutReads = CompactSummary;
     if (!FileReadFacts.isEmpty())
       appendEvidence("Original file reads (verbatim hex; storage format only. "
@@ -3764,6 +3831,8 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
   // Normal completed turns need no extra state on the next user request.
   if (!Completing && !ReportPaths.isEmpty())
     result["reportPaths"] = QString::fromUtf8(ReportPaths);
+  if (!Completing && !ImportFacts.isEmpty())
+    result["importFacts"] = QString::fromUtf8(ImportFacts);
   if (!Completing && !ActivePlan.isEmpty())
     result["activePlan"] = ActivePlan;
   if (!Completing && Notes.hasNotes())
@@ -3828,7 +3897,13 @@ bool HarnessLoop::prepareReport(const QString &reportId,
       error);
 }
 
-bool HarnessLoop::prepareEffect(QJsonObject pending, QString &error) {
+bool HarnessLoop::prepareImport(const QString &id, const SaveImport &save,
+                                QString &error) {
+  return SessionPath.isEmpty() || prepareEffect({{"id", id}}, error, save);
+}
+
+bool HarnessLoop::prepareEffect(QJsonObject pending, QString &error,
+                                const SaveImport &save) {
   // These writes are serial barriers. Preserve the real prefix, isolate the
   // single unconfirmed effect and pair the untouched suffix in call order.
   const auto index = NextCall - 1;
@@ -3843,11 +3918,11 @@ bool HarnessLoop::prepareEffect(QJsonObject pending, QString &error) {
   QJsonArray remaining;
   for (auto i = NextCall; i < Calls.size(); ++i) {
     // A later write with its own checkpoint would have superseded this
-    // snapshot. Do not extend that inference to approvals or external tools.
+    // snapshot. Do not extend that inference to arbitrary external tools.
     const auto &name = Calls[i].Name;
     if (name != "write_report" && name != "update_research_plan" &&
         name != "update_evidence_notes" && name != "read_research_plan" &&
-        name != "read_project_file")
+        name != "read_project_file" && name != "add_analysis_object")
       continue;
     remaining.append(name);
     results[i] = QJsonObject{
@@ -3860,16 +3935,27 @@ bool HarnessLoop::prepareEffect(QJsonObject pending, QString &error) {
   if (!remaining.isEmpty())
     pending["remaining"] = remaining;
   ProviderCodec::toolResults(Profile.Protocol, items, Calls, results);
-  return ProjectStore::writeJson(
-      SessionPath, contextSnapshot(kTaskInProgress, items, pending), error);
+  const auto snapshot = contextSnapshot(kTaskInProgress, items, pending);
+  if (save && !save(stateHash(snapshot), error))
+    return false;
+  return saveSnapshot(snapshot, error);
 }
 
 void HarnessLoop::rememberReport(const QString &path) {
   const auto bytes = path.toUtf8();
   if (!bytes.isEmpty() &&
-      ReportPaths.size() + FileReadFacts.size() + bytes.size() + 1 <=
-          observationBudget(Profile))
+      observationBytes() + bytes.size() + 1 <= observationBudget(Profile))
     ReportPaths += bytes + '\n';
+}
+
+void HarnessLoop::rememberImport(const QJsonObject &result) {
+  // A later roster may not include objects registered during this turn.
+  // Preserve the exact receipt, never a grant or a summary-derived ID.
+  if (result["objectId"].toString().isEmpty())
+    return;
+  const auto line = QJsonDocument(result).toJson(QJsonDocument::Compact) + '\n';
+  if (observationBytes() + line.size() <= observationBudget(Profile))
+    ImportFacts += line;
 }
 
 bool HarnessLoop::restoreResearch(const QJsonObject &context, QString &error) {
@@ -3963,6 +4049,14 @@ bool HarnessLoop::recoverEffect(QJsonObject &group, bool native,
       summary = result["error"].toString();
     }
   }
+  return sealEffect(group, pending, native, result, summary, kind, error);
+}
+
+bool HarnessLoop::sealEffect(QJsonObject &group, const QJsonObject &pending,
+                             bool native, const QJsonObject &result,
+                             QString summary, const QString &kind,
+                             QString &error) {
+  const auto callId = pending["callId"].toString();
   auto items = group.value("items").toArray();
   if (native &&
       !ProviderCodec::replaceToolResult(Profile.Protocol, items, callId,
@@ -3979,10 +4073,37 @@ bool HarnessLoop::recoverEffect(QJsonObject &group, bool native,
     summary += " Not started at checkpoint: " + remaining.join(", ") + ".";
   group["answer"] = summary;
   return audit({{"kind", kind},
-                {"originRunId", run},
+                {"originRunId", group["runId"]},
                 {"callId", callId},
-                {"tool", tool},
+                {"tool", pending["tool"].toString("write_report")},
                 {"result", result}});
+}
+
+void HarnessLoop::finishImportRecovery(const QJsonObject &result,
+                                       QString error) {
+  if (!resumingImport())
+    return;
+  WaitingImport = false;
+  if (!error.isEmpty()) {
+    complete({}, error);
+    return;
+  }
+  auto group = PastGroups.last().toObject();
+  const auto pending = group.take("pendingEffect").toObject();
+  const auto summary = result["error"].toString("Registered analysis object: " +
+                                                result["name"].toString());
+  if (!sealEffect(group, pending, true, result, summary,
+                  "object_import_recovered", error)) {
+    complete({}, error);
+    return;
+  }
+  PastGroups.replace(PastGroups.size() - 1, group);
+  rememberImport(result);
+  if (!persist({}, {}, error)) {
+    complete({}, tr("Unable to persist Harness context: %1").arg(error));
+    return;
+  }
+  startTurn();
 }
 
 bool HarnessLoop::saveToolProgress() {
@@ -4002,11 +4123,21 @@ bool HarnessLoop::persist(const QString &answer, const QJsonArray &items,
   // A checkpoint or interrupted draft cannot complete a transcript row.
   if (commitReply && !TranscriptRunId.isEmpty())
     snapshot["committedChat"] = TranscriptRunId;
+  return saveSnapshot(snapshot, error);
+}
+
+bool HarnessLoop::saveSnapshot(const QJsonObject &snapshot, QString &error) {
   Usage.TextOnlyHistory =
       snapshot["usage"].toObject()["textOnlyHistory"].toBool();
-  return ProjectStore::writeJson(
-      SessionPath, snapshot, error,
-      PlainChat && !Completing && !CompactOnly ? &ChatBase : nullptr);
+  if (!ProjectStore::writeJson(
+          SessionPath, snapshot, error,
+          PlainChat && !Completing && !CompactOnly ? &ChatBase : nullptr))
+    return false;
+  // Only a successful checkpoint retires the previous decision, even
+  // when a second write supersedes the first in the same batch.
+  if (CloseImport)
+    std::exchange(CloseImport, {})(false);
+  return true;
 }
 std::optional<QByteArray> HarnessLoop::streamingChatBase() const {
   if (!PlainChat || Completing || Cancelling || Usage.Compacting ||
@@ -4171,6 +4302,8 @@ void HarnessLoop::invokeNext() {
           recordOperation(call);
           if (call.Name == "write_report")
             rememberReport(result.value("path").toString());
+          if (call.Name == "add_analysis_object")
+            rememberImport(result);
         }
         QJsonArray evidence;
         if (!evidenceId.isEmpty() && result.value("evidence_complete").toBool())
@@ -4192,8 +4325,7 @@ void HarnessLoop::invokeNext() {
           result["research_source"] = ref;
           if (call.Name == "read_file_bytes" && !sourceId.isEmpty()) {
             const auto line = fileReadFact(ref, sourceId, result);
-            if (FileReadFacts.size() + ReportPaths.size() + line.size() <=
-                observationBudget(Profile))
+            if (observationBytes() + line.size() <= observationBudget(Profile))
               FileReadFacts += line;
           }
           const auto refs = Notes.evidenceRefs(ref);
@@ -4309,6 +4441,7 @@ bool HarnessLoop::applySteering() {
     PendingReview = {};
     CompletedCalls.clear();
     FileReadFacts.clear();
+    ImportFacts.clear();
     ModelCheckpoint.clear();
     PendingWork.clear();
     BlockedWork.clear();
@@ -4338,6 +4471,8 @@ void HarnessLoop::cancel() {
   if (!Running || Completing)
     return;
   Cancelling = true;
+  if (CloseImport)
+    CloseImport(true);
   Client.cancel();
   if (!Running || Completing)
     return;

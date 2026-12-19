@@ -128,7 +128,14 @@ int nativeFixture(QFile &input, QFile &output) {
     } else if (operation == "resolve")
       payload = {{"address", "0x1000"}, {"name", "Fixture"}, {"comment", ""}};
     else if (operation == "history") {
-      if (saved) {
+      if (saved && mode == "history_wait") {
+        QFile marker(path + ".verifying");
+        if (!marker.open(QIODevice::WriteOnly))
+          return 10;
+        continue; // Leave the post-save history request outstanding.
+      } else if (saved && mode == "history_invalid") {
+        payload = {{"available", false}};
+      } else if (saved) {
         result["status"] = "error";
         result["error"] = QJsonObject{{"message", "Injected receipt failure"}};
       } else

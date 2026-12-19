@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <optional>
 
 namespace neverd::harness {
@@ -73,8 +74,10 @@ public:
   static std::optional<Project> open(const QString &directory, QString &error);
   static bool save(const Project &project, QString &error);
   static FingerprintResult fingerprint(const QString &path);
-  static bool addObject(Project &project, const FingerprintResult &input,
-                        QString &error);
+  static bool
+  addObject(Project &project, const FingerprintResult &input, QString &error,
+            const std::function<bool(const AnalysisObject &, QString &)>
+                &beforeWrite = {});
   static bool relocateObject(Project &project, const QString &objectId,
                              const FingerprintResult &input, QString &error);
   /// Brings the shared files of the NeverD project beside \p from (what a

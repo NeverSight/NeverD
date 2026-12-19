@@ -6319,6 +6319,167 @@ private slots:
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
   }
+  void interruptedObjectApproval_data() {
+    QTest::addColumn<QString>("cut");
+    for (const auto *cut :
+         {"waiting", "approved", "denied", "cancelled", "registered", "changed",
+          "forged", "missing", "unconfirmed"})
+      QTest::newRow(cut) << QString::fromLatin1(cut);
+  }
+  void interruptedObjectApproval() {
+    QFETCH(QString, cut);
+    Server server;
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto root = directory.filePath("project");
+    const auto context = QDir(ProjectStore::stateDirectory(root))
+                             .filePath("router/context.json");
+    const auto config = QDir(home).filePath("config.json");
+    QString error, id, record;
+    QJsonObject snapshot, decision;
+    const bool committed = cut == "registered" || cut == "unconfirmed";
+    const bool blocked = cut == "changed" || cut == "forged" ||
+                         cut == "missing" || cut == "unconfirmed";
+    QFile file(QDir(root).filePath("manifest.txt"));
+    {
+      HarnessController controller(home);
+      controller.enableInteractiveObjectApprovals();
+      QVERIFY(controller.initialize(error));
+      QVERIFY(controller.createProject("Review", root));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write("original");
+      file.close();
+      ModelProfile profile;
+      profile.Model = "mock";
+      profile.BaseUrl = server.url();
+      QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
+                                             "", false, ""));
+      controller.setDraft("Register the manifest");
+      QVERIFY(controller.sendRequest(""));
+      QVERIFY(server.waitForRequest(0));
+      server.respond(0, response({toolCall("add_analysis_object", "import",
+                                           {{"path", "manifest.txt"},
+                                            {"reason", "Review manifest"}})}));
+      QTRY_COMPARE(controller.analysisObjectApprovals().size(), 1);
+      id =
+          controller.analysisObjectApprovals().first().toMap()["id"].toString();
+      record = QDir(home).filePath("object-approvals/" + id + ".json");
+      QVERIFY(ProjectStore::readJson(context, snapshot, error));
+      QVERIFY(ProjectStore::readJson(record, decision, error));
+      QCOMPARE(decision["phase"].toString(), "waiting");
+      if (cut != "waiting" && cut != "cancelled") {
+        if (committed)
+          connect(&controller, &HarnessController::notice, this, [&] {
+            QVERIFY(ProjectStore::readJson(record, decision, error));
+          });
+        QVERIFY(controller.resolveAnalysisObjectApproval(id, cut != "denied"));
+        if (committed)
+          QTRY_COMPARE(decision["phase"].toString(), "executing");
+        else {
+          QVERIFY(ProjectStore::readJson(record, decision, error));
+          QCOMPARE(decision["phase"].toString(),
+                   cut == "denied" ? "denied" : "approved");
+        }
+      }
+      controller.cancelRun();
+      QTRY_VERIFY(!controller.running());
+      QVERIFY(controller.flush(error));
+    }
+    // Restore the actual pre-receipt checkpoint, not a synthesized grant.
+    // The project, including any completed registration, stays on disk.
+    if (cut == "forged")
+      snapshot["checkpoint"] = "different conversation";
+    if (cut == "changed") {
+      QVERIFY(file.open(QIODevice::Append));
+      file.write("changed");
+      file.close();
+    }
+    if (cut == "unconfirmed") {
+      auto project = ProjectStore::open(root, error);
+      QVERIFY(project);
+      QCOMPARE(project->Objects.size(), 1);
+      project->Objects.clear();
+      QVERIFY(ProjectStore::save(*project, error));
+    }
+    if (cut == "waiting") {
+      QJsonObject settings;
+      QVERIFY(ProjectStore::readJson(config, settings, error));
+      settings["autoAddAnalysisObjects"] = true;
+      QVERIFY(ProjectStore::writeJson(config, settings, error));
+    }
+    QVERIFY(ProjectStore::writeJson(context, snapshot, error));
+    if (cut != "missing")
+      QVERIFY(ProjectStore::writeJson(record, decision, error));
+    else
+      QVERIFY(!QFileInfo::exists(record));
+
+    const auto sent = server.Requests.size();
+    HarnessController resumed(home);
+    resumed.enableInteractiveObjectApprovals();
+    QVERIFY(resumed.initialize(error));
+    QVERIFY(resumed.openProject(root));
+    resumed.setDraft("Continue");
+    QVERIFY(resumed.sendRequest(""));
+    if (cut == "waiting" || cut == "cancelled") {
+      QTRY_COMPARE(resumed.analysisObjectApprovals().size(), 1);
+      QCOMPARE(
+          resumed.analysisObjectApprovals().first().toMap()["id"].toString(),
+          id);
+      QCOMPARE(server.Requests.size(), sent);
+      QVERIFY(resumed.resolveAnalysisObjectApproval(id, true));
+      QVERIFY(!resumed.resolveAnalysisObjectApproval(id, true));
+      if (cut == "cancelled") {
+        resumed.cancelRun();
+        QTRY_VERIFY(!resumed.running());
+        QCOMPARE(server.Requests.size(), sent);
+        QVERIFY(ProjectStore::readJson(record, decision, error));
+        QCOMPARE(decision["phase"].toString(), "cancelled");
+        resumed.setDraft("Continue without registering");
+        QVERIFY(resumed.sendRequest(""));
+      }
+    }
+    if (blocked) {
+      QTRY_VERIFY(!resumed.running());
+      QCOMPARE(server.Requests.size(), sent);
+      QJsonObject unchanged;
+      QVERIFY(ProjectStore::readJson(context, unchanged, error));
+      QCOMPARE(unchanged, snapshot);
+    } else {
+      QVERIFY(server.waitForRequest(sent));
+      QJsonArray results;
+      for (const auto &item : server.Requests[sent]["input"].toArray()) {
+        const auto message = item.toObject();
+        if (message["type"] == "function_call_output" &&
+            message["call_id"] == "import")
+          results.append(
+              QJsonDocument::fromJson(message["output"].toString().toUtf8())
+                  .object());
+      }
+      QCOMPARE(results.size(), 1);
+      const auto result = results.first().toObject();
+      if (cut == "denied" || cut == "cancelled")
+        QCOMPARE(result["error_code"].toString(), cut);
+      else {
+        QCOMPARE(result["decision"].toString(), "approved");
+        if (committed)
+          QCOMPARE(result["objectId"], decision["objectId"]);
+        QJsonObject sealed;
+        QVERIFY(ProjectStore::readJson(context, sealed, error));
+        QCOMPARE(
+            QJsonDocument::fromJson(sealed["importFacts"].toString().toUtf8())
+                .object(),
+            result);
+      }
+      QVERIFY(!QFileInfo::exists(record));
+      server.respond(sent, response({submission("done", "Finished", {})}));
+      QTRY_VERIFY(!resumed.running());
+    }
+    QVERIFY(resumed.analysisObjectApprovals().isEmpty());
+    const auto project = ProjectStore::open(root, error);
+    QVERIFY(project);
+    QCOMPARE(project->Objects.size(),
+             blocked || cut == "denied" || cut == "cancelled" ? 0 : 1);
+  }
   void chainedFileReadsKeepLiteralAnswers() {
     Server server;
     QTemporaryDir directory;
