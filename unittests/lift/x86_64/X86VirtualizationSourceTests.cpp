@@ -11270,7 +11270,8 @@ TEST(X86LinuxKernelSource, LargeUnsizedDataLabelUsesItsMappedAddress) {
     Options.Format = I.Format;
     Options.Image = &I;
     // A zero-fill range needs no initializer, even past the embed limit.
-    // Once the image holds a byte, the large unsized range needs the
+    // Once the image holds a nonzero byte past that limit, which an
+    // initializer would have to reach, the large unsized range needs the
     // original mapping instead. Exercise both with the same extent.
     {
       std::string ZeroFill;
@@ -11285,7 +11286,8 @@ TEST(X86LinuxKernelSource, LargeUnsizedDataLabelUsesItsMappedAddress) {
       EXPECT_EQ(ZeroFill.find("original image, unknown extent"),
                 std::string::npos);
     }
-    I.Segments.back().Data = {0xa5};
+    I.Segments.back().Data.assign(I.Segments.back().Size, 0);
+    I.Segments.back().Data.back() = 0xa5;
     I.Segments.back().FileSz = I.Segments.back().Data.size();
     std::string Text;
     llvm::raw_string_ostream OS(Text);
