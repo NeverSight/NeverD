@@ -3835,6 +3835,7 @@ TEST(X86LinuxKernelSource, ColdBranchInheritsNarrowRegisterValue) {
         if (Wide) {
           EXPECT_TRUE(F.Params.empty()) << C.str();
           EXPECT_EQ(C.count("mov{l %%r12d,"), 1u) << C.str();
+          EXPECT_TRUE(C.contains(": \"r12d\", \"memory\"")) << C.str();
         } else if (F.Params.empty()) {
           EXPECT_EQ(C.count("mov{l %%eax,"), 1u) << C.str();
         } else {
@@ -10898,6 +10899,7 @@ TEST(X86LinuxKernelSource, RealignedPushRequiresAnUnobservedSave) {
           if (Op.Addr == Entry + 6 && Op.Opcode == NdOp::STORE)
             EXPECT_EQ(Op.PrologueSave, !Observed);
       EXPECT_EQ(Text.count("mov{l %%ebx,"), Observed ? 1u : 0u) << Text.str();
+      EXPECT_EQ(Text.contains(": \"ebx\", \"memory\""), Observed) << Text.str();
       EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
     });
   }

@@ -18640,8 +18640,13 @@ Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
-register live-ins from the one-time preheader, not from the backedge. On both
-architectures the result is independent of that prefix: `_printk`
+register live-ins from the one-time preheader, not from the backedge.
+For a native GPR snapshot into memory, declare the source register as an
+asm clobber as well. Otherwise the register allocator can keep a C argument
+in that register across the snapshot, replacing the incoming value before
+the first use. This matters, for example, when a cold i386 continuation
+needs both an argument index and the inherited format string in ESI.
+On both architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is
