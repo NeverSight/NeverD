@@ -434,6 +434,8 @@ QString HarnessLoop::historicalRequest(const QString &prompt, bool edited,
 bool PreparedChat::matches(const QJsonObject &context) {
   if (Source == context)
     return true;
+  if (ExactSource)
+    return false;
   auto previous = Source, current = context;
   const auto prefix = previous.take("groups").toArray();
   const auto groups = current.take("groups").toArray();
@@ -2037,7 +2039,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       return;
     }
     Prepared.Source = previous;
-  } else if (!Prepared.Summary.isEmpty()) {
+  } else if (PreviewPending || !Prepared.Summary.isEmpty()) {
     if (!PlainChat || !Prepared.matches(previous))
       Prepared = {};
     Prepared.Source = {};
@@ -2657,6 +2659,9 @@ void HarnessLoop::sendTurn(ModelProfile requestProfile,
                            const QString &instructions, const QJsonArray &input,
                            const QJsonArray &tools,
                            const QJsonObject &estimate) {
+  // Below the threshold (or on a checkpoint backoff), never wait.
+  if (PreviewPending)
+    emit previewUnused();
   if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;
@@ -2749,6 +2754,31 @@ QString HarnessLoop::checkpointHint() const {
                 .arg(ReportPaths.count('\n'));
   return hint;
 }
+void HarnessLoop::resolvePreview(const QString &summary) {
+  if (!PreviewPending)
+    return;
+  PreviewPending = false;
+  if (!summary.isEmpty() && Prepared.Summarized &&
+      (!joiningPreview() ||
+       PreviewWait.elapsed() < model_limits::kPreviewJoinMs))
+    Prepared.Summary = summary;
+  else
+    Prepared = {};
+  if (!joiningPreview())
+    return;
+  Budget->Turn.Phases.PreviewJoinMs = PreviewWait.elapsed();
+  PreviewWait.invalidate();
+  // Cancellation can resolve the worker synchronously. Let the owning
+  // runtime finish cancelling the foreground before considering a fallback.
+  QTimer::singleShot(0, this, [this] {
+    if (!Running || Completing || Cancelling || !Usage.Compacting)
+      return;
+    // Recheck the cut and any intervening steering using the same path
+    // as for a ready summary. No second wait or deadline reset.
+    beginCompaction(false);
+  });
+}
+
 void HarnessLoop::beginCompaction(bool forReplay) {
   CheckpointBackoff = {};
   ReplayCheckpoint = forReplay;
@@ -2756,7 +2786,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   // Only a proactive text preflight can give up and keep the original
   // history. Progress, segmentation and retries never restart this clock.
   if (AllowTextContinuation && !CompactOnly && !RecoveringOverflow &&
-      PendingSteers.isEmpty())
+      PendingSteers.isEmpty() && !PreflightTimer.isActive())
     PreflightTimer.start(std::min(model_limits::kPreflightLimitMs,
                                   Profile.TimeoutSeconds * 1000));
   SummaryRetries = 0;
@@ -2923,16 +2953,32 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
   // Reuse only for the very same history cut. In particular a larger
   // incoming question can leave less room for verbatim user requests.
-  if (!PrepareOnly && !Prepared.Summary.isEmpty() && !forReplay &&
-      !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
-      Prepared.Summarized == groupsFrom &&
-      Prepared.Retained == RetainedGroups) {
+  if (PrepareOnly) {
+    // Publish the cut, not a partially streamed summary.
+    Prepared.Retained = RetainedGroups;
+    Prepared.Summarized = SummarizedGroups;
+  } else if ((PreviewPending || !Prepared.Summary.isEmpty()) && !forReplay &&
+             !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
+             PendingSteers.isEmpty() && Prepared.Summarized == groupsFrom &&
+             Prepared.Retained == RetainedGroups && groupsFrom > 0) {
+    if (PreviewPending) {
+      PreviewWait.start();
+      QTimer::singleShot(model_limits::kPreviewJoinMs, Qt::PreciseTimer, this,
+                         [this] {
+                           if (joiningPreview())
+                             emit previewUnused();
+                         });
+      emit changed();
+      return;
+    }
     CompactSummary = Prepared.Summary;
     CompactSource.clear();
     CompactRequests = 0;
     compactNext();
     return;
   }
+  if (PreviewPending)
+    emit previewUnused();
   if (!PrepareOnly)
     Prepared = {};
   auto older =
@@ -3111,8 +3157,6 @@ void HarnessLoop::compactNext() {
     }
     if (PrepareOnly) {
       Prepared.Summary = CompactSummary;
-      Prepared.Retained = RetainedGroups;
-      Prepared.Summarized = SummarizedGroups;
       complete({});
       return;
     }

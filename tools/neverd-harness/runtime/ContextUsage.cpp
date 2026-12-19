@@ -90,6 +90,8 @@ QJsonObject ChatPhases::toJson() const {
     data["firstTextMs"] = FirstTextMs;
   if (RetryWaitMs)
     data["retryWaitMs"] = RetryWaitMs;
+  if (PreviewJoinMs >= 0)
+    data["previewJoinMs"] = PreviewJoinMs;
   if (Prepared)
     data["prepared"] = true;
   if (!PrefixExperiment.isEmpty())

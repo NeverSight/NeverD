@@ -150,9 +150,10 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server):
+def project(cli, model, service, cap, server, *, join=False):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
+        c.join_test = join
         c.service = service
         c.model = model["model"]
         c.endpoint = route(model, service)
@@ -307,6 +308,8 @@ def posts(events, model, prices, protocol=None):
         inp = usage.get("input_tokens", usage.get("prompt_tokens"))
         out = usage.get("output_tokens", usage.get("completion_tokens"))
         post["limited"] = bool(event.get("outputLimited"))
+        if event.get("error") and not post["limited"]:
+            post["failed"] = True
         if event.get("usageIncomplete") or not all(type(n) is int and n >= 0 for n in (inp, out)):
             continue
         if protocol == "messages":

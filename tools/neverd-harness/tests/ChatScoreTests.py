@@ -47,6 +47,22 @@ def cell(*samples):
 
 
 class Scores(unittest.TestCase):
+    def test_incomplete_or_failed_receipts_are_not_savings(self):
+        good = dict(input=100, cached=30, output=7, fingerprint="a", cost=0.2)
+        row = trial(posts=[good, dict(good, kind="failed-summary", fingerprint="b")])
+        stats = cell(row)
+        self.assertEqual(stats["observedCacheHitRate"], 0.3)
+        self.assertEqual(stats["wastedTokens"], 107)
+        missing = trial(case="lost", passed=False, posts=[dict(fingerprint="c", cost=None)])
+        stats = cell(row, missing)
+        self.assertIsNone(stats["wastedTokens"])
+        self.assertEqual(stats["knownWastedTokens"], 107)
+        self.assertIsNone(stats["observedCacheHitRate"])
+        self.assertIsNone(stats["costPerQualified"])
+        self.assertEqual(cell(row, dict(missing, posts=[]))["costPerQualified"], "0.4")
+        self.assertEqual(cell(dict(row, manual=True))["wastedTokens"], 214)
+        self.assertIsNone(cell(trial(posts=[dict(good, receipt=False)]))["observedCacheHitRate"])
+
     def test_pinned_messages_profile(self):
         base = "https://api.deepseek.com/anthropic"
         model = dict(model="deepseek-v4-flash", protocol="messages", url=base)

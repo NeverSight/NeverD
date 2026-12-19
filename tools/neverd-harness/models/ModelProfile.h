@@ -91,6 +91,9 @@ inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
 // Automatic preflight is optional. It gets at most one configured idle
 // interval (capped at 30 s) across all segments, corrections and waits.
 inline constexpr int kPreflightLimitMs = 30 * 1000;
+// Opt-in experiment. Only spend part of an already due preflight waiting
+// for an identical summary. This is not another request or idle timeout.
+inline constexpr int kPreviewJoinMs = 250;
 // Bound the entire plain reply, including preflight, backoff and continuation.
 // Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
 inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;

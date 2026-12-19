@@ -251,6 +251,7 @@ class Workspace:
         self.cli, self.server, self.root = cli, server, root
         self.prefix_test = prefix_test
         self.policy_test = ""
+        self.join_test = False
         self.automatic_titles = False
         self.book = root / "book"
         self.proc = None
@@ -265,6 +266,9 @@ class Workspace:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
                 )
+        env.pop("NEVERD_HARNESS_PREVIEW_JOIN", None)
+        if self.join_test:
+            env["NEVERD_HARNESS_PREVIEW_JOIN"] = "bounded"
         self.proc = subprocess.Popen(
             [
                 self.cli,
@@ -447,6 +451,7 @@ def case(name, plan, **settings):
         c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
         c.automatic_titles = settings.pop("automatic_titles", False)
         c.policy_test = settings.pop("policy_test", "")
+        c.join_test = settings.pop("join_test", False)
         if settings.get("protocol") in ("messages", "responses"):
             settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:
@@ -2349,6 +2354,122 @@ def memory_sources():
                         assert path.read_bytes() == before
 
 
+def preview_join():
+    # Gate the actual background HTTP response until the foreground has
+    # decided on its cut. This does not fake the clock or a completed preview.
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in (
+                "hit",
+                "timeout",
+                "failure",
+                "cancel",
+                "control",
+                "below",
+                "cut",
+                "revision",
+                "edit",
+                "model",
+                "manual",
+            ):
+                due = mode not in ("below", "edit", "model")
+                same = mode != "cut"
+                enabled = mode != "control"
+                wait = mode in ("hit", "timeout", "failure", "cancel", "manual")
+                reused = mode in ("hit", "manual")
+                gate = threading.Event()
+                arrived = threading.Event()
+
+                class Pending(list):
+                    def __getitem__(self, i):
+                        if i == 2:
+                            arrived.set()
+                            gate.wait(5)
+                        return super().__getitem__(i)
+
+                plan = Pending(
+                    [
+                        protocol_reply(p, "Spring. " * (13000 if same else 8000), tokens=22000),
+                        protocol_reply(
+                            p, "Autumn. " * (4700 if same else 5400), tokens=49500 if due else 44000
+                        ),
+                        protocol_reply(p, "not a summary" if mode == "failure" else SUMMARY),
+                    ]
+                )
+                if due and not reused and mode != "cancel":
+                    plan.append(protocol_reply(p, SUMMARY.replace("BLUE-KITE", "FRESH")))
+                if mode not in ("cancel", "manual", "edit", "model"):
+                    plan.append(protocol_reply(p, "37"))
+                with case(
+                    f"join_preview_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    join_test=enabled,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Blue Kite has 37 chairs.", side)
+                    c.ask("Read the autumn story.", side)
+                    path = next(c.book.rglob("context.json"))
+                    before = path.read_bytes()
+                    assert c.manage("prepare", side)
+                    assert arrived.wait(4)
+                    try:
+                        if mode == "edit":
+                            rows = c.side_rows if side else c.rows
+                            assert c.invoke("editMessage", rows[0]["id"], "Now 38.", side)
+                        elif mode == "model":
+                            settings = dict(c.state["modelSettings"], model="other-model")
+                            assert c.invoke("updateModelSettings", settings, "", False, "")
+                        else:
+                            if mode == "revision":
+                                data = json.loads(before)
+                                data["groups"][0]["prompt"] = "Changed source"
+                                path.write_text(json.dumps(data), encoding="utf-8")
+                            if mode == "manual":
+                                assert c.invoke("compactSession", side)
+                            else:
+                                c.submit("How many chairs?", side)
+                            state = c.side if side else c.state
+                            while state["running"] and not c.context(side).get("joiningPreview"):
+                                c.read()
+                            assert bool(c.context(side).get("joiningPreview")) == wait, mode
+                            if mode == "cancel":
+                                c.invoke("side.cancel" if side else "cancelRun")
+                            if mode in ("hit", "manual", "failure"):
+                                gate.set()
+                            c.idle(side)
+                    finally:
+                        gate.set()
+                    context = c.context(side)
+                    assert "backgroundSummary" not in context
+                    if mode in ("edit", "model", "cancel"):
+                        assert context["compactions"] == 0
+                        if mode == "cancel":
+                            assert (c.side_rows if side else c.rows)[-1]["status"] == "cancelled"
+                        continue
+                    if mode == "manual":
+                        phases = context["manualUsage"]
+                    else:
+                        row = (c.side_rows if side else c.rows)[-1]
+                        assert row["status"] == "succeeded" and row["text"] == "37"
+                        phases = row["turnUsage"]["phases"]
+                    assert bool(phases.get("prepared")) == reused, phases
+                    assert ("previewJoinMs" in phases) == wait
+                    if mode == "timeout":
+                        assert phases["previewJoinMs"] >= 250
+                    if reused:
+                        assert "summary" not in phases
+                        assert phases["background"]["summary"]["requests"] == 1
+                    elif due:
+                        assert phases["summary"]["requests"] == 1
+                    assert context["compactions"] == int(due)
+                    c.reopen()
+                    totals = c.context(side)["previewTotals"]
+                    assert totals["count"] == 1 and totals["used"] == int(reused)
+
+
 def prepared_tail():
     for p in PROTOCOLS:
         for side in (False, True):
@@ -3962,6 +4083,7 @@ if __name__ == "__main__":
     }
     suites = dict(
         memory={memory_sources: 48},
+        preview={preview_join: 66},
         replay=groups,
         continuity=continuity,
         reliability=reliability,

@@ -133,7 +133,24 @@ def cost_sum(posts):
 def measure(rows):
     accepted = rate([r["passed"] and not r["manual"] for r in rows])
     posts = [p for r in rows for p in r["posts"]]
-    total = cost_sum(posts)
+    # A lost attempt with no receipt must not make a policy look cheaper.
+    # An empty list is a known local failure before the first POST.
+    total = None if any(p.get("receipt") is False for p in posts) else cost_sum(posts)
+    # Count the union, not the sum: a failed task may have discarded a
+    # preview before its answer failed too. Keep the measured lower bound.
+    wasted = [
+        p
+        for r in rows
+        for p in r["posts"]
+        if not r["passed"]
+        or r["manual"]
+        or p.get("kind") in ("unused-summary", "failed-summary")
+        or p.get("failed")
+    ]
+    known = [p for p in wasted if p.get("receipt", True) and "input" in p and "output" in p]
+    tokens = sum(p["input"] + p["output"] for p in known)
+    cache_known = all(p.get("receipt", True) and "cached" in p and "input" in p for p in posts)
+    inputs = sum(p["input"] for p in posts) if cache_known else 0
     unused = [p for p in posts if p.get("kind") == "unused-summary"]
     waste = cost_sum(unused)
     duplicates = sum(len(r["posts"]) - len({p["fingerprint"] for p in r["posts"]}) for r in rows)
@@ -145,6 +162,10 @@ def measure(rows):
         posts=len(posts),
         missingUsage=sum("input" not in p or "output" not in p for p in posts),
         missingCache=sum("cached" not in p for p in posts),
+        observedCacheHitRate=sum(p["cached"] for p in posts) / inputs if inputs else None,
+        wastedPosts=len(wasted),
+        knownWastedTokens=tokens,
+        wastedTokens=tokens if len(known) == len(wasted) else None,
         unusedSummaryPosts=len(unused),
         unusedSummaryTokens=sum(p["input"] + p["output"] for p in unused)
         if all("input" in p and "output" in p for p in unused)

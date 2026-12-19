@@ -2330,8 +2330,18 @@ requires the same settings, saved checkpoint, exact source prefix and cut.
 New complete plain turns can follow that prefix only if they remain in the
 retained suffix. The entire result, including the incoming question, is
 checked again for size and savings. Otherwise normal compaction rules apply.
-Foreground work never waits for an unfinished preview. Starting a new turn
-consumes or discards the preview; edits, model changes, switching chats and
+By default foreground work never waits for an unfinished preview.
+For an opt-in DeepSeek experiment only, start the app with
+`NEVERD_HARNESS_PREVIEW_JOIN=bounded`. When compaction is already needed
+(or explicitly confirmed), an in-flight preview with the same project,
+session, effective profile, **entire** source revision and retained cut
+can finish within a 250 ms wait budget. No new background work is scheduled.
+A late or failed preview is discarded; ordinary foreground compaction
+continues under its original deadline. Cancelling the turn cancels both.
+`contextUsage.joiningPreview` indicates the wait; `previewJoinMs` records
+the elapsed wait in the foreground phases, including timeouts.
+
+Starting a new turn consumes or discards the preview; edits, model changes, switching chats and
 closing the app invalidate it. A discarded request may still be billable.
 
 The context ring also reports **session** totals. Each attempt gets one
@@ -2355,6 +2365,26 @@ Keep the option experimental until matched provider runs show lower P95
 waiting time, intact user constraints and no increase in cost per successful
 reply, including unused previews. Loopback timings and synthetic token
 counts cannot establish those production outcomes.
+
+Run the paired preview pilot against loopback, or explicitly against the
+saved Morph Responses profile (**billable**, new isolated text sessions):
+
+```sh
+pilot=tools/neverd-harness/tests/ChatPreview.py
+python3 -IB "$pilot" build-harness/bin/neverd-harness --self-test
+python3 -IB "$pilot" build-harness/bin/neverd-harness --live morph --samples preview.jsonl
+```
+
+Six pairs alternate control and bounded admission at three idle intervals.
+The public correction, warm-up reply, checkpoint boundary and question must
+match. Timing starts at explicit compaction and includes the next answer;
+token costs include setup, cancelled work and retries. The experiment counts
+the session preview ledger once, not again as a foreground summary. Cache
+ratios use complete receipts only. Waste counts the union of unused/failed
+requests and all work in failed or assisted trials. Missing receipts leave
+totals unknown; known wasted tokens are a lower bound. Supply the applicable
+`--usd-per-million HIT MISS OUTPUT` rates or leave money unpriced. This is
+a one-task pilot, not evidence for changing the default.
 
 ### Progress and token usage
 
