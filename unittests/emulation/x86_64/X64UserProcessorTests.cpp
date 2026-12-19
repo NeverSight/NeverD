@@ -83,7 +83,9 @@ Answer expected(uint32_t Leaf, X64BranchModel Model) {
 }
 
 // The instruction names a feature row lists, as its macro spells them.
-std::vector<llvm::StringRef> names(llvm::StringRef Text) {
+// LM has no instructions. MSVC's traditional preprocessor omits the
+// stringized argument entirely for that row.
+std::vector<llvm::StringRef> names(llvm::StringRef Text = {}) {
   llvm::SmallVector<llvm::StringRef, 8> Parts;
   Text.split(Parts, ',', -1, false);
   std::vector<llvm::StringRef> Names;
