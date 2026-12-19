@@ -9531,6 +9531,62 @@ TEST(X86LinuxKernelSource, MixedLoggerPrefixesDoNotConsumeSpareRegisters) {
   }
 }
 
+TEST(X86LinuxKernelSource, NullFormatDoesNotAliasAnotherEntryAtZero) {
+  // A second function reads a per-CPU template at VA zero. Sharing the
+  // output unit must not turn kobject_add(obj, parent, NULL) into &data.
+  auto I =
+      linkedSiteImage(Arch::X64,
+                      {0x31, 0xd2,             // xor edx,edx
+                       0xe8, 1, 0, 0, 0, 0xc3, // call kobject_add; ret
+                       0xc3,                   // kobject_add
+                       0x8b, 0x04, 0x25, 0, 0, 0, 0, 0xc3}, // mov eax,[0]; ret
+                      ".rodata", 1);
+  I.Symbols.front().Size = 8;
+  I.addSymbol("kobject_add", Entry + 8, 1, true).Origin = NameOrigin::Stated;
+  I.addSymbol("read_template", Entry + 9, 8, true).Origin = NameOrigin::Stated;
+  Segment Zero;
+  Zero.VA = 0;
+  Zero.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Zero.Size = Zero.FileSz = 32;
+  Zero.Data.resize(32);
+  I.Segments.insert(I.Segments.begin(), std::move(Zero));
+  I.LoadsAtLinkAddress = true;
+  I.addSymbol("template_bytes", 0, 32, false).Origin = NameOrigin::Stated;
+  readX86LinuxPatchSites(I);
+  llvm::LLVMContext Ctx;
+  PipelineOptions O;
+  O.EmitDumpOutput = false;
+  O.SourceProjection = true;
+  O.OnlyFunctionEntries.insert(Entry);
+  auto R = Pipeline().run(I, Ctx, O);
+  ASSERT_TRUE(R.Success) << R.Error;
+  ASSERT_EQ(R.HighFuncs.size(), 1u);
+  bool Checked = false;
+  for (const auto &Stmt : R.HighFuncs.front().Body)
+    forEachExpr(Stmt, [&](const ExprPtr &E) {
+      if (!E || E->CallAddr != Entry + 8)
+        return;
+      ASSERT_EQ(E->Operands.size(), 3u);
+      const HighExpr *Format = E->Operands.back().get();
+      if (Format->Kind == ExprKind::Cast)
+        Format = Format->Operands.front().get();
+      ASSERT_EQ(Format->Kind, ExprKind::Const);
+      EXPECT_EQ(Format->ConstVal, 0u);
+      EXPECT_EQ(Format->ConstProvenance, ConstantAddressProvenance::Scalar);
+      Checked = true;
+    });
+  EXPECT_TRUE(Checked);
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef Text) {
+        const auto Call = Text.rsplit("kobject_add(").second.split(';').first;
+        const auto Format = Call.rsplit(',').second.trim().rtrim(")");
+        EXPECT_TRUE(Format == "0" || Format.ends_with(")0")) << Text.str();
+        EXPECT_FALSE(Call.contains("__builtin_trap")) << Text.str();
+      },
+      Entry + 9);
+}
+
 TEST(X86LinuxKernelSource, KernelFormatSlotAndScanDestinations) {
   // Keep an extra register/stack word beyond every proven argument list.
   // For scanf, a width or a length changes the destination, not its carrier.

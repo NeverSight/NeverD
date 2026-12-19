@@ -18892,6 +18892,10 @@ prototype to establish a BTF root. Follow full-pointer loads only when
 all incoming paths agree; never fold a mutable dispatch slot to its
 initial target.
 
+For a Linux logger that permits a missing format, an explicit null
+consumes no variadic arguments and remains null in C. A per-CPU template
+can occupy address zero without supplying a format string.
+
 Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an
