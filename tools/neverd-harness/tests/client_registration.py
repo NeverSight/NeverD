@@ -1177,7 +1177,11 @@ def check_clients(cli, root):
         def session(name):
             config = json.loads(Path(initial[name]["path"]).read_bytes())
             server = config[groups[name]]["neverd"]
-            return tool_hub.gateway(server["command"], home, env={**env, **server["env"]})
+            # Registration identifies the exact command. Passing a Path to
+            # Popen on Windows would rewrite the saved directory separators.
+            assert server["args"] == ["gateway", "--stdio", "--data-dir", home.as_posix()]
+            return tool_hub.gateway(server["command"], server["args"][-1],
+                                    env={**env, **server["env"]})
 
         gateway = {"scope": "gateway", "tools": visible}
         listed = {"scope": "observed", "tools": visible}
