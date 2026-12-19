@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>액세스 복구</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>키 교체 재개</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>복구 키 만들기</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>암호화 키 교체</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>암호화된 백업 내보내기</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>다른 기기에서 가져오기</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>가져오기</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>가져오기 미리 보기</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>키 및 이전</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>모든 백업 기록을 다시 암호화합니다. 이전 복구 키로는 더 이상 잠금을 해제할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>이 기기의 복구 키를 만들거나 교체합니다.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Harness 데이터 디렉터리 밖에 새 .ndkey 파일을 지정하세요. 백업과 키를 모두 가진 사람은 백업을 읽을 수 있으니 분리해서 안전하게 보관하세요.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>선택한 디렉터리에 client-backups 폴더를 만듭니다. 복구 키는 별도로 전송하세요.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>client-backups 폴더와 해당 복구 키를 선택하세요. 기존 기록은 건너뜁니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>새 키로 중단된 교체를 마칩니다. 이미 변환된 백업은 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>일치하는 복구 파일로 새 시스템 자격 증명을 저장합니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>액세스 권한을 잃기 전에 복구 키를 설정하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>대상 폴더</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>폴더 선택…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>복구 키 파일</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>키 파일 선택…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>가져올 새 기록이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>가져올 버전 수: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>건너뜀: 로컬 기록이 있거나 프로필을 사용할 수 없음</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>기록 %1개를 가져왔습니다. 게이트웨이를 변경하려면 복원 미리 보기를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>기록 %1개를 가져온 후 중단했습니다. 다시 미리 보고 계속하세요.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>암호화된 백업을 내보냈습니다. 복구 키는 별도로 전송하세요.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>키 교체가 중단되었습니다. 키 및 이전에서 재개하세요.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>작업이 차단되었습니다. 키, 백업 폴더와 권한을 확인하세요. 저장할 때 새 위치를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>백업 키를 업데이트했습니다. 복구 파일을 안전하게 보관하세요.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>암호화가 완료되지 않았습니다. 시스템 자격 증명 저장소와 백업 파일을 확인하고 다시 시도하세요.</translation>

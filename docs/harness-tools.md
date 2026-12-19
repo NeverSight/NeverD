@@ -82,6 +82,12 @@ History lists the last 50 batches that changed a client, newest first. It record
 
 **Encrypt backups…** is optional. Confirm to encrypt existing backups for the current profiles and all future backups in this Harness data directory. Old backups remain readable without conversion until you opt in. Live settings, operation history and other profiles are not encrypted. Keep the system credential and the `client-backups/protection` file: losing either can make backups unreadable. If locked, unlock the system credential store and refresh. If conversion stops, some files may still be plaintext. Use **Verify encryption…** to finish. A missing key blocks edits rather than saving a plaintext backup.
 
+**Keys and transfer** is in Backup overview after encryption is enabled.
+
+- **Create recovery key** before losing access. Save a new `.ndkey` outside the Harness data directory and keep it private, separate from the backups. Anyone with both can read them. If you lose the system credential, use **Recover access** with this file and the intact protection marker. Without prior setup, a lost credential cannot be replaced to unlock the data.
+- **Rotate encryption key** re-encrypts protected histories and creates a new recovery file. If interrupted, keep the new file and choose **Resume rotation**. Older exports still require the key that matched them when exported.
+- **Export encrypted backups** creates a new `client-backups` folder for the current profiles. Transfer the complete folder and the key separately. Enable encryption on the new device, choose **Import from another device** and preview the import. Existing histories are skipped. Import re-encrypts versions locally without editing settings. To restore, preview and confirm separately: only the managed `neverd` entry changes, using local paths. Conflicts are skipped.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

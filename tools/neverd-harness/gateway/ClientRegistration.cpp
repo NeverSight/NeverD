@@ -27,8 +27,11 @@
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QUuid>
 #include <algorithm>
 #include <cstddef>
@@ -470,17 +473,25 @@ struct HistoryEdit {
   qint64 ExpiredBytes = 0;
 };
 
+std::string metadataDigest(const Json &record) {
+  return QCryptographicHash::hash(QByteArray::fromStdString(record.dump()),
+                                  QCryptographicHash::Sha256)
+      .toHex()
+      .toStdString();
+}
+
 // One authenticated key reference per Harness data directory. Never turn
 // an unreadable policy into permission to write plaintext or mint a new key.
 struct BackupPolicy {
   QString Path;
   ConfigFile Record;
   BackupCipher Cipher;
-  bool Locked = false;
+  Json Metadata = Json::object();
+  std::unique_ptr<BackupCipher> Retiring;
+  bool Locked = true;
 
-  explicit BackupPolicy(const QString &home)
+  explicit BackupPolicy(const QString &home, const QString &keyPath = {})
       : Path(QDir(home).filePath("client-backups/protection")) {
-    Locked = true;
     if (linkedDirectory(Path))
       return;
 #ifdef Q_OS_WIN
@@ -491,15 +502,68 @@ struct BackupPolicy {
     if (!raw)
       return;
     Record = std::move(*raw);
-    if (Record.Exists) {
+    if (!Record.Exists) {
+      Locked = !keyPath.isEmpty();
+      return;
+    }
+    if (!Record.Text.starts_with("{")) {
+      // The original NDB2 marker used the same UUID for the envelope and
+      // native account. Only upgrade it after explicit key enrollment.
       const auto split = Record.Text.find('\n');
       const auto id = QString::fromStdString(Record.Text.substr(0, split));
-      if (split == std::string::npos || !validId(id) ||
-          !Cipher.unlock(home, id) ||
-          Cipher.open(Record.Text.substr(split + 1), "policy") != "enabled")
-        return;
+      Locked =
+          !keyPath.isEmpty() || split == std::string::npos || !validId(id) ||
+          !Cipher.unlock(home, id, id) ||
+          Cipher.open(Record.Text.substr(split + 1), "policy") != "enabled";
+      return;
     }
-    Locked = false;
+    try {
+      Metadata = transport::parseJson(Record.Text, kMaxStateBytes);
+      const auto id =
+          QString::fromStdString(Metadata.at("id").get<std::string>());
+      const auto account =
+          QString::fromStdString(Metadata.at("account").get<std::string>());
+      if (Metadata.at("version") != 3 || !validId(id) || !validId(account))
+        return;
+      if (!keyPath.isEmpty()) {
+        BackupCipher recovery;
+        if (!validClientPath(keyPath) ||
+            !singleRegularFile(QFileInfo(keyPath)) ||
+            !recovery.readRecoveryKey(keyPath) ||
+            !Cipher.unwrap(recovery, id, "recovery",
+                           Metadata.at("wrapped").get<std::string>()))
+          return;
+      } else if (!Cipher.unlock(home, id, account)) {
+        return;
+      }
+      const auto proof = Metadata.at("proof").get<std::string>();
+      Metadata.erase("proof");
+      if (Cipher.open(proof, "policy:" + metadataDigest(Metadata)) != "enabled")
+        return;
+      if (Metadata.contains("retiring")) {
+        const auto &previous = Metadata.at("retiring");
+        auto old = std::make_unique<BackupCipher>();
+        const auto oldId =
+            QString::fromStdString(previous.at("id").get<std::string>());
+        if (!validId(oldId) || oldId == id ||
+            !old->unwrap(Cipher, oldId, "rotation",
+                         previous.at("wrapped").get<std::string>()))
+          return;
+        Retiring = std::move(old);
+      }
+      Locked = false;
+    } catch (const std::exception &) {
+      // Malformed policy or key: never expose any material in diagnostics.
+    }
+  }
+
+  static ConfigFile marker(const BackupCipher &cipher, Json metadata) {
+    metadata["version"] = 3;
+    metadata["id"] = cipher.id().toStdString();
+    metadata["account"] = cipher.account().toStdString();
+    metadata["proof"] =
+        cipher.seal("enabled", "policy:" + metadataDigest(metadata));
+    return {metadata.dump(), true};
   }
 
   bool unchanged() const {
@@ -516,6 +580,8 @@ struct ClientBackup {
   int Retention = kDefaultClientBackupVersions;
   std::string Digest;
   bool HasSnapshot = false;
+  bool Portable = false;
+  bool OldKey = false;
   std::string ConnectedMarker;
   bool Removed = false;
 
@@ -527,15 +593,9 @@ struct ClientBackup {
                                  QString::fromStdString(label) + ".json")),
         Label(label) {}
 
-  static std::string checksum(const Json &record) {
-    return QCryptographicHash::hash(QByteArray::fromStdString(record.dump()),
-                                    QCryptographicHash::Sha256)
-        .toHex()
-        .toStdString();
-  }
-
   bool load(bool migrating = false) {
-    if (linkedDirectory(Path) || Policy->Locked)
+    if (linkedDirectory(Path) || Policy->Locked ||
+        (Policy->Retiring && !migrating))
       return false;
     auto raw = readConfig(Path, kMaxClientBackupBytes);
     if (!raw)
@@ -546,13 +606,20 @@ struct ClientBackup {
       const bool sealed = BackupCipher::encrypted(raw->Text);
       if (sealed != Policy->Cipher.ready() && !(migrating && !sealed))
         return false;
-      const auto plain = sealed ? Policy->Cipher.open(raw->Text, Label)
-                                : std::optional<std::string>{};
+      auto plain = sealed ? Policy->Cipher.open(raw->Text, Label)
+                          : std::optional<std::string>{};
+      if (sealed && !plain && Policy->Retiring) {
+        plain = Policy->Retiring->open(raw->Text, Label);
+        OldKey = true;
+      }
       if (sealed && !plain)
         return false;
       auto record = transport::parseJson(sealed ? *plain : raw->Text,
                                          kMaxClientBackupBytes);
       HasSnapshot = !record.value("indexOnly", false);
+      Portable = record.value("portable", false);
+      if (Portable && !sealed)
+        return false;
       if (HasSnapshot) {
         BackupVersion latest;
         if (!latest.read(record,
@@ -566,7 +633,8 @@ struct ClientBackup {
       Digest = record.at("sha256").get<std::string>();
       record.erase("sha256");
       if (record.at("version") != kStorageVersion ||
-          record.at("registration") != Label || Digest != checksum(record))
+          record.at("registration") != Label ||
+          Digest != metadataDigest(record))
         return false;
       if (record.contains("retention")) {
         const auto &limit = record.at("retention");
@@ -675,14 +743,17 @@ struct ClientBackup {
   }
 
   ConfigFile encode(Json record, int retention,
-                    const QList<BackupVersion> &archives) const {
+                    const QList<BackupVersion> &archives,
+                    std::string *digest = nullptr) const {
     Json history = Json::array();
     for (const auto &version : archives)
       history.push_back(version.indexEntry());
     record["retention"] = retention;
     record["history"] = std::move(history);
     record.erase("sha256");
-    record["sha256"] = checksum(record);
+    record["sha256"] = metadataDigest(record);
+    if (digest)
+      *digest = record.at("sha256").get<std::string>();
     return {Policy->Cipher.ready() ? Policy->Cipher.seal(record.dump(), Label)
                                    : record.dump(),
             true};
@@ -705,9 +776,14 @@ struct ClientBackup {
   }
 
   bool sealRecord() const {
-    if (!Previous.Exists || BackupCipher::encrypted(Previous.Text))
+    if (!Previous.Exists || (!OldKey && BackupCipher::encrypted(Previous.Text)))
       return true;
-    const auto envelope = Policy->Cipher.seal(Previous.Text, Label);
+    const auto plain = OldKey ? Policy->Retiring->open(Previous.Text, Label)
+                              : std::optional<std::string>{};
+    if (OldKey && !plain)
+      return false;
+    const auto envelope =
+        Policy->Cipher.seal(plain ? *plain : Previous.Text, Label);
     // Original single-snapshot records use file mtime as their display date.
     return envelope.size() <= kMaxClientBackupBytes && unchanged() &&
            write(Path, {envelope, true}, QFileInfo(Path).lastModified());
@@ -867,7 +943,7 @@ struct RestorePlan {
 bool encryptBackups(const QString &command, const QStringList &arguments,
                     const std::shared_ptr<BackupPolicy> &policy) {
   const auto &home = arguments.last();
-  if (!policy->unchanged())
+  if (policy->Retiring || !policy->unchanged())
     return false;
   // Only migrate indexes the active registrations own. Validate all their
   // references before enabling protection. Never scan for arbitrary files.
@@ -912,6 +988,341 @@ bool encryptBackups(const QString &command, const QStringList &arguments,
   return visit(true);
 }
 
+// Keep relative client identities in the authenticated policy, never absolute
+// paths or commands from the exporting machine. Each maps to a local index.
+bool validLabel(const std::string &label) {
+  return label.size() == 67 && label.starts_with("v1-") &&
+         label.find_first_not_of("0123456789abcdef", 3) == std::string::npos;
+}
+
+Json activeProfiles(const QString &command, const QStringList &arguments) {
+  Json profiles = Json::object();
+  for (const auto &client : Clients) {
+    const auto path = userConfig(client);
+    if (validClientPath(path))
+      profiles[client.Id] =
+          registrationLabel(client.Id, path, command, arguments).toStdString();
+  }
+  return profiles;
+}
+
+bool publishPolicy(BackupPolicy &policy, const Json &metadata) {
+  const auto next = BackupPolicy::marker(policy.Cipher, metadata);
+  if (!policy.unchanged() || !ClientBackup::write(policy.Path, next))
+    return false;
+  policy.Record = next;
+  policy.Metadata = metadata;
+  return true;
+}
+
+// Rotation must also visit encrypted profiles no longer selected by the
+// current environment. Only accept canonical NeverD indexes and the verified
+// archive references they own. Never follow links or parse arbitrary siblings.
+bool visitIndexes(const QString &home,
+                  const std::shared_ptr<BackupPolicy> &policy, bool migrate) {
+  const QDir directory(QFileInfo(policy->Path).absolutePath());
+  if (!directory.isReadable() || !policy->unchanged())
+    return false;
+  static const QRegularExpression name(
+      R"(^([a-z-]+)-(v1-[0-9a-f]{64})\.json$)");
+  const auto files = directory.entryList(
+      {"*-v1-*.json"}, QDir::Files | QDir::System | QDir::Hidden);
+  for (const auto &file : files) {
+    const auto match = name.match(file);
+    if (!match.hasMatch())
+      continue;
+    const auto id = match.captured(1);
+    if (!clientNamed(id))
+      return false;
+    ClientBackup head(home, id, match.captured(2).toStdString(), policy);
+    if (!head.load(true) || !head.Previous.Exists)
+      return false;
+    // Rotation is not consent to adopt a plaintext profile. A mixed
+    // history needs its original Verify encryption step to finish first.
+    const bool sealed = BackupCipher::encrypted(head.Previous.Text);
+    for (qsizetype i = head.HasSnapshot ? 1 : 0; i < head.Versions.size();
+         ++i) {
+      const auto archive = head.archive(head.Versions[i].Id, true);
+      if (!archive ||
+          BackupCipher::encrypted(archive->Previous.Text) != sealed ||
+          (migrate && sealed && !archive->sealRecord()))
+        return false;
+    }
+    if (migrate && sealed && !head.sealRecord())
+      return false;
+  }
+  return true;
+}
+
+// The new system credential and recovery file both unlock the transition
+// marker. It wraps the retiring key only until all indexes have been resealed.
+// A restart never has to guess which key a particular NDB2 file uses.
+bool completeRotation(const QString &home,
+                      const std::shared_ptr<BackupPolicy> &policy) {
+  if (!policy->Retiring || !visitIndexes(home, policy, true))
+    return false;
+  auto final = policy->Metadata;
+  final.erase("retiring");
+  if (!publishPolicy(*policy, final))
+    return false;
+  // Never delete a credential named by external input. Only an account
+  // actually opened in this process can be removed after the commit.
+  policy->Retiring->discard(home);
+  policy->Retiring.reset();
+  return true;
+}
+
+bool issueBackupKey(const QString &home, const QString &path,
+                    const Json &profiles, bool rotate,
+                    const std::shared_ptr<BackupPolicy> &policy) {
+  const auto location = QFileInfo(path);
+  const auto relative = QDir(home).relativeFilePath(path);
+  if (!policy->Record.Exists || policy->Retiring || !policy->unchanged() ||
+      !validClientPath(path) || QDir::cleanPath(path) != path ||
+      location.suffix().compare("ndkey", Qt::CaseInsensitive) != 0 ||
+      location.exists() || location.isSymLink() ||
+      (!QDir::isAbsolutePath(relative) &&
+       relative.section('/', 0, 0) != "..") ||
+      (rotate && !visitIndexes(home, policy, false)))
+    return false;
+
+  auto fresh = std::make_unique<BackupCipher>();
+  if (rotate && !fresh->create(home))
+    return false;
+  BackupCipher recovery;
+  if (!recovery.writeRecoveryKey(path)) {
+    fresh->discard(home);
+    return false;
+  }
+  auto &next = rotate ? *fresh : policy->Cipher;
+  Json metadata{{"profiles", profiles},
+                {"wrapped", recovery.wrap(next, "recovery")}};
+  if (rotate) {
+    metadata["retiring"] = {{"id", policy->Cipher.id().toStdString()},
+                            {"wrapped", next.wrap(policy->Cipher, "rotation")}};
+    next.swap(policy->Cipher);
+  }
+  if (!publishPolicy(*policy, metadata)) {
+    if (rotate)
+      policy->Cipher.discard(home);
+    // The file is deliberately never reused for another issuance.
+    return false;
+  }
+  if (!rotate)
+    return true;
+  policy->Retiring = std::move(fresh);
+  return completeRotation(home, policy);
+}
+
+// Re-enrollment leaves the data key and its authenticated ID untouched.
+// Never try to create a new store or silently reset a lost key.
+bool recoverBackupKey(const QString &home,
+                      const std::shared_ptr<BackupPolicy> &policy) {
+  if (!policy->Record.Exists || !policy->unchanged() ||
+      !policy->Cipher.account().isEmpty() || !policy->Cipher.enroll(home))
+    return false;
+  if (publishPolicy(*policy, policy->Metadata))
+    return true;
+  policy->Cipher.discard(home);
+  return false;
+}
+
+// Publish an encrypted transfer as a new directory, without credentials,
+// live settings, restore receipts, or the independent recovery file.
+bool exportBackups(const QString &home, const QString &parent,
+                   const Json &profiles,
+                   const std::shared_ptr<BackupPolicy> &policy) {
+  if (!policy->Metadata.contains("wrapped") || policy->Retiring ||
+      !policy->unchanged() || !validClientPath(parent) ||
+      !QFileInfo(parent).isDir() || linkedDirectory(parent + "/client-backups"))
+    return false;
+  const auto dest = QDir(parent).filePath("client-backups");
+  if (QFileInfo::exists(dest) || QFileInfo(dest).isSymLink())
+    return false;
+  QTemporaryDir staging(QDir(parent).filePath(".neverd-XXXXXX"));
+  if (!staging.isValid())
+    return false;
+  auto metadata = policy->Metadata;
+  metadata["profiles"] = profiles;
+  Json inventory = Json::object();
+  auto copy = [&](const ClientBackup &backup) {
+    const auto relative = QDir(QFileInfo(policy->Path).absolutePath())
+                              .relativeFilePath(backup.Path);
+    return backup.unchanged() &&
+           ClientBackup::write(staging.filePath(relative), backup.Previous,
+                               QFileInfo(backup.Path).lastModified());
+  };
+  for (const auto &client : Clients) {
+    if (!profiles.contains(client.Id))
+      continue;
+    ClientBackup head(home, client.Id,
+                      profiles.at(client.Id).get<std::string>(), policy);
+    if (!head.load())
+      return false;
+    if (head.Versions.isEmpty())
+      continue;
+    inventory[client.Id] = head.Digest;
+    for (qsizetype i = head.HasSnapshot ? 1 : 0; i < head.Versions.size();
+         ++i) {
+      const auto archived = head.archive(head.Versions[i].Id);
+      if (!archived || !copy(*archived))
+        return false;
+    }
+    if (!copy(head))
+      return false;
+  }
+  if (inventory.empty())
+    return false;
+  metadata["inventory"] = std::move(inventory);
+  if (!ClientBackup::write(staging.filePath("protection"),
+                           BackupPolicy::marker(policy->Cipher, metadata)) ||
+      !QDir().rename(staging.path(), dest))
+    return false;
+  staging.setAutoRemove(false);
+  return true;
+}
+
+// Imported versions are always archives, never local latest edits. Give
+// each a fresh identity so no local batch receipt can adopt it. Preserve
+// the authenticated original bytes privately, not in the preview or GUI.
+bool importHistory(const ClientBackup &source, const ClientBackup &target) {
+  std::vector<std::unique_ptr<QTemporaryFile>> staged;
+  auto publish = [&](const QString &path, const ConfigFile &record) {
+    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
+    if (linkedDirectory(path) || !QDir().mkpath(QFileInfo(path).absolutePath(),
+                                                permissions | QFile::ExeOwner))
+      return false;
+    auto file = std::make_unique<QTemporaryFile>(path + ".XXXXXX");
+    const auto size = static_cast<qint64>(record.Text.size());
+    if (!file->open() || !file->setPermissions(permissions) ||
+        file->write(record.Text.data(), size) != size || !file->flush())
+      return false;
+    file->close();
+    if (!file->rename(path))
+      return false;
+    staged.push_back(std::move(file));
+    return true;
+  };
+  QList<BackupVersion> versions;
+  for (auto version : source.Versions) {
+    std::optional<ClientBackup> archive;
+    if (!source.HasSnapshot || source.Versions.first().Id != version.Id) {
+      archive = source.archive(version.Id);
+      if (!archive)
+        return false;
+    }
+    const auto &saved = archive ? *archive : source;
+    version.Id = newId();
+    Json record{{"version", kStorageVersion},
+                {"registration", target.Label},
+                {"id", version.Id.toStdString()},
+                {"created", version.Created},
+                {"action", version.Action.toStdString()},
+                {"restore", version.Restore},
+                {"portable", true},
+                {"existed", saved.Before.Exists},
+                {"content", QByteArray::fromStdString(saved.Before.Text)
+                                .toBase64()
+                                .toStdString()}};
+    const auto next =
+        target.encode(std::move(record), source.Retention, {}, &version.Digest);
+    if (!publish(target.archivePath(version), next))
+      return false;
+    versions.append(version);
+  }
+  const auto index = target.encode({{"version", kStorageVersion},
+                                    {"registration", target.Label},
+                                    {"indexOnly", true}},
+                                   source.Retention, versions);
+  if (!source.unchanged() || !target.unchanged() ||
+      !publish(target.Path, index))
+    return false;
+  for (auto &file : staged)
+    file->setAutoRemove(false);
+  return true;
+}
+
+QVariantMap transferBackups(const QStringList &request, const QString &home,
+                            const Json &profiles,
+                            const std::shared_ptr<BackupPolicy> &policy) {
+  const QVariantMap blocked{{"registration", "key-blocked"}};
+  const bool apply = request.first() == "import-backups";
+  if (request.size() != (apply ? 4 : 3) || !policy->Record.Exists ||
+      !policy->unchanged() || policy->Retiring || request[2].isEmpty())
+    return blocked;
+  const auto directory = QDir::cleanPath(request[1]);
+  const QFileInfo info(directory);
+  if (info.fileName() != "client-backups" || !validClientPath(directory) ||
+      !info.isDir() || info.isSymLink() || info.isJunction() ||
+      info.canonicalFilePath() == QFileInfo(policy->Path).canonicalPath())
+    return blocked;
+  const auto from = info.absolutePath();
+  auto source = std::make_shared<BackupPolicy>(from, request[2]);
+  if (!source->unchanged() || source->Retiring ||
+      !source->Metadata.contains("profiles"))
+    return blocked;
+  const auto &labels = source->Metadata.at("profiles");
+  const auto inventory = source->Metadata.value("inventory", Json::object());
+  Json changes = Json::array();
+  QVariantList rows;
+  int available = 0, updated = 0;
+  struct Candidate {
+    QString Id;
+    std::string Label, Digest;
+  };
+  std::vector<Candidate> candidates;
+  for (const auto &client : Clients) {
+    if (!labels.contains(client.Id))
+      continue;
+    const auto label = labels.at(client.Id).get<std::string>();
+    if (!validLabel(label))
+      return blocked;
+    ClientBackup saved(from, client.Id, label, source);
+    if (!saved.load() ||
+        (!inventory.empty() &&
+         inventory.value(client.Id, std::string{}) != saved.Digest))
+      return blocked;
+    if (saved.Versions.isEmpty())
+      continue;
+    for (qsizetype i = saved.HasSnapshot ? 1 : 0; i < saved.Versions.size();
+         ++i)
+      if (!saved.archive(saved.Versions[i].Id))
+        return blocked;
+    const auto dest = profiles.value(client.Id, std::string{});
+    ClientBackup target(home, client.Id, dest, policy);
+    const bool ready =
+        !dest.empty() && target.load() && !target.Previous.Exists;
+    rows.append(QVariantMap{{"title", client.Title},
+                            {"count", saved.Versions.size()},
+                            {"available", ready}});
+    changes.push_back({client.Id, saved.Digest, dest, ready});
+    if (ready) {
+      ++available;
+      candidates.push_back({client.Id, label, saved.Digest});
+    }
+  }
+  const auto revision = QString::fromStdString(metadataDigest(
+      Json::array({source->Record.Text, policy->Record.Text, changes})));
+  if (!apply)
+    return {{"registration", "import-preview"},
+            {"revision", revision},
+            {"rows", rows},
+            {"available", available}};
+  if (revision != request[3] || !available)
+    return blocked;
+  for (const auto &item : candidates) {
+    ClientBackup saved(from, item.Id, item.Label, source);
+    ClientBackup target(home, item.Id,
+                        profiles.at(item.Id.toStdString()).get<std::string>(),
+                        policy);
+    if (!saved.load() || saved.Digest != item.Digest || !target.load() ||
+        target.Previous.Exists || !importHistory(saved, target))
+      return {{"registration", "import-incomplete"}, {"updated", updated}};
+    ++updated;
+  }
+  return {{"registration", "imported"}, {"updated", updated}};
+}
+
 using BeforeWrite =
     std::function<bool(const ClientBackup &, const QString &,
                        const Registration &, const ConfigFile &, bool)>;
@@ -928,7 +1339,7 @@ QVariantMap editGatewayClient(const QString &action, const QString &client,
 RestorePlan planRestore(const ClientBackup &backup, const QString &id,
                         const ConfigFile &original, const Client &client,
                         Registration &entry) {
-  if (backup.Versions.isEmpty() || (!original.Exists && !backup.Removed))
+  if (backup.Versions.isEmpty())
     return {};
   std::optional<ClientBackup> archived;
   if (!backup.HasSnapshot || id != backup.Versions.first().Id) {
@@ -940,7 +1351,11 @@ RestorePlan planRestore(const ClientBackup &backup, const QString &id,
   const auto &version = selected.Versions.first();
   Registration replay = entry;
   replay.Action = version.Action;
-  if (replay.edit(selected.Before, client) == "invalid" || !replay.Update)
+  // Imported snapshots describe the gateway state, not a file the new
+  // machine owns. Never replay a foreign command or replace local bytes.
+  if (!selected.Portable &&
+      ((!original.Exists && !backup.Removed) ||
+       replay.edit(selected.Before, client) == "invalid" || !replay.Update))
     return {};
 
   entry.Action = version.Action == "connect" ? "disconnect" : "connect";
@@ -954,7 +1369,8 @@ RestorePlan planRestore(const ClientBackup &backup, const QString &id,
   // than an older snapshot. Legacy single backups use the replayed marker.
   const auto &marker =
       backup.ConnectedMarker.empty() ? replay.Marker : backup.ConnectedMarker;
-  if (entry.Action == "disconnect" && entry.Marker != marker)
+  if (!selected.Portable && entry.Action == "disconnect" &&
+      entry.Marker != marker)
     return {};
 
   // Only the latest edit with its exact result still present may restore
@@ -963,7 +1379,8 @@ RestorePlan planRestore(const ClientBackup &backup, const QString &id,
   QString operation = entry.Action == "connect" ? "add" : "remove";
   if (!original.Exists) {
     operation = "create";
-  } else if (!archived && *replay.Update == original.Text) {
+  } else if (!selected.Portable && !archived &&
+             *replay.Update == original.Text) {
     entry.Update = backup.Before.Text;
     entry.Marker = replay.Marker;
     if (!backup.Before.Exists)
@@ -1092,7 +1509,7 @@ struct RestoreHistory {
       const auto &batches = record.at("batches");
       if (record.at("version") != kStorageVersion || !batches.is_array() ||
           batches.size() > kMaxClientRestoreBatches ||
-          digest != ClientBackup::checksum(record))
+          digest != metadataDigest(record))
         return false;
       QSet<QString> ids;
       if (record.contains("pending")) {
@@ -1185,7 +1602,7 @@ struct RestoreHistory {
                            {"before", Pending->Before},
                            {"after", Pending->After},
                            {"undo", Pending->Undo}};
-    record["sha256"] = ClientBackup::checksum(record);
+    record["sha256"] = metadataDigest(record);
     ConfigFile next{record.dump(), true};
     if (linkedDirectory(Path) || readConfig(Path) != Previous ||
         !ClientBackup::write(Path, next))
@@ -1510,7 +1927,8 @@ QVariantMap editGatewayClient(const QString &action, const QString &client,
     ClientBackup backup(arguments.last(), client, entry.Label, policy);
     // A redirected backup directory is a storage failure, not a request
     // to unlock a key. Preserve the action's existing failure/no-op result.
-    if (policy && policy->Locked && policy->Record.Exists)
+    if (policy &&
+        (policy->Retiring || (policy->Locked && policy->Record.Exists)))
       return result("backup-locked");
     if (action == "history") {
       if (!backup.load())
@@ -1536,6 +1954,17 @@ QVariantMap editGatewayClient(const QString &action, const QString &client,
     QLockFile lock(path + ".neverd.lock");
     // Age alone cannot establish that an existing sidecar is our lock.
     lock.setStaleLockTime(0);
+    if (restoring && !preview && !QFileInfo(path).dir().exists()) {
+      // A new device need not have the client's parent directory yet.
+      // Only create it after confirming a still-valid create preview.
+      const auto review = editGatewayClient(undo ? "preview-undo" : "preview",
+                                            client, command, arguments, nullptr,
+                                            path, selection, {}, policy, {});
+      if (review.value("operation") != "create" ||
+          review.value("revision") != revision ||
+          !QDir().mkpath(QFileInfo(path).absolutePath()))
+        return result("restore-blocked");
+    }
     if (action == "connect" && !QDir().mkpath(QFileInfo(path).absolutePath()))
       return result("unavailable");
     if (action == "disconnect" && !QFileInfo(path).dir().exists())
@@ -1631,11 +2060,50 @@ QVariantMap editGatewayClient(const QString &action, const QString &client,
 
 QVariantMap gatewayBackups(const QStringList &request, const QString &command,
                            const QStringList &arguments) {
-  const bool encrypt = request.first() == "encrypt-backups";
-  const bool overview = encrypt || request.first() == "backup-overview";
-  const bool apply = request.first() == "apply-backups";
+  const auto action = request.value(0);
+  const auto &home = arguments.last();
+  const bool encrypt = action == "encrypt-backups";
+  const bool overview = encrypt || action == "backup-overview";
+  const bool apply = action == "apply-backups";
   const auto choice = request.value(1);
-  const auto policy = std::make_shared<BackupPolicy>(arguments.last());
+  const bool recover = action == "recover-backups";
+  const auto policy =
+      std::make_shared<BackupPolicy>(home, recover ? choice : QString{});
+  if (!overview && !apply && action != "preview-backups") {
+    const QVariantMap blocked{{"registration", "key-blocked"}};
+    if (policy->Locked || !policy->Record.Exists)
+      return blocked;
+    try {
+      if (recover)
+        return request.size() == 2 && !choice.isEmpty() &&
+                       recoverBackupKey(home, policy)
+                   ? QVariantMap{{"registration", "key-recovered"}}
+                   : blocked;
+      if (action == "resume-rotation")
+        return request.size() == 1 && completeRotation(home, policy)
+                   ? QVariantMap{{"registration", "rotated"}}
+                   : blocked;
+      if (policy->Retiring)
+        return blocked;
+      const auto profiles = activeProfiles(command, arguments);
+      if (action == "preview-import" || action == "import-backups")
+        return transferBackups(request, home, profiles, policy);
+      if (request.size() != 2)
+        return blocked;
+      if (action == "export-backups")
+        return exportBackups(home, choice, profiles, policy)
+                   ? QVariantMap{{"registration", "exported"}}
+                   : blocked;
+      const bool rotate = action == "rotate-backups";
+      if ((rotate || action == "create-backup-key") &&
+          issueBackupKey(home, choice, profiles, rotate, policy))
+        return {{"registration", rotate ? "rotated" : "key-created"}};
+    } catch (const std::exception &) {
+      // Never include authenticated input, paths or system errors in replies.
+      return blocked;
+    }
+    return blocked;
+  }
   if (encrypt &&
       (request.size() != 1 || !encryptBackups(command, arguments, policy)))
     return {{"registration", "encryption-blocked"}};
@@ -1750,6 +2218,8 @@ QVariantMap gatewayBackups(const QStringList &request, const QString &command,
         batches.append(batch.summary());
     QVariantMap report{{"clients", rows},
                        {"encrypted", policy->Record.Exists},
+                       {"recovery", policy->Metadata.contains("wrapped")},
+                       {"rotating", bool(policy->Retiring)},
                        {"locked", policy->Locked && policy->Record.Exists},
                        {"batches", batches},
                        {"historyUnavailable", !available},

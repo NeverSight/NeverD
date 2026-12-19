@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>恢復存取</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>繼續輪替</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>建立復原金鑰</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>輪替加密金鑰</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>匯出加密備份</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>從其他裝置匯入</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>匯入</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>預覽匯入</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>金鑰與移轉</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>重新加密所有備份歷史。舊復原金鑰將無法再解鎖這些備份。</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>為此裝置建立或更換復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>請選擇 Harness 資料目錄以外的新 .ndkey 檔案。請分開保管並嚴格保密。任何同時持有備份和金鑰的人都能讀取備份。</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>在選取的目錄建立 client-backups 資料夾。請另行傳輸復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>選擇 client-backups 資料夾與對應的復原金鑰。會略過本機已有歷史的用戶端。匯入不會改變用戶端設定。</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>使用新金鑰完成中斷的輪替。已轉換的備份會保留。</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>使用相符的復原檔案重新儲存系統認證。用戶端設定不會變更。</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>失去存取權前未設定復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>目的地資料夾</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>選擇資料夾…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>復原金鑰檔案</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>選擇金鑰檔案…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>沒有可匯入的新歷史。</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>待匯入版本：%1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>略過：本機已有歷史或設定檔無法使用</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>已匯入 %1 份歷史。若要變更閘道，請先預覽還原。</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>停止前已匯入 %1 份歷史。請再次預覽後繼續。</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>已匯出加密備份。請另行傳輸復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>金鑰輪替中斷。請在「金鑰與移轉」中繼續。</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>作業已封鎖。請檢查金鑰、備份資料夾與權限。儲存時請使用新位置。</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>備份金鑰已更新。請妥善保管復原檔案。</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>加密未完成。請檢查系統認證存放區和備份檔案後重試。</translation>

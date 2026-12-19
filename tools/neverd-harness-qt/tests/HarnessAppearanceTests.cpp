@@ -3627,6 +3627,69 @@ Rectangle {
     QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
   }
 
+  void backupKeysBindConfirmationToPreview() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/BackupKeys.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(400, 360);
+    std::unique_ptr<QObject> form(component.createWithInitialProperties(
+        {{"backend", QVariantMap{}},
+         {"report", QVariantMap{{"recovery", true}}}}));
+    QVERIFY2(form, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(form.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setSize(window.size());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *picker = item->findChild<QQuickItem *>("backupKeyAction");
+    auto *key = item->findChild<QQuickItem *>("backupKeyPath");
+    auto *folder = item->findChild<QQuickItem *>("backupFolderPath");
+    QVERIFY(picker && key && folder);
+    QQmlExpression request(QQmlEngine::contextForObject(item), item,
+                           "request().join('|')");
+    QVERIFY(!item->property("ready").toBool());
+    key->setProperty("text", "new.ndkey");
+    QCOMPARE(request.evaluate().toString(), "create-backup-key|new.ndkey");
+    picker->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Down);
+    QVERIFY(!item->property("ready").toBool());
+    key->setProperty("text", "next.ndkey");
+    QCOMPARE(request.evaluate().toString(), "rotate-backups|next.ndkey");
+    QTest::keyClick(&window, Qt::Key_Down);
+    folder->setProperty("text", "parent");
+    QCOMPARE(request.evaluate().toString(), "export-backups|parent");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QVERIFY(folder->isVisible() && key->isVisible());
+    key->setProperty("text", "source.ndkey");
+    QVERIFY(!item->property("ready").toBool());
+    folder->setProperty("text", "client-backups");
+    QCOMPARE(request.evaluate().toString(),
+             "preview-import|client-backups|source.ndkey");
+    item->setProperty("preview",
+                      QVariantMap{{"revision", "token"}, {"available", 0}});
+    QVERIFY(!item->property("ready").toBool());
+    item->setProperty("preview",
+                      QVariantMap{{"revision", "token"}, {"available", 1}});
+    QVERIFY(item->property("ready").toBool());
+    QCOMPARE(request.evaluate().toString(),
+             "import-backups|client-backups|source.ndkey|token");
+    key->setProperty("text", "other.ndkey");
+    QCOMPARE(request.evaluate().toString(),
+             "preview-import|client-backups|other.ndkey");
+    item->setProperty("report", QVariantMap{{"rotating", true}});
+    QVERIFY(QMetaObject::invokeMethod(item, "start"));
+    QVERIFY(item->property("ready").toBool());
+    QCOMPARE(request.evaluate().toString(), "resume-rotation");
+  }
+
   void toolCenterRegistersExternalClients() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -3887,6 +3950,23 @@ ApplicationWindow {
     click("refreshBackupOverview");
     auto *protection = visibleItem(window->contentItem(), "encryptBackups");
     QVERIFY(protection && !protection->isEnabled());
+    click("manageBackupKeys");
+    auto *confirmKey = visibleItem(window->contentItem(), "confirmEncryption");
+    QVERIFY(confirmKey && !confirmKey->isEnabled());
+    click("toolCenterBack");
+    // A missing recovery file fails before any system credential operation.
+    QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    marker.write(R"({"version":3,"wrapped":"invalid"})");
+    marker.close();
+    click("refreshBackupOverview");
+    click("manageBackupKeys");
+    auto *keyPath = visibleItem(window->contentItem(), "backupKeyPath");
+    QVERIFY(keyPath && !confirmKey->isEnabled());
+    keyPath->setProperty("text", directory.filePath("missing.ndkey"));
+    QVERIFY(confirmKey->isEnabled());
+    click("confirmEncryption");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
+    QVERIFY(!QFileInfo::exists(directory.filePath("missing.ndkey")));
     QVERIFY(marker.remove());
     click("refreshBackupOverview");
     QVERIFY(protection->isEnabled());

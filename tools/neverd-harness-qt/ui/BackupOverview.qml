@@ -15,6 +15,9 @@ ColumnLayout {
     property var outcomes: ({})
     property bool history: false
     property bool protecting: false
+    property bool managingKeys: false
+    readonly property bool canConfirm: !encryptionRequest && (!managingKeys || keys.ready)
+    readonly property string confirmText: managingKeys ? keys.confirmation : qsTranslate("ToolCenter", "Encrypt backups")
     property int encryptionRequest: 0
     property var undoSelection: []
     readonly property var batches: report.batches || []
@@ -44,6 +47,8 @@ ColumnLayout {
         return bytes.toLocaleString(Qt.locale(), "f", unit ? 1 : 0) + " " + units[unit]
     }
     function cancel() {
+        if (managingKeys) keys.reset()
+        managingKeys = false
         protecting = false
         plan = ({})
         request = []
@@ -64,7 +69,8 @@ ColumnLayout {
         list.ScrollBar.vertical.position = 0
     }
     function encrypt() {
-        const result = backend.manageTools(["encrypt-backups"])
+        if (!canConfirm) return
+        const result = backend.manageTools(managingKeys ? keys.request() : ["encrypt-backups"])
         encryptionRequest = result.requestId || 0
         if (!encryptionRequest) finishEncryption(result)
     }
@@ -76,6 +82,26 @@ ColumnLayout {
     }
     function finishEncryption(result) {
         encryptionRequest = 0
+        if (managingKeys) {
+            if (result.registration === "import-preview") {
+                keys.preview = result
+                return
+            }
+            const status = result.registration
+            if (report.locked && status !== "key-recovered")
+                cancel()
+            else
+                refresh()
+            if (!report.clients) return
+            failed = !["key-created", "key-recovered", "rotated", "exported", "imported"].includes(status)
+            notice = status === "imported" ? qsTr("Histories imported: %1. Preview a restore to change a gateway.").arg(result.updated)
+                : status === "import-incomplete" ? qsTr("Imported %1 histories before stopping. Preview again to continue.").arg(result.updated)
+                : status === "exported" ? qsTr("Encrypted backups exported. Transfer the recovery key separately.")
+                : report.rotating ? qsTr("Rotation interrupted. Resume it in Keys and transfer.")
+                : failed ? qsTr("Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.")
+                : qsTr("Backup key updated. Keep your recovery file safe.")
+            return
+        }
         cancel()
         if (result.clients) refresh(result)
         if (result.historyUnavailable) return
@@ -93,8 +119,9 @@ ColumnLayout {
         report = updated || backend.manageTools(["backup-overview"])
         batchPicker.currentIndex = batches.length ? 0 : -1
         limit.text = String(report.defaultRetention || "")
-        failed = !report.clients || !!report.historyUnavailable || !!report.locked
-        notice = report.locked ? qsTr("Backups locked. Unlock the system credential store and refresh.")
+        failed = !report.clients || !!report.historyUnavailable || !!report.locked || !!report.rotating
+        notice = report.rotating ? qsTr("Rotation interrupted. Resume it in Keys and transfer.")
+            : report.locked ? qsTr("Backups locked. Unlock the system credential store and refresh.")
             : report.historyUnavailable ? qsTr("Restore history is unavailable. Check the history file.")
             : failed ? qsTranslate("neverd::harness::WorkspaceClient", "NeverD Harness CLI did not answer the request.") : ""
     }
@@ -218,7 +245,7 @@ ColumnLayout {
             id: historyButton
             objectName: "restoreHistory"
             visible: page.browsing
-            enabled: page.batches.length > 0 && !page.report.locked
+            enabled: page.batches.length > 0 && !page.report.locked && !page.report.rotating
             text: qsTranslate("ToolCenter", "Restore history")
             onClicked: page.showHistory(true)
         }
@@ -233,7 +260,7 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true
-        visible: page.protecting
+        visible: page.protecting && !page.managingKeys
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Theme.text
@@ -257,12 +284,38 @@ ColumnLayout {
         color: Theme.secondary
         text: qsTr("Interrupted batch detected. Check restore history. No client edits were replayed.")
     }
-    ActionButton {
-        objectName: "encryptBackups"
+    BackupKeys {
+        id: keys
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        visible: page.managingKeys
+        enabled: !page.encryptionRequest
+        backend: page.backend
+        report: page.report
+    }
+    GridLayout {
+        Layout.fillWidth: true
         visible: page.browsing
-        enabled: !!page.report.clients && !page.report.locked
-        text: page.report.encrypted ? qsTr("Verify encryption…") : qsTr("Encrypt backups…")
-        onClicked: page.protecting = true
+        columns: width >= encryptButton.implicitWidth + keysButton.implicitWidth + Theme.spaceSmall ? 2 : 1
+        columnSpacing: Theme.spaceSmall
+        ActionButton {
+            id: encryptButton
+            objectName: "encryptBackups"
+            enabled: !!page.report.clients && !page.report.locked && !page.report.rotating
+            text: page.report.encrypted ? qsTr("Verify encryption…") : qsTr("Encrypt backups…")
+            onClicked: page.protecting = true
+        }
+        ActionButton {
+            id: keysButton
+            objectName: "manageBackupKeys"
+            visible: !!page.report.encrypted
+            text: qsTranslate("BackupKeys", "Keys and transfer")
+            onClicked: {
+                page.managingKeys = true
+                page.protecting = true
+                keys.start()
+            }
+        }
     }
     CheckField {
         objectName: "selectAllUndo"
@@ -309,7 +362,7 @@ ColumnLayout {
         text: page.previewing && page.plan.deleted
             ? qsTranslate("ToolCenter", "This cannot be undone. Client settings will not change.") : page.notice
     }
-    Item { visible: page.protecting; Layout.fillHeight: true }
+    Item { visible: page.protecting && !page.managingKeys; Layout.fillHeight: true }
     ScrollView {
         id: list
         visible: !page.protecting

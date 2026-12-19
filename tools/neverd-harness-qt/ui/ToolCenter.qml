@@ -44,6 +44,7 @@ Dialog {
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
             : dialog.page === "history" ? qsTr("Backup history") + " · " + (dialog.historyClient.title || "")
             : dialog.page === "backups" ? (overview.previewing ? qsTr("Review backup changes")
+                : overview.managingKeys ? qsTranslate("BackupKeys", "Keys and transfer")
                 : overview.history ? qsTr("Restore history") : qsTr("Backup overview"))
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
@@ -860,10 +861,10 @@ Dialog {
             }
             ActionButton {
                 objectName: "confirmEncryption"
-                enabled: !overview.encryptionRequest
+                enabled: overview.canConfirm
                 visible: dialog.page === "backups" && overview.protecting
                 primary: true
-                text: qsTr("Encrypt backups")
+                text: overview.confirmText
                 onClicked: overview.encrypt()
             }
             ActionButton {

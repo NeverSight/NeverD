@@ -3376,7 +3376,130 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Rétablir l’accès</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Reprendre la rotation</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Créer une clé de récupération</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Renouveler la clé de chiffrement</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Exporter les sauvegardes chiffrées</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Importer depuis un autre appareil</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Importer</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Aperçu de l’import</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Clés et transfert</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Rechiffrer tous les historiques. L’ancienne clé de récupération ne permettra plus de les ouvrir.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Créer ou remplacer la clé de récupération de cet appareil.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Choisissez un nouveau fichier .ndkey hors du répertoire de données Harness. Gardez-le à part et en lieu sûr. Toute personne disposant des fichiers et de la clé peut lire les sauvegardes.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Créer un dossier client-backups dans le répertoire sélectionné. Transférez la clé de récupération séparément.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Sélectionnez le dossier client-backups et sa clé de récupération. Les historiques existants sont ignorés. L’import ne modifie pas les réglages des clients.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Terminez la rotation interrompue avec la nouvelle clé. Les sauvegardes déjà converties sont conservées.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Utilisez le fichier de récupération correspondant pour enregistrer un nouvel identifiant système. Les réglages des clients ne changeront pas.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>Aucune clé de récupération n’a été configurée avant la perte d’accès.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Dossier de destination</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Choisir un dossier…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Fichier de clé de récupération</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Choisir la clé…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>Aucun nouvel historique à importer.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versions à importer : %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Ignoré : historique local ou profil indisponible</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Historiques importés : %1. Prévisualisez une restauration pour modifier une passerelle.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Historiques importés avant l’arrêt : %1. Relancez l’aperçu pour continuer.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Sauvegardes chiffrées exportées. Transférez la clé de récupération séparément.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotation interrompue. Reprenez-la dans Clés et transfert.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Opération bloquée. Vérifiez la clé, le dossier de sauvegarde et les autorisations. Enregistrez dans un nouvel emplacement.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Clé de sauvegarde mise à jour. Conservez le fichier de récupération en lieu sûr.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>Chiffrement incomplet. Vérifiez le gestionnaire d’identifiants du système et les fichiers de sauvegarde, puis réessayez.</translation>

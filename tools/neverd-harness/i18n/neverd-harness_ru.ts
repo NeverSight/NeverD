@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Восстановить доступ</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Продолжить смену ключа</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Создать ключ восстановления</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Сменить ключ шифрования</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Экспортировать зашифрованные копии</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Импортировать с другого устройства</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Импортировать</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Просмотр импорта</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Ключи и перенос</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Заново зашифровать всю историю копий. Старый ключ восстановления больше не сможет их открыть.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Создать или заменить ключ восстановления для этого устройства.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Выберите новый файл .ndkey вне каталога данных Harness. Храните его отдельно в защищённом месте. Любой, у кого есть и файлы, и ключ, сможет прочитать копии.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Создать новую папку client-backups в выбранном каталоге. Перенесите ключ восстановления отдельно.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Выберите папку client-backups и её ключ восстановления. Имеющиеся истории пропускаются. Импорт не меняет настройки клиентов.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Завершите прерванную смену ключа с помощью нового ключа. Уже преобразованные копии сохранятся.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Используйте подходящий файл восстановления для сохранения новых системных учётных данных. Настройки клиентов не изменятся.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>До потери доступа ключ восстановления не был настроен.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Папка назначения</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Выбрать папку…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Файл ключа восстановления</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Выбрать ключ…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>Нет новых историй для импорта.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Версий для импорта: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Пропущено: есть локальная история или профиль недоступен</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Импортировано историй: %1. Для изменения шлюза откройте предварительный просмотр восстановления.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>До остановки импортировано историй: %1. Чтобы продолжить, повторите предварительный просмотр.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Зашифрованные копии экспортированы. Перенесите ключ восстановления отдельно.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Смена ключа прервана. Продолжите в разделе «Ключи и перенос».</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Операция заблокирована. Проверьте ключ, папку копий и права доступа. Выберите новое место для сохранения.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Ключ копий обновлён. Храните файл восстановления в безопасном месте.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>Шифрование не завершено. Проверьте системное хранилище учётных данных и файлы копий, затем повторите попытку.</translation>

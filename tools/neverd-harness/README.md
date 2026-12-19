@@ -1147,9 +1147,9 @@ the operation log, or copies you made elsewhere.
 
 - The system stores a random 32-byte key in macOS Keychain or Secret Service
   on Linux. On Windows, DPAPI protects the key under `client-backups/credentials`.
-  Keep the system credential and the `client-backups/protection` reference:
-  **losing either can make the backups unreadable**. Copying snapshots alone
-  to a different account or downgrading to a v1-only reader will not work.
+  Keep `client-backups/protection` with the snapshots. Without a matching
+  recovery file set up in advance, losing the system credential can make
+  them unreadable. Copying only the snapshots is not sufficient.
 - `NDB2:` wraps a complete v1 record using XChaCha20-Poly1305, a fresh
   24-byte nonce and a 16-byte tag. The key ID and registration label are
   authenticated. A missing key, bad marker or unreadable backup stops the
@@ -1162,6 +1162,66 @@ the operation log, or copies you made elsewhere.
   `encrypted` flag means protection was enabled, not that every historical
   file was verified. If `locked`, unlock the credential store and refresh.
   The workspace never sends credentials or backup contents to the GUI.
+
+**Keys and transfer.** Open this page from **Backup overview** after
+enabling encryption. Existing v1 histories and two-line NDB2 markers
+remain readable. Creating a recovery key or rotating upgrades the marker
+to authenticated v3 metadata. Use a version of Harness that supports this
+marker on both devices; an older reader cannot unlock it.
+
+1. **Create recovery key** while you still have access. Save a new
+   `.ndkey` outside the Harness data directory. Store it privately, apart
+   from the backups. Anyone with both can read the snapshots, including
+   credentials inside them. No existing file is overwritten. A new file
+   replaces the current recovery method, not the data encryption key.
+   If the native credential is lost, choose **Recover access** with the
+   matching file and a writable system credential store. This enrolls
+   a fresh local credential without rewriting the snapshots. There is
+   no reset that recovers data after losing both keys or the marker.
+2. **Rotate encryption key** if a key may have been exposed. Choose a
+   new recovery file. Harness checks the indexes and archives, then
+   re-encrypts the encrypted histories, including inactive profiles,
+   keeping version IDs and retention. Finish any mixed plaintext history
+   with **Verify encryption…** in its original profile first. During
+   rotation the authenticated marker temporarily wraps the retiring key
+   under the new one. Writes to client settings are blocked. After an
+   interruption use **Resume rotation**, recovering access with the new
+   file first if necessary. The old key no longer opens the rotated
+   records, but **old exports still need their original recovery files**.
+3. **Export encrypted backups** creates a new `client-backups` folder
+   under the selected directory. It contains the current profiles’
+   encrypted snapshots, archives and marker with an authenticated
+   inventory, not system credentials, recovery files or batch receipts.
+   Transfer the entire folder and the matching key by separate means.
+   On the new device enable backup encryption first, then **Import from
+   another device**. Select that folder and the source recovery file.
+   Check **Preview import** before confirming. A profile with a local
+   index (even an empty one) or an unavailable path is skipped. Imported
+   versions receive local IDs and are encrypted with the destination key.
+   Set up a separate recovery file for the destination.
+4. Import changes **only backup history**. To change a client, select an
+   imported version and preview a normal restore. Only the managed
+   `neverd` entry is added or removed using the destination executable,
+   paths and arguments. NeverD does not run a command from the export,
+   copy old settings into the live file or take over a conflicting entry.
+
+The recovery file contains an independent random 32-byte wrapping key
+(`NDK1`), not the native credential. The existing NDB2 cipher authenticates
+the wrapped keys with distinct recovery and rotation labels. The overview
+reports `recovery` and `rotating`. The following workspace requests use the
+same request ID and completion event as encryption. Only file paths are
+passed in, not key material:
+
+- `["create-backup-key", newPath]` → `key-created`;
+  `["recover-backups", keyPath]` → `key-recovered`.
+- `["rotate-backups", newPath]` or `["resume-rotation"]` → `rotated`.
+- `["export-backups", parent]` → `exported`.
+- `["preview-import", folder, keyPath]` → `import-preview` with per-client
+  counts, availability and a revision. `["import-backups", folder, keyPath,
+  revision]` checks the preview again and returns `imported` with the
+  number of histories added. On `import-incomplete`, preview again to
+  continue without replacing previously imported histories. A rejected
+  operation returns `key-blocked`; refresh the overview before retrying.
 
 Open **Backup history** next to a client and select the version *before*
 the desired change. Review the proposed gateway addition or removal and
@@ -2925,7 +2985,9 @@ through registration and connection tests for Codex, Claude, OpenCode and OMP.
 The client suite also reopens interrupted batch receipts and checks selective
 undo. `NeverDHarness.Backups` uses temporary profiles with a test-only
 in-memory keyring (Windows uses DPAPI) to exercise migration, tamper
-rejection and restoring encrypted versions without personal credentials.
+rejection, key loss, rotation and cross-device restore with different
+commands and profiles. The keyring double also injects a rotation failure
+to test resumption. No personal credentials are required.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).

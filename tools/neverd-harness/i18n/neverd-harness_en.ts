@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Recover access</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Resume rotation</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Create recovery key</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Rotate encryption key</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Export encrypted backups</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Import from another device</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Preview import</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Keys and transfer</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Create or replace the recovery key for this device.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Finish the interrupted rotation using the new key. Already converted backups are kept.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Use the matching recovery file to save a fresh system credential. Client settings will not change.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>No recovery key was set up before access was lost.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Destination folder</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Choose folder…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Recovery key file</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Choose key file…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>No new histories to import.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versions to import: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Skipped: local history or unavailable profile</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Histories imported: %1. Preview a restore to change a gateway.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Imported %1 histories before stopping. Preview again to continue.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Encrypted backups exported. Transfer the recovery key separately.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotation interrupted. Resume it in Keys and transfer.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Backup key updated. Keep your recovery file safe.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>Encryption incomplete. Check the system credential store and backup files, then retry.</translation>

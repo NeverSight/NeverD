@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>恢复访问</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>继续轮换</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>创建恢复密钥</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>轮换加密密钥</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>导出加密备份</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>从其他设备导入</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>导入</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>预览导入</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>密钥与迁移</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>重新加密所有备份历史。旧恢复密钥将无法再解锁这些备份。</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>为此设备创建或更换恢复密钥。</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>请选择 Harness 数据目录之外的新 .ndkey 文件。请单独保管并严格保密。任何同时持有备份和密钥的人都能读取备份。</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>在所选目录中新建 client-backups 文件夹。请单独传输恢复密钥。</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>选择 client-backups 文件夹和对应的恢复密钥。将跳过本地已有历史的客户端。导入不会修改客户端配置。</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>使用新密钥完成中断的轮换。已转换的备份会保留。</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>使用匹配的恢复文件重新保存系统凭据，不会修改客户端配置。</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>丢失访问权限前未设置恢复密钥。</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>目标文件夹</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>恢复密钥文件</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>选择密钥文件…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>没有可导入的新历史。</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>待导入版本：%1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>跳过：本地已有历史或配置不可用</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>已导入 %1 份历史。要更改网关，请先预览恢复。</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>停止前已导入 %1 份历史。请重新预览后继续。</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>已导出加密备份。请单独传输恢复密钥。</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>密钥轮换中断。请在“密钥与迁移”中继续。</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>操作被阻止。请检查密钥、备份文件夹和权限。保存时请使用新位置。</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>备份密钥已更新。请妥善保管恢复文件。</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>加密未完成。请检查系统凭据存储和备份文件后重试。</translation>

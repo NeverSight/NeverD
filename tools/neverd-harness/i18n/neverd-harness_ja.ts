@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>アクセスを復旧</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>鍵の更新を再開</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>復旧キーを作成</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>暗号鍵を更新</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>暗号化バックアップをエクスポート</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>他の端末からインポート</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>インポート</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>インポートのプレビュー</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>鍵と移行</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>すべてのバックアップ履歴を再暗号化します。以前の復旧キーでは開けなくなります。</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>この端末の復旧キーを作成または置き換えます。</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Harness データディレクトリの外に新しい .ndkey ファイルを指定してください。バックアップとは別に安全に保管してください。両方を持つ人はバックアップを読み取れます。</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>選択した場所に client-backups フォルダーを作成します。復旧キーは別に転送してください。</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>client-backups フォルダーと対応する復旧キーを選びます。既存の履歴はスキップします。クライアント設定は変更されません。</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>新しい鍵で中断した更新を完了します。変換済みのバックアップは保持されます。</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>対応する復旧ファイルでシステム資格情報を新たに保存します。クライアント設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>アクセスを失う前に復旧キーが設定されていません。</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>保存先フォルダー</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>フォルダーを選択…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>復旧キーファイル</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>鍵ファイルを選択…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>インポートできる新しい履歴はありません。</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>インポートする版の数：%1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>スキップ：既存の履歴あり、またはプロファイルが利用不可</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>履歴を %1 件インポートしました。ゲートウェイを変更するには復元をプレビューしてください。</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>履歴を %1 件インポートして停止しました。再度プレビューして続行してください。</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>暗号化バックアップをエクスポートしました。復旧キーは別に転送してください。</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>鍵の更新が中断されました。「鍵と移行」から再開してください。</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>操作がブロックされました。鍵、バックアップフォルダーと権限を確認し、新しい場所に保存してください。</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>バックアップの鍵を更新しました。復旧ファイルを安全に保管してください。</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>暗号化は未完了です。システムの資格情報ストアとバックアップファイルを確認し、再試行してください。</translation>

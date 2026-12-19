@@ -84,6 +84,12 @@ El historial conserva los últimos 50 lotes con cambios, del más reciente al m�
 
 **Cifrar copias…** es opcional. Confirma para cifrar las copias existentes de los perfiles actuales y todas las nuevas en este directorio de datos de Harness. Hasta entonces puedes leer las copias antiguas sin convertirlas. Quedan fuera la configuración activa, el historial y las copias antiguas de otros perfiles. Conserva la credencial del sistema y `client-backups/protection`: perder cualquiera de ellos puede impedir la lectura. En caso de bloqueo, desbloquea el almacén de credenciales y actualiza. Si se interrumpe la conversión, pueden quedar archivos sin cifrar. Termina con **Verificar cifrado…**. Sin la clave se bloquean los cambios en vez de guardar copias sin cifrar.
 
+Una vez activado el cifrado, abre **Claves y transferencia** en el resumen de copias.
+
+- **Crear clave de recuperación**: mientras tengas acceso, guarda un archivo `.ndkey` nuevo fuera del directorio de datos de Harness. Guárdalo en privado y separado de las copias. Quien tenga ambos podrá leerlas. Si pierdes la credencial del sistema, usa **Recuperar acceso** con la clave correspondiente y el archivo de protección intacto. No podrás generar una clave para descifrar las copias después de perder el acceso.
+- **Rotar clave de cifrado** vuelve a cifrar los historiales protegidos y crea un nuevo archivo de recuperación. Si se interrumpe, conserva el archivo nuevo y selecciona **Reanudar rotación**. Las exportaciones anteriores siguen necesitando su clave original.
+- **Exportar copias cifradas** crea una carpeta nueva `client-backups` para los perfiles actuales. Transfiere por separado la carpeta completa y la clave. Activa el cifrado en el nuevo dispositivo y revisa la vista previa en **Importar desde otro dispositivo**. Se omiten los historiales existentes. La importación vuelve a cifrar las versiones con la clave local sin modificar la configuración. Revisa y confirma la restauración por separado: solo se añade o elimina la entrada gestionada `neverd` con las rutas locales. Se omiten los conflictos.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

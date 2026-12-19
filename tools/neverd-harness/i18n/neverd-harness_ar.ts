@@ -3376,7 +3376,130 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>استعادة الوصول</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>متابعة تدوير المفتاح</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>إنشاء مفتاح استرداد</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>تدوير مفتاح التشفير</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>تصدير النسخ المشفّرة</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>استيراد من جهاز آخر</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>استيراد</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>معاينة الاستيراد</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>المفاتيح والنقل</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>أعد تشفير جميع سجلات النسخ الاحتياطية. لن يفتحها مفتاح الاسترداد القديم بعد ذلك.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>أنشئ مفتاح استرداد لهذا الجهاز أو استبدل المفتاح الحالي.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>اختر ملف ‎.ndkey جديداً خارج مجلد بيانات Harness. احفظه منفصلاً وبسرية. يمكن لمن يملك الملفات والمفتاح معاً قراءة النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>أنشئ مجلد client-backups جديداً داخل المجلد المحدد. انقل مفتاح الاسترداد بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>اختر مجلد client-backups ومفتاح الاسترداد المطابق له. تُتخطى السجلات الموجودة. لا يغيّر الاستيراد إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>أكمل التدوير المتوقف بالمفتاح الجديد. تُحفظ النسخ التي حُوّلت بالفعل.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>استخدم ملف الاسترداد المطابق لحفظ بيانات اعتماد جديدة في النظام. لن تتغير إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>لم يُعدّ مفتاح استرداد قبل فقدان الوصول.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>مجلد الوجهة</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>اختيار مجلد…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>ملف مفتاح الاسترداد</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>اختيار ملف المفتاح…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>لا توجد سجلات جديدة للاستيراد.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>الإصدارات المراد استيرادها: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>تم التخطي لوجود سجل محلي أو لتعذر الوصول إلى ملف التعريف</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>السجلات المستوردة: %1. عاين الاستعادة لتغيير البوابة.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>استُورد %1 من السجلات قبل التوقف. أعد المعاينة للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>صُدّرت النسخ المشفّرة. انقل مفتاح الاسترداد بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>توقف تدوير المفتاح. تابعه من المفاتيح والنقل.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>حُظرت العملية. تحقق من المفتاح ومجلد النسخ والأذونات. استخدم وجهة جديدة عند الحفظ.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>حُدّث مفتاح النسخ الاحتياطية. احتفظ بملف الاسترداد في مكان آمن.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>لم يكتمل التشفير. تحقق من مخزن بيانات الاعتماد في النظام وملفات النسخ الاحتياطية ثم أعد المحاولة.</translation>

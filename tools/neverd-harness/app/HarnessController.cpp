@@ -90,12 +90,16 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
   const bool history = action == "history" || action == "preview" ||
                        action == "restore" || action == "set-retention" ||
                        action == "delete-backup" || action == "clear-old";
-  if (EncryptingBackups &&
-      (batch || history || action == "connect" || action == "disconnect" ||
-       action == "encrypt-backups"))
+  const bool protection =
+      action == "encrypt-backups" || action == "create-backup-key" ||
+      action == "recover-backups" || action == "rotate-backups" ||
+      action == "resume-rotation" || action == "export-backups" ||
+      action == "preview-import" || action == "import-backups";
+  if (EncryptingBackups && (batch || history || action == "connect" ||
+                            action == "disconnect" || protection))
     return {{"registration", "backup-locked"}};
-  if (action == "encrypt-backups") {
-    if (args.size() != 1)
+  if (protection) {
+    if (action == "encrypt-backups" && args.size() != 1)
       return {{"registration", "encryption-blocked"}};
     auto *watcher = new QFutureWatcher<QVariantMap>(this);
     const int request = ++ToolRequestId;

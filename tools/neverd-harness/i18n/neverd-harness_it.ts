@@ -3376,7 +3376,130 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Recupera accesso</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Riprendi rotazione</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Crea chiave di recupero</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Ruota chiave di cifratura</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Esporta backup cifrati</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Importa da un altro dispositivo</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Importa</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Anteprima importazione</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Chiavi e trasferimento</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Cifra di nuovo tutte le cronologie di backup. La vecchia chiave di recupero non potrà più sbloccarle.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Crea o sostituisci la chiave di recupero di questo dispositivo.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Scegli un nuovo file .ndkey fuori dalla cartella dati di Harness. Conservalo separatamente e in sicurezza. Chi possiede sia i file sia la chiave può leggere i backup.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Crea una nuova cartella client-backups nella cartella selezionata. Trasferisci la chiave di recupero separatamente.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Seleziona la cartella client-backups e la relativa chiave di recupero. Le cronologie esistenti vengono saltate. L’importazione non modifica le impostazioni dei client.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Completa la rotazione interrotta con la nuova chiave. I backup già convertiti vengono conservati.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Usa il file di recupero corrispondente per salvare una nuova credenziale di sistema. Le impostazioni dei client non cambieranno.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>Prima della perdita di accesso non era stata configurata una chiave di recupero.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Cartella di destinazione</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Scegli cartella…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>File della chiave di recupero</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Scegli file chiave…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>Nessuna nuova cronologia da importare.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versioni da importare: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Saltato: cronologia locale o profilo non disponibile</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Cronologie importate: %1. Visualizza l’anteprima del ripristino per modificare un gateway.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Cronologie importate prima dell’arresto: %1. Ripeti l’anteprima per continuare.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Backup cifrati esportati. Trasferisci la chiave di recupero separatamente.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotazione interrotta. Riprendila da Chiavi e trasferimento.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Operazione bloccata. Controlla chiave, cartella di backup e autorizzazioni. Salva in una nuova destinazione.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Chiave di backup aggiornata. Conserva il file di recupero in un luogo sicuro.</translation>
+    </message>
     <message>
         <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
         <translation>Cifratura incompleta. Controlla l’archivio credenziali del sistema e i file di backup e riprova.</translation>

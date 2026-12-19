@@ -25,9 +25,19 @@ public:
   ~BackupCipher();
 
   bool create(const QString &home);
+  // The snapshot ID used in authenticated data stays fixed when a lost
+  // native credential is re-enrolled under a fresh account.
+  bool enroll(const QString &home);
   void discard(const QString &home);
-  bool unlock(const QString &home, const QString &id);
+  bool unlock(const QString &home, const QString &id, const QString &account);
   const QString &id() const { return Id; }
+  const QString &account() const { return Account; }
+  void swap(BackupCipher &other);
+  bool writeRecoveryKey(const QString &path);
+  bool readRecoveryKey(const QString &path);
+  std::string wrap(const BackupCipher &other, const std::string &role) const;
+  bool unwrap(const BackupCipher &wrapping, const QString &id,
+              const std::string &role, const std::string &envelope);
   bool ready() const { return !Key.isEmpty(); }
   std::string seal(const std::string &plain, const std::string &label) const;
   std::optional<std::string> open(const std::string &envelope,
@@ -35,7 +45,7 @@ public:
   static bool encrypted(const std::string &record);
 
 private:
-  QString Id;
+  QString Id, Account;
   QByteArray Key;
 };
 } // namespace neverd::harness

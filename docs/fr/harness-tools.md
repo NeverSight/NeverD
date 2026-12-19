@@ -84,6 +84,12 @@ L’historique affiche les 50 derniers lots ayant apporté des modifications, du
 
 **Chiffrer les sauvegardes…** est facultatif. Confirmez pour chiffrer les sauvegardes existantes des profils actuels et toutes les nouvelles dans ce répertoire de données Harness. D’ici là, les anciennes restent lisibles sans conversion. Les réglages actifs, l’historique et les anciennes sauvegardes des autres profils sont exclus. Conservez l’identifiant système et `client-backups/protection` : la perte de l’un des deux peut rendre les sauvegardes illisibles. Si nécessaire, déverrouillez le gestionnaire d’identifiants et actualisez. Une interruption peut laisser des fichiers en clair. Terminez avec **Vérifier le chiffrement…**. Sans clé, les écritures sont bloquées plutôt que de sauvegarder en clair.
 
+Après activation du chiffrement, ouvrez **Clés et transfert** dans la vue d’ensemble des sauvegardes.
+
+- **Créer une clé de récupération** : tant que vous avez accès aux données, enregistrez un nouveau fichier `.ndkey` hors du répertoire de données de Harness. Gardez-le en lieu sûr, séparé des sauvegardes. Quiconque possède les deux peut les lire. En cas de perte de l’identifiant système, choisissez **Rétablir l’accès** avec cette clé et le fichier de protection intact. Il est impossible de créer la clé de déchiffrement après la perte de l’accès.
+- **Renouveler la clé de chiffrement** chiffre à nouveau les historiques protégés et crée un nouveau fichier de récupération. En cas d’interruption, conservez ce fichier et choisissez **Reprendre la rotation**. Les anciens exports nécessitent toujours leur clé d’origine.
+- **Exporter les sauvegardes chiffrées** crée un nouveau dossier `client-backups` pour les profils actuels. Transférez séparément le dossier complet et la clé. Activez le chiffrement sur le nouvel appareil, puis vérifiez l’aperçu dans **Importer depuis un autre appareil**. Les historiques existants sont ignorés. L’import rechiffre les versions localement sans toucher aux réglages. Vérifiez et confirmez la restauration séparément : seule l’entrée gérée `neverd` est ajoutée ou retirée avec les chemins locaux. Les conflits sont ignorés.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.

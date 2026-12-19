@@ -34,8 +34,8 @@ def workspace(cli, home, environment):
             frame = dict(command="invoke", method="manageTools", id=1, arguments=[args])
             result = exchange(frame, "response")["result"]
             if wait and "requestId" in result:
-                event = exchange(None, "backup_encryption_finished"
-                                 if args[0] == "encrypt-backups" else "gateway_tested")
+                event = exchange(None, "gateway_tested" if args[0] == "test"
+                                 else "backup_encryption_finished")
                 assert event["requestId"] == result["requestId"]
                 return event["result"]
             return result
@@ -504,6 +504,32 @@ def client_env(root):
                 APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
                 CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
                 OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+
+
+def check_locked_keys(cli, root):
+    # Exercise the actual asynchronous workspace path without a personal
+    # keychain prompt. A malformed marker cannot authorize any key action.
+    home = root / "Harness"
+    marker = home / "client-backups" / "protection"
+    marker.parent.mkdir(parents=True)
+    data = b'{"version":3,"wrapped":"invalid"}'
+    marker.write_bytes(data)
+    path = (root / "key.ndkey").as_posix()
+    folder = (root / "client-backups").as_posix()
+    with workspace(cli, home, client_env(root)) as manage:
+        overview = manage("backup-overview")
+        assert overview["locked"] and overview["encrypted"]
+        for args in (("create-backup-key", path), ("rotate-backups", path),
+                     ("resume-rotation",), ("recover-backups", path),
+                     ("export-backups", root.as_posix()), ("preview-import", folder, path),
+                     ("import-backups", folder, path, "stale")):
+            assert manage(*args) == {"registration": "key-blocked"}
+        for row in manage("clients")["clients"]:
+            assert Path(row["path"]).is_relative_to(root)
+            assert manage("connect", row["id"])["registration"] == "backup-locked"
+            assert not Path(row["path"]).exists()
+        assert marker.read_bytes() == data
+        assert not Path(path).exists() and not Path(folder).exists()
 
 
 def undo(manage, name, index=0):
@@ -1436,6 +1462,7 @@ if __name__ == "__main__":
         check_batch_restore(sys.argv[1], Path(directory).resolve() / "batch-restore")
         check_batch_undo(sys.argv[1], Path(directory).resolve() / "batch-undo")
         check_interrupted_batch(sys.argv[1], Path(directory).resolve() / "interrupted")
+        check_locked_keys(sys.argv[1], Path(directory).resolve() / "locked-keys")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())
