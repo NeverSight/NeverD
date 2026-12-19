@@ -22,19 +22,20 @@ def wait_for_peers(kind):
     # must stay alive, so use only artifacts from this run AND attempt.
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
-    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/artifacts"
+    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}"
     names = {f"{kind}-{attempt}-{system}" for system in SYSTEMS}
-    deadline = time.monotonic() + 900
+    # Full MSVC desktop builds can trail the first GUI export by over
+    # 15 minutes. Reserve time for both imports within the 45-minute job.
+    deadline = time.monotonic() + 30 * 60
     while True:
         found = subprocess.check_output(
-            ["gh", "api", endpoint + "?per_page=100", "--jq", ".artifacts[].name"],
+            ["gh", "api", endpoint + "/artifacts?per_page=100", "--jq", ".artifacts[].name"],
             text=True).splitlines()
         missing = names.difference(found)
         if not missing:
             return
-        jobs = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/attempts/{attempt}/jobs"
         failed = subprocess.check_output(
-            ["gh", "api", jobs, "--jq",
+            ["gh", "api", f"{endpoint}/attempts/{attempt}/jobs", "--jq",
              '.jobs[] | select(.status == "completed" and .conclusion != "success") | .name'],
             text=True)
         if failed or time.monotonic() >= deadline:
