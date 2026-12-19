@@ -6129,6 +6129,43 @@ TEST(LowInstructionBoundary, RejectsOverflowAndNonCanonicalOpCoverage) {
             std::string::npos);
 }
 
+// At -O0 a sanitizer can lower even a builtin memcpy to a flat runtime
+// call. FS:-8 is a valid offset in TLS, but cannot be passed to that call.
+TEST(LowInstructionBoundary, SegmentedValuesKeepTheirAddressSpaceAtTheAccess) {
+  for (unsigned Bytes : {3u, 8u}) {
+    SCOPED_TRACE(Bytes);
+    HighFunc Func;
+    Func.Name = "read_segment";
+    Func.Entry = kEntry;
+    Func.ReturnType = NdType::makeInt(Bytes, false);
+    const auto Offset =
+        HighExpr::makeConst(-UINT64_C(8), 8, ConstantAddressProvenance::Scalar);
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal =
+        HighExpr::makeLoad(Offset, Func.ReturnType, NdMemoryOrdering::None,
+                           NdMemoryAddressSpace::X86FS);
+    Func.Body.push_back(std::move(Return));
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Opts;
+    Opts.TheArch = Arch::X64;
+    ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Opts));
+    OS.flush();
+    ASSERT_TRUE(validHighC(Text)) << Text;
+    EXPECT_NE(Text.find("address_space(257)"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("__builtin_memcpy("), std::string::npos) << Text;
+    if (Bytes == 3) {
+      EXPECT_NE(Text.find("i < 3"), std::string::npos) << Text;
+      EXPECT_NE(Text.find("unsigned char __attribute__((address_space(257)))"),
+                std::string::npos)
+          << Text;
+    } else {
+      EXPECT_NE(Text.find("aligned(1), may_alias"), std::string::npos) << Text;
+    }
+  }
+}
+
 // An FS/GS offset is an integer in the segment's own address domain, so a
 // live-in typed as a process pointer cannot be one. Its body is refused with
 // the reason instead of aborting the process.

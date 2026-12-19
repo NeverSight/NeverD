@@ -1352,6 +1352,11 @@ original CPL3 fault/sigreturn comparisons in
 `X86SystemExtensionsSource.FaultsInputsAndFlagResultsMatchEveryRoute`.
 See [the recorded scope and limitations](evidence/x86-translation-controls-2026-11-08.json).
 
+`LowInstructionBoundary.SegmentedValuesKeepTheirAddressSpaceAtTheAccess`
+compiles HighC helpers for an eight-byte TLS word and a three-byte integer.
+The FS or GS qualifier must reach the actual access. A call to a flat
+`memcpy` interceptor would interpret the offset as a process address.
+
 `X86_64_Intrinsics.RepComparisonAndXgetbvShareOneTarget` in `NeverDLiftTests`
 checks that one x86-64 function retains both `sahf` and `xsave`. On x86-64
 Linux it compiles HighC into objects at `-O0` and `-O2` without global ISA

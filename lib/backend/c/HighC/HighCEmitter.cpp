@@ -1040,19 +1040,21 @@ void HighCWriter::writeMemoryHelpers() {
     if (AddressSpace == NdMemoryAddressSpace::Default &&
         !accessesThroughHelpers(Type))
       return;
-    const auto ReadPtr =
-        AddressSpace == NdMemoryAddressSpace::Default
-            ? "(const void *)address"
-            : memoryPointerCast(Type, "address", AddressSpace, true);
-    const auto WritePtr =
-        AddressSpace == NdMemoryAddressSpace::Default
-            ? "(void *)address"
-            : memoryPointerCast(Type, "address", AddressSpace, false);
     const auto Partial = PartialIntegerBytes.find(Type);
     const bool ExactBytes = Partial != PartialIntegerBytes.end();
-    const auto Copy = AddressSpace == NdMemoryAddressSpace::Default
-                          ? "memcpy"
-                          : "__builtin_memcpy";
+    // Keep the target address space on the memory access itself. Clang can
+    // lower even a builtin memcpy to a flat runtime call under ASan, losing
+    // the FS/GS base. The local alias also permits unaligned accesses.
+    const bool Segmented = AddressSpace != NdMemoryAddressSpace::Default;
+    const auto Pointer = [&](bool Read) {
+      return memoryPointerCast(ExactBytes ? "unsigned char"
+                                          : "neverd_segment_value",
+                               "address", AddressSpace, Read);
+    };
+    const auto WriteAlias = [&] {
+      OS << "    typedef " << Type
+         << " neverd_segment_value __attribute__((aligned(1), may_alias));\n";
+    };
     const auto LoadName =
         memoryHelperName("load", Type, NdMemoryOrdering::None, AddressSpace);
     const auto StoreName =
@@ -1073,17 +1075,23 @@ void HighCWriter::writeMemoryHelpers() {
     if (ExactBytes) {
       const unsigned Bytes = Partial->second;
       const auto Unsigned = typeToC(NdType::makeInt(Bytes, false));
-      OS << "    unsigned char bytes[" << Bytes << "];\n"
-         << "    " << Copy << "(bytes, " << ReadPtr << ", " << Bytes << ");\n"
-         << "    " << Unsigned << " bits = 0;\n"
+      if (!Segmented)
+        OS << "    unsigned char bytes[" << Bytes << "];\n"
+           << "    memcpy(bytes, (const void *)address, " << Bytes << ");\n";
+      OS << "    " << Unsigned << " bits = 0;\n"
          << "    for (unsigned i = 0; i < " << Bytes << "; ++i) {\n";
       WriteByteIndex(Bytes);
-      OS << "        bits |= (" << Unsigned << ")bytes[i] << shift;\n"
+      OS << "        bits |= (" << Unsigned << ")"
+         << (Segmented ? "(" + Pointer(true) + ")" : "bytes")
+         << "[i] << shift;\n"
          << "    }\n"
          << "    return __builtin_bit_cast(" << Type << ", bits);\n";
+    } else if (Segmented) {
+      WriteAlias();
+      OS << "    return *" << Pointer(true) << ";\n";
     } else {
       OS << "    " << Type << " value;\n"
-         << "    " << Copy << "(&value, " << ReadPtr << ", sizeof(value));\n"
+         << "    memcpy(&value, (const void *)address, sizeof(value));\n"
          << "    return value;\n";
     }
     OS << "}\n\nstatic inline " << Type << " " << StoreName
@@ -1091,15 +1099,21 @@ void HighCWriter::writeMemoryHelpers() {
     if (ExactBytes) {
       const unsigned Bytes = Partial->second;
       const auto Unsigned = typeToC(NdType::makeInt(Bytes, false));
-      OS << "    unsigned char bytes[" << Bytes << "];\n"
-         << "    " << Unsigned << " bits = (" << Unsigned << ")value;\n"
+      if (!Segmented)
+        OS << "    unsigned char bytes[" << Bytes << "];\n";
+      OS << "    " << Unsigned << " bits = (" << Unsigned << ")value;\n"
          << "    for (unsigned i = 0; i < " << Bytes << "; ++i) {\n";
       WriteByteIndex(Bytes);
-      OS << "        bytes[i] = (unsigned char)(bits >> shift);\n"
-         << "    }\n"
-         << "    " << Copy << "(" << WritePtr << ", bytes, " << Bytes << ");\n";
+      OS << "        " << (Segmented ? "(" + Pointer(false) + ")" : "bytes")
+         << "[i] = (unsigned char)(bits >> shift);\n"
+         << "    }\n";
+      if (!Segmented)
+        OS << "    memcpy((void *)address, bytes, " << Bytes << ");\n";
+    } else if (Segmented) {
+      WriteAlias();
+      OS << "    *" << Pointer(false) << " = value;\n";
     } else {
-      OS << "    " << Copy << "(" << WritePtr << ", &value, sizeof(value));\n";
+      OS << "    memcpy((void *)address, &value, sizeof(value));\n";
     }
     OS << "    return value;\n}\n\n";
   };
