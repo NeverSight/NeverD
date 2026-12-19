@@ -1213,9 +1213,11 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       const auto *Boundary = callBoundary(Boundaries, I, Op.Opcode);
       const bool TailCall =
           Boundary && Boundary->Control == LowInstructionControl::TailCall;
+      // Nor does a -pg profiling hook that pops nothing.
       if (Op.Opcode == NdOp::CALL && DirectTarget && !TailCall &&
-          libc::stackProbeEffect(Img, Op.Inputs[0].Offset, StackProbes) ==
-              libc::StackProbeEffect::Probe)
+          (libc::stackProbeEffect(Img, Op.Inputs[0].Offset, StackProbes) ==
+               libc::StackProbeEffect::Probe ||
+           libc::profilingHookPops(Img, Op.Inputs[0].Offset, StackProbes) == 0))
         continue;
       // A handler its exception enters can read this frame's home slots.
       ObserveSpills();
@@ -2487,10 +2489,13 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
            (TailCall && EntersNoReturnFunction));
       // A name or analyst no-return contract is not original-body evidence.
       Effect.BodyUnknown |= NoReturnCall || EntersNoReturnFunction;
-      // A stack probe changes no register its caller can observe.
+      // A stack probe changes no register its caller can observe, nor does
+      // a -pg profiling hook that pops nothing (ProfilingHookRoutines.inc).
       if (Op.Opcode == NdOp::CALL && DirectTarget && !TailCall &&
-          libc::stackProbeEffect(Img, Op.Inputs[0].Offset, StackProbes) ==
-              libc::StackProbeEffect::Probe) {
+          (libc::stackProbeEffect(Img, Op.Inputs[0].Offset, StackProbes) ==
+               libc::StackProbeEffect::Probe ||
+           libc::profilingHookPops(Img, Op.Inputs[0].Offset, StackProbes) ==
+               0)) {
         Effect.BodyUnknown = true;
         continue;
       }

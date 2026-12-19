@@ -89,6 +89,7 @@
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -596,6 +597,26 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
       Value->Provenance = ConstantAddressProvenance::Scalar;
       Value->AddressOwnerVA = InvalidVA;
     }
+}
+
+/// Whether the instruction just before the call at \p Call of \p Ops, past
+/// the call's own writes of the link register and the PC, is `push {lr}`:
+/// it ends by storing \p LinkRegister and moves the stack pointer.
+bool pushesLinkRegister(llvm::ArrayRef<LowOp> Ops, size_t Call,
+                        uint64_t LinkRegister, uint64_t StackPointer) {
+  size_t I = Call;
+  while (I > 0 && Ops[I - 1].Addr == Ops[Call].Addr)
+    --I;
+  if (I == 0)
+    return false;
+  const LowOp &Store = Ops[I - 1];
+  if (Store.Opcode != NdOp::STORE || Store.NumInputs < 2 ||
+      !Store.Inputs[1].isReg() || Store.Inputs[1].Offset != LinkRegister)
+    return false;
+  for (size_t J = I - 1; J > 0 && Ops[J - 1].Addr == Store.Addr; --J)
+    if (Ops[J - 1].Output.isReg() && Ops[J - 1].Output.Offset == StackPointer)
+      return true;
+  return false;
 }
 
 /// Linux x86 entry profiling can call a bare RET or a JMP to a RET. Prove
@@ -2127,6 +2148,41 @@ MedFunc LowToMedConverter::convertFunction(
           libc::stackProbeEffect(*Image, LOp.Inputs[0].Offset, StackProbes) ==
               libc::StackProbeEffect::Probe)
         continue;
+      // A -pg profiling hook counts the call arc and returns with every
+      // register an argument or a result can be in as it found them
+      // (ProfilingHookRoutines.inc): it lowers to nothing, but for the word
+      // ARM's pops back into LR just after the `push {lr}` that left it.  A
+      // hook called without that push stays an ordinary call.
+      if (Image && LOp.Opcode == NdOp::CALL && LOp.NumInputs > 0 &&
+          LOp.Inputs[0].isConst() && !TailCall)
+        if (const auto Pops = libc::profilingHookPops(
+                *Image, LOp.Inputs[0].Offset, StackProbes)) {
+          if (!*Pops)
+            continue;
+          const auto &TRI = getTargetRegInfo(TheArch);
+          if (TheArch == Arch::ARM && *Pops == TRI.PointerSize &&
+              pushesLinkRegister(LB.Ops, LowOpIndex, armreg::LR,
+                                 TRI.StackPointer)) {
+            const NdVar SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+            MedOp Load;
+            Load.Opcode = NdOp::LOAD;
+            Load.Addr = LOp.Addr;
+            Load.OriginSeq = LOp.Seq;
+            Load.Output =
+                ndVarToMedVar(NdVar::reg(armreg::LR, TRI.PointerSize));
+            Load.addInput(ndVarToMedVar(SP));
+            MB.Ops.push_back(std::move(Load));
+            MedOp Pop;
+            Pop.Opcode = NdOp::INT_ADD;
+            Pop.Addr = LOp.Addr;
+            Pop.OriginSeq = LOp.Seq;
+            Pop.Output = ndVarToMedVar(SP);
+            Pop.addInput(ndVarToMedVar(SP));
+            Pop.addInput(MedVar::makeConst(*Pops, TRI.PointerSize));
+            MB.Ops.push_back(std::move(Pop));
+            continue;
+          }
+        }
       // A Control Flow Guard check, a call through the load configuration's
       // check slot (`call [__guard_check_icall_fptr]`, or of what an earlier
       // load read from it), takes the target in ECX, RCX, R0 or X15 and

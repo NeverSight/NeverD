@@ -382,6 +382,36 @@ bool stackProbeApplies(const StackProbeRoutine &R, const BinaryImage &Img) {
   return R.Format == Img.abiFormat() && R.Architecture == Img.Arch;
 }
 
+struct ProfilingHookRoutine {
+  BinaryFormat Format;
+  Arch Architecture;
+  std::string_view Symbol;
+  uint8_t PoppedBytes;
+};
+
+constexpr ProfilingHookRoutine ProfilingHookRoutines[] = {
+#define PROFILING_HOOK(Format, Architecture, Symbol, PoppedBytes)              \
+  {BinaryFormat::Format, Arch::Architecture, Symbol, PoppedBytes},
+#include "neverd/libc/ProfilingHookRoutines.inc"
+};
+
+/// The bytes the hook \p Name pops for \p Img's format and architecture.
+std::optional<uint8_t> profilingHookNamed(const BinaryImage &Img,
+                                          std::string_view Name) {
+  for (const ProfilingHookRoutine &R : ProfilingHookRoutines)
+    if (R.Format == Img.abiFormat() && R.Architecture == Img.Arch &&
+        R.Symbol == Name)
+      return R.PoppedBytes;
+  return std::nullopt;
+}
+
+bool hasProfilingHookRoutines(const BinaryImage &Img) {
+  return llvm::any_of(
+      ProfilingHookRoutines, [&](const ProfilingHookRoutine &R) {
+        return R.Format == Img.abiFormat() && R.Architecture == Img.Arch;
+      });
+}
+
 bool hasStackProbeRoutines(const BinaryImage &Img) {
   return std::any_of(
       std::begin(StackProbeRoutines), std::end(StackProbeRoutines),
@@ -426,7 +456,38 @@ std::optional<StackProbeEffect> stackProbeEffect(const BinaryImage &Img,
   return authenticatedStackProbe(Img, Target);
 }
 
+std::optional<uint8_t> profilingHookPops(const BinaryImage &Img, va_t Target) {
+  if (!hasProfilingHookRoutines(Img))
+    return std::nullopt;
+  const Import *Imported = Img.findImportStubAt(Target);
+  if (!Imported && Img.IsRelocatable)
+    for (const Import &Candidate : Img.Imports)
+      if (Candidate.IATAddr == Target) {
+        Imported = &Candidate;
+        break;
+      }
+  if (!Imported || Imported->Name.empty())
+    return std::nullopt;
+  return profilingHookNamed(Img, Imported->Name);
+}
+
 StackProbeIndex::StackProbeIndex(const BinaryImage &Img) : Image(&Img) {
+  if (hasProfilingHookRoutines(Img)) {
+    // A hook is reached at a veneer registered for its import, or in a
+    // relocatable object at the address its undefined symbol stands at.
+    std::set<va_t> Named;
+    for (const auto &[Stub, Index] : Img.ImportStubIndices)
+      if (Index < Img.Imports.size() &&
+          profilingHookNamed(Img, Img.Imports[Index].Name))
+        Named.insert(Stub);
+    if (Img.IsRelocatable)
+      for (const Import &Imported : Img.Imports)
+        if (Imported.IATAddr && profilingHookNamed(Img, Imported.Name))
+          Named.insert(Imported.IATAddr);
+    for (va_t Addr : Named)
+      if (const auto Pops = neverd::libc::profilingHookPops(Img, Addr))
+        ProfilingHooks.emplace(Addr, *Pops);
+  }
   if (!hasStackProbeRoutines(Img))
     return;
   std::set<va_t> Named;
@@ -457,6 +518,21 @@ std::optional<StackProbeEffect> stackProbeEffect(const BinaryImage &Img,
                                                  va_t Target,
                                                  const StackProbeIndex *Index) {
   return Index ? Index->effect(Img, Target) : stackProbeEffect(Img, Target);
+}
+
+std::optional<uint8_t>
+StackProbeIndex::profilingHookPops(const BinaryImage &Img, va_t Target) const {
+  if (Image != &Img)
+    return neverd::libc::profilingHookPops(Img, Target);
+  const auto It = ProfilingHooks.find(Target);
+  return It == ProfilingHooks.end() ? std::nullopt
+                                    : std::optional<uint8_t>(It->second);
+}
+
+std::optional<uint8_t> profilingHookPops(const BinaryImage &Img, va_t Target,
+                                         const StackProbeIndex *Index) {
+  return Index ? Index->profilingHookPops(Img, Target)
+               : profilingHookPops(Img, Target);
 }
 
 namespace {

@@ -512,6 +512,7 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_StatusRegisterTests.cpp
   arm32/ARM32_ThreadPointerTests.cpp
   arm32/ARM32_APCSFrameTests.cpp
+  arm32/ARM32_ProfilingHookTests.cpp
   arm32/ARM32_ExtendTests.cpp
   arm32/ARM32_IntrinsicsTests.cpp
   arm32/ARM32_LiteralPoolTests.cpp
@@ -564,6 +565,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_64/X86_64_ColdFragmentTests.cpp
   x86_64/X86_64_NoReturnCallTests.cpp
   x86_64/X86_64_PltStubTests.cpp
+  x86_64/X86_64_ProfilingHookTests.cpp
   x86_64/X86_64_ComputedGotoTests.cpp
   x86_64/X86_64_ControlFlowTests.cpp
   x86_64/X86_64_ControlSemanticsTests.cpp
@@ -3675,6 +3677,7 @@ endif()
 
 set(X86_64_TEST_SOURCES
   x86_64/test_jumptable_narrow_guard_x64.s
+  x86_64/test_profiling_hooks_x64.s
   x86_64/test_arith.c
   x86_64/test_muldiv.c
   x86_64/test_control_flow.c
@@ -3894,6 +3897,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_thread_pointer_import_arm.s
   arm32/test_thread_pointer_defined_arm.s
   arm32/test_apcs_frame_arm.s
+  arm32/test_profiling_hook_arm.s
   arm32/test_thumb_pc_reads.s
   arm32/test_module_predicated_escape_arm.s
   format/test_elf_pointer_reloc_arm32.s
