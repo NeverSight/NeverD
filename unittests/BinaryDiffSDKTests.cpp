@@ -2013,35 +2013,34 @@ TEST_F(BinaryDiffSDK, SourceCancellationDiscardsTextAndKeepsNativeComparison) {
   for (unsigned I = 0; I < 1500; ++I)
     Code.insert(Code.end(), {0x83, 0xc0, 1});
   Code.push_back(0xc3);
-  input(Code);
+  auto *Primary = neverd::sdk::toSession(input(Code));
   input(Code, 0x8000);
   auto C = neverd_comparison_create();
   Comparisons.push_back(C);
+  // Polling can miss the entire analysis on a busy host. Cancel from a
+  // second thread while the source request still owns the prepared view.
+  bool Requested = false;
+  Primary->AfterSourceAnalysisForTesting = [&] {
+    std::thread Cancel([&] {
+      const auto Status = parsed(neverd_comparison_status_json(C));
+      EXPECT_EQ(Status.getAsObject()->getBoolean("running"), true);
+      EXPECT_EQ(Status.getAsObject()->getString("phase"), "source:analysis");
+      neverd_comparison_cancel(C);
+      Requested = true;
+    });
+    Cancel.join();
+  };
   ASSERT_EQ(neverd_comparison_run_owned(C, &Sessions[0], &Sessions[1],
                                         R"({"discover":false})", nullptr,
                                         nullptr),
             1);
   const auto Before = take(neverd_comparison_export_json(C));
-  auto Work = std::async(std::launch::async, [&] {
-    return take(
-        neverd_comparison_source_page_json(C, R"({"address":"0x1000"})"));
-  });
-  bool Requested = false;
-  while (Work.wait_for(std::chrono::milliseconds(0)) !=
-         std::future_status::ready) {
-    const auto Status = parsed(neverd_comparison_status_json(C));
-    if (Status.getAsObject()->getBoolean("running").value_or(false)) {
-      neverd_comparison_cancel(C);
-      Requested = true;
-      break;
-    }
-    std::this_thread::yield();
-  }
+  const auto Stopped =
+      parsed(neverd_comparison_source_page_json(C, R"({"address":"0x1000"})"));
   ASSERT_TRUE(Requested);
-  auto Stopped = llvm::json::parse(Work.get());
-  ASSERT_TRUE(static_cast<bool>(Stopped));
-  EXPECT_EQ(Stopped->getAsObject()->getString("state"), "cancelled");
-  EXPECT_TRUE(Stopped->getAsObject()->getObject("document")->empty());
+  EXPECT_EQ(Stopped.getAsObject()->getString("state"), "cancelled");
+  ASSERT_NE(Stopped.getAsObject()->getObject("document"), nullptr);
+  EXPECT_TRUE(Stopped.getAsObject()->getObject("document")->empty());
   EXPECT_EQ(take(neverd_comparison_export_json(C)), Before);
   const auto TimedOut = parsed(neverd_comparison_source_page_json(
       C, R"({"address":"0x1000","refresh":true,"timeout_ms":1})"));

@@ -654,6 +654,9 @@ struct Session {
   /// One-shot test barrier before the cancellation check after a scalar lift.
   std::function<void()> AfterScalarLiftForTesting;
 
+  /// Pause a source inspection after analysis, before its next stop check.
+  std::function<void()> AfterSourceAnalysisForTesting;
+
   /// Internal fault-injection seams for transaction-integrity tests.  They
   /// are empty in production.  Each callback receives the relevant candidate
   /// temp path and may replace its pathname or contents.

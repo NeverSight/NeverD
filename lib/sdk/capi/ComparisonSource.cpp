@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace neverd::sdk {
 ComparisonSourcePage
@@ -65,6 +66,8 @@ readComparisonSource(Session &S, const diff::Program &P, uint32_t Index,
                                       Options.Representation.c_str()))
       throw std::runtime_error(S.LastError.empty() ? "function analysis failed"
                                                    : S.LastError);
+    if (S.AfterSourceAnalysisForTesting)
+      std::exchange(S.AfterSourceAnalysisForTesting, {})();
     if (Stopped())
       return Result;
     if (Control.Progress)
