@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import math
+import random
 import re
 import secrets
 from pathlib import Path
@@ -64,6 +65,16 @@ def number(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
+def validate_budget(row):
+    if (
+        not all(type(row[k]) is int and row[k] > 0 for k in ("context", "output", "timeoutSeconds"))
+        or row["output"] >= row["context"]
+        or not isinstance(row["effort"], str)
+        or not row["effort"]
+    ):
+        raise ValueError("invalid budget")
+
+
 def validate(row):
     for key in (*STRATA, *PROFILE[:3], "case"):
         if not isinstance(row[key], str) or not row[key].strip():
@@ -83,13 +94,7 @@ def validate(row):
         raise ValueError("invalid task digest")
     if "publicPrompt" in row and not isinstance(row["publicPrompt"], str):
         raise ValueError("invalid public prompt")
-    if (
-        not all(type(row[k]) is int and row[k] > 0 for k in ("context", "output", "timeoutSeconds"))
-        or row["output"] >= row["context"]
-        or not isinstance(row["effort"], str)
-        or not row["effort"]
-    ):
-        raise ValueError("invalid budget")
+    validate_budget(row)
     if type(row["passed"]) is not bool or type(row["manual"]) is not bool:
         raise ValueError("missing acceptance or follow-up outcome")
     for key in ("correctionKept", "draftConsistent"):
@@ -239,10 +244,27 @@ def paired_counts(outcomes):
     )
 
 
+def clustered_difference(tasks, outcomes):
+    """Paired left minus right. Resample whole tasks, not trial rows."""
+    grouped = defaultdict(list)
+    for task, delta in zip(tasks, outcomes, strict=True):
+        grouped[task].append(delta)
+    means = [sum(values) / len(values) for _, values in sorted(grouped.items())]
+    n = len(means)
+    interval = None
+    if n >= 2:
+        # Keep the percentile bootstrap reproducible across input orderings.
+        rng = random.Random(0)
+        draws = sorted(math.fsum(rng.choices(means, k=n)) / n for _ in range(2000))
+        interval = [draws[49], draws[1949]]
+    return dict(tasks=n, mean=math.fsum(means) / n, ci95=interval)
+
+
 def compare(products, left, right, ratings, collect):
-    wins, votes = [], []
+    wins, votes, tasks = [], [], []
     for trial, a in products[left].items():
         b = products[right][trial]
+        tasks.append(a["taskDigest"])
         wins.append((a["passed"] and not a["manual"]) - (b["passed"] and not b["manual"]))
         if collect is not None or ratings is not None:
             # Bind judgments to the exact samples, even if input files are reordered.
@@ -253,8 +275,10 @@ def compare(products, left, right, ratings, collect):
             if ratings is not None:
                 votes.append(ratings[digest])
     pair = dict(left=dict(left), right=dict(right), qualified=paired_counts(wins))
+    pair["taskDelta"] = clustered_difference(tasks, wins)
     if votes:
         pair["preference"] = paired_counts(votes)
+        pair["preferenceByTask"] = clustered_difference(tasks, votes)
     return pair
 
 

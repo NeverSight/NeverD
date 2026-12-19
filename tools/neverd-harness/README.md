@@ -3098,7 +3098,11 @@ contents and counts, visible status, drafts, exports and subsequent turns.
 `NeverDHarness.ChatRecovery` adds 125 scenarios: 24 nested recoveries, 27
 follow-up retry and cancellation cases, 28 stream endings, 40 cache
 receipts and 6 mid-line repetition cases. The runtime and the scorer use
-the same fixture counters. No provider account or live endpoint is needed.
+the same fixture counters. `ChatMemory` traces sources across 48 edits,
+forks, restarts and summaries. `ChatPreview` tests 66 worker races and
+invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
+replays 16 public tasks/repeats on the actual NeverD executable and tests
+offline scoring with **simulated** peer rows. None needs a provider account.
 
 The `route_policy` group varies one setting at a time on loopback:
 70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier
@@ -3191,9 +3195,13 @@ sets of cases, fault types, strata and repetition IDs are compared. Check
 `repeated` before drawing conclusions. Each pair reports wins and ties for
 unassisted acceptance. `leftShare` is the fraction of decisive pairs won by
 the left configuration, not a success rate over all attempts. No decisive
-pairs means no interval. Rates include sample sizes and Wilson 95% intervals;
-timings use nearest-rank
-P95. `falseSuccess` measures failed acceptance among trials reported as
+pairs means no interval. Rates include sample sizes and Wilson 95% intervals
+describing those trials, not independent tasks. For `taskDelta` (and
+`preferenceByTask` after review), a left win is +1, right win −1 and a tie
+0. Average repeats per task digest, then weight distinct tasks equally.
+The deterministic 95% percentile interval resamples entire tasks 2,000
+times and is omitted with one task. Repeating a question cannot multiply
+the number of independent tasks. Timings use nearest-rank P95. `falseSuccess` measures failed acceptance among trials reported as
 `status: "succeeded"`. Correction retention and draft consistency are
 separate from that status. Unused summary POSTs, tokens and cost, missing
 usage and missing cache counts are explicit. Cost per qualified answer
@@ -3204,8 +3212,8 @@ answers, timings and prices are not evidence of live quality, cost or rank.
 
 For optional offline blind review, provide `publicPrompt` (identical between
 paired samples) and `publicAnswer` in fully paired, repeated **public test**
-data. Inspect those fields for identifying text first. Live samples never
-include them. The moderator keeps the random assignment file and shares
+data. Inspect those fields for identifying text first. `ChatLive` and
+`ChatPreview` samples never include them. The moderator keeps the random assignment file and shares
 only the shuffled sheet. Return a JSON array of `{"id":"…","winner":"A"}`
 objects, one per pair, choosing `A`, `B` or `tie`. The scorer checks coverage
 and binds votes to the exact input samples. Preferences do not replace the
@@ -3215,6 +3223,61 @@ automatic pass criteria.
 python3 -IB "$score" --input a.jsonl b.jsonl --blind-sheet sheet.json --blind-key private.json
 python3 -IB "$score" --input a.jsonl b.jsonl --blind-key private.json --judgments votes.json --report compared.json
 ```
+
+### Five-product public holdout
+
+`ChatArena.py` freezes the questions, expected text, interventions, two
+repeats, versions and effective settings before collection. Use a new plan
+for changes and retain its digest independently. The six live tasks cover
+English and Chinese, exact formatting and corrections near either end of a
+long prompt. Two nested faults (cut → 429, empty → 503 → cut) are **only**
+in the separate `--source mock` track, never injected into a live endpoint.
+Each trial starts a fresh session. Cache strata are first-request hits,
+zero cached input or unknown, based only on observed receipts, not order.
+
+Create a local `pins.json` with all five slots. Replace example values
+before freezing. Use the exact CLI SHA-256 for NeverD and the effective
+effort (`server-default` if unset). A string instead of a settings object
+records a reason for unavailability. Do not include credentials or private
+URLs. Each peer may use the same schema for both tracks.
+
+```json
+{
+  "neverd": {
+    "version": "CLI-SHA256",
+    "matched": {"model":"morph-dsv41flash-1214","route":"https://api.morphllm.com/v1/responses","context":12288,"output":1024,"timeoutSeconds":45,"effort":"server-default"},
+    "defaults": "not measured"
+  },
+  "deepseek-harness": {"version":null,"matched":"no common route","defaults":"not measured"},
+  "grok-build": {"version":null,"matched":"no common route","defaults":"not measured"},
+  "opencode": {"version":null,"matched":"no common route","defaults":"not measured"},
+  "codex": {"version":null,"matched":"no common route","defaults":"not measured"}
+}
+```
+
+```sh
+arena=tools/neverd-harness/tests/ChatArena.py
+python3 -IB "$arena" --freeze pins.json --plan holdout.json
+python3 -IB "$arena" --plan holdout.json --roster > scheduled.jsonl
+# Explicitly billable: saved Morph Responses profile, built-in public tasks only.
+python3 -IB "$arena" --plan holdout.json --live morph --cli build-harness/bin/neverd-harness --samples neverd.jsonl
+python3 -IB "$arena" --plan holdout.json --input neverd.jsonl > coverage.json
+# With independently collected comparable peer trials:
+python3 -IB "$arena" --plan holdout.json --input neverd.jsonl peers.jsonl --matched matched.jsonl > study.json
+```
+
+The adapter saves **public answers**. Review them before sharing. For an
+external adapter use the assigned roster rows and add `status`, `publicAnswer`
+(empty if none), `manual`, `elapsedMs`, `firstTextMs` and all `posts` as above
+with null prices. Record failures too. Unassisted acceptance requires
+`succeeded` and the exact target after trimming outer whitespace. A missing
+trial excludes the entire arm, not just the difficult task. An unsupported
+or differently budgeted arm has no matched score. Defaults are descriptive
+only. A live comparison also requires a consistent reported model hash.
+With at least two eligible arms including NeverD, use `matched.jsonl` in
+the two `ChatScore.py` blind-review commands above. Only a moderator sees
+the mapping. Fixtures, version detection and unpaired observations do not
+measure other products or establish a ranking.
 
 ### Opt-in text quality trials
 
