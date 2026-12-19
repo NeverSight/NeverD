@@ -256,8 +256,11 @@ Dialog {
         readonly property string code: info.registration
         readonly property bool registered: code === "connected"
         readonly property string suffix: info.id === "codex" ? "Codex" : info.id === "claude-code" ? "Claude" : info.id
+        // The grid's own minimum width can keep it wider than the viewport.
+        // Decide when to wrap from the column that contains all client rows.
+        readonly property real availableWidth: parent ? parent.width : 0
         Layout.fillWidth: true
-        columns: width >= controls.implicitWidth + 260 ? 2 : 1
+        columns: availableWidth >= controls.implicitWidth + 260 ? 2 : 1
         columnSpacing: Theme.spaceSmall
         rowSpacing: Theme.spaceTiny
 
@@ -301,8 +304,13 @@ Dialog {
             Layout.alignment: Qt.AlignRight
             columnSpacing: Theme.spaceSmall
             rowSpacing: Theme.spaceTiny
-            columns: row.width >= testButton.implicitWidth + changeButton.implicitWidth
-                     + restoreButton.implicitWidth + 2 * columnSpacing ? 3 : 2
+            columns: {
+                const test = testButton.implicitWidth
+                const change = changeButton.implicitWidth
+                const restore = restoreButton.implicitWidth
+                if (row.availableWidth >= test + change + restore + 2 * columnSpacing) return 3
+                return row.availableWidth >= Math.max(test, restore) + change + columnSpacing ? 2 : 1
+            }
             visible: row.info.testable || row.code === "missing" || !!row.info.hasHistory
             ActionButton {
                 id: testButton

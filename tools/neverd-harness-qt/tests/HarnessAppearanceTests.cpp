@@ -3465,6 +3465,20 @@ ApplicationWindow {
       auto center = [&] {
         return button->mapToScene(button->boundingRect().center());
       };
+      // Registering a client adds controls. With wider fonts the row
+      // wraps and its buttons can lie below the scroll view's clip.
+      for (auto *view = button->parentItem(); view; view = view->parentItem()) {
+        const auto offset = view->property("contentY");
+        if (!offset.isValid())
+          continue;
+        const auto rect = button->mapRectToItem(view, button->boundingRect());
+        if (rect.top() < 0)
+          view->setProperty("contentY", offset.toReal() + rect.top());
+        else if (rect.bottom() > view->height())
+          view->setProperty("contentY",
+                            offset.toReal() + rect.bottom() - view->height());
+        QTRY_VERIFY(view->contains(view->mapFromScene(center())));
+      }
       QTRY_VERIFY(QRectF(QPointF(), window->size()).contains(center()));
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
       QCoreApplication::processEvents();
@@ -3536,7 +3550,11 @@ ApplicationWindow {
       click("disconnect" + client);
       QCOMPARE(status(client), "missing");
     }
+    // The narrow layout rewraps both the rows and the registration notice.
+    QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
     window->resize(460, 640);
+    window->update();
+    QVERIFY(!rendered.isEmpty() || rendered.wait());
     click("connectClaude");
     QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
     QVERIFY(dialog->property("problem").toString().isEmpty());
