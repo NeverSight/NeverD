@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "gtest/gtest.h"
+#include "runtime/HostEnvironment.h"
 
 #include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/CPU.h"
@@ -26,6 +27,12 @@ namespace {
 #undef NEVERD_CONFIGURATION_ARM
 #undef NEVERD_CONFIGURATION_X64
 #undef NEVERD_CONFIGURATION_VALUE
+
+GuestArchitecture hostArchitecture() {
+  return runtime::matchesHost(GuestArchitecture::AArch64)
+             ? GuestArchitecture::AArch64
+             : GuestArchitecture::X64;
+}
 
 ExecutionConfiguration checked(GuestArchitecture ISA) {
   ExecutionConfiguration Config;
@@ -289,14 +296,17 @@ TEST(ExecutionConfiguration,
 TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   auto Restore = llvm::scope_exit(
       [] { setNativeBackendUnavailabilityForTesting(std::nullopt); });
+  // A cross-ISA request selects Unicorn directly and never tries the host.
   ExecutionConfiguration Config;
-  Config.Contract = ExecutionContract::CheckedUserX64;
-  Config.Architecture = GuestArchitecture::X64;
+  Config.Architecture = hostArchitecture();
+  Config.Contract = Config.Architecture == GuestArchitecture::AArch64
+                        ? ExecutionContract::CheckedUserAArch64
+                        : ExecutionContract::CheckedUserX64;
   const auto Native = llvm::cantFail(resolveExecutionConfiguration(Config));
   if (Native.Configuration.Backend == ExecutionBackendKind::Unicorn)
     GTEST_SKIP() << "no native backend for this host";
   const auto Portable = llvm::cantFail(queryExecutionBackendBuild(
-      ExecutionBackendKind::Unicorn, GuestArchitecture::X64));
+      ExecutionBackendKind::Unicorn, Config.Architecture));
   if (Portable.Availability != BackendAvailability::Available)
     GTEST_SKIP() << "Unicorn is not in this build";
   setNativeBackendUnavailabilityForTesting(BackendAvailability::DeviceAccess);
@@ -311,6 +321,7 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
       << CPU->Reason;
   const auto Fallback = llvm::cantFail(portableFallback(Config, Native));
   EXPECT_EQ(Fallback.Configuration.Backend, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(Fallback.Configuration.Architecture, Config.Architecture);
   EXPECT_EQ(Fallback.Configuration.Privilege, Native.Configuration.Privilege);
   EXPECT_EQ(Fallback.Configuration.VirtualAddressBits,
             Native.Configuration.VirtualAddressBits);
@@ -387,11 +398,7 @@ TEST(ExecutionConfiguration,
 }
 
 TEST(ExecutionConfiguration, InvalidBudgetsDoNotStartNativeCPU) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-  auto Config = checked(GuestArchitecture::AArch64);
-#else
-  auto Config = checked(GuestArchitecture::X64);
-#endif
+  auto Config = checked(hostArchitecture());
 #if defined(__APPLE__)
   Config.Backend = ExecutionBackendKind::HVF;
 #elif defined(__linux__)
