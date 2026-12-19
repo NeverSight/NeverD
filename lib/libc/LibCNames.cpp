@@ -294,6 +294,7 @@ struct ArityRegistry {
     // by object format alone.
     registerPrototypeArity(Map, kStartupPrototypes);
     registerPrototypeArity(Map, kItaniumRuntimePrototypes);
+    registerPrototypeArity(Map, kObjCRuntimePrototypes);
     registerPrototypeArity(Map, kFortifyPrototypes);
   }
 };
@@ -318,6 +319,7 @@ struct PrototypeRegistry {
   PrototypeRegistry() {
     registerPrototypes(Map, kStartupPrototypes);
     registerPrototypes(Map, kItaniumRuntimePrototypes);
+    registerPrototypes(Map, kObjCRuntimePrototypes);
     registerPrototypes(Map, kFortifyPrototypes);
     registerPrototypes(Map, kWindowsCRTPrototypes);
     Map.emplace(kDarwinFstatat64.Name, &kDarwinFstatat64);

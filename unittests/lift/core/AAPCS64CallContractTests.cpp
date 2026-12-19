@@ -2834,6 +2834,33 @@ TEST(AAPCS64CallContract, APLTEntryPassesTheArgumentsOfItsImport) {
   EXPECT_NE(UidBody.find("getuid()"), std::string::npos) << UidBody;
 }
 
+TEST(AAPCS64CallContract, AnARCCallTakesTheObjectThePreviousCallReturned) {
+  // retains_and_releases retains its argument and releases what the retain
+  // returned: X0 carries the object from call to call, and no instruction
+  // writes it.  The Objective-C runtime declares both entry points, which
+  // gives each call its argument; without them the release looked like it
+  // took only what an earlier call left behind.
+  constexpr va_t Retain = Plt, Release = Plt + 0x10;
+  auto BL = [](va_t At, va_t To) {
+    return 0x94000000u | (static_cast<uint32_t>((To - At) / 4) & 0x3FFFFFFu);
+  };
+  const BinaryImage Img = makeImage(
+      {{Text,
+        {PushFrame, SetFrame, BL(Text + 8, Retain), BL(Text + 12, Release),
+         PopFrame, Ret}},
+       {Retain, pltEntry(Retain, Got)},
+       {Release, pltEntry(Release, Got + 8)}},
+      {{Text, "retains_and_releases"}}, {"objc_retain", "objc_release"});
+  const std::string Source = highC(Img, {Text, Retain, Release});
+  const std::string Body = body(Source, "retains_and_releases");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("objc_retain((void *)arg0)"), std::string::npos) << Body;
+  EXPECT_NE(Body.find("objc_release((void *)"), std::string::npos) << Body;
+  // The release returns nothing for the function to return.
+  EXPECT_EQ(Body.find("return (int64_t)objc_release"), std::string::npos)
+      << Body;
+}
+
 TEST(AAPCS64CallContract, PLTEntriesOfVariadicSystemCallsPassTheirArgsOn) {
   // syscall reads at most six arguments after the number, ptrace three after
   // the request and prctl four after the option.  Each entry passes every
