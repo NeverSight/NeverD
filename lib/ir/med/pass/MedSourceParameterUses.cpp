@@ -11,18 +11,22 @@
 
 #include "neverd/ir/med/MedSourceParameterUses.h"
 
+#include "../../../safety/StackSlotFlow.h"
 #include "MedFrameBorrowSpills.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/SourceFrameAnalysis.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedNoReturn.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -357,12 +361,112 @@ TypeRef pointerCandidate(const TypeRef &Type) {
   }
   return Result;
 }
+// The wrapper may test the call result and read a separate output record
+// on its success path. None of those accesses may also read or overwrite a
+// saved argument. This only checks the source uses of the entry values. A
+// pointee type supplies no native memory effect or frame size.
+bool separateOutputRecords(const MedFunc &Function, const MedOp &Consumer,
+                           const std::vector<TypeRef> &Types,
+                           const std::set<PointerValueKey> &Reloads,
+                           const std::set<int64_t> &Spills, int64_t Stack) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  EntryStackOffsetProof Offsets(Function, Arch::X64, BinaryFormat::Unknown,
+                                Function.EntryKind);
+  auto Separate = [&](const MedVar &Address, uint16_t Bytes) {
+    if (!Bytes || Address.Size != Word)
+      return false;
+    const auto At = Offsets.offset(Address);
+    if (!At || *At < Stack || *At > -int64_t(Bytes))
+      return false;
+    const auto Past = Spills.lower_bound(*At + Bytes);
+    return Past == Spills.begin() || *std::prev(Past) + Word <= *At;
+  };
+  bool HasRecord = false;
+  for (unsigned I = 1; I < Consumer.NumInputs; ++I) {
+    const auto &Arg = Consumer.Inputs[I];
+    if (Arg.isConst() || (Arg.Size == Word && Reloads.count(pointerKey(Arg))))
+      continue;
+    const TypeRef &Type = Types[I - 1];
+    if (!Type || Type->Kind != NdTypeKind::Ptr || Type->Size != Word ||
+        !Type->Pointee || Type->Pointee->Kind != NdTypeKind::Struct ||
+        Type->Pointee->IsUnion || Type->Pointee->IsEnum ||
+        Type->Pointee->SourceName.empty() ||
+        !Separate(Arg, Type->Pointee->Size))
+      return false;
+    HasRecord = true;
+  }
+  if (!HasRecord)
+    return false;
+  // With no edge back to the entry and no further calls, every remaining
+  // access is either to other frame bytes or a reason to drop the proof.
+  const auto &Entry = Function.Blocks.front();
+  if (!Entry.isFunctionEntry(Function.Entry) || !Entry.Preds.empty())
+    return false;
+  const safety::detail::ExactPhiGraph Graph(Function);
+  bool AfterCall = false, Returned = false;
+  for (size_t I = 0; I < Function.Blocks.size(); ++I) {
+    const auto &Block = Function.Blocks[I];
+    if (Block.Id < 0 || Block.Ops.empty() ||
+        Block.isFunctionEntry(Function.Entry) != (&Block == &Entry) ||
+        (&Block != &Entry && Block.Preds.empty()) ||
+        !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty() ||
+        !Graph.hasCompleteNormalPredecessors(Block))
+      return false;
+    const auto Last = Block.Ops.back().Opcode;
+    // An ordinary instruction may fall through to a single successor.
+    const size_t Successors = Last == NdOp::RETURN    ? 0
+                              : Last == NdOp::COND_BR ? 2
+                                                      : 1;
+    if (Block.Succs.size() != Successors)
+      return false;
+    for (int Id : Block.Succs)
+      if (!Graph.blockById(Id))
+        return false;
+    for (const auto &Phi : Block.Phis)
+      if (Phi.ExceptionalEntry || !Graph.hasCompleteIncoming(I, Phi))
+        return false;
+    int64_t Current = Stack;
+    for (const auto &Op : Block.Ops) {
+      if (!AfterCall) {
+        AfterCall = &Op == &Consumer;
+        continue;
+      }
+      if (Op.Dead || Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        const bool Load = Op.Opcode == NdOp::LOAD;
+        if (Current != Stack || Op.NumInputs != (Load ? 1 : 2) ||
+            !Separate(Op.Inputs[0], Load ? Op.Output.Size : Op.Inputs[1].Size))
+          return false;
+      } else if (Op.Opcode == NdOp::RETURN) {
+        if (&Op != &Block.Ops.back() || !Block.Succs.empty() || Current != 0)
+          return false;
+        Returned = true;
+      } else if (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) {
+        if (&Op != &Block.Ops.back())
+          return false;
+      } else if (!isSourceFrameScalarTransfer(Op.Opcode)) {
+        return false;
+      }
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer) {
+        const auto Offset = Offsets.offset(Op.Output);
+        if (Op.Output.Size != Word || !Offset || *Offset < Current ||
+            *Offset > 0 || Block.Ops.back().Opcode != NdOp::RETURN)
+          return false;
+        Current = *Offset;
+      }
+    }
+  }
+  return Returned;
+}
 } // namespace
 
 // A register-only wrapper may first spill an incoming argument, then reload
-// it for a declared call. Follow those loads as copies only when every call
-// operand comes from an entry value or a constant and the call ends all
-// frame accesses. No address of the wrapper's own frame can reach the call.
+// it for a declared call. Follow those loads only as copies of entry values.
+// A wrapper with a result branch must also keep its output records separate.
 static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
     const MedFunc &Function, Arch Architecture,
     const std::map<va_t, std::vector<TypeRef>> *CalleeParameters,
@@ -370,11 +474,11 @@ static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
     const std::set<PointerValueKey> &Clobbered) {
   if (Architecture != Arch::X64 || !CalleeParameters ||
       CalleeParameters->empty() || Function.FrameSize <= 0 ||
-      Function.Blocks.size() != 1 || Function.EntryKind != StackEntryKind::Call)
+      Function.Blocks.empty() || Function.EntryKind != StackEntryKind::Call)
     return {};
   const auto &Ops = Function.Blocks.front().Ops;
   size_t Budget = limits::ir::kSourceFrameBorrowWork;
-  if (Ops.size() > Budget)
+  if (Ops.size() > Budget || Function.Blocks.size() > Budget)
     return {};
   Budget -= Ops.size();
   const MedOp *Consumer = nullptr;
@@ -403,6 +507,21 @@ static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
   }
   if (!Consumer)
     return {};
+  auto Charge = [&](size_t Cost) {
+    if (Cost > Budget)
+      return false;
+    Budget -= Cost;
+    return true;
+  };
+  for (const auto &Block : Function.Blocks) {
+    if ((&Block != &Function.Blocks.front() && !Charge(Block.Ops.size())) ||
+        !Charge(Block.Preds.size()) || !Charge(Block.Succs.size()) ||
+        !Charge(Block.Phis.size()))
+      return {};
+    for (const auto &Phi : Block.Phis)
+      if (!Charge(Phi.Args.size()))
+        return {};
+  }
   // With no image format, no ABI-specific alignment may be assumed.
   detail::FrameBorrowSpills Frame(Function, BinaryFormat::Unknown, Budget,
                                   Consumer);
@@ -411,6 +530,7 @@ static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
   const auto Word = getTargetRegInfo(Architecture).PointerSize;
   std::map<const MedOp *, std::vector<MedVar>> Spills;
   std::set<PointerValueKey> Reloads;
+  std::set<int64_t> Saved;
   for (const auto &Op : Ops) {
     if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 || Op.PrologueSave)
       continue;
@@ -420,12 +540,24 @@ static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
         Clobbered.count(pointerKey(Input)) ||
         LocalRegisters.count(pointerKey(Input)))
       continue;
-    const auto *Loads = Frame.loads(Op);
+    int64_t Offset;
+    const auto *Loads = Frame.loads(Op, &Offset);
     if (!Loads || Loads->empty())
       continue;
+    Saved.insert(Offset);
     for (const auto &Load : *Loads)
       Reloads.insert(pointerKey(Load));
     Spills.emplace(&Op, *Loads);
+  }
+  if (Spills.empty())
+    return {};
+  if (Function.Blocks.size() > 1) {
+    if (!separateOutputRecords(
+            Function, *Consumer,
+            CalleeParameters->at(Consumer->Inputs[0].ConstVal), Reloads, Saved,
+            Frame.finalStack()))
+      return {};
+    return Spills;
   }
   for (unsigned I = 1; I < Consumer->NumInputs; ++I) {
     const auto &Arg = Consumer->Inputs[I];

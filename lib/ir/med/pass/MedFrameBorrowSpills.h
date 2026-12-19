@@ -16,6 +16,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <cstddef>
@@ -27,17 +28,21 @@ namespace neverd::detail {
 
 class FrameBorrowSpills {
 public:
-  /// A source projection may supply a call that consumes the reloads. The
-  /// caller proves its arguments cannot expose the frame. No memory access
-  /// may follow it and the native borrow analysis still accepts no calls.
+  /// A source projection may supply a call that consumes the reloads. In a
+  /// branching wrapper this indexes only the straight-line entry through
+  /// that call. The caller must exclude overlapping arguments and later
+  /// accesses. The native borrow analysis still accepts no calls or joins.
   FrameBorrowSpills(const MedFunc &Func, BinaryFormat Format, size_t &Budget,
                     const MedOp *Consumer = nullptr) {
-    if (Func.Blocks.size() != 1 || !Func.Blocks.front().Phis.empty() ||
+    if (Func.Blocks.empty() || !Func.Blocks.front().Phis.empty() ||
         Func.FrameSize <= 0)
       return;
     const auto &TRI = getTargetRegInfo(Arch::X64);
-    const auto &Ops = Func.Blocks.front().Ops;
-    if (Ops.empty() || Ops.back().Opcode != NdOp::RETURN)
+    llvm::ArrayRef<MedOp> Ops = Func.Blocks.front().Ops;
+    const bool Prefix = Func.Blocks.size() > 1;
+    if (Prefix && !Consumer)
+      return;
+    if (Ops.empty() || (!Prefix && Ops.back().Opcode != NdOp::RETURN))
       return;
     std::vector<MedVar> Values;
     Values.reserve(Ops.size());
@@ -73,7 +78,13 @@ public:
           return;
         Values.push_back(Op.Output);
       }
+      if (Prefix && Consumes) {
+        Ops = Ops.take_front(&Op - Ops.begin() + 1);
+        break;
+      }
     }
+    if (Prefix && !AfterCall)
+      return;
     const auto Offsets =
         entryStackOffsets(Func, Values, Arch::X64, Format, Func.EntryKind);
     int64_t Stack = 0;
@@ -138,15 +149,21 @@ public:
         Stack = *Offset;
       }
     }
-    Valid = Stack == 0;
+    Valid = Prefix ? !Releasing && Stack < 0 : Stack == 0;
+    FinalStack = Stack;
   }
 
-  const std::vector<MedVar> *loads(const MedOp &Store) const {
+  int64_t finalStack() const { return FinalStack; }
+
+  const std::vector<MedVar> *loads(const MedOp &Store,
+                                   int64_t *Offset = nullptr) const {
     const auto Found = Stores.find(&Store);
     if (!Valid || Found == Stores.end())
       return nullptr;
     if (!Slots.at(Found->second.Offset).Exact)
       return nullptr;
+    if (Offset)
+      *Offset = Found->second.Offset;
     return &Found->second.Loads;
   }
 
@@ -166,6 +183,7 @@ private:
   std::map<int64_t, Slot> Slots;
   std::map<const MedOp *, Spill> Stores;
   std::vector<MedVar> NonStackAddresses;
+  int64_t FinalStack = 0;
   bool Valid = false;
 };
 

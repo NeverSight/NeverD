@@ -333,3 +333,159 @@ TEST(MedParameterEntry, OnlyWholePrivateSpillsCarrySourcePointerEvidence) {
       EXPECT_EQ(Result.front()->Pointee->SourceName, "Payload");
   }
 }
+
+// The second argument points to a record on either side of the saved
+// pointer. The wrapper tests the call result before reading a field.
+TEST(MedParameterEntry, RecordOutputsMustStaySeparateFromSavedArguments) {
+  enum class Case {
+    Before,
+    After,
+    Overlap,
+    PartialOverlap,
+    Incomplete,
+    Outside,
+    OtherUse,
+    ReadSpill,
+    WriteSpill,
+    UnknownWrite,
+    ExtraCall,
+    Ordered,
+    Unbalanced,
+    Backedge,
+    Exceptional,
+    WrongEntry,
+    ExtraSuccessor,
+    MissingPredecessor,
+    Fallthrough,
+    MissingEdge,
+    DanglingEdge,
+    IncompleteJoin,
+    ExceptionalJoin
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  const auto Target = MedVar::makeConst(0x4000, Word);
+  const auto Path = NdType::makePtr(NdType::makeInt(1));
+  const auto Reg = [&](int Id, int Version, uint64_t Offset) {
+    MedVar V;
+    V.Kind = MedVar::Reg;
+    V.Id = Id;
+    V.SSAVer = Version;
+    V.Size = Word;
+    V.RegOff = Offset;
+    V.TheArch = Arch::X64;
+    return V;
+  };
+  const auto Arg = Reg(1, 0, TRI.IntParamRegs[0]);
+  const auto SP = Reg(2, 0, TRI.StackPointer);
+  const auto Base = Reg(2, 1, TRI.StackPointer);
+  const auto Other = Reg(3, 1, TRI.IntParamRegs[1]);
+  const auto Loaded = Reg(1, 1, Arg.RegOff);
+  const auto Status = Reg(4, 1, TRI.IntParamRegs[2]);
+  const auto Value = Reg(4, 2, Status.RegOff);
+  for (auto Shape :
+       {Case::Before,         Case::After,          Case::Overlap,
+        Case::PartialOverlap, Case::Incomplete,     Case::Outside,
+        Case::OtherUse,       Case::ReadSpill,      Case::WriteSpill,
+        Case::UnknownWrite,   Case::ExtraCall,      Case::Ordered,
+        Case::Unbalanced,     Case::Backedge,       Case::Exceptional,
+        Case::WrongEntry,     Case::ExtraSuccessor, Case::MissingPredecessor,
+        Case::Fallthrough,    Case::MissingEdge,    Case::DanglingEdge,
+        Case::IncompleteJoin, Case::ExceptionalJoin}) {
+    SCOPED_TRACE(unsigned(Shape));
+    MedFunc Function;
+    Function.FrameSize = 4 * Word;
+    Function.Blocks.resize(3);
+    auto &Entry = Function.Blocks[0];
+    Entry.Id = 0;
+    Entry.Succs = {1, 2};
+    if (Shape == Case::ExtraSuccessor)
+      Entry.Succs.push_back(3);
+    Entry.StartAddr = Shape == Case::WrongEntry ? 1 : 0;
+    if (Shape == Case::Backedge)
+      Entry.Preds.push_back(2);
+    if (Shape == Case::Exceptional)
+      Entry.ExceptionalSuccs.emplace_back();
+    auto &Param = Function.Params.emplace_back(Arg);
+    Param.Kind = MedVar::Param;
+    Param.Id = 0;
+    const auto Append = [](MedBlock &Block, NdOp Code, MedVar Output,
+                           std::initializer_list<MedVar> Inputs) {
+      auto &Op = Block.Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Output = Output;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    auto Amount = MedVar::makeConst(Function.FrameSize, Word);
+    Append(Entry, NdOp::INT_SUB, Base, {SP, Amount});
+    const auto Offset = Shape == Case::After ? Word : Word * 3;
+    Append(Entry, NdOp::INT_ADD, Other,
+           {Base, MedVar::makeConst(Offset, Word)});
+    const auto Slot = Shape == Case::After ? Base : Other;
+    const auto Output =
+        Shape == Case::After || Shape == Case::Overlap || Shape == Case::Outside
+            ? Other
+            : Base;
+    Append(Entry, NdOp::STORE, {}, {Slot, Arg});
+    Append(Entry, NdOp::LOAD, Loaded, {Slot});
+    Append(Entry, NdOp::CALL, Status, {Target, Loaded, Output});
+    Append(Entry, NdOp::COND_BR, {}, {Target, Status});
+    const bool Join =
+        Shape == Case::Fallthrough || Shape == Case::MissingEdge ||
+        Shape == Case::DanglingEdge || Shape == Case::IncompleteJoin ||
+        Shape == Case::ExceptionalJoin;
+    for (int I : {1, 2}) {
+      auto &Arm = Function.Blocks[I];
+      Arm.Id = I;
+      Arm.StartAddr = I;
+      if (Shape != Case::MissingPredecessor || I == 1)
+        Arm.Preds.push_back(0);
+      if (I == 1) {
+        Append(Arm, NdOp::LOAD, Value,
+               {Shape == Case::ReadSpill ? Slot : Output});
+        if (Shape == Case::Ordered)
+          Arm.Ops.back().MemoryOrdering = NdMemoryOrdering::Acquire;
+        if (Join) {
+          if (Shape != Case::MissingEdge)
+            Arm.Succs.push_back(Shape == Case::DanglingEdge ? 3 : 2);
+          continue;
+        }
+      } else if (Shape == Case::WriteSpill || Shape == Case::UnknownWrite) {
+        Append(Arm, NdOp::STORE, {},
+               {Shape == Case::WriteSpill ? Slot : Status, Amount});
+      } else if (Shape == Case::ExtraCall) {
+        Append(Arm, NdOp::CALL, {}, {Target, Loaded, Output});
+      }
+      auto Result = I == 1 ? Value : Shape == Case::OtherUse ? Loaded : Amount;
+      if (Join) {
+        if (Shape != Case::MissingEdge && Shape != Case::DanglingEdge)
+          Arm.Preds.push_back(1);
+        auto &Phi = Arm.Phis.emplace_back();
+        Result = Phi.Output = Reg(4, 3, Status.RegOff);
+        Phi.Args.emplace_back(0, Amount);
+        if (Shape != Case::IncompleteJoin)
+          Phi.Args.emplace_back(1, Value);
+        if (Shape == Case::ExceptionalJoin)
+          Phi.ExceptionalEntry = Amount;
+      }
+      if (I == 1 || Shape != Case::Unbalanced)
+        Append(Arm, NdOp::INT_ADD, Reg(2, I + 1, TRI.StackPointer),
+               {Base, Amount});
+      Append(Arm, NdOp::RETURN, {}, {Result});
+    }
+    const auto Size = Shape == Case::Incomplete ? 0
+                      : Shape == Case::Overlap
+                          ? Word
+                          : 3 * Word + unsigned(Shape == Case::PartialOverlap);
+    const auto Record =
+        NdType::makePtr(NdType::makeNamedRecord("Result", Size));
+    auto Result = inferMedSourcePointerParameterTypes(
+        Function, Arch::X64, {{Target.ConstVal, {Path, Record}}});
+    ASSERT_EQ(Result.size(), 1u);
+    EXPECT_EQ(bool(Result[0]), Shape == Case::Before || Shape == Case::After ||
+                                   Shape == Case::Fallthrough);
+    if (Result[0])
+      EXPECT_EQ(Result[0]->Pointee->Size, 1u);
+  }
+}
