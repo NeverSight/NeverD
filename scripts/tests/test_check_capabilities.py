@@ -3174,6 +3174,39 @@ int main(int argc, char **argv) {
         self.assertEqual(result.skipped_cases, ((name, reason),))
         self.assertNotIn((target, name, "different reason"), matches)
 
+    @mock.patch.object(capabilities, "current_test_platform", return_value="linux")
+    def test_linux_hosted_interpreter_skip_is_specific_to_arm64(self, _platform) -> None:
+        target = "NeverDLinuxProcessTests"
+        test = "Backends/LinuxStartup.HostedProgramRunsThroughTheHostInterpreter"
+        reason = "the hosted program is x86-64"
+        arm = f"{test}/UnicornARM64"
+        inventory = {}
+        rows = []
+        for name, message, required in (
+            (arm, reason, False),
+            (f"{test}/UnicornX64", reason, False),
+            (f"{test}/KvmARM64", reason, True),
+            (f"{test}/WhpARM64", "missing interpreter", False),
+            ("Backends/LinuxStartup.UnameCopiesTheDeclaredIdentity/UnicornARM64", reason, False),
+        ):
+            inventory[name] = [{
+                "command": ["binary", f"--gtest_filter={name}"],
+                "properties": [{"name": "LABELS", "value": [target]}],
+            }]
+            rows.append({
+                "name": name, "labels": [target], "outcome": "skipped",
+                "required": required,
+                "output": f"path.cpp:7: Skipped\n{message}\n\n[  SKIPPED ] {name} (0 ms)\n",
+            })
+        profile = {
+            "schema": 1, "ok": True, "ctest_exit_status": 0,
+            "profile": "linux-semantic", "tests": rows,
+        }
+        self.assertEqual(
+            capabilities._verified_host_skips(profile, inventory),
+            {(target, arm, reason)},
+        )
+
     def test_python_unittest_parser_requires_normal_success(self) -> None:
         result = capabilities.parse_python_unittest_result(
             "test_one (test_api.SessionTests.test_one) ... ok\n"
