@@ -627,12 +627,16 @@ const char *neverd_disasm_json_ex(neverd_session_t Sess, neverd_va_t Addr,
   if (!S->synchronizeFunctions())
     return dupStr(std::string("[]"));
 
+  // Only an exact entry bounds the listing. Aliases use the first listed
+  // extent, including zero. Do not build an image-wide index on first use.
   uint64_t Span = 0;
-  for (const auto &F : S->Functions) {
-    if (F.Entry == Addr) {
-      Span = F.Size;
-      break;
-    }
+  if (S->functionsInAddressOrder()) {
+    const auto At = llvm::partition_point(
+        S->Functions, [&](const FuncInfo &F) { return F.Entry < Addr; });
+    if (At != S->Functions.end() && At->Entry == Addr)
+      Span = At->Size;
+  } else if (const auto Index = S->functionIndexAt(Addr)) {
+    Span = S->Functions[*Index].Size;
   }
   uint64_t Limit =
       MaxInsns > 0

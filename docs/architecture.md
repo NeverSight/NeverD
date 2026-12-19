@@ -3349,10 +3349,18 @@ ordinary resolver reconsiders on the completed graph. A table it proves keeps
 its edges and its switch; only a withdrawn transfer it leaves without a proved
 target is unsafe for switch lowering. The native function
 disassembly API publishes these same instruction boundaries and targets; raw
-disassembly remains linear. The worker uses recovered bodies for function
-listings and replaces their linear reference-scan results, so skipped bytes do
-not swallow real code targets. Bytes no recovered path reaches stay bytes; the
-listing never decodes past an unresolved indirect jump. A recovered switch's
+disassembly remains linear. Only an exact entry bounds a raw listing by a
+function's extent. Aliases use the first listed size, including zero (no
+extent). Both views write each native row before the next decode reuses its
+text and operands. Recovered pages first select the matching address, size
+and mode for function-level references, and keep a recovered direct target
+on the transfer itself, not its delay slot. Instruction IR retains owned
+text for each occurrence.
+
+The worker uses recovered bodies for function listings and replaces their
+linear reference-scan results, so skipped bytes do not swallow real code
+targets. Bytes no recovered path reaches stay bytes; the listing never decodes
+past an unresolved indirect jump. A recovered switch's
 table inside its function's range, as an MSVC unwind record covers it, lists
 as that table from the engine's proven slots. A two-level switch also lists
 its index table, which `neverd_switches_json` publishes only when every index
