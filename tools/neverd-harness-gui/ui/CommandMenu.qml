@@ -56,8 +56,11 @@ Popup {
                 // With just a space, Enter still opens settings. A partial
                 // level narrows the list; an unsupported one stays unsent.
                 const prefix = argument.trim().toLowerCase()
-                return prefix ? command.options.filter(option => option.token.startsWith(prefix))
-                              : [command].concat(command.options)
+                if (!prefix) return [command].concat(command.options)
+                // Tab always completes the command token. A full translated
+                // label is also valid, without adding duplicate rows.
+                return command.options.filter(option => option.token.startsWith(prefix)
+                    || option.label.toLowerCase() === prefix || option.aliases?.includes(prefix))
             }
             if (argument) return command ? [command] : []
         }

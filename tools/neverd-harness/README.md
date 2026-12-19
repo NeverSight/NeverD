@@ -522,11 +522,14 @@ are desktop actions, not shell commands or requests to the model.
 - **Either chat:** `/effort` opens model settings at **Reasoning effort**.
   Save or cancel there. For an immediate change, use the menu beside the
   model or press **Ctrl+Shift+M** in the composer (**⌃⇧M** on macOS).
-  The checkmark shows the current setting; **Esc** returns to your draft.
-  Type `/effort` and a space to see the available levels. For example,
-  `/effort xhigh` picks **Extra high**, distinct from **Maximum** (`max`).
-  `/effort auto` selects **Default**. Hover to see the server's level
-  when known. These changes apply to future requests in both chats.
+  The checkmark stays on the current setting while you browse with the
+  arrow keys. **Enter** confirms; **Esc** returns to your draft unchanged.
+  Type `/effort` and a space to see the available levels. Use the token or
+  the full label in your interface language. For example, `/effort xhigh`
+  and, in English, `/effort Extra high` both pick **Extra high**, distinct
+  from **Maximum** (`max`). `/effort default` and `/effort auto` both
+  select **Default**. Hover to see the server's level when known.
+  These changes apply to future requests in both chats.
   An unknown level stays in the editor and is never sent to the model.
 - **Either chat:** `/rewind` (also `/undo`) searches saved questions by
   occurrence. You can add search words, or press **Esc** twice within

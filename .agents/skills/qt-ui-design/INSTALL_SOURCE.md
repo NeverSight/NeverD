@@ -254,3 +254,9 @@ Protocol references: [OpenAI](https://developers.openai.com/api/reference/resour
 and [DeepSeek's native effort aliases](https://api-docs.deepseek.com/guides/thinking_mode/).
 The explicit slash retry, local argument picker and focus behavior are
 NeverD decisions. No external code or assets were imported.
+
+The 1.68 review compared the [Codex effort shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code effort controls](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+The single-column menu, translated command arguments and pointer handoff
+are NeverD choices. See Qt's [HoverHandler](https://doc.qt.io/qt-6/qml-qtquick-hoverhandler.html).
+No external code or assets were imported.

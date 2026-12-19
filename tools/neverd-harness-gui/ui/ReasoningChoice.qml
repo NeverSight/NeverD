@@ -34,10 +34,9 @@ ChoiceField {
     readonly property string defaultHint: defaultKey ? labels[""] + " · " + (labels[defaultKey] || defaultKey) : labels[""]
     currentIndex: selected
     quiet: !!backend
-    TextMetrics { id: tokenSize; font.pointSize: Theme.smallPointSize; text: "medium" }
-    // Fit the checkmark, label and optional token at larger interface sizes.
-    popup.width: Math.max(width, quiet ? 220 : 0,
-        Math.min(360, fittingWidth + Theme.spaceLarge + (quiet ? Math.ceil(tokenSize.advanceWidth) : 0)))
+    // The composer needs room for one translated label and a trailing check,
+    // even when the trigger is showing only the current level.
+    popup.width: Math.max(width, quiet ? 136 : 0, Math.min(360, fittingWidth + Theme.spaceLarge))
     popup.x: quiet && !mirrored ? width - popup.width : 0
     popup.y: quiet ? -popup.height - Theme.spaceTiny : height + Theme.spaceTiny
     visible: !backend || !!backend.modelConfigured
@@ -48,21 +47,24 @@ ChoiceField {
     implicitWidth: quiet ? Math.min(160, Math.ceil(labelSize.advanceWidth) + leftPadding + rightPadding + 6) : 160
     Accessible.name: title
     Accessible.description: currentIndex === 0 ? defaultHint : currentText
-    // The check marks the saved value, independently of the row being
-    // previewed by the keyboard. Keep the wire spelling for /effort.
+    // Preview with the pointer or keyboard; only the check means selected.
     delegate: ItemDelegate {
         id: row
         required property var modelData
         required property int index
-        readonly property string token: choice.levels[index] || ""
-        width: ListView.view ? ListView.view.width : choice.width - 8
-        implicitHeight: Theme.rowHeight - 2
+        readonly property int gap: index === 0 && choice.count > 1 ? Theme.spaceSmall : 0
+        readonly property int gutter: ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0
+        width: ListView.view ? ListView.view.width : choice.width - 2 * choice.popup.padding
+        implicitHeight: Theme.navigationHeight + gap
         LayoutMirroring.enabled: appearance.rightToLeft
         LayoutMirroring.childrenInherit: true
-        readonly property int gutter: ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0
+        padding: 0
+        bottomPadding: gap
+        bottomInset: gap
         leftPadding: Theme.spaceSmall + (mirrored ? gutter : 0)
         rightPadding: Theme.spaceSmall + (mirrored ? 0 : gutter)
         text: modelData
+        hoverEnabled: !parkedPointer.enabled
         highlighted: choice.highlightedIndex === index
         Accessible.selected: index === choice.selected
         ThemedToolTip {
@@ -71,36 +73,49 @@ ChoiceField {
         }
         contentItem: RowLayout {
             spacing: Theme.spaceSmall
-            Icon {
-                name: "check"
-                opacity: row.index === choice.selected ? 1 : 0
-                color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.menuText
-                Layout.preferredWidth: 16
-                Layout.preferredHeight: 16
-            }
             Label {
                 text: row.text
                 textFormat: Text.PlainText
                 font: choice.font
-                color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.menuText
+                color: row.highlighted ? Theme.menuSelectionText : Theme.menuText
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 Layout.minimumWidth: 0
                 Layout.fillWidth: true
+                Layout.fillHeight: true
             }
-            Label {
-                visible: choice.quiet && row.index > 0 && row.text.toLowerCase() !== row.token
-                text: row.token
-                textFormat: Text.PlainText
-                font.pointSize: Theme.smallPointSize
-                color: row.highlighted || row.hovered ? Theme.menuSelectionText : Theme.quiet
+            Icon {
+                name: "check"
+                opacity: row.index === choice.selected ? 1 : 0
+                color: row.highlighted ? Theme.menuSelectionText : Theme.menuText
             }
         }
         background: Rectangle {
-            radius: Theme.toolRadius
-            color: row.highlighted || row.hovered ? Theme.menuSelection : "transparent"
-            border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
+            radius: Theme.controlRadius - choice.popup.padding
+            color: row.highlighted ? Theme.menuSelection : "transparent"
+            border.width: Theme.highContrast && row.highlighted ? 1 : 0
             border.color: Theme.menuSelectionBorder
+            Rectangle {
+                visible: row.gap > 0
+                x: row.leftPadding
+                y: parent.height + row.gap / 2
+                width: row.availableWidth
+                height: 1
+                color: Theme.softLine
+            }
         }
+    }
+    // Opening under a stationary cursor can send hover events before the
+    // first arrow key. Leave clicks enabled, but wait for actual movement
+    // before letting Qt move the highlight away from the saved level.
+    HoverHandler {
+        id: parkedPointer
+        parent: choice.Overlay.overlay
+        enabled: false
+        property point origin
+        onHoveredChanged: if (hovered) origin = point.scenePosition
+        onPointChanged: if (hovered && point.scenePosition !== origin) enabled = false
     }
     Shortcut {
         id: shortcut
@@ -108,6 +123,7 @@ ChoiceField {
         enabled: choice.visible && choice.enabled && !!choice.editor?.activeFocus && !choice.editor.inputMethodComposing
         autoRepeat: false
         onActivated: {
+            parkedPointer.enabled = true
             choice.popup.open()
             choice.forceActiveFocus(Qt.ShortcutFocusReason)
         }
@@ -115,6 +131,7 @@ ChoiceField {
     Connections {
         target: choice.popup
         function onClosed() {
+            parkedPointer.enabled = false
             if (choice.editor && choice.activeFocus) choice.editor.forceActiveFocus()
         }
     }
@@ -128,6 +145,7 @@ ChoiceField {
         return {key: "effort", icon: "options", label: title, acceptsText: true, run: openSettings,
             options: !visible || !enabled ? [] : levels.map((key, index) => ({
                 key: "effort " + (key || "auto"), token: key || "auto", label: model[index],
+                aliases: key ? [] : ["default"],
                 icon: index === selected ? "check" : "options", run: () => pick(key)
             }))}
     }

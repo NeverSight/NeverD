@@ -19,6 +19,9 @@ ComboBox {
     FontMetrics { id: choiceMetrics; font: control.font }
     implicitHeight: quiet ? Theme.rowHeight : Theme.controlHeight
     implicitWidth: 160
+    // Match adjacent text tools without reducing the clickable area.
+    topInset: quiet ? Theme.spaceTiny : 0
+    bottomInset: topInset
     leftPadding: mirrored ? 28 : 10
     rightPadding: mirrored ? 10 : 28
     contentItem: Text {
@@ -31,9 +34,8 @@ ComboBox {
         elide: Text.ElideRight
     }
     background: Rectangle {
-        radius: control.quiet ? height / 2 : Theme.controlRadius
-        color: control.quiet ? (control.down || control.popup.visible ? Theme.pressed
-                                : control.hovered ? Theme.hover : "transparent")
+        radius: control.quiet ? Theme.toolRadius : Theme.controlRadius
+        color: control.quiet ? (control.hovered || control.popup.visible ? Theme.hover : "transparent")
              : control.enabled ? Theme.raised : Theme.controlDisabled
         Behavior on color { ColorAnimation { duration: 110 } }
         border.width: control.quiet && !control.visualFocus
@@ -53,16 +55,21 @@ ComboBox {
         required property var modelData
         required property int index
         width: ListView.view ? ListView.view.width : control.width - 8
-        implicitHeight: Theme.rowHeight - 2
-        leftPadding: 8
-        rightPadding: 8 + (ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0)
+        implicitHeight: Theme.navigationHeight
+        hoverEnabled: true
+        // Basic's default vertical padding would leave only a few pixels
+        // for the line of text in these compact rows.
+        padding: 0
+        readonly property int gutter: ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0
+        leftPadding: Theme.spaceSmall + (mirrored ? gutter : 0)
+        rightPadding: Theme.spaceSmall + (mirrored ? 0 : gutter)
         text: control.textRole ? modelData[control.textRole] : modelData
         highlighted: control.highlightedIndex === index
-        contentItem: Text { text: parent.text; textFormat: Text.PlainText; color: parent.highlighted || parent.hovered ? Theme.menuSelectionText : Theme.menuText; font: control.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+        contentItem: Text { text: parent.text; textFormat: Text.PlainText; color: parent.highlighted ? Theme.menuSelectionText : Theme.menuText; font: control.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
         background: Rectangle {
-            radius: Theme.toolRadius
-            color: parent.highlighted || parent.hovered ? Theme.menuSelection : "transparent"
-            border.width: Theme.highContrast && (parent.highlighted || parent.hovered) ? 1 : 0
+            radius: Theme.controlRadius - control.popup.padding
+            color: parent.highlighted ? Theme.menuSelection : "transparent"
+            border.width: Theme.highContrast && parent.highlighted ? 1 : 0
             border.color: Theme.menuSelectionBorder
         }
     }
@@ -74,7 +81,11 @@ ComboBox {
         width: Math.max(control.width, control.quiet ? 220 : 0)
         padding: 4
         implicitHeight: contentItem.implicitHeight + 8
-        background: Surface { glass: true; radius: Theme.radius }
+        background: Surface {
+            glass: true
+            radius: Theme.controlRadius
+            border.color: Theme.pickerEdge
+        }
         contentItem: ScrollList {
             clip: true
             implicitHeight: Math.min(contentHeight, 280)

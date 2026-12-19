@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.67"
+  version: "1.68"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Reopen a dismissed slash picker on an explicit retry. Distinguish saved effort from keyboard focus and verify the wire value."
+  changelog: "Center compact picker rows, separate saved effort from hover, and accept localized level names in both chats."
 ---
 # Qt UI Design
 
@@ -73,8 +73,10 @@ Switch effort in each composer, check the other one and the model form,
 then cancel an edit in that form. Use the workbench's short **Default**
 label in every language. Keep a known level in the tooltip. Compare
 an advertised subset with a profile that has no level list. Check
-**Ctrl+Shift+M** with a selection in the draft, `/effort xhigh`, an
-unknown level and `/effort auto`. Verify a restart and the request field.
+**Ctrl+Shift+M** with a draft selection and the pointer parked over a
+different level. Try arrows, Escape, reopen, Enter, then switch to the
+mouse. Use `/effort xhigh`, a full translated label, an unknown level and
+`/effort auto`. Verify a restart and the request field.
 Scroll a nested editor to its limit, then scroll the surrounding form.
 Test a burst, reversal and thumb drag, then Page Up in an empty draft.
 Open model settings at minimum height, collapse advanced settings, then

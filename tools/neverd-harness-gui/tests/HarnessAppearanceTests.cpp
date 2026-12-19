@@ -1612,6 +1612,22 @@ private:
 #endif
       QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
       QTRY_VERIFY(popup->property("opened").toBool());
+      // Reserve a full line for the label and check. The default padding
+      // of a Basic delegate used to push both below the row center.
+      auto *levels = popup->property("contentItem").value<QQuickItem *>();
+      QVERIFY(levels);
+      QTRY_VERIFY(levels->property("currentItem").value<QQuickItem *>());
+      auto *row = levels->property("currentItem").value<QQuickItem *>();
+      QTRY_VERIFY(row->property("availableHeight").toReal() >=
+                  row->property("implicitContentHeight").toReal());
+      // Moving the highlight is a preview, even with the pointer still on High.
+      const int high = quick->property("currentIndex").toInt();
+      QTest::mouseMove(window,
+                       row->mapToScene(row->boundingRect().center()).toPoint());
+      QTest::keyClick(window, Qt::Key_Down);
+      QTRY_COMPARE(quick->property("highlightedIndex").toInt(), high + 1);
+      QCOMPARE(quick->property("currentIndex").toInt(), high);
+      QCOMPARE(workspace.modelSettings(), expected);
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!popup->property("visible").toBool());
       QTRY_VERIFY(editor->hasActiveFocus());
@@ -1638,11 +1654,22 @@ private:
       QTRY_COMPARE(workspace.modelSettings(), expected);
       QTRY_COMPARE(quick->property("selection").toString(), "xhigh");
       QCOMPARE(editor->property("text").toString(), "");
+      // Visible level names work too, including the two-word label.
+      open("/effort default");
+      expected["reasoningEffort"] = "";
+      QTRY_COMPARE(workspace.modelSettings(), expected);
+      open("/effort Extra high");
+      expected["reasoningEffort"] = "xhigh";
+      QTRY_COMPARE(workspace.modelSettings(), expected);
       open("/effort auto");
       expected["reasoningEffort"] = "";
       QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
+      QTRY_VERIFY(popup->property("opened").toBool());
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!popup->property("visible").toBool());
       expected["reasoningEffort"] = "low";
-      QVERIFY(QMetaObject::invokeMethod(quick, "activated", Q_ARG(int, 1)));
       QTRY_COMPARE(workspace.modelSettings(), expected);
       QTRY_COMPARE(quick->property("selection").toString(), "low");
       QTRY_VERIFY(editor->hasActiveFocus());

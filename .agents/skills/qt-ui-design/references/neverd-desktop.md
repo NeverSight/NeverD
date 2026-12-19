@@ -2091,8 +2091,17 @@ the workbench.
   A direct choice updates the saved profile for future requests; the
   form stages changes until Save. Verify failed
   writes, unrelated fields, credentials, side chat and large text.
-  Give the saved level a checkmark independent of the keyboard highlight.
-  Keep the wire token beside a translated name when it adds information.
+  Use a single column of localized names. Reserve a trailing check for
+  the selected value, mirrored in RTL. Separate **Default** from explicit
+  levels with an inset rule. Fit the longest translation, not a second
+  column of protocol names. Put those tokens in `/effort ` completions;
+  also accept the full localized name without duplicating the choice.
+  Set compact delegate padding explicitly. Verify that the available
+  height fits both the label and the check. Inset the trigger's painted
+  face, not its hit area. Use one highlight for keyboard or pointer
+  preview. Open with the pointer parked over a different level, move
+  with the keyboard, then move the mouse. Never change the setting on
+  hover or show two highlights.
   Never fold `xhigh` into `max`. Normalize aliases by documented endpoint,
   not by model name. Respect the advertised subset in the form, quick
   menus and local completions. In both composers, **Ctrl+Shift+M** opens
