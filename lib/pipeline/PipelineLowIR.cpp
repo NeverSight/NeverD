@@ -5222,6 +5222,13 @@ bool readsI386ScratchAfter(const LocalRegisterEffect &Effect,
   return !Next.empty() && Reads(Next.front());
 }
 
+// A Linux static call's initial target (including a bare RET) is not
+// a preservation contract. This holds whether we lift the trampoline
+// for the user or inspect a prospective leaf on demand.
+bool mutableI386Trampoline(llvm::StringRef Name) {
+  return Name.starts_with("__SCT__");
+}
+
 // Use the existing step summaries. Bound work per caller, not per
 // selection: unrelated callers must not exhaust another's allowance.
 // Deduplicate the actual decodes across the whole selection.
@@ -5244,7 +5251,7 @@ omittedI386Leaves(const BinaryImage &Image,
           continue;
         const auto *S = Image.findSymbolAt(Entry);
         if (!S || !S->IsFunc || S->Origin != NameOrigin::Stated ||
-            S->IsBoundaryGuess || !S->Size ||
+            S->IsBoundaryGuess || !S->Size || mutableI386Trampoline(S->Name) ||
             S->Size > limits::pipeline::kI386RepeatedLeafBytes ||
             !Image.isCodeRange(Entry, S->Size) ||
             Image.functionHasBytePatch(Entry))
@@ -5533,13 +5540,17 @@ bool computeCallRegisterEffects(
       OwnForwards[I] = forwardsToGuardDispatch(Img, LF.Blocks);
     }
   });
+  const bool I386Kernel =
+      Img.Arch == Arch::X86 && Img.isELF() && isLinuxKernelTypeImage(Img);
   for (size_t I = 0; I < Own; ++I) {
     const LowFunc &LF = Result.LowFuncs[I];
+    Discovered.insert(LF.Entry);
+    if (I386Kernel && mutableI386Trampoline(LF.Name))
+      continue;
     Effects[LF.Entry] = OwnEffects[I].get();
     Kept.push_back(std::move(OwnEffects[I]));
     if (OwnForwards[I])
       GuardForwarders.insert(LF.Entry);
-    Discovered.insert(LF.Entry);
     Work.push_back(LF.Entry);
   }
   // An i386 callee's graph proves the stack pops of its own callees through
@@ -5550,7 +5561,7 @@ bool computeCallRegisterEffects(
   // Prove that from the callee's actual writes, not its source signature.
   if (Img.Arch == Arch::X86) {
     Work.clear();
-    if (Img.isELF() && isLinuxKernelTypeImage(Img)) {
+    if (I386Kernel) {
       const auto Leaves = omittedI386Leaves(Img, Effects, Discovered);
       Decoder Dec;
       if (!Leaves.empty() && !Dec.init(Img))

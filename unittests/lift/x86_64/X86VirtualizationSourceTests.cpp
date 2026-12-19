@@ -4746,7 +4746,7 @@ TEST(X86LinuxKernelSource, I386PairTimeConversionForwardsBothWords) {
   }
 }
 
-TEST(X86LinuxKernelSource, I386TraceAndTimeQueriesReturnBothWords) {
+TEST(X86LinuxKernelSource, I386TraceAndPerfQueriesReturnBothWords) {
   for (const char *Name : {"tracing_map_read_sum", "tracing_map_read_var",
                            "tracing_map_read_var_once", "perf_get_pgtable_size",
                            "tsc_read_refs"}) {
@@ -5122,6 +5122,38 @@ TEST(X86LinuxKernelSource, I386PredicateDoesNotReadTheRestOfECX) {
     EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, I386StaticCallDoesNotPreserveTheNullStubRegisters) {
+  // A static-call trampoline may initially be a plain return. A patched
+  // implementation supplies EDX:EAX even when only EDX is consumed.
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    auto I =
+        image(Arch::X86, BinaryFormat::ELF,
+              {0xba, 37,   0,    0,    0,    0xe8, 3,    0,    0,    0,   0x89,
+               0xd0, 0xc3, 0xc3, 0xcc, 0x90, 0x90, 0x90, 0x0f, 0xb9, 0xcc});
+    I.Symbols.front().Size = 13;
+    I.addSymbol("__SCT__x86_pmu_update", Entry + 13, 8, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          EXPECT_EQ(CI.Args.size(), 1u) << C.str();
+          EXPECT_EQ(Op.Output.Size, 8u) << C.str();
+          EXPECT_FALSE(Op.CallPreservedGPRs & (1u << (x86reg::RDX / 8)));
+          EXPECT_FALSE(C.contains("no recovered semantics")) << C.str();
+        },
+        Selected ? Entry + 13 : InvalidVA);
+    I.Symbols.back().Name = "__SCT__x86_pmu_set_period";
+    EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 13));
+    I.Symbols.back().Name = "__SCT__x86_pmu_update";
+    I.Symbols.back().Size = 1;
+    EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 13));
+  }
 }
 
 TEST(X86LinuxKernelSource, I386SingleOmittedLeafBeforePushedArgument) {

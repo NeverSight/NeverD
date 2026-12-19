@@ -3309,6 +3309,34 @@ MedFunc LowToMedConverter::convertFunction(
            It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
+        // A selected null static-call trampoline executes RET without
+        // writing its result. Preserve the incoming physical lanes, not
+        // a fabricated zero or a void declaration for the patched call.
+        if (TheArch == Arch::X86 && ABI.BindDefinition &&
+            llvm::StringRef(Func.Name).starts_with("__SCT__") &&
+            Func.Blocks.size() == 1 && !Func.Blocks.front().Ops.empty()) {
+          auto &Ops = Func.Blocks.front().Ops;
+          auto &Ret = Ops.back();
+          if (Ret.Opcode == NdOp::RETURN && Ret.Addr == Func.Entry) {
+            auto LowWord = ndVarToMedVar(NdVar::reg(x86reg::RAX, 4));
+            Ret.NumInputs = 0;
+            if (ABI.ResultBytes == 8) {
+              MedOp Join;
+              Join.Opcode = NdOp::CONCAT;
+              Join.Output.Kind = MedVar::Temp;
+              Join.Output.Id = allocVarId();
+              Join.Output.Size = 8;
+              Join.Output.TheArch = TheArch;
+              Join.Addr = Ret.Addr;
+              Join.OriginSeq = Ret.OriginSeq;
+              Join.addInput(ndVarToMedVar(NdVar::reg(x86reg::RDX, 4)));
+              Join.addInput(LowWord);
+              Ret.addInput(Join.Output);
+              Ops.insert(Ops.end() - 1, std::move(Join));
+            } else
+              Ret.addInput(LowWord);
+          }
+        }
         // The linked C declaration can require EAX even when a sibling
         // transfer left a physical RAX use at the synthetic return.
         const bool WordResult = linkedEAXResult(TheArch, ABI);

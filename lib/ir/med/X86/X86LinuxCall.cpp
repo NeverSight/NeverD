@@ -703,6 +703,28 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
     if (rawPciAccess(Name))
       return rawPciCall(Image.Arch, Name);
+    // arch/x86/events/perf_event.h: both methods take one event. Only
+    // update returns u64. The initial static-call trampoline can still
+    // be null; validate its shape without binding a mutable destination.
+    if (Name == "__SCT__x86_pmu_update" ||
+        Name == "__SCT__x86_pmu_set_period") {
+      constexpr uint8_t Null[] = {0xc3, 0xcc, 0x90, 0x90, 0x90};
+      constexpr uint8_t Marker[] = {0x0f, 0xb9, 0xcc};
+      if (S.Size != sizeof(Null) + sizeof(Marker))
+        return std::nullopt;
+      const auto *Code = Image.readVA(Target, S.Size);
+      if (!Code ||
+          !std::equal(std::begin(Marker), std::end(Marker),
+                      Code + sizeof(Null)) ||
+          (Code[0] != 0xe9 &&
+           !std::equal(std::begin(Null), std::end(Null), Code)))
+        return std::nullopt;
+      Pair = Name == "__SCT__x86_pmu_update";
+      auto Call = registers({RAX}, RAX, Volatile);
+      Call.BindDefinition = Code[0] == 0xc3;
+      Call.ResultBytes = Pair ? 8 : 4;
+      return Call;
+    }
     if (Name == "acpi_register_gsi")
       return registerGsiCall(Image.Arch);
     // arch/x86/pci/pcbios.c: the far call uses the packed devfn and

@@ -18892,6 +18892,13 @@ register-write solver establish preservation. A write to DL
 invalidates a whole-word EDX proof. These
 extra bodies never become selected functions or seed a recursive walk.
 
+The initial body of an i386 Linux static-call trampoline is not a
+register-preservation proof, even when selected with its caller. A
+null trampoline may start with a bare return. For the PMU update and
+period methods, check the linked trampoline layout and use the method
+ABI without resolving the mutable destination. Only the update method
+returns a pair.
+
 An indirect call consuming EDX:EAX does not widen an unrelated
 address-taken function in the same linked kernel selection. Require a
 resolved target or independent result evidence. The bounded long-long
