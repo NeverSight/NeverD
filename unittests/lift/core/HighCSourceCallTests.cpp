@@ -225,9 +225,11 @@ TEST(HighCSourceCalls, RuntimeHeaderOwnsItsEnumerationDefinitions) {
     llvm::raw_string_ostream Out(Source);
     ASSERT_TRUE(HighCEmitter().emit(Functions, Out, Options));
     EXPECT_EQ(Requested, OwnCallee && !ThroughImport) << Source;
-    EXPECT_EQ(Source.find("#include <corecrt_startup.h>") == std::string::npos,
-              OwnCallee && !ThroughImport)
+    const auto Startup = Source.find("#include <corecrt_startup.h>");
+    EXPECT_EQ(Startup == std::string::npos, OwnCallee && !ThroughImport)
         << Source;
+    if (Startup != std::string::npos)
+      EXPECT_LT(Source.find("#include <corecrt.h>"), Startup) << Source;
   }
 }
 
@@ -4626,6 +4628,34 @@ TEST(HighCSourceCalls, PreparedImageFunctionNamesPreserveEmission) {
   Other.Arch = Arch::X64;
   Other.Format = BinaryFormat::ELF;
   EXPECT_EQ(Emit(Prepared, Other), Emit(Plain, Other));
+}
+
+TEST(HighCSourceCalls, I386DataImportKeepsItsLinkNameBesideCRTDeclarations) {
+  // MinGW's stdio.h can declare _imp___iob as a pointer to an array of
+  // FILE. The unit reads the slot as an address, under a separate C name.
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Import Imported;
+  Imported.Name = "_iob";
+  Imported.IATAddr = 0x2000;
+  Image.Imports.push_back(Imported);
+  const auto Load = HighExpr::makeLoad(HighExpr::makeConst(Imported.IATAddr, 4),
+                                       NdType::makeInt(4, false));
+  HighFunc Reader = returning("read_iob", Load);
+  Reader.Entry = 0x1000;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Reader}, Out, Options));
+  EXPECT_NE(Source.find("extern void *__imp___iob __asm__(\"__imp___iob\");"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("(uint32_t)__imp___iob"), std::string::npos) << Source;
 }
 
 TEST(HighCSourceCalls, PreparedDataSymbolBindingsPreserveEmission) {

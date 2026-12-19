@@ -2158,12 +2158,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   if (NeedsCpuid && Opts.Format != BinaryFormat::COFF)
     Headers.insert("cpuid.h");
 
-  // The headers declare what the unit's types and routines name as NeverD
-  // read them: with _GNU_SOURCE, for the GNU C Library, musl and bionic.
-  if (libc::headersReadWithGnuSource(Opts.libcVariant()))
-    OS << "#define _GNU_SOURCE 1\n";
-  for (auto &H : Headers)
-    OS << "#include <" << H << ">\n";
+  c_library::writeHeaders(OS, Headers, Opts.libcVariant());
   if (NeedsChar16 || NeedsChar32) {
     OS << "#ifndef __cplusplus\n";
     if (NeedsChar16)
@@ -3177,8 +3172,6 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         ImportDataSlotNames.emplace(Slot, Declared->second);
         continue;
       }
-    const std::string Identifier =
-        GlobalIdentifierAllocator.allocateVerbatim(Symbol);
     HighExpr Query;
     Query.Kind = ExprKind::Call;
     Query.CallAddr = Slot;
@@ -3186,6 +3179,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     Query.IsIndirectCall = true;
     const auto Callee = debugCallee(Query);
     const auto Function = Callee ? fixedCalleeFunctionType(*Callee) : nullptr;
+    // On i386 MinGW headers can already declare the slot's C name with a
+    // specific pointer type. Use the decorated link name for an untyped
+    // read and bind it explicitly so the compiler adds no second prefix.
+    const std::string LinkName =
+        symbolOfCName(Symbol, Opts.Format, Opts.TheArch);
+    const std::string Identifier = GlobalIdentifierAllocator.allocateVerbatim(
+        Win32 && Opts.EmitIncludes && !Function ? LinkName : Symbol);
     if (Function) {
       const auto Pointer = NdType::makePtr(Function);
       OS << "extern " << declarationToC(Pointer, Identifier);
@@ -3194,7 +3194,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       OS << "extern void *" << Identifier;
     }
     if (Identifier != Symbol)
-      OS << " __asm__(\"" << Symbol << "\")";
+      OS << " __asm__(\"" << LinkName << "\")";
     OS << ";\n";
     ImportDataSlotNames.emplace(Slot, Identifier);
     DeclaredDataSlot = true;

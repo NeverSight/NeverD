@@ -10,6 +10,7 @@
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <map>
 #include <set>
@@ -18,6 +19,27 @@
 #include <vector>
 
 namespace neverd::c_library {
+/// Emit the headers with the feature macros used to read their declarations.
+/// MinGW-w64 before 13 needs corecrt.h first and lacks the UCRT startup enums.
+inline void writeHeaders(llvm::raw_ostream &OS, std::set<std::string> &Headers,
+                         libc::LibCVariant Variant) {
+  if (libc::headersReadWithGnuSource(Variant))
+    OS << "#define _GNU_SOURCE 1\n";
+  const bool Startup = Headers.count("corecrt_startup.h");
+  if (Startup)
+    Headers.insert("corecrt.h");
+  for (const auto &Header : Headers)
+    OS << "#include <" << Header << ">\n";
+  if (Startup)
+    OS << "#if defined(__MINGW64_VERSION_MAJOR) && "
+          "__MINGW64_VERSION_MAJOR < 13\n"
+          "enum _crt_app_type { _crt_unknown_app, _crt_console_app, "
+          "_crt_gui_app };\n"
+          "enum _crt_argv_mode { _crt_argv_no_arguments, "
+          "_crt_argv_unexpanded_arguments, _crt_argv_expanded_arguments };\n"
+          "#endif\n";
+}
+
 /// Tags and known typedefs in a runtime prototype come from its named
 /// header, including tags nested inside callback parameters. Callers use this
 /// only when they include that header, so debug types must not redefine them.

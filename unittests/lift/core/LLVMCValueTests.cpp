@@ -5316,8 +5316,9 @@ int main(void) {
       llvm::raw_string_ostream HeaderOS(WithHeaders);
       ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, HeaderOS, Options));
       EXPECT_TRUE(AskedForTypes);
-      EXPECT_NE(WithHeaders.find("#include <corecrt_startup.h>"),
-                std::string::npos);
+      const auto Startup = WithHeaders.find("#include <corecrt_startup.h>");
+      EXPECT_NE(Startup, std::string::npos);
+      EXPECT_LT(WithHeaders.find("#include <corecrt.h>"), Startup);
       EXPECT_NE(WithHeaders.find("#include <math.h>"), std::string::npos);
       EXPECT_NE(WithHeaders.find("#include <process.h>"), std::string::npos);
     }
