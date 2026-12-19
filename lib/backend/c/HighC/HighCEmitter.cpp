@@ -1917,6 +1917,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   // private type, so provide only the incomplete name needed for pointer
   // declarations and casts in a standalone translation unit.
   bool NeedsBlockObject = false;
+  bool NeedsGetReg = false;
   const bool HasMicroModes = isMIPS(Opts.TheArch) && Opts.Image &&
                              hasCompressedMIPSCode(Opts.Image->Mode);
   bool NeedsMicroMode = false;
@@ -1949,8 +1950,10 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
   std::function<void(const ExprPtr &)> CheckExpr = [&](const ExprPtr &Expr) {
     if (!Expr || !Seen.insert(Expr.get()).second)
       return;
-    if (Opts.Format == BinaryFormat::COFF && isPlatformRegisterEntry(*Expr))
+    if (Opts.Format == BinaryFormat::COFF && isPlatformRegisterEntry(*Expr)) {
       NeedsMsvcIntrinsics = true;
+      NeedsGetReg = true;
+    }
     CheckType(Expr->Type);
     CheckType(Expr->CastTo);
     HasFloatingArithmetic |=
@@ -2197,6 +2200,13 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
       OS << "typedef uint32_t char32_t;\n";
     OS << "#endif\n";
   }
+  // Clang recognizes the Windows ARM64 intrinsic, but MinGW's intrin.h
+  // does not declare it. Keep the register number an immediate at the call.
+  if (NeedsGetReg)
+    OS << "#if defined(__MINGW32__) && defined(__clang__) && "
+          "!defined(__getReg)\n"
+          "extern unsigned long long __getReg(int);\n"
+          "#endif\n";
   // MinGW omits this declaration when Clang supplies the builtin, while
   // Clang's intrin.h declares it only for _MSC_VER. A builtin still needs its
   // prototype in C. Match the intrinsic's exact interface on either compiler.
@@ -3087,6 +3097,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       // A routine no header declares takes the prototype the C library tables
       // give it; its calls convert their arguments to its parameter types.
       if (const libc::LibCPrototype *Prototype = prototypeForSymbol(Symbol)) {
+        if (LinkLabel.empty() && LinkComment.empty() && !NoReturn &&
+            !ImportSlot) {
+          OS << c_library::externalDeclaration(*Prototype, Declared,
+                                               Opts.TheArch, Opts.Format,
+                                               GlobalIdentifierAllocator);
+          continue;
+        }
         OS << "extern "
            << c_library::declaration(*Prototype, Declared, Opts.TheArch,
                                      Opts.Format);

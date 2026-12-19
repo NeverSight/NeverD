@@ -2047,6 +2047,17 @@ TEST(I386CallContract, RuntimeVariadicImportsKeepTheirStackPrefixAndTail) {
             source_call_execution_test::checkSyntax(
                 Standalone,
                 {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+            // mingw-w64 declares the CRT name with a different second
+            // parameter. The MSVC call still passes a count and its tail.
+            const std::string MinGW =
+                "#include <stdint.h>\ntypedef int jmp_buf[16];\n"
+                "int _setjmp3(jmp_buf, void *);\n" +
+                Source;
+            EXPECT_NE(Source.find("__asm__(\"__setjmp3\")"), std::string::npos)
+                << Source;
+            source_call_execution_test::checkSyntax(
+                MinGW,
+                {"--target=i686-w64-mingw32", "-ffreestanding", "-Werror"});
 #if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
             std::string Oracle;
             llvm::raw_string_ostream Native(Oracle);

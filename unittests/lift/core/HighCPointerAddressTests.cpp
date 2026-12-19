@@ -54238,6 +54238,10 @@ TEST(HighCPointerAddresses, PlatformRegisterReadRequiresAReservingABI) {
         Format == BinaryFormat::MachO || Format == BinaryFormat::COFF;
     EXPECT_EQ(Source.find("__builtin_trap") == std::string::npos, Reserved)
         << Source;
+    EXPECT_EQ(Source.find("extern unsigned long long __getReg(int);") !=
+                  std::string::npos,
+              Format == BinaryFormat::COFF)
+        << Source;
     if (Format == BinaryFormat::MachO) {
       EXPECT_NE(Source.find("mov %0, x18"), std::string::npos) << Source;
       expectCSyntax(Source, "arm64-apple-macos");
@@ -54248,6 +54252,16 @@ TEST(HighCPointerAddresses, PlatformRegisterReadRequiresAReservingABI) {
           << Source;
       EXPECT_EQ(Source.find("__asm__"), std::string::npos) << Source;
       expectCSyntax(Source, "aarch64-pc-windows-msvc");
+      // Exercise Clang's MinGW target even on hosts without mingw-w64.
+      // Its intrin.h supplies no __getReg declaration.
+      const std::string Intrinsics = "#include <intrin.h>";
+      std::string MinGW = Source;
+      const size_t Include = MinGW.find(Intrinsics);
+      ASSERT_NE(Include, std::string::npos);
+      MinGW.erase(Include, Intrinsics.size());
+      expectCSyntaxWithOptions(MinGW, {"--target=aarch64-w64-mingw32",
+                                       "-fms-extensions", "-ffreestanding",
+                                       "-nostdlibinc"});
     }
   }
 }

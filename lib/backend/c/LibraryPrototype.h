@@ -5,6 +5,8 @@
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_BACKEND_C_LIBRARYPROTOTYPE_H
 #define NEVERD_BACKEND_C_LIBRARYPROTOTYPE_H
+#include "CIdentifier.h"
+
 #include "neverd/Common.h"
 #include "neverd/libc/LibCNames.h"
 
@@ -258,6 +260,30 @@ inline std::string declaration(const libc::LibCPrototype &Prototype,
     Text += "__attribute__((returns_twice)) ";
   return Text +
          declarator(typeSpelling(Prototype.Return, TheArch, Format), Function);
+}
+
+/// A complete declaration for a runtime routine called by its C name.
+inline std::string externalDeclaration(const libc::LibCPrototype &Prototype,
+                                       std::string_view Identifier,
+                                       Arch TheArch, BinaryFormat Format,
+                                       CProjectionIdentifierAllocator &Names,
+                                       const std::string &Storage = "extern ") {
+  const std::string Original =
+      Storage + declaration(Prototype, Identifier, TheArch, Format) + ";\n";
+  if (Format != BinaryFormat::COFF || TheArch != Arch::X86 ||
+      Identifier != "_setjmp3" || Prototype.Name != Identifier ||
+      !Prototype.Variadic)
+    return Original;
+
+  // mingw-w64 declares _setjmp3(jmp_buf, void *). MSVC passes a count
+  // followed by that many words. Give both direct calls and EH macros a
+  // private declaration at the same i386 linker symbol. A wrapper would
+  // save the wrong frame for a routine that can return twice.
+  const std::string Alias = Names.allocate("__neverd_x86_setjmp3");
+  return "#if defined(__MINGW32__) && defined(__i386__)\n" + Storage +
+         declaration(Prototype, Alias, TheArch, Format) +
+         " __asm__(\"__setjmp3\");\n#define _setjmp3 " + Alias + "\n#else\n" +
+         Original + "#endif\n";
 }
 } // namespace neverd::c_library
 #endif

@@ -3315,9 +3315,9 @@ void LLVMCWriter::writeImportCalleeDecls(llvm::Module &Mod) {
     return Weak.count(Name) ? "extern __attribute__((weak)) " : "extern ";
   };
   for (const auto &[Name, Prototype] : Typed) {
-    OS << Extern(Name)
-       << c_library::declaration(*Prototype, Name, Opts.TheArch, Opts.Format)
-       << ";\n";
+    OS << c_library::externalDeclaration(*Prototype, Name, Opts.TheArch,
+                                         Opts.Format, GlobalIdentifierAllocator,
+                                         Extern(Name));
     DeclaredCalleeNames.insert(Name);
   }
   for (const auto &[Name, Calls] : Imports) {
@@ -3625,11 +3625,11 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     if (Fn.isDeclaration() && !UserDeclared)
       if (const libc::LibCPrototype *Prototype =
               libc::libcPrototype(Name, Opts.Format)) {
-        OS << (Fn.hasExternalWeakLinkage() ? "extern __attribute__((weak)) "
-                                           : "extern ")
-           << c_library::declaration(*Prototype, Name, Opts.TheArch,
-                                     Opts.Format)
-           << ";\n";
+        OS << c_library::externalDeclaration(
+            *Prototype, Name, Opts.TheArch, Opts.Format,
+            GlobalIdentifierAllocator,
+            Fn.hasExternalWeakLinkage() ? "extern __attribute__((weak)) "
+                                        : "extern ");
         continue;
       }
     if (const MsvcCallee *Msvc =
