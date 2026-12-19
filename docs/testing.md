@@ -29104,6 +29104,12 @@ pointer and a UTF-16 constant containing an interior zero. When checking
 whole programs against a Darwin SDK, also inspect undefined symbols in each
 compiled object for spurious address suffixes on runtime imports.
 
+Run `CImageObjects.ELFSectionBounds*` for ELF linker sets. The elements
+share a single array, and a direct address and a relocated pointer to its
+end agree. The same numeric scalar stays an integer. Check missing and
+conflicting symbols, an adjacent section, an executable section and a
+relocatable object before accepting a one-past address.
+
 Run `CImageObjects.ELFHeaderStub*`, `CImageObjects.ELFStubUses*` and
 `CImageObjects.LinkedMachOCall*` in `NeverDLiftTests` for imported calls.
 The ELF stub stays callable and uses its header's routine only for the

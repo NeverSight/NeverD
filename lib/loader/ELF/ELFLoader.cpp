@@ -28,6 +28,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/ELF/ARMEHABI.h"
+#include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/EhFrameHdr.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
@@ -35,8 +36,10 @@
 #include "neverd/loader/Go/GoRuntimeEH.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/ObjC/ObjCEH.h"
+#include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/Rust/RustEH.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/Limits.h"
 #include "neverd/support/Parallel.h"
@@ -317,6 +320,24 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
           Externs.CommonSlots, Img))
     return E;
 
+  // Relative relocations were applied before the symbol table was read.
+  // An unmapped one-past address only now has its data owner. Do this
+  // before the inventory of possible GOT entries augments BaseRelocations.
+  if (!Img.BaseRelocations.empty()) {
+    const auto Ends = elfLinkerSectionBounds(Img);
+    constexpr unsigned Width = sizeof(typename ELFT::Addr);
+    if (!Ends.empty())
+      for (const BaseRelocation &R : Img.BaseRelocations) {
+        const auto *Bytes = Img.readVA(R.Address, Width);
+        if (!Bytes || Img.CodePtrRelocSlots.contains(R.Address))
+          continue;
+        const va_t Target =
+            readPtr(Bytes, ELFT::Is64Bits,
+                    ELFT::Endianness == llvm::endianness::little);
+        if (const auto It = Ends.find(Target); It != Ends.end())
+          recordAbsolutePointerRelocation(Img, R.Address, Target, It->second);
+      }
+  }
   Progress.check();
   if (isPowerPC64ELFv1(Img.Arch))
     if (auto E = elf_loader::readPPC64Descriptors(Img, Linkage))

@@ -9,12 +9,19 @@
 
 #include "neverd/Common.h"
 
+#include <map>
 #include <mutex>
 #include <optional>
 #include <vector>
 
 namespace neverd {
 struct BinaryImage;
+
+/// Section ends whose matching __start_ and __stop_ symbols identify a
+/// complete data section in a linked ELF image, mapped to its beginning.
+/// An address inside another section is ambiguous without a relocation
+/// naming the owner.
+std::map<va_t, va_t> elfLinkerSectionBounds(const BinaryImage &Image);
 
 /// Layout facts for one analysis of an unchanged image. Parallel converters
 /// share the symbol boundaries, built on the first qualifying indexed read.

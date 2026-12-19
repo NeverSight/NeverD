@@ -1377,6 +1377,115 @@ std::string emitWithImage(const std::vector<HighFunc> &Funcs,
   return Source;
 }
 
+TEST(CImageObjects, ELFSectionBoundsRequireAnUnambiguousLinkedSet) {
+  auto Img = objectImage();
+  constexpr va_t End = RodataVA + 24;
+  Section Data;
+  Data.Name = "measures";
+  Data.Flags = SegmentFlags::Readable;
+  Data.VA = RodataVA;
+  Data.Size = Data.FileSz = End - RodataVA;
+  Img.Sections = {Data};
+  Img.Symbols = {dataSymbol("__start_measures", RodataVA, 0),
+                 dataSymbol("__stop_measures", End, 0)};
+  const auto Bounds = [&] {
+    return collectImageDataObjects(Img).LinkerSectionEnds;
+  };
+  ASSERT_EQ(Bounds().size(), 1u);
+  EXPECT_EQ(Bounds().at(End), RodataVA);
+
+  Img.IsRelocatable = true;
+  EXPECT_TRUE(Bounds().empty());
+  Img.IsRelocatable = false;
+  Img.Format = BinaryFormat::MachO;
+  EXPECT_TRUE(Bounds().empty());
+  Img.Format = BinaryFormat::ELF;
+  Img.Sections.front().Flags = Data.Flags | SegmentFlags::Executable;
+  EXPECT_TRUE(Bounds().empty());
+  Img.Sections.front() = Data;
+  Img.Sections.front().Name = "other";
+  EXPECT_TRUE(Bounds().empty());
+  Img.Sections.front() = Data;
+  Img.Symbols.back().Addr = End - 1;
+  EXPECT_TRUE(Bounds().empty());
+  Img.Symbols.back().Addr = End;
+  Img.Symbols.push_back(dataSymbol("__stop_measures", End + 1, 0));
+  EXPECT_TRUE(Bounds().empty());
+  Img.Symbols.back() = dataSymbol("another_object", End, 8);
+  EXPECT_TRUE(Bounds().empty());
+  Img.Symbols.back() = Symbol::makeFunc(End);
+  EXPECT_TRUE(Bounds().empty());
+  Img.Symbols.pop_back();
+  Section Next = Data;
+  Next.Name = ".bss";
+  Next.VA = End;
+  Img.Sections.push_back(Next);
+  EXPECT_TRUE(Bounds().empty());
+  Img.Sections.pop_back();
+  Img.Symbols.erase(Img.Symbols.begin());
+  EXPECT_TRUE(Bounds().empty());
+}
+
+TEST(CImageObjects, ELFSectionBoundsKeepOneArrayAndItsEnd) {
+  // Three separately sized symbols form a linker set. The last address
+  // has no mapped byte. It appears directly and through a relocated slot.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  constexpr va_t End = RodataVA + 24;
+  std::vector<uint8_t> Words(24), Slot(8);
+  putPointer(Words, 0, 5);
+  putPointer(Words, 8, 11);
+  putPointer(Words, 16, 19);
+  putPointer(Slot, 0, End);
+  Img.Segments.push_back(
+      segment("measures", RodataVA, std::move(Words), SegmentFlags::Readable));
+  Img.Segments.push_back(
+      segment(".data", DataVA, std::move(Slot),
+              SegmentFlags::Readable | SegmentFlags::Writable));
+  for (const Segment &Seg : Img.Segments) {
+    Section &Sec = Img.Sections.emplace_back();
+    Sec.Name = Seg.Name;
+    Sec.Flags = Seg.Flags;
+    Sec.VA = Seg.VA;
+    Sec.Size = Sec.FileSz = Seg.Size;
+  }
+  Img.Symbols = {dataSymbol("first", RodataVA, 8),
+                 dataSymbol("second", RodataVA + 8, 8),
+                 dataSymbol("last", RodataVA + 16, 8),
+                 dataSymbol("__start_measures", RodataVA, 0),
+                 dataSymbol("__stop_measures", End, 0)};
+  Img.DataPtrRelocSlots.insert(DataVA);
+  Img.DataPtrRelocTargetOwners[DataVA] = RodataVA;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Address = [&](const char *Name, va_t Entry, va_t Value) {
+    HighFunc F = function(Name, U64, Entry);
+    F.Body = {returnStatement(
+        HighExpr::makeConst(Value, 8, ConstantAddressProvenance::DataAddress))};
+    return F;
+  };
+  HighFunc Start = Address("begin_set", TextVA, RodataVA);
+  HighFunc Stop = Address("end_set", TextVA + 4, End);
+  HighFunc Interior = Address("second_item", TextVA + 8, RodataVA + 8);
+  HighFunc Read = function("read_end", U64, TextVA + 12);
+  Read.Body = {returnStatement(load(DataVA, U64))};
+  HighFunc Number = function("number", U64, TextVA + 16);
+  Number.Body = {returnStatement(HighExpr::makeConst(End, 8))};
+  const auto Source = emitWithImage({Stop, Interior, Read, Start, Number}, Img);
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (number() != 0x2018 || end_set() - begin_set() != 24 ||
+      second_item() != begin_set() + 8 || read_end() != end_set())
+    return 1;
+  uint64_t sum = 0;
+  for (uintptr_t p = begin_set(); p < end_set(); p += 8)
+    sum += *(uint64_t *)p;
+  return sum != 35;
+}
+)");
+}
+
 ExprPtr dataParam(int Id) {
   MedVar V;
   V.Kind = MedVar::Param;

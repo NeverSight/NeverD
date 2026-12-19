@@ -9747,7 +9747,10 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (ImageObjects.count(E.ConstVal) ||
         E.ConstProvenance == ConstantAddressProvenance::Address ||
         E.ConstProvenance == ConstantAddressProvenance::DataAddress)
-      if (auto Backing = ownedImageBackingAddress(E)) {
+      if (auto Backing =
+              isExactAddressProvenance(E.ConstProvenance)
+                  ? ownedImageBackingAddress(E.ConstVal, E.AddressOwnerVA)
+                  : imageBackingAddress(E.ConstVal)) {
         // An integer the machine computes with stays an integer: `~` or a
         // multiplication takes no pointer.
         if (E.Type && E.Type->Kind == NdTypeKind::Int && !E.Type->IsEnum)
@@ -11130,30 +11133,38 @@ std::optional<std::string> HighCWriter::imageBackingAddress(va_t Addr) const {
   return std::nullopt;
 }
 
+va_t HighCWriter::dataSlotOwner(va_t Slot) const {
+  const auto &Owners = Opts.Image->DataPtrRelocTargetOwners;
+  const auto It = Owners.find(Slot);
+  return It != Owners.end() ? It->second : InvalidVA;
+}
+
 std::optional<std::string>
-HighCWriter::ownedImageBackingAddress(const HighExpr &Const) const {
+HighCWriter::ownedImageBackingAddress(va_t Addr, va_t Owner) const {
   // A relocation's owner is the section it names.  Inside that section an
   // address is whatever object lies there; one past its end no object of
   // the section starts, and the next section's first object is no owner.
-  const va_t Owner = Const.AddressOwnerVA;
-  if (Opts.Image && isExactAddressProvenance(Const.ConstProvenance) &&
-      Owner != InvalidVA && Const.ConstVal != 0)
+  if (Owner == InvalidVA) {
+    const auto &Ends = dataObjects().LinkerSectionEnds;
+    if (const auto It = Ends.find(Addr); It != Ends.end())
+      Owner = It->second;
+  }
+  if (Opts.Image && Owner != InvalidVA && Addr != 0)
     for (const Section &Sec : Opts.Image->Sections) {
       if (!Sec.isReadable() || Sec.VA != Owner || Sec.Size == 0 ||
-          Sec.Size > InvalidVA - Sec.VA || Const.ConstVal != Sec.VA + Sec.Size)
+          Sec.Size > InvalidVA - Sec.VA || Addr != Sec.VA + Sec.Size)
         continue;
-      const va_t Last = Const.ConstVal - 1;
+      const va_t Last = Addr - 1;
       for (const ImageBacking &Backing : ImageBackings) {
         if (Last < Backing.Base)
           break;
         if (Last < Backing.End)
           return "&" + Backing.Name + "[" +
-                 std::to_string(Backing.Pad + (Const.ConstVal - Backing.Base)) +
-                 "]";
+                 std::to_string(Backing.Pad + (Addr - Backing.Base)) + "]";
       }
       break;
     }
-  return imageBackingAddress(Const.ConstVal);
+  return imageBackingAddress(Addr);
 }
 
 std::optional<va_t> HighCWriter::anchoredOwner(const HighExpr &Const) const {

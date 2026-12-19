@@ -82,6 +82,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
@@ -4711,6 +4712,15 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
   }
+  // Materialize a linker set once, including every member and its
+  // relocations. Its stop symbol is a pointer, never a byte to load.
+  const auto NoteSectionEnd = [&](va_t End, va_t Owner) {
+    const auto &Ends = dataObjects().LinkerSectionEnds;
+    const auto It = Ends.find(End);
+    if (It == Ends.end() || (Owner != InvalidVA && Owner != It->second))
+      return false;
+    return NoteWhole(It->second, nullptr, false);
+  };
   std::set<va_t> BoundSlots;
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
@@ -4729,6 +4739,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         FunctionAddressNames.contains(E.ConstVal) &&
         Opts.Image->isCodeAddress(E.ConstVal) &&
         !isCodeSectionData(Opts.Image, E.ConstVal))
+      continue;
+    if ((E.ConstProvenance == ConstantAddressProvenance::Address ||
+         E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
+        ValueExpressions.count(&E) &&
+        NoteSectionEnd(E.ConstVal, E.AddressOwnerVA))
       continue;
     if (SharedRustStorage && ValueExpressions.count(&E) &&
         (E.ConstProvenance == ConstantAddressProvenance::Address ||
@@ -4969,6 +4984,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           // An object the program links by its symbol, as a type_info a table
           // points to: the slot names the program's own.
           noteObjectExternAddress(Target);
+        } else if (dataObjects().LinkerSectionEnds.contains(Target) &&
+                   NoteSectionEnd(Target, dataSlotOwner(*Slot))) {
+          Obj.HoldsPointers = true;
         } else if (sizedObjectAt(Target)) {
           NoteWhole(Target, nullptr, false);
         }
@@ -5743,7 +5761,9 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
         !readObjCConstantString(*Opts.Image, Slot - Offset))
       return std::nullopt;
   }
-  if (auto Backed = imageBackingAddress(Target))
+  if (auto Backed = dataObjects().LinkerSectionEnds.contains(Target)
+                        ? ownedImageBackingAddress(Target, dataSlotOwner(Slot))
+                        : imageBackingAddress(Target))
     return "(uintptr_t)" + *Backed;
   if (auto Name = imageObjectName(Target)) {
     const auto Obj = ImageObjects.find(Target);
@@ -6300,6 +6320,13 @@ HighCImageDataObjects collectImageDataObjects(const BinaryImage &Image) {
   auto &SizedObjects = Objects.SizedObjects;
   auto &DataSymbolStarts = Objects.DataSymbolStarts;
   auto &CodeSymbolStarts = Objects.CodeSymbolStarts;
+  Objects.LinkerSectionEnds = elfLinkerSectionBounds(Image);
+  std::erase_if(Objects.LinkerSectionEnds, [&](const auto &Pair) {
+    return Pair.first - Pair.second > limits::kMaxSingleGlobalEmbedLen ||
+           !isImageDataAt(Image, Pair.second);
+  });
+  for (const auto &[End, Begin] : Objects.LinkerSectionEnds)
+    SizedObjects.emplace_back(Begin, End - Begin);
   for (const Symbol &Sym : Image.Symbols) {
     if (Sym.IsFunc) {
       CodeSymbolStarts.push_back(Sym.Addr);

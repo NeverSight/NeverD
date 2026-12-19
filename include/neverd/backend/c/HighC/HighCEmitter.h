@@ -41,6 +41,8 @@ struct HighCImageDataObjects {
   std::vector<std::pair<va_t, uint64_t>> SizedObjects;
   std::vector<va_t> SizedObjectReach;
   std::vector<va_t> DataSymbolStarts;
+  /// Unambiguous one-past addresses of sets delimited by linker symbols.
+  std::map<va_t, va_t> LinkerSectionEnds;
   /// Where function symbols start, which end data placed among code.
   std::vector<va_t> CodeSymbolStarts;
 };

@@ -268,11 +268,12 @@ public:
   std::optional<uint64_t> foldReadonlyScalar(va_t Addr, uint16_t Size) const;
   std::optional<std::string> imageObjectName(va_t Addr) const;
   std::optional<std::string> imageBackingAddress(va_t Addr) const;
-  /// \p Const as an address in an image backing.  One past the end of the
+  /// \p Addr as an address in an image backing.  One past the end of the
   /// section its relocation names, it stays in that section's last backing
   /// even where the next section's first object starts.
-  std::optional<std::string>
-  ownedImageBackingAddress(const HighExpr &Const) const;
+  std::optional<std::string> ownedImageBackingAddress(va_t Addr,
+                                                      va_t Owner) const;
+  va_t dataSlotOwner(va_t Slot) const;
   /// The section \p Const is anchored to when its relocation names an object
   /// there and subtracts from it, leaving an address before the section
   /// (i386 `table@GOTOFF - 1`; BinaryImage::RodataAnchorSeg).

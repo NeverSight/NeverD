@@ -16,10 +16,13 @@
 #include "ELFSymbolCollector.h"
 
 #include "neverd/loader/BinaryImageFlags.h"
+#include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
@@ -35,6 +38,54 @@
 #define DEBUG_TYPE "neverd-elf-loader"
 
 namespace neverd {
+
+std::map<va_t, va_t> elfLinkerSectionBounds(const BinaryImage &Image) {
+  std::map<va_t, va_t> Ends;
+  if (!Image.isELF() || Image.IsRelocatable || Image.Sections.empty())
+    return Ends;
+
+  struct Bounds {
+    va_t Begin = 0;
+    va_t End = 0;
+  };
+  std::map<llvm::StringRef, Bounds> Pairs;
+  for (const Symbol &Sym : Image.Symbols) {
+    llvm::StringRef Name(Sym.Name);
+    const bool Start = Name.consume_front("__start_");
+    if (!Start && !Name.consume_front("__stop_"))
+      continue;
+    if (Name.empty() || llvm::isDigit(Name.front()) ||
+        !llvm::all_of(Name,
+                      [](char C) { return C == '_' || llvm::isAlnum(C); }))
+      continue;
+    Bounds &Pair = Pairs[Name];
+    va_t &Address = Start ? Pair.Begin : Pair.End;
+    Address =
+        Sym.IsFunc || Sym.Size || !Sym.Addr || (Address && Address != Sym.Addr)
+            ? InvalidVA
+            : Sym.Addr;
+  }
+  for (const auto &[Name, Pair] : Pairs) {
+    const auto [Begin, End] = Pair;
+    if (!Begin || Begin >= End || End == InvalidVA || Image.getSectionFor(End))
+      continue;
+    const Section *Sec = Image.getSectionFor(Begin);
+    if (!Sec || Sec->Name != Name || Sec->VA != Begin ||
+        Sec->Size != End - Begin || Sec->isExecutable() ||
+        Image.getSectionFor(End - 1) != Sec ||
+        !Image.hasObjectDataProvenance(Begin) ||
+        !Image.hasObjectDataProvenance(End - 1) ||
+        Image.getSegmentFor(Begin) != Image.getSegmentFor(End - 1))
+      continue;
+    Ends.emplace(End, Begin);
+  }
+  if (!Ends.empty())
+    for (const Symbol &Sym : Image.Symbols)
+      if (Sym.Size || Sym.IsFunc)
+        Ends.erase(Sym.Addr);
+  return Ends;
+}
+
 namespace elf_loader {
 namespace detail {
 
