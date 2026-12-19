@@ -868,6 +868,12 @@ slot that the code also tests for null, then reads the table's next field, and
 calls two slots of one table; compiled at O0 and O2, each call must reach its
 function or be skipped, and the field and results must be the ones stored.
 
+`LLVMCValues.ImageObjectsDoNotShadowFunctionsOrTheirSuffixes` in
+`NeverDLLVMCValueTests` gives an ELF data object the same name as a local
+function. A second function already uses the first available suffix. Compile
+and run at O0 and O2 to check that both calls and the volatile load and store
+still address their respective symbols.
+
 `LLVMCValues.CursorLoopsKeepHeaderEffectsAndEntryLabels` compiles and executes
 cursor loops at O0/O2 with undefined-behavior checks. Conditional entry,
 reordered blocks, zero iterations, materialized header values and header
@@ -28619,6 +28625,14 @@ nonempty descriptors cannot hide missing operands.
 Run it with `NeverDSourceEntryBindingTests` and the architecture call-contract
 suites; these identity checks do not supply missing runtime state.
 
+`MedParameterEntry.OnlyWholePrivateSpillsCarrySourcePointerEvidence` in
+`NeverDMedParameterEntryTests` follows an x64 incoming register through a
+private stack word into a declared call. Check that the original pointee
+survives. Repeat with a partial overwrite, an escaped address, a narrowed
+reload, an ordered store and a scalar use. Each must block this inference.
+Run `SourceFrameBorrows.*` in `NeverDMedPrologueSavesTests` alongside it.
+The native borrow proof still excludes calls.
+
 `NativeSourceHints.LocalPointerForwardersRetainProvenPointees` checks local
 chains, diamonds, a 256-wrapper chain and reversed function order, through
 both recovered and explicit call operands. Clobbers, narrowing, scalar uses,
@@ -29119,6 +29133,14 @@ the destination, the listing must show the entry and the preceding NOPs
 as instructions.
 `CImageObjects.DeclaredObjectsHoldTheImageBytes` compiles and executes UTF-16
 image declarations without requiring `uchar.h`, which macOS SDKs lack.
+
+For AArch64 C target features, run `AArch64_HighCIntrinsicSpelling.*` in
+`NeverDLiftTests`. Assemble with the instruction's extension and compile the
+recovered code for the baseline target. Exercise both C routes for the AES
+vector operations, DIT reads and writes, and a function combining CRC and
+DIT. The register form of MSR must accept a runtime value. An ordinary
+TPIDR_EL0 read must leave the DIT feature off. Compile through object emission
+because the front end alone can accept a missing feature.
 
 For ARM procedure returns and entry profiling, run `ARM32Control.*`,
 `ARM32_APCSFrame.*`, `ARM32_ProfilingHook.*`, `X86_64_ProfilingHook.*` and
