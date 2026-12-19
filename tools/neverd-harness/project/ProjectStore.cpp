@@ -490,6 +490,13 @@ bool SessionIndex::save(const Project &project, QString &error) const {
         archived.append(id);
     document["archived"] = archived;
   }
+  if (!Pinned.isEmpty()) {
+    QJsonArray pinned;
+    for (const auto &id : Ids)
+      if (Pinned.contains(id))
+        pinned.append(id);
+    document["pinned"] = pinned;
+  }
   return ProjectStore::writeJson(
       QDir(ProjectStore::stateDirectory(project)).filePath("sessions.json"),
       document, error);
@@ -592,6 +599,7 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
   const auto version = data["version"].toInt();
   if ((version != 1 && version != 2) || !data["sessions"].isArray() ||
       !data["active"].isString() ||
+      (data.contains("pinned") && !data["pinned"].isArray()) ||
       (version == 2 ? !data["archived"].isArray() : data.contains("archived")))
     return invalid();
   QStringList ids;
@@ -615,7 +623,14 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
       return invalid();
     archived.insert(id);
   }
-  index = {ids, active, archived};
+  QSet<QString> pinned;
+  for (const auto &item : data["pinned"].toArray()) {
+    const auto id = item.toString();
+    if (!item.isString() || !seen.contains(id) || pinned.contains(id))
+      return invalid();
+    pinned.insert(id);
+  }
+  index = {ids, active, archived, pinned};
   return true;
 }
 

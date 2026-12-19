@@ -398,6 +398,8 @@ ListView {
         target: appearance
         function onReadingSizeAboutToChange() {
             if (messageList.followTail || messageList.editingId || messageList.destination) return
+            // Don't let the next wheel frame restore a pre-zoom pixel offset.
+            messageList.stopReadingMotion()
             const point = messageList.visibleLine()
             if (point) messageList.destination = {row: point.row, point: point}
         }

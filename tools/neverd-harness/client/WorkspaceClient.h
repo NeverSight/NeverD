@@ -172,6 +172,8 @@ public:
                                  const QString &sessionId,
                                  const QString &sideChatId,
                                  const QString &name);
+  Q_INVOKABLE bool setSessionPinned(const QString &projectId, const QString &id,
+                                    bool pinned);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool restoreSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool deleteSession(const QString &projectId, const QString &id);

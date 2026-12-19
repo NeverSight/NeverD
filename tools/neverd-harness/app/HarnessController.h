@@ -122,6 +122,8 @@ public:
                           const QString &sideChatId);
   bool renameSession(const QString &projectId, const QString &sessionId,
                      const QString &sideChatId, const QString &name);
+  bool setSessionPinned(const QString &projectId, const QString &id,
+                        bool pinned);
   bool archiveSession(const QString &projectId, const QString &id);
   bool restoreSession(const QString &projectId, const QString &id);
   bool deleteSession(const QString &projectId, const QString &id);

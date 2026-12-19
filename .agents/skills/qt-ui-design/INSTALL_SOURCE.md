@@ -273,3 +273,10 @@ outline, compact trace policy and direct block references are
 NeverD choices. The list glyph reuses the repository's Microsoft Codicons
 list-unordered path from tools/neverd-gui/resources/icons/view_list.svg.
 No external implementation was imported.
+
+The 1.71 review compared [Codex chat shortcuts](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code desktop session organization](https://code.claude.com/docs/en/desktop#organize-and-find-sessions).
+The project-scoped pin state and snapshot filters belong to NeverD. The pin
+and activity paths reuse pin.svg and sync.svg in tools/neverd-gui/resources/icons
+from the same Microsoft Codicons set already credited in the Harness
+notices. No external implementation was imported.

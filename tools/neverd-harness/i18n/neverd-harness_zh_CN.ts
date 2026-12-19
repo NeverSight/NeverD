@@ -801,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>已置顶</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>运行中</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>待审批</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -1206,6 +1225,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Pin conversation</source>
+        <translation>置顶会话</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>取消置顶</translation>
+    </message>
     <message>
         <source>Switch conversation · %1</source>
         <translation>切换会话 · %1</translation>

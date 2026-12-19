@@ -801,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>Tutte</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Fissate</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>In corso</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Da approvare</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -1206,6 +1225,14 @@ Revisione dell’analisi %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Pin conversation</source>
+        <translation>Fissa conversazione</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Rimuovi fissaggio</translation>
+    </message>
     <message>
         <source>Switch conversation · %1</source>
         <translation>Cambia conversazione · %1</translation>

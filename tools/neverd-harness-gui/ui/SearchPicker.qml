@@ -13,6 +13,7 @@ Popup {
     required property var matches
     required property int checkedIndex
     property alias input: filter
+    property Component filters
     property alias results: list
     property int maximumRows: 7
     property alias filterName: filter.objectName
@@ -82,13 +83,18 @@ Popup {
                 onAccepted: picker.choose(list.currentIndex)
             }
             Label {
-                visible: list.count > 1 && picker.availableWidth >= Math.max(360,
+                visible: list.count > 1 && list.currentIndex >= 0 && picker.availableWidth >= Math.max(360,
                     Theme.baseMetrics.advanceWidth(picker.placeholder) + implicitWidth + Theme.iconSize + 4 * Theme.spaceSmall)
                 textFormat: Text.PlainText
                 text: (list.currentIndex + 1) + " / " + list.count
                 color: Theme.quiet
                 font.pointSize: Theme.smallPointSize
             }
+        }
+        Loader {
+            Layout.fillWidth: true
+            visible: !!sourceComponent
+            sourceComponent: picker.filters
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         PickerList {

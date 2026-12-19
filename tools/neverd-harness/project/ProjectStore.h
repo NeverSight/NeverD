@@ -40,6 +40,8 @@ struct SessionIndex {
   QStringList Ids{QString{}};
   QString Active;
   QSet<QString> Archived;
+  // A display preference, never a change to creation order or active ID.
+  QSet<QString> Pinned;
   bool visible(const QString &id) const {
     return Ids.contains(id) && !Archived.contains(id);
   }

@@ -2035,6 +2035,29 @@ the workbench.
   hide the date before crowding them. F2 and the pencil edit the same
   snapshotted conversation without activating it. No automatic title may
   overwrite a manual name, even if its request finishes later.
+- A pin is a project preference, not an activation, a rename or a new
+  timestamp. Keep original IDs (including the empty first ID), display
+  numbers and the per-group order. Give pinned chats the existing leading
+  glyph slot in the sidebar, not an extra badge. Keep room for approval
+  status and for the active-chat check in the switcher. Try a hidden sidebar,
+  duplicate titles, a restart and a failed write. Restore pins on unarchive.
+- Separate the main input shortcut from the pop-up shortcut. Ctrl+Alt+P
+  (⌘⌥P on macOS) acts on the current chat in the first case and the
+  highlighted project/session pair in the second. Keep the switcher open
+  and the order stable after pinning. When removing a result from Pinned,
+  clear a lost highlight; Enter must wait for a new choice. Test both
+  a pointer click and key events, including IME composition.
+- Put activity filters in the switcher, not the caption. Count matches in
+  the snapshot without fetching messages. An approval takes precedence over
+  a running indicator. Tab and Shift+Tab should leave the query intact.
+  Allow icons with counts and named hints at larger text sizes. Check the
+  search line, focus, hit targets and last result in all four palettes.
+  Scroll past the keyboard selection before pinning the bottom result by
+  mouse. The viewport must not snap back. Check that offscreen row glyphs
+  don't paint over the filters at 2× with large text. For the switcher's
+  fixed-height rows, cull the centered glyphs without changing their slots
+  or switching layers on retiring delegates. Close the window immediately
+  after filtering across projects on the Qt software backend.
 - Rewind by saved question ID, not by matching text. Keep repeated questions
   distinct. Preview the cut and revalidate on confirmation. Start a peer
   chat with only earlier public messages and the unsent question; neither
@@ -2340,7 +2363,9 @@ the workbench.
   change, an edit or an updated count. Clear it on returning to the end.
 - For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
   while keeping the interface and saved size choices intact. Restore exact
-  fractional font sizes on reset. Check the same paragraph after reflow,
+  fractional font sizes on reset. Stop wheel glide before capturing the
+  visible line for zoom: its destination is in the old document's coordinates.
+  Check the same paragraph after reflow,
   not the same pixel offset: the document can change before the rows
   above it have their new heights. Test a thread longer than the row cache.
 - Keep elapsed time quiet and operable. Show token and cache details on

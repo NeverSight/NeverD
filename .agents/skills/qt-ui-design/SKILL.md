@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.70"
+  version: "1.71"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep failures visible in folded work, navigate a reply by rendered section and quote code without disturbing selection."
+  changelog: "Pin chats without switching, filter by activity and keep the keyboard target stable when rows change."
 ---
 # Qt UI Design
 
@@ -74,6 +74,10 @@ project conversations with the sidebar hidden and verify each draft.
 Switch across two projects with identically named chats and a hidden sidebar.
 Check the project qualifier, the checkmark, the moving highlight and Escape.
 Rename the highlighted chat without switching and check it after restart.
+Pin a background result and check the active draft and selection. Test the
+first conversation in two projects, archive and restore a pin, and remove
+the highlighted match from Pinned. Enter must not open its neighbor.
+Cycle activity filters with the search intact and inspect narrow RTL rows.
 Rewind the second of two identical questions. Verify the previous chat,
 the new draft and the actual next model input. Save an advisor without
 sending anything. Check one explicit consultation and one requested by

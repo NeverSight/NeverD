@@ -1767,6 +1767,78 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void pinsKeepConversationIdentityAndDrafts() {
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto folder = directory.filePath("notebook");
+    QString error, project, newer;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notebook", folder));
+      project = workspace.activeId();
+      workspace.setDraft("Original draft");
+      QVERIFY(workspace.createSession(project));
+      newer = workspace.activeProject()["sessionId"].toString();
+      workspace.setDraft("Newer draft");
+      QVERIFY(workspace.setSessionPinned(project, "", true));
+      QVERIFY(workspace.setSessionPinned(project, "", true));
+      const auto rows =
+          workspace.projects().first().toMap()["sessions"].toList();
+      QCOMPARE(rows.size(), 2);
+      QCOMPARE(rows.first().toMap()["id"].toString(), QString{});
+      QCOMPARE(rows.first().toMap()["number"].toInt(), 1);
+      QVERIFY(rows.first().toMap()["pinned"].toBool());
+      QCOMPARE(workspace.activeProject()["sessionId"].toString(), newer);
+      QCOMPARE(workspace.draft(), "Newer draft");
+      QVERIFY(workspace.createProject("Other", directory.filePath("other")));
+      QVERIFY(!workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(workspace.setSessionPinned(project, newer, true));
+      QVERIFY(workspace.activeId() != project);
+      QVERIFY(workspace.prepareClose());
+    }
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.selectProject(project));
+      QVERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(workspace.setSessionPinned(project, newer, false));
+      QVERIFY(workspace.archiveSession(project, ""));
+      QVERIFY(!workspace.setSessionPinned(project, "", false));
+      QVERIFY(workspace.restoreSession(project, ""));
+      QVERIFY(workspace.selectSession(project, ""));
+      QVERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QCOMPARE(workspace.draft(), "Original draft");
+      QVERIFY(workspace.deleteSession(project, ""));
+      QCOMPARE(workspace.draft(), "Newer draft");
+      QVERIFY(!workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(!workspace.setSessionPinned(project, "", true));
+      QJsonObject index;
+      QVERIFY(ProjectStore::readJson(folder + "/.nd-harness/sessions.json",
+                                     index, error));
+      QVERIFY(!index.contains("pinned"));
+    }
+  }
+
+  void invalidPinListsAreRejected() {
+    QTemporaryDir directory;
+    const Project project{"test", "Notebook", directory.path(), {}};
+    const auto state = ProjectStore::stateDirectory(project);
+    QVERIFY(QDir().mkpath(state));
+    QString error;
+    SessionIndex index;
+    for (const auto &invalid : QList<QJsonValue>{
+             true, QJsonArray{1}, QJsonArray{"", ""}, QJsonArray{"missing"}}) {
+      QVERIFY(ProjectStore::writeJson(state + "/sessions.json",
+                                      {{"version", 1},
+                                       {"active", ""},
+                                       {"sessions", QJsonArray{""}},
+                                       {"pinned", invalid}},
+                                      error));
+      QVERIFY(!SessionIndex::load(project, index, error));
+    }
+  }
+
   void archivedConversationsStayWithTheirProject() {
     QTemporaryDir directory;
     const auto home = directory.filePath("home");
@@ -1856,6 +1928,8 @@ private slots:
     // A directory in the index file's place forces QSaveFile to fail.
     const auto state = QDir(folder).filePath(".nd-harness");
     QVERIFY(QDir().mkdir(state + "/sessions.json"));
+    QVERIFY(!controller.setSessionPinned(project, "", true));
+    QVERIFY(!controller.activeProject()["sessionPinned"].toBool());
     QVERIFY(!controller.deleteSession(project, ""));
     QCOMPARE(controller.messages().size(), 1);
     QVERIFY(controller.sideChat());

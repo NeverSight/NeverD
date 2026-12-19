@@ -388,8 +388,10 @@ those keys still edit the draft. With a composer focused, **Ctrl+Alt+R**
 Use **Ctrl++** or **Ctrl+=** to enlarge the text in both chats and
 **Ctrl+-** to reduce it (**⌘** instead of **Ctrl** on macOS). **Ctrl+0**
 resets the reading size. Prose, code and draft text change together without
-resizing the interface or rewriting saved font settings. This adjustment
-lasts until you reset it, save a different reading size or close the window.
+resizing the interface or rewriting saved font settings. While reading
+earlier messages, zoom stops wheel motion and keeps the current passage
+in view. This adjustment lasts until you reset it, save a different
+reading size or close the window.
 
 Send and Save use the same high-emphasis face. Scope and model controls
 stay flat until hovered. High-contrast themes keep explicit button and
@@ -417,6 +419,21 @@ arrows and **Page Up/Down** move the highlight. **Enter** opens that chat
 and **Esc** returns without switching. The sidebar can stay hidden.
 Use `/resume` with optional search words to open the same picker.
 **F2** or the pencil renames the highlighted chat without switching.
+
+Pin a conversation from its **⋯** menu or press **Ctrl+Alt+P** (**⌘⌥P**)
+with the main input focused. In the switcher, the pin button and the
+same shortcut act on the highlighted result without opening it. The
+checkmark always identifies the open conversation.
+
+With multiple conversations, choose **All** or **Pinned**. **Running**
+and **Needs approval** appear when applicable; a conversation waiting
+for approval appears under **Needs approval** rather than **Running**.
+These are filters, not approval actions. **Tab** and **Shift+Tab** cycle
+the filters without clearing the search. Counts reflect the search words.
+If unpinning removes the highlighted result, use the arrows before Enter.
+The switcher snapshots titles, activity and order when opened, so a
+background change cannot redirect a click. Reopen it to refresh.
+
 In the main or side input, `/rename` or `/rename Reading notes` lets you
 edit a title before saving it. A manual name takes precedence over a
 generated one, including a suggestion still in flight.
@@ -1543,9 +1560,11 @@ on platforms without native dialog support.
 
 Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
-history. The first question supplies a temporary title. The list shows the newest
-conversations first. Click a title to resume that discussion. The project
-remembers the last selection across restarts.
+history. The first question supplies a temporary title. Pinned conversations
+come first within each project, then other conversations. Each group is
+newest first. Click a title to resume that discussion. The project remembers
+pins and the last selection across restarts. Archiving hides a pin until the
+conversation is restored. Deleting the conversation removes its pin.
 
 The desktop app sends one additional background request to the configured
 model when a new conversation starts. It asks for a short title in the
@@ -1645,7 +1664,7 @@ sharing: anything already written in a message stays in the export.
 
 <project>/.nd-harness/           # project-local authoritative state
   project.json                # project ID, objects, file references, hashes
-  sessions.json               # conversation IDs, archives and active selection
+  sessions.json               # conversation IDs, pins, archives and active selection
   router/conversation.json    # first conversation, status and draft
   router/conversation-<sha256>.json  # optional sealed transcript segments
   router/context.json         # first conversation's model history

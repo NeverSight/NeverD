@@ -801,6 +801,25 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>All</source>
+        <translation>Все</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Закреплены</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>В работе</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Ждут одобрения</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -1206,6 +1225,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Pin conversation</source>
+        <translation>Закрепить диалог</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Открепить диалог</translation>
+    </message>
     <message>
         <source>Switch conversation · %1</source>
         <translation>Переключить диалог · %1</translation>

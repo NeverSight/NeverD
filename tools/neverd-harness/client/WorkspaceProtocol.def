@@ -101,6 +101,9 @@ HARNESS_ACTION(bool, renameSession,
                (const QString &projectId, const QString &sessionId,
                 const QString &sideChatId, const QString &name),
                (projectId, sessionId, sideChatId, name))
+HARNESS_ACTION(bool, setSessionPinned,
+               (const QString &projectId, const QString &id, bool pinned),
+               (projectId, id, pinned))
 HARNESS_ACTION(bool, archiveSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(bool, restoreSession,

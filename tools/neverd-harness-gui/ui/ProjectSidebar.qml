@@ -17,15 +17,17 @@ Surface {
     signal settingsRequested()
     signal addObjectRequested()
     signal menuRequested(string projectId, string objectId, var origin)
-    signal sessionMenuRequested(string projectId, string sessionId, string title, bool busy, var origin)
+    signal sessionMenuRequested(string projectId, string sessionId, string title, bool busy, bool pinned, var origin)
     signal unavailableMenuRequested(string name, string directory, bool records, var origin)
 
     // The workspace model is replaced when a title, run or object changes.
     // Keep disclosure state outside its delegates, keyed by project.
     property var folded: []
-    function sessionTitle(session, count, index) {
-        return session.title || (qsTr("New conversation") + (count > 1 ? " " + (count - index) : ""))
+    function sessionTitle(session, count) {
+        return session.title || (qsTr("New conversation") + (count > 1 ? " " + session.number : ""))
     }
+    readonly property var pending: new Set(backend.analysisObjectApprovals.map(
+        request => request.projectId + "/" + request.sessionId))
     // Snapshot only the visible session metadata, in sidebar order. A
     // title or progress notification must not move a row under Enter.
     function conversationChoices() {
@@ -33,11 +35,12 @@ Surface {
         for (const project of backend.projects) {
             const sessions = project.sessions
             const byTitle = new Map()
-            for (let i = 0; i < sessions.length; ++i) {
-                const session = sessions[i]
-                const title = sessionTitle(session, sessions.length, i)
+            for (const session of sessions) {
+                const title = sessionTitle(session, sessions.length)
                 const entry = {projectId: project.id, sessionId: session.id, project: project.name,
-                               title: title, lastMessageAt: session.lastMessageAt, number: sessions.length - i}
+                               title: title, lastMessageAt: session.lastMessageAt, number: session.number,
+                               pinned: session.pinned, status: pending.has(project.id + "/" + session.id)
+                                   ? "waiting" : session.running ? "running" : ""}
                 // Only qualify collisions. Never bake a display number into
                 // the stored title, query or session identity.
                 const first = byTitle.get(title)
@@ -265,21 +268,20 @@ Surface {
                             model: projectNode.expanded && sessionsHeader.expanded ? projectNode.sessions : []
                             delegate: SidebarRow {
                                 required property var modelData
-                                required property int index
-                                readonly property bool awaitingApproval: sidebar.backend.analysisObjectApprovals.some(
-                                    request => request.projectId === projectNode.projectId && request.sessionId === modelData.id)
+                                readonly property bool awaitingApproval: sidebar.pending.has(projectNode.projectId + "/" + modelData.id)
                                 objectName: "session:" + modelData.id
                                 Layout.fillWidth: true
                                 indent: 42
-                                glyph: "comment"
-                                text: sidebar.sessionTitle(modelData, sessionsHeader.count, index)
+                                glyph: modelData.pinned ? "pin" : "comment"
+                                text: sidebar.sessionTitle(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
                                 running: !!modelData.running
                                 menuHint: qsTr("Conversation menu")
                                 onMenuRequested: origin => sidebar.sessionMenuRequested(
-                                    projectNode.projectId, modelData.id, text, running || marked, origin)
-                                hint: text + (awaitingApproval ? "\n" + qsTr("Approval request pending")
+                                    projectNode.projectId, modelData.id, text, running || marked, modelData.pinned, origin)
+                                hint: text + (modelData.pinned ? "\n" + qsTranslate("ConversationPicker", "Pinned") : "")
+                                           + (awaitingApproval ? "\n" + qsTr("Approval request pending")
                                              : modelData.running ? "\n" + qsTr("Analyzing…") : "")
                                 onClicked: sidebar.backend.selectSession(projectNode.projectId, modelData.id)
                             }
