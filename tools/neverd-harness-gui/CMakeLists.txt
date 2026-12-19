@@ -64,6 +64,7 @@ qt_add_qml_module(neverd-harness-gui
     ui/MarkdownView.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
+    ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.

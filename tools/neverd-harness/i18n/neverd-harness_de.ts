@@ -4621,4 +4621,59 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Das Hauptmodell kann pro Runde eine Frage mit relevantem Kontext stellen. Der Berater hat keine Werkzeuge. Es fallen zusätzliche Tokens an.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Tastenkürzel</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Aktion oder Taste suchen</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>Im Eingabefeld</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Lesen</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Arbeitsbereich</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Entwurf ablegen oder wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Text vergrößern</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Text verkleinern</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Textgröße zurücksetzen</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Nächste Unterhaltung</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Vorherige Unterhaltung</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Projektliste ein- oder ausblenden</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Seitenleiste ein- oder ausblenden</translation>
+    </message>
+</context>
 </TS>

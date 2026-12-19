@@ -4621,4 +4621,59 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Il modello principale può inviare una domanda per turno con il contesto pertinente. Il consulente non usa strumenti. Si consumano token aggiuntivi.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Scorciatoie da tastiera</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Cerca azioni o tasti</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>Nella casella di testo</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Lettura</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Area di lavoro</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Metti da parte o ripristina la bozza</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Ingrandisci testo</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Riduci testo</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Ripristina dimensioni del testo</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Conversazione successiva</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Conversazione precedente</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Mostra o nascondi progetti</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Mostra o nascondi barra laterale</translation>
+    </message>
+</context>
 </TS>

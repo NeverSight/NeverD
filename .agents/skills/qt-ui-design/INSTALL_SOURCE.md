@@ -309,3 +309,9 @@ with [Claude Code setup diagnostics](https://code.claude.com/docs/en/troubleshoo
 informed the distinction between navigation, counts and error messages.
 The presentation and contextual checks are local to Harness. No outside
 code or assets were added.
+
+The 1.76 review compared [Codex shortcut discovery](https://developers.openai.com/codex/app/commands/)
+and [Claude Code slash commands](https://code.claude.com/docs/en/commands).
+The read-only guide and layout are local to Harness. The keyboard glyph
+reuses the Microsoft Codicon already shipped in
+tools/neverd-gui/resources/icons/keyboard.svg. No new dependency was added.

@@ -152,6 +152,15 @@ ApplicationWindow {
     }
     onClosing: close => { close.accepted = backend.prepareClose() }
 
+    ShortcutGuide { id: shortcuts; backend: window.backend }
+    Shortcut {
+        id: showShortcuts
+        sequence: "Ctrl+/"
+        autoRepeat: false
+        enabled: !startupError && !settingsDialog.visible && !shortcuts.visible
+                 && !window.activeFocusItem?.inputMethodComposing
+        onActivated: shortcuts.open()
+    }
     Shortcut {
         id: switchChat
         sequence: "Ctrl+K"
@@ -267,6 +276,8 @@ ApplicationWindow {
             onOpenRequested: openProjectDialog.open()
             onAddObjectRequested: objectFileDialog.open()
             onSettingsRequested: window.showSettings()
+            shortcutHint: showShortcuts.nativeText
+            onShortcutsRequested: shortcuts.open()
             onMenuRequested: (projectId, objectId, origin) => window.showContext(projectId, objectId, origin)
             onSessionMenuRequested: (projectId, sessionId, title, busy, pinned, origin) => {
                 sessionMenu.projectId = projectId
@@ -531,6 +542,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Conversation {
                             id: mainChat
+                            shortcutGuide: shortcuts
                             anchors.fill: parent
                             backend: controller
                             onCreateRequested: createDialog.open()
@@ -621,6 +633,7 @@ ApplicationWindow {
     }
     SidePanel {
         id: details
+        shortcutGuide: shortcuts
         visible: window.sideOpen
         floating: window.width < 1100
         parent: window.width >= 1100 ? sideSlot : Overlay.overlay
@@ -814,6 +827,9 @@ ApplicationWindow {
     }
 
     component Sheet: Dialog {
+        id: sheet
+        required property string glyph
+        property color ink: Theme.activityInk
         anchors.centerIn: parent
         parent: Overlay.overlay
         width: Math.min(560, window.width - 48)
@@ -823,23 +839,17 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-        header: Label {
-            text: parent.title
-            // A title may carry a name the person chose: plain text, and
-            // a second line before it is cut.
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            color: Theme.text
-            font.pointSize: Theme.titlePointSize
-            font.weight: Font.Medium
-            padding: Theme.dialogPadding
+        header: SheetHeading {
+            glyph: sheet.glyph
+            ink: sheet.ink
+            text: sheet.title
             bottomPadding: 0
         }
     }
     Sheet {
         id: removeDialog
+        glyph: "folder_alert"
+        ink: Theme.attention
         title: qsTr("Remove %1?").arg(window.removeName)
         // Deleting is chosen anew each time, never left on from the last.
         onAboutToShow: removeRecords.checked = false
@@ -897,6 +907,7 @@ ApplicationWindow {
     // after saving: it then shows what the functions begin with.
     Sheet {
         id: functionModesDialog
+        glyph: "code"
         property string projectId
         property string objectId
         title: qsTr("ARM/Thumb function modes")
@@ -917,6 +928,8 @@ ApplicationWindow {
     }
     Sheet {
         id: createDialog
+        glyph: "folder_new"
+        ink: Theme.draftInk
         title: qsTr("New project")
         contentItem: ColumnLayout {
             spacing: 12
@@ -972,6 +985,8 @@ ApplicationWindow {
     }
     Sheet {
         id: deleteSessionDialog
+        glyph: "trash"
+        ink: Theme.attention
         property string projectId
         property string sessionId
         property string sessionTitle
@@ -1007,6 +1022,8 @@ ApplicationWindow {
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
+        glyph: "file"
+        ink: Theme.resultInk
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
         contentItem: ColumnLayout {
             spacing: 12
@@ -1041,6 +1058,8 @@ ApplicationWindow {
     }
     Sheet {
         id: failureDialog
+        glyph: "folder_alert"
+        ink: Theme.error
         title: qsTr("Operation not completed")
         closePolicy: startupError ? Popup.NoAutoClose : Popup.CloseOnEscape
         contentItem: ColumnLayout {

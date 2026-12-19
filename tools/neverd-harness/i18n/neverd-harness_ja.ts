@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>有効にすると、メインモデルは各ターンで 1 回、関連情報を含めて相談できます。アドバイザーはツールを使用しません。追加のトークンを消費します。</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>キーボードショートカット</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>操作またはキーを検索</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>入力欄</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>閲覧</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>ワークスペース</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>下書きの退避と復元</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>文字を拡大</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>文字を縮小</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>文字サイズをリセット</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>次の会話</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>前の会話</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>プロジェクト一覧の表示切り替え</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>サイドバーの表示切り替え</translation>
+    </message>
+</context>
 </TS>

@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>عند التفعيل، يمكن للنموذج الرئيسي إرسال سؤال واحد مع السياق المناسب في كل دور. لا يستخدم المستشار أدوات. تُستهلك رموز إضافية.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>اختصارات لوحة المفاتيح</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>البحث عن إجراء أو مفتاح</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>في حقل الكتابة</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>القراءة</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>حفظ المسودة جانبًا أو استعادتها</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>تكبير النص</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>تصغير النص</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>إعادة ضبط حجم النص</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>المحادثة التالية</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>المحادثة السابقة</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>إظهار المشاريع أو إخفاؤها</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>إظهار الشريط الجانبي أو إخفاؤه</translation>
+    </message>
+</context>
 </TS>

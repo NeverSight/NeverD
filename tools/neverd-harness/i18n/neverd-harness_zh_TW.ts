@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>啟用後，主模型每回合最多諮詢一次，可附上相關內容。顧問無法使用工具，諮詢會額外消耗 token。</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>鍵盤快速鍵</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>搜尋操作或按鍵</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>輸入框</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>閱讀</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>工作區</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>暫存或還原草稿</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>放大文字</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>縮小文字</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>重設字級</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>下一個對話</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>上一個對話</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>顯示或隱藏專案清單</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>顯示或隱藏側邊欄</translation>
+    </message>
+</context>
 </TS>

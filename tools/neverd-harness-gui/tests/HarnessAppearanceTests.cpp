@@ -1354,6 +1354,9 @@ ChatComposer {
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
+  void shortcutGuidePreservesTheFocusedDraft() {
+    checkMainWindow(WindowCheck::Shortcuts);
+  }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -1382,6 +1385,7 @@ private:
     Names,
     AdvisorAndRewind,
     Commands,
+    Shortcuts,
     Export,
     Find,
     Zoom,
@@ -1686,6 +1690,63 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Shortcuts) {
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      main->setProperty("text", "Main notes");
+      side->setProperty("text", "Side notes");
+      for (auto *editor : {main, side}) {
+        editor->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 1),
+                                          Q_ARG(int, 4)));
+        const auto selected = editor->property("selectedText");
+        QVERIFY(!selected.toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Slash, Qt::ControlModifier);
+        QTRY_VERIFY(find("shortcutSearch"));
+        auto *search = find("shortcutSearch");
+        auto *list = find("shortcutList");
+        QVERIFY(list && search->hasActiveFocus());
+        QVERIFY(search->property("text").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_PageDown);
+        QTRY_VERIFY(list->property("contentY").toReal() >
+                    list->property("originY").toReal());
+        search->setProperty("text", "no such shortcut");
+        QTRY_COMPARE(list->property("count").toInt(), 0);
+        QVERIFY(find("shortcutEmpty"));
+        search->setProperty("text", "commands");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        search->setProperty("text", "ctrl + shift + p");
+        QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(search->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("shortcutSearch"));
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(editor->property("selectedText"), selected);
+        QCOMPARE(workspace.draft(), "Main notes");
+        QCOMPARE(workspace.sideChat()->draft(), "Side notes");
+      }
+      side->setProperty("text", "/help");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("shortcutSearch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(side->hasActiveFocus());
+      QVERIFY(workspace.sideChat()->draft().isEmpty());
+      QVERIFY(workspace.sideChat()->messages().isEmpty());
+      QCOMPARE(workspace.draft(), "Main notes");
+      auto *button = find("showShortcuts");
+      QVERIFY(button && QMetaObject::invokeMethod(button, "click"));
+      QTRY_VERIFY(find("shortcutSearch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      return;
+    }
     if (check == WindowCheck::Context) {
       // Keep the picker open across import, including in a side chat.
       const auto find = [&](const char *id) {

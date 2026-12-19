@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>Основная модель сможет задавать один вопрос за ход с нужным контекстом. У советника нет инструментов. Расходуются дополнительные токены.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Сочетания клавиш</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Поиск по действию или клавишам</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>В поле ввода</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Чтение</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Рабочая область</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Отложить или восстановить черновик</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Увеличить текст</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Уменьшить текст</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Сбросить размер текста</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Следующий диалог</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Предыдущий диалог</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Показать или скрыть проекты</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Показать или скрыть боковую панель</translation>
+    </message>
+</context>
 </TS>

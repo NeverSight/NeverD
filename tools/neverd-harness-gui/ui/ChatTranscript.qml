@@ -76,11 +76,10 @@ ListView {
         }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
-            Label {
-                textFormat: Text.PlainText
+            SheetHeading {
+                glyph: branch.rewinding ? "clock" : "graph"
+                padding: 0
                 Layout.fillWidth: true
-                color: Theme.text; wrapMode: Text.Wrap
-                font.weight: Font.Medium
                 text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                      : branch.selector ? qsTr("Branch from this message")
                                       : qsTr("Branch before last compaction")

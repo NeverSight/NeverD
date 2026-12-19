@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import NeverD.Harness
 
 MenuItem {
@@ -11,13 +12,27 @@ MenuItem {
     topPadding: 4
     bottomPadding: 4
     readonly property bool lit: item.highlighted && item.enabled
-    contentItem: Text {
-        textFormat: Text.PlainText
-        text: item.text
-        font: item.font
-        color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.menuText
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    property string keyHint: ""
+    Accessible.description: keyHint
+    contentItem: RowLayout {
+        spacing: Theme.spaceMedium
+        Text {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            textFormat: Text.PlainText
+            text: item.text
+            font: item.font
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.menuText
+            elide: Text.ElideRight
+            ThemedToolTip { visible: item.hovered && parent.truncated; text: item.text }
+        }
+        Text {
+            visible: item.keyHint.length > 0
+            textFormat: Text.PlainText
+            text: item.keyHint
+            font.pointSize: Theme.smallPointSize
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.quiet
+        }
     }
     indicator: null
     arrow: null

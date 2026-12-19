@@ -32,7 +32,7 @@ Dialog {
     bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: Label { textFormat: Text.PlainText; text: qsTr("Persistent goal"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
+    header: SheetHeading { glyph: "bookmark"; ink: Theme.draftInk; text: qsTr("Persistent goal") }
     onOpened: {
         form.scrollToStart()
         editing = !!goal.id && goal.status !== "completed" && !goal.reviewLimitReached

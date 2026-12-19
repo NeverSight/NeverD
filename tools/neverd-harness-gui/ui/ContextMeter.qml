@@ -228,10 +228,11 @@ ToolButton {
                 wrapMode: Text.Wrap
                 color: Theme.secondary
             }
-            Info {
+            SheetHeading {
+                glyph: "link"
+                padding: 0
+                Layout.fillWidth: true
                 text: qsTr("Next message context")
-                color: Theme.text
-                font.weight: Font.Medium
             }
             Info {
                 objectName: "contextBoundary"

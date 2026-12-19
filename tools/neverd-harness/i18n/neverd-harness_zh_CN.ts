@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>启用后，主模型每轮最多向顾问提问一次，可附带相关上下文。顾问不能使用工具，咨询会额外消耗 token。</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>键盘快捷键</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>搜索操作或按键</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>输入框</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>阅读</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>工作区</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>暂存或恢复草稿</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>放大文字</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>缩小文字</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>重置字号</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>下一个会话</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>上一个会话</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>显示或隐藏项目列表</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>显示或隐藏侧栏</translation>
+    </message>
+</context>
 </TS>

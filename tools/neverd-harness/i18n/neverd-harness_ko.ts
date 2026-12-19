@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</source>
         <translation>사용하면 기본 모델이 턴당 한 번 관련 맥락과 함께 질문할 수 있습니다. 자문 모델은 도구를 사용할 수 없으며 추가 토큰이 소모됩니다.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>키보드 단축키</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>작업 또는 키 검색</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>입력창</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>읽기</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>작업 영역</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>초안 임시 보관 또는 복원</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>글자 확대</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>글자 축소</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>글자 크기 재설정</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>다음 대화</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>이전 대화</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>프로젝트 목록 표시 전환</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>사이드바 표시 전환</translation>
+    </message>
+</context>
 </TS>

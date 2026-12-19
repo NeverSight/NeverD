@@ -361,9 +361,10 @@ rows have separate disclosure arrows and folder icons. A shaded row marks
 the current conversation.
 
 Messages share a reading column up to 800 logical pixels wide. Questions sit
-in a bubble on the trailing edge and replies use the full column. Hover or
-focus a message to see its time and actions. The input grows from two lines
-to eight and groups the current scope and model beside the send button.
+in a bubble on the trailing edge and replies use the full column. Available
+reply actions stay visible. Hover over or focus a message to see its time.
+For a question, this also reveals its actions. The input grows from two
+lines to eight and groups the current scope and model beside the send button.
 In either input, drag to select part of the draft and press **Ctrl+C**
 (**⌘C** on macOS) to copy just that text.
 The copy button above a code block copies only that block. The message's
@@ -555,6 +556,14 @@ predates stable turn IDs, the change is transcript-only.
 In the main or side chat, type **/** or **／** (full width) to see local
 commands. Leading spaces or blank lines are fine. A slash inside a question
 does not open the list.
+
+To look up a keyboard shortcut, press **Ctrl+/** (**⌘/** on macOS) in the
+main or side chat, or click the keyboard icon next to settings in the sidebar.
+In an empty composer, **/help** and **/shortcuts** open the same guide.
+Search for an action, group or key combination. Both the displayed keys and
+text such as **Ctrl+Shift+P** work. Use **↑/↓** or **Page Up/Down** to scroll.
+The guide is read-only: **Enter** never runs the matching command. **Esc**
+takes you back to the draft with its selection intact.
 
 Already writing a question? In the composer press **Ctrl+Shift+P**
 (**⇧⌘P** on macOS) or right-click and choose **Search commands**. Search

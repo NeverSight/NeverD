@@ -37,8 +37,9 @@ Dialog {
     topPadding: Theme.spaceSmall
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; color: Theme.background }
-    header: Label {
-        textFormat: Text.PlainText
+    header: SheetHeading {
+        glyph: dialog.page === "backups" ? "archive" : dialog.page === "history" ? "clock"
+             : dialog.page === "probe" ? "sync" : dialog.page === "gateway" ? "link" : "settings"
         text: dialog.page === "mcp" ? qsTr("Add MCP server")
             : dialog.page === "plugin" ? qsTr("Add process plugin")
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
@@ -48,11 +49,6 @@ Dialog {
                 : overview.history ? qsTr("Restore history") : qsTr("Backup overview"))
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
-        color: Theme.text
-        font.pointSize: Theme.titlePointSize
-        font.weight: Font.Medium
-        padding: Theme.dialogPadding
-        bottomPadding: Theme.spaceSmall
     }
 
     function manage(args) {

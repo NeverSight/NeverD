@@ -95,12 +95,11 @@ Dialog {
             spacing: Theme.spaceSmall
             RowLayout {
                 Layout.fillWidth: true
-                Label {
-                    textFormat: Text.PlainText
+                SheetHeading {
+                    glyph: "comment"
+                    padding: 0
                     text: qsTr("Advisor")
-                    color: Theme.text
-                    font.weight: Font.Medium
-                    font.pointSize: Theme.titlePointSize
+                    Layout.maximumWidth: form.availableWidth * 0.6
                 }
                 Label {
                     Layout.fillWidth: true

@@ -15,6 +15,8 @@ Surface {
     signal createRequested()
     signal openRequested()
     signal settingsRequested()
+    property string shortcutHint
+    signal shortcutsRequested()
     signal addObjectRequested()
     signal menuRequested(string projectId, string objectId, var origin)
     signal sessionMenuRequested(string projectId, string sessionId, string title, bool busy, bool pinned, var origin)
@@ -349,13 +351,25 @@ Surface {
             Layout.rightMargin: Theme.spaceMedium
             color: Theme.softLine
         }
-        ActionButton {
-            text: qsTr("Workspace settings…")
-            glyph: "settings"
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: Theme.navigationHeight
             Layout.margins: Theme.spaceSmall
-            onClicked: sidebar.settingsRequested()
+            spacing: Theme.spaceTiny
+            ActionButton {
+                text: qsTr("Workspace settings…")
+                glyph: "settings"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: Theme.navigationHeight
+                onClicked: sidebar.settingsRequested()
+            }
+            ActionButton {
+                objectName: "showShortcuts"
+                glyph: "keyboard"
+                hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + sidebar.shortcutHint
+                implicitHeight: Theme.navigationHeight
+                onClicked: sidebar.shortcutsRequested()
+            }
         }
     }
 }

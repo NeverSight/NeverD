@@ -4621,4 +4621,59 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>El modelo principal podrá enviar una pregunta por turno con el contexto pertinente. El asesor no usa herramientas. Se consumen tokens adicionales.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Atajos de teclado</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Buscar acciones o teclas</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>En el cuadro de texto</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Lectura</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Espacio de trabajo</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Guardar o restaurar borrador</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Aumentar el texto</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Reducir el texto</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Restablecer tamaño del texto</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Conversación siguiente</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Conversación anterior</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Mostrar u ocultar proyectos</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Mostrar u ocultar la barra lateral</translation>
+    </message>
+</context>
 </TS>

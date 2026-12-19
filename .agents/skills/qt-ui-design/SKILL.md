@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.75"
+  version: "1.76"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep eligible reply tools visible at rest. Distinguish log counts from errors and test empty, failed and populated panels across themes."
+  changelog: "Separate shortcut lookup from command execution. Align dialog headings and empty states. Test mirrored overlays and both drafts."
 ---
 # Qt UI Design
 
@@ -42,6 +42,11 @@ recalling a prompt separate. In both chats restore the last question,
 undo once, then search for a word near the end of a long question. Cycle
 in both directions without disturbing a selected draft. Check the jump
 arrow in the rendered popup, not just the item tree.
+
+Select part of a main or side draft, open the shortcut guide, filter by
+translated action and key, then press Enter and Esc. Nothing should run;
+return to the same selection. Check title and key columns in a mirrored
+popup as well as the underlying window.
 
 Select real text with the pointer in both transcripts. Compare quoting it,
 asking in a side chat and copying it with finding the same words.

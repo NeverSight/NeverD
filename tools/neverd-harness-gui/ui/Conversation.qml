@@ -19,6 +19,7 @@ Surface {
     signal addObjectRequested()
     signal filesRequested()
     signal modelSettingsRequested()
+    property ShortcutGuide shortcutGuide
     signal effortRequested()
     signal renameRequested(string suggestion)
     signal resumeRequested(string query)
@@ -248,7 +249,8 @@ Surface {
                         id: composer
                         objectName: "requestComposer"
                         commandAnchor: composerBox
-                        persistentSelection: effortMenu.popup.visible
+                        shortcutGuide: conversation.shortcutGuide
+                        persistentSelection: effortMenu.popup.visible || !!shortcutGuide?.visible
                         transcript: messageList
                         conversationKey: scope.sessionKey()
                         commands: [
@@ -269,7 +271,7 @@ Surface {
                             composer.renameCommand, composer.rewindCommand, composer.advisorCommand,
                             {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
                              acceptsText: true, run: query => conversation.resumeRequested(query)},
-                            composer.exportCommand, composer.compactCommand, composer.copyCommand,
+                            composer.exportCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),

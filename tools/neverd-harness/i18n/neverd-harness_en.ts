@@ -4621,4 +4621,59 @@ Notes, scripts and reports appear here.</translation>
         <translation>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Keyboard shortcuts</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Search actions or keys</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>In the composer</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Reading</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Workspace</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Stash or restore draft</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Larger text</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Smaller text</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Reset text size</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Next conversation</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Previous conversation</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Toggle projects</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Toggle sidebar</translation>
+    </message>
+</context>
 </TS>

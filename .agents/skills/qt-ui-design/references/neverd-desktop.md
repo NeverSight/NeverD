@@ -2249,6 +2249,20 @@ the workbench.
   while busy and match the composer's send icon and key hint to the actual
   action. In a German side chat, shorten the action to its verb before
   the header can push the row tools out of view. Keep its full hint.
+- Keep shortcut lookup read-only and distinct from command search. Open
+  it with **Ctrl+/** (**⌘/** on macOS) from either draft, or **/help** in
+  an empty composer. Search by translated action, group, native key glyphs
+  or portable key text. Page through results without moving the transcript.
+  Enter must not run an action. Escape returns to the original selection.
+- Align native key hints on the trailing edge of menus. Give action names
+  the remaining space and expose clipped text on hover. On macOS distinguish
+  Command from physical Control. Test the bindings, not only the key names.
+- Use SheetHeading for plain-text dialog titles, with one quiet 16 px
+  glyph on the leading edge and up to two lines of text. Use PaneHint once
+  for an empty panel, not a header and a second copy of the same message.
+  Check populated states, large text and both high-contrast themes. Mirror
+  the actual window root in RTL fixtures so overlays inherit direction;
+  compare a popup with the packaged app, not just the sidebar.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus during inline completion. A leading blank line or
   whitespace does not count as prose. Recognize both / and ／ in the filter,

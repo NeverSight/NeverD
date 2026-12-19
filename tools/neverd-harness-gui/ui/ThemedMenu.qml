@@ -34,6 +34,6 @@ Menu {
         radius: Theme.radius
         color: Theme.menu
         border.width: 1
-        border.color: Theme.borderStrong
+        border.color: Theme.pickerEdge
     }
 }

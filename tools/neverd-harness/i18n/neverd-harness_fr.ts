@@ -4621,4 +4621,59 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Le modèle principal peut poser une question par tour avec le contexte utile. Le conseiller n’a pas d’outils. Des jetons supplémentaires sont consommés.</translation>
     </message>
 </context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Raccourcis clavier</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Rechercher une action ou une touche</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>Dans la zone de saisie</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Lecture</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Espace de travail</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Mettre le brouillon de côté ou le restaurer</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Agrandir le texte</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Réduire le texte</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Rétablir la taille du texte</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Conversation suivante</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Conversation précédente</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Afficher ou masquer les projets</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Afficher ou masquer le panneau latéral</translation>
+    </message>
+</context>
 </TS>
