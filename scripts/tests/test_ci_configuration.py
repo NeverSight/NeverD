@@ -193,6 +193,32 @@ find() { return 0; }
                 flags = {token.strip('"').casefold() for token in tokens}
                 self.assertEqual("/bigobj" in flags, msvc_style)
 
+    def _check_process_scheduling(self, execution, owner, cases, default_timeout):
+        # CTest evaluates TEST_INCLUDE_FILES without the project's
+        # cmake_minimum_required policy scope. No guest runs here.
+        with tempfile.TemporaryDirectory(prefix="neverd-ctest-process-") as directory:
+            root = Path(directory)
+            source = ""
+            for name in cases:
+                source += f'add_test("{name}" "{Path(sys.executable).as_posix()}")\n'
+                source += f'set_tests_properties("{name}" PROPERTIES TIMEOUT {default_timeout})\n'
+            source += f"set({owner}_TESTS "
+            source += " ".join(f'"{name}"' for name in cases) + ")\n"
+            source += f'include("{execution.as_posix()}")\n'
+            (root / "CTestTestfile.cmake").write_text(source, encoding="utf-8")
+            result = subprocess.run(
+                ["ctest", "--test-dir", str(root), "--show-only=json-v1"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("CMP0057", result.stderr)
+            tests = json.loads(result.stdout)["tests"]
+            self.assertEqual({test["name"] for test in tests}, set(cases))
+            for test in tests:
+                props = {p["name"]: p["value"] for p in test["properties"]}
+                self.assertEqual((props["TIMEOUT"], props.get("RUN_SERIAL", False)),
+                                 cases[test["name"]], test["name"])
+
     def test_windows_serial_policy_runs_in_ctest_without_project_policies(self):
         execution = ROOT / "unittests" / "emulation" / "WindowsTestExecution.cmake"
         inventory = execution.with_suffix(".def").read_text(encoding="utf-8")
@@ -211,36 +237,24 @@ find() { return 0; }
                 ((annotated, other_annotated), {annotated}),
                 ((selected + "Extra", neighbor), set()),
                 ((neighbor,), set()), ((), set())):
-            with self.subTest(names=names), tempfile.TemporaryDirectory(
-                    prefix="neverd-ctest-windows-policy-") as directory:
-                root = Path(directory)
-                # CTest evaluates TEST_INCLUDE_FILES without the project's
-                # cmake_minimum_required policy scope. No guest runs here.
-                source = ""
-                for name in names:
-                    source += (
-                        f'add_test("{name}" "{Path(sys.executable).as_posix()}")\n'
-                    )
-                    source += (
-                        f'set_tests_properties("{name}" PROPERTIES TIMEOUT 17)\n'
-                    )
-                source += "set(NeverDWindowsProcessTests_TESTS "
-                source += " ".join(f'"{name}"' for name in names) + ")\n"
-                source += f'include("{execution.as_posix()}")\n'
-                (root / "CTestTestfile.cmake").write_text(source, encoding="utf-8")
-                result = subprocess.run(
-                    ["ctest", "--test-dir", str(root), "--show-only=json-v1"],
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertNotIn("CMP0057", result.stderr)
-                tests = json.loads(result.stdout)["tests"]
-                self.assertEqual({test["name"] for test in tests}, set(names))
-                for test in tests:
-                    properties = {p["name"]: p["value"] for p in test["properties"]}
-                    self.assertEqual(properties["TIMEOUT"], 17)
-                    self.assertEqual(properties.get("RUN_SERIAL", False),
-                                     test["name"] in serial)
+            with self.subTest(names=names):
+                cases = {name: (17, name in serial) for name in names}
+                self._check_process_scheduling(execution, "NeverDWindowsProcessTests", cases, 17)
+
+    def test_linux_sustained_gpu_isolates_only_whp_x64(self):
+        execution = ROOT / "unittests" / "emulation" / "LinuxProcessTestExecution.cmake"
+        prefix = "Backends/LinuxProcess.SustainedGPUCommandsPreserveTimeAndContextOwnership/"
+        cases = {
+            prefix + "WhpX64": (75, True),
+            prefix + "WhpX64  # GetParam() = WhpX64": (75, True),
+            prefix + "WhpX64Extra": (75, False),
+            prefix + "KvmX64  # GetParam() = KvmX64": (75, False),
+            prefix + "4-byte object <00-00 00-00>": (75, False),
+            prefix + "Other  # GetParam() = /WhpX64": (75, False),
+            prefix + "UnicornX64": (75, False),
+            "Backends/LinuxProcess.GPUObjectStorageChecksCompletePagesAndLifetime/WhpX64": (20, False),
+        }
+        self._check_process_scheduling(execution, "NeverDLinuxProcessTests", cases, 20)
 
     def test_driver_batch_timeouts_preserve_exact_method_and_backend_boundaries(self):
         execution = ROOT / "unittests" / "emulation" / "DriverBatchTestExecution.cmake"
