@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.71"
+  version: "1.75"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Pin chats without switching, filter by activity and keep the keyboard target stable when rows change."
+  changelog: "Keep eligible reply tools visible at rest. Distinguish log counts from errors and test empty, failed and populated panels across themes."
 ---
 # Qt UI Design
 
@@ -26,6 +26,13 @@ user's current instructions.
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
+Compare the same conversation before and after the change. Include a code
+fence, a parked draft and a finished tool call. Check Copy, Edit and More
+before moving the pointer. Include one failed tool in an otherwise successful
+reply. Check a project with no objects before using a populated one. Hover, resize to side-pane
+width, then expand the log. The controls should wrap, not the reading
+column. Open a project with a saved draft at startup, not just after
+interacting. Check the last sidebar icon below the scroll boundary.
 Compare primary, secondary, hover, press, focus and disabled faces on each
 actual surface. Inspect the whole edit bubble, not just its buttons. Match
 the visible right and bottom gutters. Test a long translation and a draft
@@ -488,6 +495,19 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 - Where the reference orders its surfaces differently from the product (its content lighter than its side list, the product's darker), keep the product's order. Do not add a color to copy the lift.
 - Every entry of a list the application keeps (projects, recent folders) can leave it from its own menu. When removing only forgets the entry, call it "remove", and let the confirmation say what stays on disk and how the entry comes back; keep "delete" for what destroys data. An entry whose target is gone stays as a quieter row with its reason in a tool tip, a click that tries it again and the same way off the list. An error dialog at every start with no way to drop the entry is a dead end. Where the same confirmation can also destroy data, offer that as a check box that starts clear every time, and let the sentence and the button's label change with it to say what is deleted, what is kept and that it cannot be undone.
 - Show text the application did not write (a name from a file, a symbol from a binary, a model's words) as plain text. A Qt Quick `Text` or `Label` left to its default, and a `QLabel` or tool tip in widgets, lays text out as markup when it looks like markup; Qt Quick then fetches an image the text names. State the plain format on every such label, check it in CI, and give a window that needs no network an engine without one.
+**Give color a job in chat.** A quiet transcript still needs distinctions:
+use the theme's navigation ink for live work, a warm file glyph for unsent
+writing and a result color for confirmation. Keep the label or glyph distinct
+without color. A live update must not move the reader. A draft action must
+not submit anything. Put infrequent, consequential actions behind a named,
+keyboard-accessible menu and preview the affected message before branching.
+
+**Let people find a command without replacing their draft.** Keep inline
+completion in the editor. Give explicit search its own field and reuse the
+same commands, selection and shortcuts. After Escape, test both pressing
+the trigger and committing it via an input method. Test cancellation too:
+restoring focus or cancelling composition is not another keystroke.
+
 ### 1.10 Modes that change how a view is made (desktop/web)
 
 A mode that makes the same view another way, such as a quick rough version of a slow exact one, is a property of the view, not another view. Put it where the view is chosen and let it say what it is doing.

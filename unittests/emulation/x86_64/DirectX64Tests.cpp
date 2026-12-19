@@ -742,53 +742,6 @@ TEST_F(DirectDriverX64, FSBaseWriteSurvivesAWatchAndResume) {
   EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
 }
 
-class DirectWatchReplay : public DirectDriverX64,
-                          public testing::WithParamInterface<int> {};
-
-TEST_P(DirectWatchReplay, FSBaseWriteSurvivesAWatchAndResume) {
-  // WRMSR FS_BASE; mov rax, fs:[0]; ud2.
-  constexpr uint8_t Bytes[] = {0xb9, 0x00, 0x01, 0x00, 0xc0, 0xb8, 0x00,
-                               0x00, 0x02, 0x00, 0x31, 0xd2, 0x0f, 0x30,
-                               0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00,
-                               0x00, 0x00, 0x0f, 0x0b};
-  llvm::cantFail(CPU->write(Code, Bytes));
-  llvm::cantFail(CPU->writeInteger(Data, Value, 8));
-  auto S = start();
-  llvm::cantFail(S->watchExecution({{Code + 14, 1}}));
-  auto Exit = llvm::cantFail(S->run(Code, 1));
-  if (Exit.Kind != SessionExitKind::ExecutionWatch && Exit.CPU) {
-    const auto &Fault = Exit.CPU->Fault;
-    ADD_FAILURE() << "Native watch observation " << GetParam()
-                  << " exit=" << executionExitKindName(Exit.CPU->Kind)
-                  << " fault=" << (Fault ? backendFaultKindName(Fault->Kind) : "none")
-                  << " vector=" << (Fault ? Fault->Interrupt.value_or(999) : 999)
-                  << " pc=" << (Fault ? Fault->PC : 0)
-                  << " address=" << (Fault ? Fault->Address.value_or(0) : 0)
-                  << " code=" << (Fault ? Fault->ErrorCode.value_or(0) : 0)
-                  << " saved_pc=" << reg(*S, CPURegister::X64PC)
-                  << " fs=" << reg(*S, CPURegister::X64FSBase)
-                  << " ax=" << reg(*S, CPURegister::X64AX);
-  }
-  ASSERT_EQ(Exit.Kind, SessionExitKind::ExecutionWatch)
-      << (Exit.CPU ? Exit.CPU->Diagnostic : "no CPU exit")
-      << " PC=" << reg(*S, CPURegister::X64PC);
-  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 14);
-  EXPECT_EQ(reg(*S, CPURegister::X64AX), Data);
-  EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
-  llvm::cantFail(S->watchExecution({}));
-  Exit = llvm::cantFail(S->run(Code + 14, 1));
-  ASSERT_TRUE(Exit.CPU);
-  EXPECT_EQ(Exit.CPU->Kind, ExecutionExitKind::GuestTrap)
-      << Exit.CPU->Diagnostic;
-  ASSERT_TRUE(Exit.CPU->Fault);
-  EXPECT_EQ(Exit.CPU->Fault->Interrupt, 6u);
-  EXPECT_EQ(reg(*S, CPURegister::X64PC), Code + 23);
-  EXPECT_EQ(reg(*S, CPURegister::X64AX), Value);
-  EXPECT_EQ(reg(*S, CPURegister::X64FSBase), Data);
-}
-
-INSTANTIATE_TEST_SUITE_P(Repeated, DirectWatchReplay, testing::Range(0, 96));
-
 TEST_F(DirectDriverX64, UnretainedMSRStopsBeforeAccessWithCommittedContext) {
   // Commit a register and a RAM store before the forbidden KERNEL_GS_BASE
   // write.

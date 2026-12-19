@@ -2860,6 +2860,7 @@ NEVERD_NATIVE_CPU_WHP_REQUIRED_CASES(
 NEVERD_NATIVE_CPU_KVM_OWNER(NeverDKvmRunTests)
 NEVERD_NATIVE_CPU_KVM_OWNER(NeverDKvmCancellationTests)
 NEVERD_NATIVE_CPU_KVM_OWNER(NeverDKvmStateTransferTests)
+NEVERD_NATIVE_CPU_KVM_OWNER(NeverDPagedOracleReplay)
 #endif
 #ifdef NEVERD_NATIVE_CPU_KVM_REQUIRED_TEST
 // Host protocol tests supplement actual non-exiting native vCPU cancellation.

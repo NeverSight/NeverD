@@ -18,6 +18,26 @@ ListView {
     onEditingIdChanged: readingWheel.stop()
     property string editBuffer: ""
     readonly property var owner: sideContext ? backend?.sideChat : backend
+    // One clock per visible pane. The reply, not the delegate lifetime,
+    // dates the run even after navigating away and back.
+    readonly property var liveRun: {
+        const last = messages[messages.length - 1]
+        if (last?.role !== "assistant" || last.status !== "running" || !last.runId) return null
+        const run = owner?.contextUsage?.run
+        return run?.id === last.runId ? run : null
+    }
+    readonly property double started: liveRun ? Date.parse(messages[messages.length - 1].createdAt) : NaN
+    readonly property string elapsed: Number.isFinite(started) && clock.now >= started
+                                      ? Theme.duration(clock.now - started) : ""
+    Timer {
+        id: clock
+        property double now: 0
+        running: messageList.visible && Number.isFinite(messageList.started)
+        interval: 1000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: now = Date.now()
+    }
     readonly property bool canEdit: !!owner && !owner.running && !backend.reviewBusy
     function closeEditor() {
         editingId = ""
@@ -109,6 +129,94 @@ ListView {
             }
         }
     }
+    // One menu for the transcript. Keep an ID, not a delegate or index
+    // that may be recycled while the user is reading the commands.
+    component MessageCommand: ThemedMenuItem {
+        id: command
+        required property string glyph
+        property color ink: Theme.activityInk
+        font.pointSize: Theme.smallPointSize
+        enabled: visible
+        contentItem: RowLayout {
+            LayoutMirroring.enabled: appearance.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            spacing: Theme.spaceSmall
+            Icon {
+                name: command.glyph
+                color: command.lit ? Theme.menuSelectionText : command.ink
+            }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: command.text
+                font: command.font
+                color: command.lit ? Theme.menuSelectionText : Theme.menuText
+                elide: Text.ElideRight
+            }
+        }
+    }
+    ThemedMenu {
+        id: messageMenu
+        parent: Overlay.overlay
+        property string messageId: ""
+        property string questionId: ""
+        readonly property var entry: messageId ? messageList.messages.find(item => item.id === messageId) : null
+        readonly property bool assistant: entry?.role === "assistant"
+        function showFor(button, row) {
+            messageId = row.entry.id
+            questionId = ""
+            if (assistant) {
+                for (let i = row.index - 1; i >= 0; --i) {
+                    const prompt = messageList.messages[i]
+                    if (prompt.role !== "user") continue
+                    if (messageList.isPrompt(prompt)) questionId = prompt.id
+                    break
+                }
+            }
+            const point = button.mapToItem(parent, 0, button.height)
+            fit()
+            width = Math.min(width, parent.width - 2 * margins)
+            x = point.x
+            y = point.y
+            open()
+        }
+        function reset() {
+            if (visible) close()
+            messageId = ""
+            questionId = ""
+        }
+        // MenuItem can close its popup before delivering triggered.
+        onClosed: Qt.callLater(() => { if (!visible) reset() })
+        MessageCommand {
+            objectName: "reuseReply"
+            visible: messageMenu.assistant
+            text: qsTr("Add to draft")
+            glyph: "reuse"
+            ink: Theme.draftInk
+            onTriggered: if (messageMenu.entry) messageList.reuseRequested(messageMenu.entry.text)
+        }
+        MessageCommand {
+            objectName: "sourceQuestion"
+            visible: !!messageMenu.questionId
+            text: qsTranslate("PromptHistory", "Jump to question")
+            glyph: "back"
+            onTriggered: messageList.jumpToPrompt(messageMenu.questionId)
+        }
+        MessageCommand {
+            objectName: "branchMessage:" + messageMenu.messageId
+            text: qsTr("Branch from this message")
+            glyph: "graph"
+            ink: Theme.resultInk
+            onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
+        }
+        MessageCommand {
+            objectName: "rewindMessage"
+            visible: !!messageMenu.entry && messageList.isPrompt(messageMenu.entry)
+            text: qsTr("Rewind to this question")
+            glyph: "clock"
+            onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId, true)
+        }
+    }
     function isPrompt(entry) {
         return entry.role === "user" && !entry.inherited && !entry.goalId
                && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
@@ -148,6 +256,7 @@ ListView {
         function onFrameSwapped() { messageList.settleJump() }
     }
     onSessionKeyChanged: {
+        messageMenu.reset()
         outlinePicker.close()
         readingPoint = null
         destination = null
@@ -299,6 +408,7 @@ ListView {
             reset = messageModel.get(i).entry.id !== items[i].id
         if (reset) {
             readingWheel.stop()
+            messageMenu.reset()
             destination = null
             flash.clear()
             if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
@@ -438,7 +548,7 @@ ListView {
     onMovementStarted: { readingWheel.stop(); destination = null; followTail = false }
     onMovementEnded: if (!destination) followTail = atYEnd
     clip: true
-    spacing: Theme.spaceSmall + Theme.spaceTiny
+    spacing: Theme.spaceSmall
     onWidthChanged: { readingWheel.stop(); selection.dismiss(); scheduleFollow() }
     onVisibleChanged: if (!visible) readingWheel.stop()
     model: messageModel
@@ -565,7 +675,17 @@ ListView {
             glyph: "latest"
             round: true
             font.pointSize: Theme.smallPointSize
-            text: messageList.newReply ? qsTr("New reply") : ""
+            readonly property string activity: {
+                const run = messageList.liveRun
+                if (!run) return ""
+                const parts = []
+                if (messageList.elapsed) parts.push(messageList.elapsed)
+                if (run.steps > 0) parts.push(qsTranslate("ExecutionView", "Steps: %1").arg(run.steps))
+                if (run.failedTools) parts.push(qsTranslate("ExecutionView", "Failed") + ": " + run.failedTools)
+                return parts.join(" · ")
+            }
+            glyphColor: messageList.liveRun ? Theme.activityInk : Theme.secondary
+            text: activity || (messageList.newReply ? qsTr("New reply") : "")
             leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
             rightPadding: labelled ? Theme.spaceMedium : 7
             width: Math.min(implicitWidth, Math.max(height, jumpStrip.available - (backButton.visible ? backButton.width + Theme.spaceSmall : 0)))
@@ -573,7 +693,8 @@ ListView {
             Accessible.description: text
             onClicked: {
                 messageList.destination = null
-                messageList.readingPoint = null
+                if (messageList.liveRun) messageList.rememberReading()
+                else messageList.readingPoint = null
                 messageList.stopReadingMotion()
                 messageList.followTail = true
                 messageList.positionViewAtEnd()
@@ -593,7 +714,10 @@ ListView {
         id: selection
         parent: messageList
     }
-    onContentYChanged: if (selection.visible) selection.dismiss()
+    onContentYChanged: {
+        if (selection.visible) selection.dismiss()
+        if (messageMenu.visible) messageMenu.close()
+    }
     delegate: Item {
         id: messageRow
         readonly property alias messageBody: messageText
@@ -631,7 +755,10 @@ ListView {
             : qsTr("Interrupted. This turn will not resume automatically.")
         readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
-        height: messageColumn.implicitHeight
+        // Rich text can finish measuring before the nested layouts do.
+        // Don't let the view pack several long replies into one screen and
+        // evict the tail again when those rows grow on the next frame.
+        height: Math.max(messageColumn.implicitHeight, messageText.visible ? messageText.contentHeight : 0)
         onHeightChanged: {
             if (index === messageList.count - 1) messageList.scheduleFollow()
         }
@@ -808,8 +935,8 @@ ListView {
                     ? Math.min(messageColumn.width * 0.8, Math.max(64, Math.ceil(userMetrics.advanceWidth) + 2 * Theme.spaceMedium + 2))
                     : messageColumn.width
                 Layout.alignment: messageRow.fromUser ? Qt.AlignRight : Qt.AlignLeft
-                implicitHeight: bubbleContent.implicitHeight + (messageRow.fromUser ? 22 : 0)
-                radius: messageRow.fromUser ? Math.min(Theme.largeRadius, height / 2) : 0
+                implicitHeight: bubbleContent.implicitHeight + (messageRow.fromUser ? 2 * Theme.spaceSmall : 0)
+                radius: messageRow.fromUser ? Math.min(Theme.chatRadius, height / 2) : 0
                 color: messageRow.fromUser ? Theme.userBubble : Theme.assistantBubble
                 // High contrast, whose fills are one, outlines the bubble.
                 border.width: messageRow.fromUser ? 1 : 0
@@ -821,8 +948,8 @@ ListView {
                     anchors.top: parent.top
                     anchors.leftMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                     anchors.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
-                    anchors.topMargin: messageRow.fromUser ? 11 : 0
-                    spacing: Theme.spaceMedium - Theme.spaceTiny
+                    // The last line of the rich text already carries leading below the baseline.
+                    anchors.topMargin: messageRow.fromUser ? Theme.spaceSmall + 2 : 0
                     MarkdownView {
                         id: messageText
                         viewport: messageList
@@ -864,28 +991,6 @@ ListView {
                             if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                         }
                     }
-                    ExecutionView {
-                        id: execution
-                        viewport: messageList
-                        // Old conversations predate hasExecution. Keep their
-                        // logs accessible without opening each one to count it.
-                        visible: !!runId && !messageRow.fromUser && backend !== null
-                                 && (active || messageRow.entry.turnUsage?.hasExecution !== false)
-                        summary: messageRow.entry.turnUsage || ({})
-                        hasReply: messageText.source.length > 0
-                        Layout.fillWidth: true
-                        backend: messageList.backend
-                        runId: messageRow.entry.runId || ""
-                        active: messageRow.entry.status === "running"
-                        usage: {
-                            if (!active || !backend) return {}
-                            const owner = messageList.sideContext ? backend.sideChat : backend
-                            return owner ? owner.contextUsage : {}
-                        }
-                        onOpened: {
-                            if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
-                        }
-                    }
                 }
             }
             // A long interruption notice needs the full width, especially
@@ -897,7 +1002,9 @@ ListView {
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
                 text: messageRow.recoveryText || messageRow.statusText
-                color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
+                color: messageRow.entry.status === "save_pending" ? Theme.error
+                     : messageRow.entry.status === "failed" || messageRow.entry.status === "partial"
+                       ? Theme.attention : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
@@ -932,127 +1039,172 @@ ListView {
                     }
                 }
             }
-            // Under a message, reveal its time and actions on hover or focus.
-            RowLayout {
-                id: actions
-                readonly property bool clipped: Theme.clipsGlyph(actions, messageList)
+            // Keep the log, time and controls together at the reading edge.
+            // Measure all actions even before hover: a reveal must not reflow
+            // the document or move the target out from under the pointer.
+            GridLayout {
+                id: footer
                 visible: !messageRow.editing
                 Layout.fillWidth: true
-                Layout.leftMargin: messageRow.fromUser ? 0 : -Math.min(6, messageColumn.x)
+                Layout.leftMargin: messageRow.fromUser || execution.active ? 0 : -Math.min(6, messageColumn.x)
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceSmall : 0
-                layoutDirection: messageRow.fromUser ? Qt.RightToLeft : Qt.LeftToRight
-                spacing: 2
-                readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
-                                              || copyButton.hovered || quoteButton.hovered || copyTimer.running
-                                              || editButton.hovered || editButton.activeFocus
-                                              || branchButton.hovered || branchButton.activeFocus
-                                              || reuseButton.hovered || reuseButton.activeFocus
-                // Keep timing visible, and the full accounting one click
-                // away. Reserve the whole column for it, even in side chat.
-                ActionButton {
-                    id: usageToggle
-                    clipGlyph: actions.clipped
-                    objectName: "usageToggle"
-                    visible: stats.elapsed.length > 0
-                    implicitHeight: Math.max(28, implicitContentHeight + 2 * Theme.spaceTiny)
-                    chip: true
-                    checkable: true
-                    glyph: "clock"
-                    text: stats.elapsed
-                    font.pointSize: Theme.smallPointSize
-                    hint: checked ? qsTr("Hide token usage") : qsTr("Show token usage")
-                    Accessible.description: stats.text
-                }
-                // Keep the actions beside the bubble, even after an edit.
-                Label {
-                    visible: !!messageRow.entry.edited
-                    textFormat: Text.PlainText
-                    text: qsTr("Edited")
-                    color: Theme.quiet
-                    font.pointSize: Theme.smallPointSize
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 6
-                    Layout.maximumWidth: messageColumn.width / 3
-                    elide: Text.ElideRight
-                }
-                Item { visible: !messageRow.fromUser; Layout.fillWidth: true }
-                ActionButton {
-                    id: copyButton
-                    clipGlyph: actions.clipped
-                    glyph: copyTimer.running ? "check" : "copy"
-                    hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
-                    opacity: parent.shown ? 1 : 0
-                    implicitHeight: 28
-                    onClicked: { messageText.copyMessage(); copyTimer.restart() }
-                    Timer { id: copyTimer; interval: 1500 }
-                }
-                ActionButton {
-                    id: branchButton
-                    clipGlyph: actions.clipped
-                    objectName: "branchMessage:" + messageRow.entry.id
-                    glyph: "graph"
-                    hint: qsTr("Branch from this message")
-                    visible: !!messageList.backend && !!messageRow.entry.id && !messageList.editingId
-                             && messageRow.entry.text.trim().length > 0
-                             && (messageRow.fromUser ? messageRow.entry.status === "saved"
-                                : messageRow.entry.role === "assistant" &&
-                                  (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
-                    opacity: parent.shown ? 1 : 0
-                    implicitHeight: 28
-                    onClicked: messageList.previewBranch(messageRow.entry.id)
-                }
-                ActionButton {
-                    id: editButton
-                    clipGlyph: actions.clipped
-                    objectName: "editMessage:" + messageRow.entry.id
-                    visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
-                             && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
-                             && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
-                             && messageRow.entry.status !== "save_pending"
-                             && messageList.canEdit && !messageList.editingId
-                    glyph: "edit"
-                    hint: qsTr("Edit message")
-                    opacity: parent.shown ? 1 : 0
-                    implicitHeight: 28
-                    onClicked: {
-                        messageList.followTail = false
-                        messageList.editBuffer = messageRow.entry.text
-                        messageList.editingId = messageRow.entry.id
+                columnSpacing: Theme.spaceTiny
+                rowSpacing: Theme.spaceTiny
+                columns: execution.visible && !execution.active && !execution.expanded
+                         && execution.implicitWidth + columnSpacing + actions.implicitWidth <= messageColumn.width ? 2 : 1
+                ExecutionView {
+                    id: execution
+                    viewport: messageList
+                    // Old conversations predate hasExecution. Keep their
+                    // logs accessible without opening each one to count it.
+                    visible: !!runId && !messageRow.fromUser && backend !== null
+                             && (active || messageRow.entry.turnUsage?.hasExecution !== false)
+                    summary: messageRow.entry.turnUsage || ({})
+                    hasReply: messageText.source.length > 0
+                    Layout.fillWidth: footer.columns === 1
+                    backend: messageList.backend
+                    runId: messageRow.entry.runId || ""
+                    active: messageRow.entry.status === "running"
+                    elapsed: active && runId === messageList.liveRun?.id ? messageList.elapsed : ""
+                    usage: {
+                        if (!active || !backend) return {}
+                        const owner = messageList.sideContext ? backend.sideChat : backend
+                        return owner ? owner.contextUsage : {}
+                    }
+                    onOpened: {
+                        if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                     }
                 }
-                ActionButton {
-                    id: reuseButton
-                    clipGlyph: actions.clipped
-                    objectName: "reusePrompt"
-                    visible: messageList.isPrompt(messageRow.entry)
-                    glyph: "reuse"
-                    hint: qsTr("Add to draft")
-                    opacity: parent.shown ? 1 : 0
-                    implicitHeight: 28
-                    onClicked: messageList.reuseRequested(messageRow.entry.text)
+                // Replies have discoverable tools at rest. Keep timestamps and
+                // question actions contextual, without changing the row's size.
+                RowLayout {
+                    id: actions
+                    readonly property bool clipped: Theme.clipsGlyph(actions, messageList)
+                    Layout.fillWidth: true
+                    layoutDirection: messageRow.fromUser ? Qt.RightToLeft : Qt.LeftToRight
+                    spacing: 2
+                    readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
+                                                  || copyButton.hovered || quoteButton.hovered || copyTimer.running
+                                                  || editButton.hovered || editButton.activeFocus
+                                                  || moreButton.hovered || moreButton.activeFocus
+                                                  || (messageMenu.visible && messageMenu.messageId === messageRow.entry.id)
+                                                  || reuseButton.hovered || reuseButton.activeFocus
+                    readonly property bool reply: messageRow.entry.role === "assistant"
+                    readonly property bool showTools: shown || reply
+                    readonly property color toolInk: shown ? Theme.secondary : Theme.quiet
+                    // Keep timing visible, and the full accounting one click
+                    // away. Reserve the whole column for it, even in side chat.
+                    ActionButton {
+                        id: usageToggle
+                        clipGlyph: actions.clipped
+                        objectName: "usageToggle"
+                        visible: stats.elapsed.length > 0
+                        implicitHeight: Math.max(28, implicitContentHeight + 2 * Theme.spaceTiny)
+                        chip: true
+                        checkable: true
+                        glyph: "clock"
+                        text: stats.elapsed
+                        font.pointSize: Theme.smallPointSize
+                        hint: checked ? qsTr("Hide token usage") : qsTr("Show token usage")
+                        Accessible.description: stats.text
+                    }
+                    // Keep the actions beside the bubble, even after an edit.
+                    Label {
+                        visible: !!messageRow.entry.edited
+                        textFormat: Text.PlainText
+                        text: qsTr("Edited")
+                        color: Theme.quiet
+                        font.pointSize: Theme.smallPointSize
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                        Layout.maximumWidth: messageColumn.width / 3
+                        elide: Text.ElideRight
+                    }
+                    ActionButton {
+                        id: copyButton
+                        objectName: "copyMessage:" + messageRow.entry.id
+                        visible: !actions.reply || !!messageRow.entry.text
+                        clipGlyph: actions.clipped
+                        glyph: copyTimer.running ? "check" : "copy"
+                        glyphColor: copyTimer.running ? Theme.resultInk : actions.toolInk
+                        hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
+                        opacity: actions.showTools ? 1 : 0
+                        implicitHeight: 28
+                        onClicked: { messageText.copyMessage(); copyTimer.restart() }
+                        Timer { id: copyTimer; interval: 1500 }
+                    }
+                    ActionButton {
+                        id: editButton
+                        glyphColor: actions.toolInk
+                        clipGlyph: actions.clipped
+                        objectName: "editMessage:" + messageRow.entry.id
+                        visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
+                                 && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
+                                 && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
+                                 && messageRow.entry.status !== "save_pending"
+                                 && messageList.canEdit && !messageList.editingId
+                        glyph: "edit"
+                        hint: qsTr("Edit message")
+                        opacity: actions.showTools ? 1 : 0
+                        implicitHeight: 28
+                        onClicked: {
+                            messageList.followTail = false
+                            messageList.editBuffer = messageRow.entry.text
+                            messageList.editingId = messageRow.entry.id
+                        }
+                    }
+                    ActionButton {
+                        id: reuseButton
+                        clipGlyph: actions.clipped
+                        objectName: "reusePrompt"
+                        visible: messageList.isPrompt(messageRow.entry)
+                        glyph: "reuse"
+                        glyphColor: Theme.activityInk
+                        hint: qsTr("Add to draft")
+                        opacity: parent.shown ? 1 : 0
+                        implicitHeight: 28
+                        onClicked: messageList.reuseRequested(messageRow.entry.text)
+                    }
+                    ActionButton {
+                        id: quoteButton
+                        glyphColor: actions.toolInk
+                        clipGlyph: actions.clipped
+                        visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
+                        glyph: "quote"
+                        hint: qsTr("Quote in the main conversation draft")
+                        opacity: actions.showTools ? 1 : 0
+                        implicitHeight: 28
+                        onClicked: messageList.quoteRequested(messageRow.entry.id)
+                    }
+                    ActionButton {
+                        id: moreButton
+                        glyphColor: actions.toolInk
+                        clipGlyph: actions.clipped
+                        objectName: "messageActions:" + messageRow.entry.id
+                        glyph: "more"
+                        hint: qsTr("Message actions")
+                        visible: !!messageList.backend && !!messageRow.entry.id && !messageList.editingId
+                                 && messageRow.entry.text.trim().length > 0
+                                 && (messageRow.fromUser ? messageRow.entry.status === "saved"
+                                    : messageRow.entry.role === "assistant" &&
+                                      (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
+                        opacity: actions.showTools ? 1 : 0
+                        implicitHeight: 28
+                        onClicked: messageMenu.showFor(moreButton, messageRow)
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        opacity: parent.shown ? 1 : 0
+                        visible: messageColumn.width >= 360 || (!messageRow.entry.edited && !usageToggle.visible)
+                        elide: Text.ElideRight
+                        text: new Date(messageRow.entry.createdAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                        color: Theme.quiet
+                        font.pointSize: Theme.smallPointSize
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                    }
+                    Item { Layout.fillWidth: true }
                 }
-                ActionButton {
-                    id: quoteButton
-                    clipGlyph: actions.clipped
-                    visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
-                    glyph: "quote"
-                    hint: qsTr("Quote in the main conversation draft")
-                    opacity: parent.shown ? 1 : 0
-                    implicitHeight: 28
-                    onClicked: messageList.quoteRequested(messageRow.entry.id)
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    opacity: parent.shown ? 1 : 0
-                    visible: messageColumn.width >= 360 || (!messageRow.entry.edited && !usageToggle.visible)
-                    elide: Text.ElideRight
-                    text: new Date(messageRow.entry.createdAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-                    color: Theme.quiet
-                    font.pointSize: Theme.smallPointSize
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 6
-                }
-                Item { visible: messageRow.fromUser; Layout.fillWidth: true }
             }
             TurnUsageLabel {
                 id: stats

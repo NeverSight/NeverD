@@ -364,37 +364,61 @@ ApplicationWindow {
                         visible: width > 0
                         // Keep the thread identifiable even when its project has a long name.
                         readonly property string session: backend.activeProject.sessionTitle || ""
-                        readonly property string path: (backend.activeProject.name || "") + (session ? "  /  " + session : "")
+                        readonly property string project: backend.activeProject.name || ""
+                        readonly property string path: project + (session ? "  /  " + session : "")
                         readonly property int iconSpace: Theme.iconSize + Theme.spaceSmall
                         readonly property real titleWidth: width - (switchButton.visible ? switchButton.width : 0)
                         readonly property bool pinned: !!backend.activeProject.sessionPinned
                         readonly property bool showIcon: window.projectsVisible || pinned
-                        readonly property bool fits: measure.advanceWidth + (showIcon ? iconSpace : 0) <= titleWidth
-                        TextMetrics { id: measure; font: titleLabel.font; text: heading.path }
+                        readonly property real prefixWidth: session ? projectLabel.implicitWidth + slash.implicitWidth + 2 * Theme.spaceSmall : 0
+                        readonly property bool fits: prefixWidth + titleLabel.implicitWidth + (showIcon ? iconSpace : 0) <= titleWidth
                         Icon {
                             id: projectIcon
                             visible: !!backend.activeId && heading.showIcon && heading.fits
                             name: heading.pinned ? "pin" : "folder"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            color: Theme.secondary
+                            color: Theme.activityInk
+                        }
+                        Label {
+                            id: projectLabel
+                            visible: heading.fits && !!heading.session
+                            textFormat: Text.PlainText
+                            anchors.left: parent.left
+                            anchors.leftMargin: projectIcon.visible ? heading.iconSpace : 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: heading.project
+                            font.pointSize: Theme.basePointSize
+                            color: Theme.quiet
+                        }
+                        // Keep punctuation between the two labels even when
+                        // both names are LTR in a right-to-left workspace.
+                        Label {
+                            id: slash
+                            visible: projectLabel.visible
+                            anchors.left: projectLabel.right
+                            anchors.leftMargin: Theme.spaceSmall
+                            anchors.verticalCenter: parent.verticalCenter
+                            textFormat: Text.PlainText
+                            text: "/"
+                            color: Theme.quiet
                         }
                         Label {
                             id: titleLabel
                             objectName: "conversationTitle"
                             textFormat: Text.PlainText
                             anchors.left: parent.left
-                            anchors.leftMargin: projectIcon.visible ? heading.iconSpace : 0
+                            anchors.leftMargin: projectLabel.anchors.leftMargin + (projectLabel.visible ? heading.prefixWidth : 0)
                             width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
                             anchors.verticalCenter: parent.verticalCenter
-                            text: heading.fits || !heading.session ? heading.path : heading.session
+                            text: heading.session || heading.path
                             color: window.active ? Theme.text : Theme.secondary
                             font.weight: Font.Medium
                             font.pointSize: Theme.basePointSize
                             elide: Text.ElideRight
                             HoverHandler { id: titleHover }
                             ThemedToolTip {
-                                visible: titleHover.hovered && (titleLabel.truncated || titleLabel.text !== heading.path)
+                                visible: titleHover.hovered && (titleLabel.truncated || !heading.fits)
                                 text: heading.path
                                 margins: windowFrame.shadowMargin + Theme.spaceTiny
                             }
@@ -418,6 +442,7 @@ ApplicationWindow {
                     // Large interface fonts grow the strip, not the width
                     // of icon-only tools at the expense of the conversation.
                     component TitleAction: ActionButton {
+                        glyphColor: Theme.highContrast ? Theme.secondary : Theme.quiet
                         Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
@@ -606,6 +631,7 @@ ApplicationWindow {
         backend: controller
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
+        onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
@@ -694,8 +720,9 @@ ApplicationWindow {
         }
         ThemedMenuItem {
             text: qsTr("ARM/Thumb function modes…")
-            visible: window.menuObject.length > 0
-            enabled: !backend.reviewBusy
+            visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
+                     && !!backend.selectedObject.canSetFunctionModes
+            enabled: visible && !backend.reviewBusy
             onTriggered: functionModesDialog.show(backend.activeId, window.menuObject)
         }
         ThemedMenuItem { text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
@@ -845,10 +872,12 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             RowLayout {
-                Layout.topMargin: 10
+                Layout.topMargin: Theme.spaceSmall
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: removeDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: removeDialog.close() }
                 ActionButton {
+                    compactFace: true
                     id: removeButton
                     // The button says what it will do.
                     text: removeRecords.checked ? qsTr("Remove and delete") : qsTr("Remove project")
@@ -907,10 +936,12 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                Layout.topMargin: 10
+                Layout.topMargin: Theme.spaceSmall
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: createDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: createDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Create project")
                     primary: true
                     enabled: projectName.text.trim().length > 0 && projectFolder.text.trim().length > 0
@@ -957,9 +988,11 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { id: keepSession; text: qsTr("Cancel"); onClicked: deleteSessionDialog.close() }
+                ActionButton { id: keepSession; compactFace: true; text: qsTr("Cancel"); onClicked: deleteSessionDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Delete conversation")
                     onClicked: {
                         deleteSessionDialog.close()
@@ -994,8 +1027,9 @@ ApplicationWindow {
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: memoryDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: memoryDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Save memory"); primary: true; enabled: memoryText.text.trim().length > 0
                     onClicked: {
                         const ok = window.memoryRecordId ? backend.editMemory(window.memoryObject, window.memoryRecordId, memoryText.text) : backend.addMemory(window.memoryObject, memoryText.text)
@@ -1013,6 +1047,7 @@ ApplicationWindow {
             spacing: 16
             Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
             ActionButton {
+                compactFace: true
                 text: startupError ? qsTr("Quit") : qsTr("OK")
                 primary: true
                 Layout.alignment: Qt.AlignRight
@@ -1020,7 +1055,11 @@ ApplicationWindow {
             }
         }
     }
-    ContextPicker { id: contextPicker; backend: window.backend }
+    ContextPicker {
+        id: contextPicker
+        backend: window.backend
+        onAddObjectRequested: objectFileDialog.open()
+    }
     Connections {
         target: backend
         function onEvidenceOpened(id, title) { window.showEvidence(id, title) }

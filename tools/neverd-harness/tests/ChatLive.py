@@ -48,7 +48,7 @@ ROUTES = {
     **{
         ("deepseek", protocol): (
             "https://api.deepseek.com" + ("/anthropic" if protocol == "messages" else ""),
-            ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"),
+            replay.DEEPSEEK_MODELS,
         )
         for protocol in ("responses", "chat-completions", "messages")
     },
@@ -57,7 +57,7 @@ ROUTES = {
 # Version the measured contract independently of the configured alias or
 # the server-reported model. Older samples remain descriptive only.
 SUITE = "text-quality-v3"
-CONTRACT = "deepseek-text-1"
+CONTRACT = "deepseek-text-2"
 WINDOW = 12288
 TIMEOUT = 45
 MAX_FOLLOWUPS = 3  # Release expectation, including reasoning-only retries.
@@ -112,6 +112,8 @@ def capabilities(samples=()):
                 service=service,
                 contract=CONTRACT,
                 evidence="verified" if gate and gate["passed"] else "unknown",
+                scope="text-only",
+                workspaceEvidence="unknown",
                 campaign=gate,
                 model=alias,
                 protocol=protocol,
@@ -133,7 +135,8 @@ class TextChat(replay.Workspace):
             for k in ("HOME", "USER", "TMPDIR", "LANG", "LOGNAME", "PATH", "SystemRoot")
             if k in os.environ
         }
-        env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
+        if not self.workspace:
+            env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         while self.state.get("credentialBusy"):
             self.read()
@@ -169,9 +172,10 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server, *, join=False):
+def project(cli, model, service, cap, server, *, join=False, workspace=False):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
+        c.workspace = workspace
         c.join_test = join
         c.service = service
         c.model = model["model"]
@@ -191,6 +195,8 @@ def project(cli, model, service, cap, server, *, join=False):
                     f"http://127.0.0.1:{server.server_port}/" + c.endpoint.split("/v1/")[-1]
                 )
                 c.create(settings)
+                if workspace:
+                    check(c.invoke("updateToolAccess", "read-only"))
             else:
                 # The app, not this test, resolves the saved credential. Never
                 # copy the source config, projects, sharing or provider list.
@@ -217,6 +223,8 @@ def project(cli, model, service, cap, server, *, join=False):
                     generateMemory=False,
                     sharing=False,
                 )
+                if workspace:
+                    config["toolAccess"] = "read-only"
                 (home / "config.json").write_text(json.dumps(config), encoding="utf-8")
                 c.open()
                 check(c.invoke("createProject", "Park notes", str(c.book)))
@@ -238,13 +246,14 @@ def project(cli, model, service, cap, server, *, join=False):
             c.close()
 
 
-def ask(c, prompt):
+def ask(c, prompt, side=False):
     start = time.monotonic()
-    size = len(c.rows)
-    c.submit(prompt)
-    while len(c.rows) < size + 2 or c.rows[-1]["status"] == "running" or c.state["running"]:
+    rows, state = (c.side_rows, c.side) if side else (c.rows, c.state)
+    size = len(rows)
+    c.submit(prompt, side)
+    while len(rows) < size + 2 or rows[-1]["status"] == "running" or state["running"]:
         c.read()
-    row = c.rows[-1]
+    row = rows[-1]
     elapsed = round((time.monotonic() - start) * 1000)
     first = row.get("turnUsage", {}).get("phases", {}).get("firstTextMs")
     events = [e for e in c.events() if e.get("runId") == row.get("runId")]
@@ -278,7 +287,7 @@ def chat_cache(usage, inp):
     return hits
 
 
-def posts(events, model, prices, protocol=None):
+def posts(events, model, prices, protocol=None, *, workspace=False):
     # Export hashes and numeric counters only, never audit payloads, text,
     # private reasoning, credential references or provider error strings.
     result = []
@@ -286,7 +295,8 @@ def posts(events, model, prices, protocol=None):
         kind = event["kind"]
         if kind in ("model_request", "context_summary_request"):
             body = event["request"]
-            check(not body.get("tools") and body["model"] == model)
+            tools = body.get("tools", [])
+            check(isinstance(tools, list) and (workspace or not tools) and body["model"] == model)
             fingerprint = hashlib.sha256(
                 json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
@@ -313,6 +323,7 @@ def posts(events, model, prices, protocol=None):
                 dict(
                     fingerprint=fingerprint,
                     kind=tag,
+                    toolCount=len(tools),
                     cap=cap,
                     requestedEffort=effort,
                     requestedThinking=thinking,
@@ -329,6 +340,7 @@ def posts(events, model, prices, protocol=None):
         check(result and "limited" not in result[-1])
         post = result[-1]
         check((post["kind"] == "summary") == (kind == "context_summary_response"))
+        post["providerStop"] = event.get("providerStop")
         post["reportedModelChanged"] = event.get("reportedModelChanged", False)
         reported = event.get("reportedModelHash")
         if reported:
@@ -676,6 +688,9 @@ def measured_post(post, protocol):
         == ("unknown" if reasoning is None else "positive" if reasoning else "zero")
         and post.get("failed", False) is False
         and type(post.get("limited")) is bool
+        and type(post.get("toolCount")) is int
+        and post["toolCount"] == 0
+        and post.get("providerStop") == replay.CHAT_STOPS[protocol][post["limited"]]
         and bool(re.fullmatch("[a-f0-9]{64}", post["fingerprint"]))
     )
 
@@ -803,6 +818,8 @@ def campaign(samples, model, service, endpoint):
         passed=passed,
         checks=checks,
         contract=CONTRACT,
+        scope="text-only",
+        workspaceEvidence="unknown",
         build=samples[0]["version"] if checks["pinned"] else None,
         effort=samples[0]["effort"] if checks["pinned"] else None,
         observations=list(observations(samples)) if passed else [],
@@ -817,6 +834,10 @@ def campaign(samples, model, service, endpoint):
         timeoutSeconds=TIMEOUT,
         cases=[s["case"] for s in samples],
         posts=len(posts),
+        providerStops={
+            code: sum(p.get("providerStop") == code for p in posts)
+            for code in replay.CHAT_STOPS[model["protocol"]]
+        },
         continuations=len(continuations),
         thinkingOffRequests=len(disabled),
         thinkingOffEvidence={
@@ -830,6 +851,106 @@ def campaign(samples, model, service, endpoint):
         cacheHitRate=cached / covered if covered else None,
         missingCosts=sum(p["cost"] is None for p in posts),
     )
+
+
+def workspace_recovery(cli, version, model, service, server=None, prices=None):
+    """A separate read-only arm. Never submit it as a text quality campaign."""
+    protocol = model["protocol"]
+    cap = 128
+    history = []
+    stages = []
+    # A range can be abbreviated into a single short response. Provide
+    # literal source text so even the saved prefixes can be verified.
+    originals = [" ".join(map(str, range(n, n + 400))) + " END" for n in (1, 501)]
+    prompts = [
+        *(
+            "Copy the entire line below verbatim, including every number. No omissions, no ellipses. Only the line, no tools:\n"
+            + line
+            for line in originals
+        ),
+        "Stop listing numbers. Reply only with OK.",
+        "New question. Reply only with READY. No tools.",
+    ]
+    with project(cli, model, service, cap, server, workspace=True) as c:
+        for i, question in enumerate(prompts):
+            check(c.state["toolAccess"] == "read-only")
+            row, _, _, events = ask(c, question, side=i > 0)
+            attempts = posts(events, c.model, prices, protocol, workspace=True)
+            request = next(e["request"] for e in events if e["kind"] == "model_request")
+            sent = replay.public_turns(request.get("input", request.get("messages")))
+            history.append(("user", question))
+            expected_tools = i == 0 or (i == 3 and protocol != "chat-completions")
+            ok = (
+                history == sent
+                and within_budget(attempts, cap)
+                and len(attempts) <= 1 + MAX_FOLLOWUPS
+                and all(
+                    not p.get("failed")
+                    and p["providerStop"] == replay.CHAT_STOPS[protocol][p["limited"]]
+                    and bool(p["toolCount"]) == (j == 0 and expected_tools)
+                    for j, p in enumerate(attempts)
+                )
+                and not any(e["kind"] == "tool_receipt" for e in events)
+            )
+            stage = dict(
+                status=row["status"],
+                posts=attempts,
+                publicMessages=len(sent),
+                historyMatches=history == sent,
+                historyDigest=hashlib.sha256(json.dumps(sent).encode()).hexdigest(),
+                promptDigest=hashlib.sha256(question.encode()).hexdigest(),
+            )
+            stages.append(stage)
+            if i < 2:
+                ok &= (
+                    row["status"] == "interrupted"
+                    and row["turnUsage"].get("recovery") == "prefix"
+                    and attempts[-1]["limited"]
+                )
+                if ok:
+                    check(c.invoke("prepareReplyRecovery", row["id"], i > 0, True))
+                    c.reopen()
+                    saved = c.side["inheritedMessages"]
+                    prefix = saved[-1]["text"]
+                    history.append(("assistant", prefix))
+                    stage["prefixChars"] = len(prefix)
+                    stage["prefixDigest"] = hashlib.sha256(prefix.encode()).hexdigest()
+                    stage["matchedChars"] = len(os.path.commonprefix([originals[i], prefix]))
+                    stage["prefixMatches"] = originals[i].startswith(prefix)
+                    stage["snapshotMatches"] = (
+                        bool(prefix)
+                        and row["text"].startswith(prefix)
+                        and [(m["role"], m["text"]) for m in saved] == history
+                        and all(m["status"] == "snapshot" for m in saved[1::2])
+                    )
+                    # A provider copy error is not a corrupt snapshot. Still
+                    # check the next turn, but require both for a pass.
+                    ok &= stage["snapshotMatches"]
+            else:
+                stage["answerMatches"] = row["text"].strip() == ("OK" if i == 2 else "READY")
+                ok &= row["status"] == "succeeded"
+                history.append(("assistant", row["text"]))
+            if not ok:
+                break
+        billed = sum(e["kind"] in ("model_request", "context_summary_request") for e in c.events())
+        ok &= billed == sum(len(stage["posts"]) for stage in stages)
+        return dict(
+            scope="read-only-recovery",
+            source="mock" if server else "live",
+            version=version,
+            service=service,
+            protocol=protocol,
+            model=c.model,
+            cap=cap,
+            stages=stages,
+            requests=billed,
+            passed=bool(
+                ok
+                and len(stages) == len(prompts)
+                and all(s["prefixMatches"] for s in stages[:2])
+                and all(s["answerMatches"] for s in stages[2:])
+            ),
+        )
 
 
 def route_tests(cli, version, server):
@@ -851,6 +972,31 @@ def route_tests(cli, version, server):
 
         def reply(text, limited=False):
             return replay.protocol_reply(protocol, text, limited=limited)
+
+        print("RUN", prefix + "_workspace_recovery", flush=True)
+        server.requests, server.times = [], []
+        server.plan = [
+            reply(" ".join(map(str, range(n, n + 10))) + " ", True)
+            for first in (1, 501)
+            for n in range(first, first + 40, 10)
+        ]
+        server.plan.extend([reply("OK"), reply("READY")])
+        observation = workspace_recovery(cli, version, model, service, server, (1, 10, 20))
+        assert observation["passed"] and observation["requests"] == len(server.requests) == 10, (
+            observation
+        )
+        count += 1
+        if service == "morph":
+            print("RUN", prefix + "_workspace_echo", flush=True)
+            server.requests, server.times = [], []
+            server.plan[2] = reply("18 19 20 21 22 23 24 25 ", True)
+            observation = workspace_recovery(cli, version, model, service, server)
+            first = observation["stages"][0]
+            assert not observation["passed"] and observation["requests"] == 10
+            assert first["snapshotMatches"] and not first["prefixMatches"]
+            assert first["matchedChars"] < first["prefixChars"]
+            assert all(s["historyMatches"] for s in observation["stages"])
+            count += 1
 
         # A revision on a streamed response is evidence, not the configured ID.
         raw = reply(MARK)
@@ -1018,7 +1164,7 @@ def self_test(cli, version):
             count += route_tests(cli, version, server)
         finally:
             server.shutdown()
-    assert count == 110
+    assert count == 121
     print("Passed", count, "quality replays")
 
 
@@ -1032,9 +1178,16 @@ def main():
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument(
+        "--workspace-recovery",
+        action="store_true",
+        help="separate read-only workspace probe with --live; not a release gate",
+    )
+    parser.add_argument(
         "--usd-per-million", type=float, nargs=3, metavar=("CACHED", "UNCACHED", "OUTPUT")
     )
     args = parser.parse_args()
+    if args.workspace_recovery and (not args.live or args.report):
+        parser.error("--workspace-recovery requires --live and --samples, without --report")
     if args.capabilities:
         rows = (
             [json.loads(line) for line in args.samples.read_bytes().splitlines()]
@@ -1066,6 +1219,19 @@ def main():
         route(model, args.live)
         samples = []
         with args.samples.open("x", encoding="utf-8") as out:
+            if args.workspace_recovery:
+                signal.alarm(300)
+                item = workspace_recovery(
+                    cli, version, model, args.live, prices=args.usd_per_million
+                )
+                print(json.dumps(item), file=out, flush=True)
+                print(
+                    item["scope"],
+                    "passed" if item["passed"] else "failed",
+                    "posts",
+                    item["requests"],
+                )
+                return 0 if item["passed"] else 1
             for name in CASES:
                 signal.alarm(150)
                 sample = trial(cli, version, model, args.live, name, prices=args.usd_per_million)

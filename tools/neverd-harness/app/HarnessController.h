@@ -56,6 +56,8 @@ public:
   QString selectedObjectId() const { return SelectedObjectId; }
   QVariantMap selectedObject() const;
   QVariantList messages() const;
+  int stashedCursor() const { return savedDraftCursor(activeConversation()); }
+  bool swapDraft(bool side, int cursor);
   QString draft() const {
     return activeConversation().value("draft").toString();
   }

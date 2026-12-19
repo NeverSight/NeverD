@@ -152,21 +152,35 @@ TextEdit {
                 topRightRadius: Theme.radius - 1
                 color: Theme.replyHeader
             }
-            Label {
+            Row {
+                id: caption
                 anchors.left: parent.left
                 anchors.leftMargin: panel.modelData.padding
                 anchors.right: parent.right
                 anchors.rightMargin: view.canReference ? 72 : 42
                 height: panel.modelData.headerHeight
-                textFormat: Text.PlainText
-                readonly property string language: panel.modelData.language || qsTr("Code")
-                text: width >= 160 ? language + "  ·  " + qsTr("Lines: %1").arg(panel.modelData.lines) : language
-                horizontalAlignment: Text.AlignLeft
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-                font.weight: Font.Medium
-                font.pointSize: Theme.smallPointSize
-                color: Theme.secondary
+                spacing: Theme.spaceSmall
+                Label {
+                    id: language
+                    width: Math.max(0, Math.min(implicitWidth, caption.width))
+                    height: parent.height
+                    textFormat: Text.PlainText
+                    text: panel.modelData.language || qsTr("Code")
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                    font.weight: Font.Medium
+                    font.pointSize: Theme.smallPointSize
+                    color: Theme.highContrast || !panel.modelData.language ? Theme.secondary : Theme.activityInk
+                }
+                Label {
+                    visible: language.implicitWidth + caption.spacing + implicitWidth <= caption.width
+                    height: parent.height
+                    textFormat: Text.PlainText
+                    text: "·  " + qsTr("Lines: %1").arg(panel.modelData.lines)
+                    verticalAlignment: Text.AlignVCenter
+                    font.pointSize: Theme.smallPointSize
+                    color: Theme.quiet
+                }
             }
             Rectangle {
                 y: panel.modelData.headerHeight
@@ -205,6 +219,7 @@ TextEdit {
             objectName: "copyCodeButton"
             inset: 6
             glyph: copied.running ? "check" : "copy"
+            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy code block")
             onClicked: {
                 renderer.copyCodeAt(modelData.position)

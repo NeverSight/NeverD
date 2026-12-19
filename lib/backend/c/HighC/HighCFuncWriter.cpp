@@ -6320,6 +6320,21 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
     EmittedParamIndices[Key] = All;
     return All;
   }
+  // A linked kernel callback may read just RSI and R9. Dropping the four
+  // unused positions would change the registers read by the recompiled
+  // entry. Keep the integer prefix up to the last proven register input.
+  if (Opts.TheArch == Arch::X64 && Opts.Image && Opts.Image->X86LinuxSites) {
+    const auto Regs =
+        getTargetRegInfo(Opts.TheArch).integerParamRegs(Opts.Format);
+    const size_t Last = *Used.rbegin();
+    if (Last < N && Last < Regs.size() && Func.Params[Last].MedIndex >= 0 &&
+        Func.Params[Last].RegOff == Regs[Last]) {
+      for (size_t I = 0; I <= Last; ++I)
+        All.push_back(I);
+      EmittedParamIndices[Key] = All;
+      return All;
+    }
+  }
   std::vector<int> Order(Used.begin(), Used.end());
   std::sort(Order.begin(), Order.end());
   for (int Id : Order)

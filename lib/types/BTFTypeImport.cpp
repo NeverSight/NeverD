@@ -472,10 +472,14 @@ public:
     const Entry *Owner = prototype(Functions.lookup(Caller));
     // Only the prefix through the root selects its register. An aggregate
     // after it cannot shift that register; an implicit result pointer can.
+    // A variadic owner may dispatch via a named parameter (e.g. a logger
+    // forwarding a va_list). Never treat the ellipsis as a parameter, or
+    // use a variadic owner as a matching peer or guard prototype.
     if (!Owner || Owner->Flag || Parameter >= Owner->Count ||
         Parameter >= RegisterCount ||
         (Owner->Value && !scalarBytes(Owner->Value, PointerBytes)) ||
-        !Owner->word((Owner->Count - 1) * BTFParamSize + 4))
+        (From != Source::Owner &&
+         !Owner->word((Owner->Count - 1) * BTFParamSize + 4)))
       return std::nullopt;
     for (unsigned I = 0; I < Parameter; ++I)
       if (!scalarBytes(Owner->word(I * BTFParamSize + 4), PointerBytes,
@@ -510,16 +514,19 @@ public:
   }
 
   std::optional<BTFIntegerCallback>
-  recordCallback(llvm::StringRef Name, uint32_t Size, uint32_t Offset,
+  recordCallback(llvm::StringRef Name, uint32_t Size,
+                 llvm::ArrayRef<uint32_t> Offsets,
                  unsigned RegisterCount) const {
     const Entry *Record = Records.lookup(Name);
-    if (!Record || Record->Value != Size)
+    if (!Record || Record->Value != Size || Offsets.empty())
       return std::nullopt;
-    const Entry *Field = pointerMember(Record, Offset);
-    if (!Field)
-      return std::nullopt;
-    return callbackSignature(unqualified(Field->Value), RegisterCount,
-                             /*Member=*/true);
+    for (const auto Offset : Offsets) {
+      const Entry *Field = pointerMember(Record, Offset);
+      if (!Field)
+        return std::nullopt;
+      Record = unqualified(Field->Value);
+    }
+    return callbackSignature(Record, RegisterCount, /*Member=*/true);
   }
 
 private:
@@ -837,6 +844,13 @@ std::optional<BTFIntegerCallback>
 btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
                   uint32_t Size, uint32_t Offset, unsigned RegisterCount) {
   return Index.recordCallback(Record, Size, Offset, RegisterCount);
+}
+
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, llvm::ArrayRef<uint32_t> Offsets,
+                  unsigned RegisterCount) {
+  return Index.recordCallback(Record, Size, Offsets, RegisterCount);
 }
 
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,

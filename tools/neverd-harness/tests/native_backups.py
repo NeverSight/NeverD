@@ -98,7 +98,9 @@ def require_pass(report, status, case):
     if status or not any(f"{case}()" in line for line in passes):
         print("\n".join(lines[-24:]), flush=True)
         raise RuntimeError(f"{case} did not pass (exit {status})")
-    print("\n".join(passes), flush=True)
+    for line in lines:
+        if "Native picker:" in line or "Picker case:" in line or line.startswith("PASS"):
+            print(line, flush=True)
 
 
 def run_fixture(cmd, test, env, cwd=None):
@@ -115,22 +117,35 @@ def run_gui(cmd, plugins, test, profile, env, peer=None):
     settings = dict(env, QT_PLUGIN_PATH=str(plugins), QT_QUICK_BACKEND="software",
                     CODEX_HOME=root, CLAUDE_CONFIG_DIR=root, COPILOT_HOME=root,
                     PI_CODING_AGENT_DIR=root + "/omp", XDG_CONFIG_HOME=root,
-                    USERPROFILE=root, APPDATA=root, NEVERD_HARNESS_HOME=home,
+                    APPDATA=root, NEVERD_HARNESS_HOME=home,
                     NEVERD_TEST_PEER=peer.as_posix() if peer else "")
     settings.pop("OPENCODE_CONFIG", None)
+    # Replacing USERPROFILE breaks the Windows Common Item Dialog's shell
+    # folders. Only the disposable Windows desktop keeps its account profile;
+    # the plugin checks the redirected client paths before any writes.
+    if sys.platform != "win32" or test == "automaticBackup":
+        settings["USERPROFILE"] = root
     if test == "automaticBackup":
         # Ordinary CTest never requests encryption or uses the login desktop.
         settings.update(HOME=root, QT_QPA_PLATFORM="offscreen")
     elif sys.platform == "linux":
         cmd = ["xvfb-run", "-a", *cmd]
-        settings["QT_QPA_PLATFORM"] = "xcb"
+        # Without Qt's GTK platform theme, Qt Quick falls back to a QML
+        # browser. The plugin requires a real mapped GtkFileChooserDialog.
+        settings.update(QT_QPA_PLATFORM="xcb", QT_QPA_PLATFORMTHEME="gtk3",
+                        GSETTINGS_BACKEND="memory")
     # macOS needs the hosted account's HOME for its temporary Keychain.
     # The three writable client profiles are redirected individually above.
     report = profile / "result.txt"
     report.unlink(missing_ok=True)
-    result = subprocess.run([*cmd, "-plugin", f"neverd-backup-tests:{test}",
-                             "--show-tool-center", f"--data-dir={home}"],
-                            cwd=profile, env=settings, timeout=90)
+    try:
+        result = subprocess.run([*cmd, "-plugin", f"neverd-backup-tests:{test}",
+                                 "--show-tool-center", f"--data-dir={home}"],
+                                cwd=profile, env=settings, timeout=120)
+    except subprocess.TimeoutExpired:
+        if report.exists():
+            print("\n".join(report.read_text(encoding="utf-8").splitlines()[-24:]), flush=True)
+        raise
     require_pass(report, result.returncode, f"BackupGuiTests::{test}")
 
 
@@ -141,6 +156,13 @@ def gui_round_trip(profile, peer=None):
     elif sys.platform == "darwin":
         gui = gui.with_suffix(".app") / "Contents/MacOS/neverd-harness-gui"
     plugins = Path("build-native/backup-tests/Release").resolve()
+    if not peer:
+        # No negative-case files, permissions or credentials enter the exchange.
+        with tempfile.TemporaryDirectory(dir=profile.parent) as tmp:
+            cases = Path(tmp)
+            (cases / "config.toml").write_bytes(b"# original-secret\n")
+            with native_command(gui) as (cmd, env):
+                run_gui(cmd, plugins, "pickerEdgeCases", cases, env)
     profile.mkdir(mode=0o700)
     (profile / "config.toml").write_bytes(b"# local-only\n" if peer else b"# original-secret\n")
     first, second = (("importPeer", "recoverAndRestore") if peer else

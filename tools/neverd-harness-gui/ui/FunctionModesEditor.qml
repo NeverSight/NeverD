@@ -14,7 +14,11 @@ ColumnLayout {
     // Whether that is about the object the editor was opened for.
     property bool current: true
     readonly property string phase: current ? (modes.state || "reading") : "reading"
-    readonly property bool editable: phase === "ready" || phase === "saved" || phase === "failed"
+    // A rejected save carries the submitted text (even if empty). A failed
+    // read has no field to edit and must never offer to save a blank value.
+    readonly property bool editable: phase === "ready" || phase === "saved"
+                                     || (phase === "failed" && modes.text !== undefined)
+    readonly property bool showForm: editable || phase === "saving"
     readonly property var decoded: phase === "saved" ? (modes.decoded || []) : []
     property alias text: modesField.text
     signal saveRequested(string text)
@@ -42,6 +46,7 @@ ColumnLayout {
     }
     Label {
         textFormat: Text.PlainText
+        visible: editor.showForm
         text: qsTr("A 32-bit ARM image may not record whether a function is ARM or Thumb code, and NeverD does not decode such a function. Enter the mode of each one. NeverD decodes as told, so check what the functions begin with after saving. The modes are kept beside the file and apply in the workbench too.")
         color: Theme.text
         Layout.fillWidth: true
@@ -52,6 +57,7 @@ ColumnLayout {
         objectName: "functionModesField"
         // The form of an entry, the same in every language.
         placeholderText: "0x1000:arm, 0x1010:thumb"
+        visible: editor.showForm
         enabled: editor.editable
         Layout.fillWidth: true
         Accessible.name: qsTr("Function modes")
@@ -97,9 +103,11 @@ ColumnLayout {
     RowLayout {
         Layout.topMargin: 10
         Item { Layout.fillWidth: true }
-        ActionButton { text: qsTr("Close"); onClicked: editor.closeRequested() }
+        ActionButton { compactFace: true; text: qsTr("Close"); onClicked: editor.closeRequested() }
         ActionButton {
             objectName: "functionModesSave"
+            visible: editor.showForm
+            compactFace: true
             text: qsTr("Save")
             primary: true
             enabled: editor.editable

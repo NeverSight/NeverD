@@ -175,6 +175,22 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>搜索命令</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>暂存草稿</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>恢复草稿</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>交换草稿</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>咨询顾问模型</translation>
     </message>
@@ -256,6 +272,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>消息操作</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>回退到此提问</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>已保存 %1 个字符。可另起一条回复续写，或在副本中修复。请确认草稿后再发送。</translation>
@@ -802,6 +826,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>草稿</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>草稿</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>全部</translation>

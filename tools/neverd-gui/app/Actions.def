@@ -170,6 +170,15 @@ NEVERD_ACTION(FileLoadSignatureTree,
               "signatures",
               QT_TRANSLATE_NOOP(
                   "Actions", "Apply every matching pack from a signature tree"))
+// Session::bundledSignatureTree, which Options > General applies on open. The
+// Functions window's context menu offers this command too.
+NEVERD_ACTION(FileLoadBundledSignatures,
+              QT_TRANSLATE_NOOP("Actions", "Apply &bundled signatures"), "",
+              "signatures",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Apply every matching pack of the signature "
+                                "folder beside the executable, without "
+                                "choosing a directory"))
 NEVERD_ACTION(
     FileExportListing, QT_TRANSLATE_NOOP("Actions", "Create &LST file..."), "",
     "text_view",

@@ -256,6 +256,22 @@ const TypeLibrary *headerLibrary(HeaderLibrary Library, std::string *Error) {
   return Entry.Types ? &*Entry.Types : nullptr;
 }
 
+bool TypeLibrary::shareHeaderDefinitions(const TypeLibrary &Headers) {
+  // A removed type leaves an ordinal behind. A trial must journal each
+  // change, and definitions from other origins must be relabelled.
+  if (Tried || Headers.Tried || !ByOrdinal.empty() || !Prototypes.empty() ||
+      Model != Headers.Model || ABI != Headers.ABI ||
+      Headers.ByOrdinal.size() != Headers.size() ||
+      !llvm::all_of(Headers.ByOrdinal, [](const auto &Type) {
+        return Type && Type->Origin == TypeOrigin::Header;
+      }))
+    return false;
+  ByName = Headers.ByName;
+  ByOrdinal = Headers.ByOrdinal;
+  ByCxxSpelling = Headers.ByCxxSpelling;
+  return true;
+}
+
 HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
                              std::optional<HeaderLibrary> Provider) {
   // An empty destination with the same layout rules receives every definition
@@ -270,7 +286,9 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
   // Reuse the provider's ordinal list for the dependency pass. Its types
   // own the names throughout the merge, including when a definition in
   // the destination is replaced by a forward declaration.
-  auto Added = Headers.types();
+  const bool Shared =
+      CopiesHeaderLayout && Library.shareHeaderDefinitions(Headers);
+  auto Added = Shared ? std::vector<const LocalType *>() : Headers.types();
   llvm::StringSet<> Gone;
   for (const LocalType *Type : Added) {
     if (!CopiesHeaderLayout && Library.find(Type->Name))
@@ -331,7 +349,10 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
     // The write index never runs ahead of the current source type.
     Added[Merge.Types++] = Type;
   }
-  Added.resize(Merge.Types);
+  if (Shared)
+    Merge.Types = Headers.size();
+  else
+    Added.resize(Merge.Types);
   // A header record was laid out with the headers' types it holds by value;
   // one that holds a type the program sizes or aligns otherwise goes, as does
   // any type that names one gone.  A typedef has no layout of its own: it names

@@ -421,16 +421,17 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
             .Cases({"seq_buf_printf", "tomoyo_supervisor", "bdi_register"},
                    {2, true})
             .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var",
-                    "kobject_set_name", "cn_printf", "cn_esc_printf",
-                    "pnp_printf"},
+                    "cn_printf", "cn_esc_printf", "pnp_printf"},
                    {2, true})
-            .Cases({"kobject_add", "sysctl_err"}, {3, true})
+            .Case("kobject_set_name", {2, true, Logger::Prefix::Kobject})
+            .Case("kobject_add", {3, true, Logger::Prefix::Kobject})
+            .Case("kobject_init_and_add", {4, true, Logger::Prefix::Kobject})
+            .Case("sysctl_err", {3, true})
             .Cases({"snprintf", "scnprintf"},
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
             .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
-            .Cases({"kobject_init_and_add", "iommu_device_sysfs_add"},
-                   {4, true})
+            .Case("iommu_device_sysfs_add", {4, true})
             .Case("__request_module", {2, true, Logger::Prefix::WaitFlag})
             .Cases({"sysfs_emit_at", "dev_err_probe"},
                    {3, true, Logger::Prefix::ContextInt})
@@ -453,7 +454,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
             .Cases({"seq_printf", "trace_seq_printf", "__dynamic_pr_debug",
                     "trace_event_printf", "audit_log_format", "bpf_log",
                     "SEQ_printf", "tomoyo_io_printf", "btf_verifier_log",
-                    "__btf_verifier_log"},
+                    "__btf_verifier_log", "btf_show"},
                    {2, false})
             .Cases({"_dev_printk", "netdev_printk", "__dynamic_dev_dbg",
                     "__dynamic_netdev_dbg", "__acpi_handle_debug",
@@ -558,15 +559,16 @@ bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size) {
 
 bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
                             unsigned Arity, unsigned Index) {
-  // Both invoke the AML method named by the second argument. Neither
-  // retains the string. The third and fourth arguments are not strings.
-  if (!Image.X86LinuxSites || Arity != 4 || Index != 1)
+  // AML evaluation consumes a method path and the EFI flag check logs
+  // the service name. Neither retains the pointer.
+  if (!Image.X86LinuxSites || Index != 1 || (Arity != 4 && Arity != 2))
     return false;
   const auto *S = Image.findSymbolAt(Target);
   return S && S->IsFunc && !S->IsBoundaryGuess && !S->IsSection &&
          S->Origin == NameOrigin::Stated && S->Size &&
-         (S->Name == "acpi_evaluate_integer" ||
-          S->Name == "acpi_evaluate_object") &&
+         ((Arity == 4 && (S->Name == "acpi_evaluate_integer" ||
+                          S->Name == "acpi_evaluate_object")) ||
+          (Arity == 2 && S->Name == "efi_call_virt_check_flags")) &&
          Image.isCodeRange(Target, S->Size) &&
          !Image.functionHasBytePatch(Target);
 }

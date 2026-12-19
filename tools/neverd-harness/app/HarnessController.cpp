@@ -446,6 +446,9 @@ QVariantList HarnessController::projects() const {
       list.prepend(QVariantMap{
           {"id", id},
           {"pinned", pin},
+          {"hasDraft", !conversation["draft"].toString().isEmpty() ||
+                           !conversation["context"].toArray().isEmpty() ||
+                           conversation.contains("stashedDraft")},
           {"number", hidden ? 0 : number},
           {"title", conversationTitle(conversation)},
           {"lastMessageAt",
@@ -492,7 +495,18 @@ QVariantMap HarnessController::selectedObject() const {
   const auto *project = findProject(ActiveId);
   const auto *object =
       project ? findObject(*project, SelectedObjectId) : nullptr;
-  return object ? objectView(*object) : QVariantMap{};
+  if (!object)
+    return {};
+  auto view = objectView(*object);
+  // The override writes beside the file. Offer it only after a concrete
+  // refusal in the current conversation, never from a file name or suffix.
+  const auto *runtime = Runtimes.value(activeSession());
+  auto *side = sideChat();
+  if ((runtime && runtime->reportedUnknownMode(object->Id)) ||
+      (side && side->chatRuntime()->reportedUnknownMode(object->Id)))
+    view["canSetFunctionModes"] =
+        view.value("exists").toBool() && !resolveWorker().isEmpty();
+  return view;
 }
 
 QVariantList HarnessController::messages() const {
@@ -1471,10 +1485,29 @@ void HarnessController::relocateObject(const QString &projectId,
       QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));
 }
 
+bool HarnessController::swapDraft(bool side, int cursor) {
+  if (side) {
+    auto *chat = sideChat();
+    QString error;
+    if (chat && chat->swapDraft(cursor, error))
+      return true;
+    if (!error.isEmpty())
+      emit operationError(error);
+    return false;
+  }
+  if (ActiveId.isEmpty())
+    return false;
+  auto value = activeConversation();
+  return exchangeDraft(value, cursor) &&
+         commitConversation(activeSession(), value);
+}
+
 void HarnessController::setDraft(const QString &text) {
   if (ActiveId.isEmpty() || draft() == text)
     return;
   Conversations[activeSession()]["draft"] = text;
+  if (text.isEmpty())
+    Conversations[activeSession()].remove("recoveryDraft");
   DraftDirty = true;
   DraftTimer.start();
 }
@@ -1496,6 +1529,7 @@ bool HarnessController::saveRequest(const QString &objectId) {
                   {"status", "saved"}});
   next["messages"] = messages;
   next["draft"] = "";
+  next.remove("recoveryDraft");
   if (!commitConversation(activeSession(), next))
     return false;
   emit notice(tr("Request saved."));

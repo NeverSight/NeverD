@@ -34,13 +34,6 @@ Label {
         const prefix = usage.estimated ? "≈" : usage.incomplete ? "≥" : ""
         return prefix + value.toLocaleString(Qt.locale(), "f", 0)
     }
-    function duration(ms) {
-        if (ms < 1000) return "<1s"
-        const seconds = Math.floor(ms / 1000)
-        const hours = Math.floor(seconds / 3600)
-        const minutes = Math.floor(seconds / 60) % 60
-        return (hours ? hours + "h " : "") + (hours || minutes ? minutes + "m " : "") + seconds % 60 + "s"
-    }
     function cacheText() {
         const hits = usage.cached
         if (!Number.isFinite(hits) || hits < 0 || hits > usage.input)
@@ -55,7 +48,7 @@ Label {
             .arg(percent.toLocaleString(Qt.locale(), "f", digits))
     }
     function time(ms) {
-        return Number.isFinite(ms) ? (ms < 1000 ? ms + " ms" : duration(ms)) : "—"
+        return Number.isFinite(ms) ? (ms < 1000 ? ms + " ms" : Theme.duration(ms)) : "—"
     }
     function phaseLine(name, phase) {
         function count(value) {
@@ -87,7 +80,7 @@ Label {
         return lines.join("\n")
     }
     readonly property string elapsed: usage && Number.isFinite(usage.elapsedMs)
-        && Number.isFinite(usage.input) && Number.isFinite(usage.output) ? duration(usage.elapsedMs) : ""
+        && Number.isFinite(usage.input) && Number.isFinite(usage.output) ? Theme.duration(usage.elapsedMs) : ""
     readonly property string headline: {
         if (!elapsed) return ""
         const summary = qsTr("%1 in / %2 out · %3 elapsed").arg(tokens(usage.input))

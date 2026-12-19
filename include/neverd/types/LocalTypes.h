@@ -376,6 +376,10 @@ public:
   /// #pragma pack.  Zero for none.
   uint32_t requiredAlignOf(const TypeExpr &Type) const;
 
+  /// Initialize a fresh, layout-compatible library with an unbroken sequence
+  /// of immutable header definitions. Prototypes need separate name checks.
+  bool shareHeaderDefinitions(const TypeLibrary &Headers);
+
   /// The prototype of the function named \p Name, as a header declares it,
   /// with its parameters' names; replaces one of that name.
   void definePrototype(std::string Name,

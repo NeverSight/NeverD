@@ -25,6 +25,7 @@ class SideChatClient final : public QObject {
   Q_PROPERTY(QString id READ id CONSTANT)
   Q_PROPERTY(QString title READ title NOTIFY titleChanged)
   Q_PROPERTY(QString draft READ draft WRITE setDraft NOTIFY draftChanged)
+  Q_PROPERTY(int stashedCursor READ stashedCursor NOTIFY draftChanged)
   Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
   Q_PROPERTY(QVariantList inheritedMessages READ inheritedMessages CONSTANT)
   Q_PROPERTY(QString forkedAt READ forkedAt CONSTANT)
@@ -81,6 +82,7 @@ class WorkspaceClient final : public QObject {
       QVariantMap selectedObject READ selectedObject NOTIFY objectChanged)
   Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
   Q_PROPERTY(QString draft READ draft NOTIFY conversationChanged)
+  Q_PROPERTY(int stashedCursor READ stashedCursor NOTIFY conversationChanged)
   Q_PROPERTY(QVariantList files READ files NOTIFY filesChanged)
   Q_PROPERTY(QVariantList memory READ memory NOTIFY objectChanged)
   Q_PROPERTY(QVariantList sharedMemory READ sharedMemory NOTIFY objectChanged)
@@ -172,6 +174,7 @@ public:
                                  const QString &sessionId,
                                  const QString &sideChatId,
                                  const QString &name);
+  Q_INVOKABLE bool swapDraft(bool side, int cursor);
   Q_INVOKABLE bool setSessionPinned(const QString &projectId, const QString &id,
                                     bool pinned);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);

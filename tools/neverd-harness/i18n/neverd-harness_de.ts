@@ -175,6 +175,22 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>Befehle suchen</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Entwurf zurücklegen</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Entwurf wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Entwürfe tauschen</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>Zweitmeinung einholen</translation>
     </message>
@@ -256,6 +272,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Nachrichtenaktionen</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Zu dieser Frage zurückspulen</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>%1 Zeichen gespeichert. Neue Antwort fortsetzen oder Kopie korrigieren. Entwurf vor dem Senden prüfen.</translation>
@@ -802,6 +826,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Entwürfe</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Entwurf</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>Alle</translation>

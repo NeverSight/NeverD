@@ -124,6 +124,14 @@
         <translation>シグネチャツリーから一致するすべてのパックを適用します</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>付属のシグネチャを適用(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>ディレクトリを選ばずに、実行ファイルと同じ場所にある signature フォルダーから一致するすべてのパックを適用します</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>LST ファイルを作成(&amp;L)...</translation>
     </message>
@@ -4731,6 +4739,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>シグネチャパックを適用しました：バイト一致 %1 件</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>%1 から付属のシグネチャを適用しています</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 に付属のシグネチャフォルダーがありません</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>

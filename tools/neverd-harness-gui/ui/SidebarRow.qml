@@ -9,8 +9,11 @@ import NeverD.Harness
 // so the fold state remains visible while the pointer is elsewhere.
 Item {
     id: row
+    required property Flickable viewport
+    readonly property bool clipped: Theme.clipsGlyph(row, viewport)
     property string text: ""
     property string glyph: "file"
+    property color glyphColor: Theme.secondary
     property string hint: text
     property string foldHint: ""
     property string menuHint: ""
@@ -39,8 +42,10 @@ Item {
     HoverHandler { id: pointer; onHoveredChanged: if (!hovered) row.hintAnswered = false }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.toolRadius
-        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
+        // Inset only the highlight so leaf rows read as a group.
+        anchors.leftMargin: row.indent
+        radius: Theme.spaceSmall
+        color: row.selected ? Theme.currentChat : nameButton.down ? Theme.pressed
              : pointer.hovered ? Theme.chip : "transparent"
         Behavior on color { ColorAnimation { duration: 105 } }
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0
@@ -53,6 +58,7 @@ Item {
         spacing: 0
         ActionButton {
             id: foldButton
+            clipGlyph: row.clipped
             visible: row.foldable
             glyph: row.expanded ? "chevron_down" : "chevron_right"
             hint: row.foldHint
@@ -63,26 +69,27 @@ Item {
             rightPadding: 4
             onClicked: row.foldRequested()
         }
-        Item {
-            Layout.preferredWidth: 24
-            Layout.preferredHeight: 24
-            Icon {
-                anchors.centerIn: parent
-                width: row.foldable ? Theme.iconSize : Theme.iconSize - 2
-                height: width
-                name: row.glyph
-                color: row.selected && !Theme.highContrast ? Theme.link
-                     : row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
-                     : pointer.hovered ? Theme.text : Theme.secondary
-            }
-        }
         AbstractButton {
             id: nameButton
             Layout.fillWidth: true
             Layout.fillHeight: true
             focusPolicy: Qt.StrongFocus
-            leftPadding: 6
-            rightPadding: 4
+            // The glyph and the title are one hit target, including the
+            // context menu. Only the disclosure folds the project.
+            leftPadding: mirrored ? 4 : 30
+            rightPadding: mirrored ? 30 : 4
+            Icon {
+                anchors.left: parent.left
+                anchors.leftMargin: (24 - width) / 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: row.foldable ? Theme.iconSize : Theme.iconSize - 2
+                height: width
+                name: row.glyph
+                layer.enabled: row.clipped
+                color: row.selected && !Theme.highContrast ? Theme.link
+                     : row.selected ? Theme.currentChatText : row.dimmed ? Theme.quiet
+                     : pointer.hovered ? Theme.text : row.glyphColor
+            }
             Accessible.name: row.text
             // What the tool tip says, for a reader that cannot hover: where
             // the row's thing is kept, and why it did not open.
@@ -90,12 +97,13 @@ Item {
             contentItem: Text {
                 text: row.text
                 textFormat: Text.PlainText
-                color: row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
+                color: row.selected ? Theme.currentChatText : row.dimmed ? Theme.quiet
                      : row.foldable || row.engaged ? Theme.text : Theme.secondary
                 font.family: nameButton.font.family
                 font.pointSize: row.foldable ? Theme.basePointSize : Theme.smallPointSize
-                font.weight: row.weight
+                font.weight: row.selected ? Font.Medium : row.weight
                 elide: row.elideMode
+                horizontalAlignment: Text.AlignLeft
                 verticalAlignment: Text.AlignVCenter
             }
             onClicked: { row.hintAnswered = true; row.clicked() }
@@ -116,6 +124,7 @@ Item {
             Layout.preferredHeight: 26
             Icon {
                 id: activity
+                layer.enabled: row.clipped && visible
                 objectName: "sessionSpinner"
                 anchors.centerIn: parent
                 width: Theme.iconSize
@@ -136,12 +145,14 @@ Item {
                 width: Theme.iconSize
                 height: width
                 visible: row.marked
+                layer.enabled: row.clipped && visible
                 color: Theme.link
                 name: "clock"
             }
         }
         ActionButton {
             id: menuButton
+            clipGlyph: row.clipped
             visible: row.menuHint.length > 0 && !row.running && (!row.marked || row.foldable)
             glyph: "more"
             hint: row.menuHint

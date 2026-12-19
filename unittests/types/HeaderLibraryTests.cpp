@@ -1011,6 +1011,77 @@ TEST(HeaderLibrary, SupplementsPreservePrimaryDeclarationsAndRejectChangedABI) {
   EXPECT_FALSE(Primary.find("Holder")->Record->Defined);
 }
 
+TEST(HeaderLibrary, FreshLibrarySharesDefinitionsWithIndependentIndexes) {
+  TypeLibrary Headers;
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  ASSERT_TRUE(
+      parseCTypes("typedef int Count; void Use(Count Value);", Headers, Options)
+          .ok());
+  ASSERT_NE(Headers.find("Count"), nullptr);
+  LocalType Qualified = *Headers.find("Count");
+  Qualified.Name = "api::Index";
+  Headers.define(Qualified);
+  Headers.definePrototype("Count", Headers.prototypes().lookup("Use"));
+  auto Missing = std::make_shared<FunctionDef>();
+  Missing->Return = makeNamed("Absent", TypeKind::Struct);
+  Headers.definePrototype("Missing", Missing);
+
+  TypeLibrary Program;
+  const auto Merge = mergeHeaderTypes(Program, Headers);
+  EXPECT_EQ(Merge.Types, 2u);
+  EXPECT_EQ(Merge.Prototypes, 1u);
+  EXPECT_EQ(Program.findPrototype("Use"), Headers.findPrototype("Use"));
+  EXPECT_EQ(Program.findPrototype("Count"), nullptr);
+  EXPECT_EQ(Program.findPrototype("Missing"), nullptr);
+  EXPECT_EQ(Program.types(), Headers.types());
+  EXPECT_EQ(Program.findCxxType("::api::Index"), Headers.find("api::Index"));
+
+  ASSERT_TRUE(Program.remove("api::Index"));
+  EXPECT_EQ(Program.findCxxType("api::Index"), nullptr);
+  EXPECT_NE(Headers.findCxxType("api::Index"), nullptr);
+  auto Replacement = *Headers.find("Count");
+  Replacement.Origin = TypeOrigin::User;
+  const auto Ordinal = Program.define(Replacement);
+  ASSERT_NE(Program.byOrdinal(Ordinal), nullptr);
+  ASSERT_NE(Headers.byOrdinal(Ordinal), nullptr);
+  EXPECT_EQ(Program.byOrdinal(Ordinal)->Origin, TypeOrigin::User);
+  EXPECT_EQ(Headers.byOrdinal(Ordinal)->Origin, TypeOrigin::Header);
+}
+
+TEST(HeaderLibrary, DefinitionSharingRespectsTrialsAndOrdinalHoles) {
+  TypeLibrary Headers;
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  ASSERT_TRUE(parseCTypes("typedef int First, Second; void Use(Second Value);",
+                          Headers, Options)
+                  .ok());
+  TypeLibrary Program;
+  {
+    TypeLibrary::Trial Trial(Program);
+    EXPECT_EQ(mergeHeaderTypes(Program, Headers).Types, 2u);
+    EXPECT_NE(Program.findPrototype("Use"), nullptr);
+  }
+  EXPECT_EQ(Program.size(), 0u);
+  EXPECT_EQ(Program.findPrototype("Use"), nullptr);
+  EXPECT_EQ(Program.byOrdinal(1), nullptr);
+
+  ASSERT_TRUE(Headers.remove("First"));
+  ASSERT_EQ(mergeHeaderTypes(Program, Headers).Types, 1u);
+  ASSERT_NE(Program.find("Second"), nullptr);
+  EXPECT_EQ(Program.byOrdinal(1), Program.find("Second"));
+  EXPECT_EQ(Program.byOrdinal(2), nullptr);
+  EXPECT_EQ(Headers.byOrdinal(2), Headers.find("Second"));
+  TypeLibrary Empty, Fresh;
+  ASSERT_TRUE(parseCTypes("typedef int Old;", Empty).ok());
+  ASSERT_TRUE(Empty.remove("Old"));
+  ASSERT_TRUE(parseCTypes("typedef short Third;", Fresh, Options).ok());
+  ASSERT_EQ(mergeHeaderTypes(Empty, Fresh).Types, 1u);
+  ASSERT_NE(Empty.find("Third"), nullptr);
+  EXPECT_EQ(Empty.byOrdinal(1), nullptr);
+  EXPECT_EQ(Empty.byOrdinal(2), Empty.find("Third"));
+}
+
 TEST(HeaderLibrary, EmptyLibrariesKeepMissingNamesAndOrdinaryIdentifiers) {
   for (DataModel Model :
        {DataModel::ILP32, DataModel::LLP64, DataModel::LP64}) {

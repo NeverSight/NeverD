@@ -124,6 +124,14 @@
         <translation>套用簽章目錄樹中所有相符的簽章套件</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>載入內建簽章庫(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>無需選擇目錄，直接套用執行檔旁 signature 資料夾中所有相符的簽章套件</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>建立 LST 檔案(&amp;L)...</translation>
     </message>
@@ -4731,6 +4739,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>已套用簽章套件：%1 個位元組簽章相符項目</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>正在從 %1 載入內建簽章庫</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 中沒有內建簽章庫</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>

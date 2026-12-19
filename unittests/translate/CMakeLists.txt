@@ -251,3 +251,36 @@ add_neverd_unittest(NeverDX87TranslationTests
 add_executable(NeverDX87PortableBenchmark x86/X87PortableBenchmark.cpp)
 target_link_libraries(NeverDX87PortableBenchmark PRIVATE NeverDTranslate neverd_x87_runtime)
 set_target_properties(NeverDX87PortableBenchmark PROPERTIES FOLDER "NeverD/Tests")
+
+
+# Extra measurements for the native KVM diagnostic branch only. Each
+# invocation executes exactly one unmodified GoogleTest method.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_custom_target(NeverDPagedOracleReplay)
+  add_dependencies(NeverDPagedOracleReplay NeverDX64PagedExecutionTests NeverDX86PagingTests)
+  function(neverd_measure_paged_oracle name owner method)
+    add_test(NAME "${name}" COMMAND "${owner}" "--gtest_filter=${method}"
+      --gtest_also_run_disabled_tests)
+    set_tests_properties("${name}" PROPERTIES
+      LABELS NeverDPagedOracleReplay
+      SKIP_REGULAR_EXPRESSION [==[\[  SKIPPED \]]==]
+      ENVIRONMENT "NEVERD_SIGNATURE_CACHE=off" TIMEOUT 120)
+    if(name MATCHES "Pinned")
+      set_tests_properties("${name}" PROPERTIES PROCESSOR_AFFINITY TRUE)
+    endif()
+    if(name MATCHES "Alone")
+      set_tests_properties("${name}" PROPERTIES RUN_SERIAL TRUE)
+    endif()
+  endfunction()
+  foreach(trial RANGE 1 6)
+    foreach(mode IN ITEMS Mixed MixedPinned Alone AlonePinned)
+      set(group "PagedOracle.${mode}.${trial}")
+      neverd_measure_paged_oracle("${group}.Long" NeverDX64PagedExecutionTests
+        X64PagedDebugRegisterTest.OriginalRegistersPrefixesAndFaultPriority)
+      foreach(index IN ITEMS 0 1)
+        neverd_measure_paged_oracle("${group}.Legacy${index}" NeverDX86PagingTests
+          "LegacyDebugRegister/X86LegacyDebugRegisterNativeTest.OriginalGeneralDetectAndPriority/${index}")
+      endforeach()
+    endforeach()
+  endforeach()
+endif()

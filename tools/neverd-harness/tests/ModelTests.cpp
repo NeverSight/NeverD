@@ -1708,6 +1708,8 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
+    QCOMPARE(runtime.reportedUnknownMode(project->Objects.first().Id), refused);
+    QVERIFY(!runtime.reportedUnknownMode("other"));
     QCOMPARE(finished[0][0].toString().contains("0x1000:arm"), named);
     QCOMPARE(server.Requests.size(), refused && !named ? 3 : 2);
   }

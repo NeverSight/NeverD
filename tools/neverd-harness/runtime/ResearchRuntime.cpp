@@ -1675,15 +1675,22 @@ void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
   if (!Root || Root->RejectedPrompt.isEmpty())
     return;
   auto pending = conversation["pendingInputs"].toArray();
+  const auto messages = conversation["messages"].toArray();
+  const bool recovery =
+      messages.size() >= 2 &&
+      messages.at(messages.size() - 2).toObject()["textRecovery"].toBool();
   if (pending.isEmpty() && conversation["draft"].toString().isEmpty() &&
       conversation["context"].toArray().isEmpty()) {
     conversation["draft"] = Root->RejectedPrompt;
+    if (recovery)
+      conversation["recoveryDraft"] = true;
   } else if (Root->HandoffBlocked) {
     // The original input ID already belongs to its transcript entry. Leave
     // a fresh, paused copy ahead of later work without replacing the draft.
-    pending.prepend(
-        ConversationInput::capture(Root->RejectedPrompt, {}, {}, true)
-            .toJson());
+    auto restored =
+        ConversationInput::capture(Root->RejectedPrompt, {}, {}, true);
+    restored.TextRecovery = recovery;
+    pending.prepend(restored.toJson());
     conversation["pendingInputs"] = pending;
     conversation["queuePaused"] = true;
   }

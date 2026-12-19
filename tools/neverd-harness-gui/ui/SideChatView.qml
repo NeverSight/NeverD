@@ -138,9 +138,9 @@ ColumnLayout {
         // In the panel's card the composer is a well of the conversation's
         // ground, inside a floating surface's outline.
         color: Theme.composer
-        radius: Theme.radius
+        radius: Theme.chatRadius
         border.width: 1
-        border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
+        border.color: composer.activeFocus ? Theme.draftFocus : Theme.inputLine
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
@@ -191,7 +191,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 // Keep the send group together when the two groups no longer fit.
                 columns: inputTools.implicitWidth + columnSpacing + sendTools.implicitWidth <= composerColumn.width ? 2 : 1
-                columnSpacing: 5
+                columnSpacing: Theme.spaceTiny
                 rowSpacing: Theme.spaceTiny
                 RowLayout {
                     id: inputTools
@@ -277,6 +277,11 @@ ColumnLayout {
             editor: composer
             height: composerColumn.y + composerActions.y
         }
+    }
+    DraftButton {
+        editor: composer
+        Layout.maximumWidth: view.width
+        Layout.topMargin: Theme.spaceTiny - view.spacing
     }
     Connections { target: view.chat; function onDraftChanged() { composer.restoreDraft(view.chat.draft) } }
 }

@@ -124,6 +124,14 @@
         <translation>Применить все подходящие пакеты из дерева сигнатур</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>Применить &amp;встроенные сигнатуры</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>Применить все подходящие пакеты из папки signature рядом с исполняемым файлом, не выбирая каталог</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>&amp;Создать файл LST...</translation>
     </message>
@@ -4743,6 +4751,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>Пакет сигнатур применён, совпадений по байтам: %1</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>Применение встроенных сигнатур из %1</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Нет папки встроенных сигнатур в %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
