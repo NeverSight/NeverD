@@ -19,6 +19,7 @@
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QJsonDocument>
+#include <QLibraryInfo>
 #include <QLocale>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -3405,6 +3406,13 @@ Rectangle {
       saved.insert(name, qgetenv(name));
       QVERIFY(qputenv(name, directory.path().toUtf8()));
     }
+#ifdef Q_OS_WIN
+    // Keep installed clients off PATH while the isolated CLI loads Qt.
+    const auto bin = QLibraryInfo::path(QLibraryInfo::BinariesPath);
+    QVERIFY(qputenv(
+        "PATH",
+        (directory.path() + QDir::listSeparator() + bin).toLocal8Bit()));
+#endif
     QVERIFY(qunsetenv("OPENCODE_CONFIG"));
     QVERIFY(qputenv("CODEX_HOME", directory.filePath("codex").toUtf8()));
     QVERIFY(

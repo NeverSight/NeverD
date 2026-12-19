@@ -499,10 +499,13 @@ def check_opencode_paths(manage, path):
 
 
 def client_env(root):
+    search = [str(root / "bin")]
+    if os.name == "nt" and os.environ.get("NEVERD_TEST_QT_BIN"):
+        search.append(os.environ["NEVERD_TEST_QT_BIN"])
     return dict(os.environ, HOME=str(root), USERPROFILE=str(root),
                 APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
                 CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
-                OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+                OPENCODE_CONFIG="", COPILOT_HOME="", PATH=os.pathsep.join(search))
 
 
 def undo(manage, name, index=0):

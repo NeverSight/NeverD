@@ -129,6 +129,12 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
   endforeach()
+  if(WIN32)
+    # Registration tests hide installed clients from PATH. The child process
+    # still needs the same Qt DLLs as the CLI in this build tree.
+    set_tests_properties(NeverDHarness.client_registration PROPERTIES
+      ENVIRONMENT "NEVERD_TEST_QT_BIN=$<TARGET_FILE_DIR:Qt6::Core>")
+  endif()
   foreach(suite Replay Continuity Reliability)
     string(TOLOWER "${suite}" selection)
     add_test(NAME NeverDHarness.Chat${suite}
@@ -215,6 +221,7 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  # Close to 200 cases; one run took 46 s on Linux and 67 s on Windows.
-  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  # On macOS the first 320 cases alone took 180 s. Keep the shorter handoff
+  # check above independent of the time budget for the full model suite.
+  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 360)
 endif()
