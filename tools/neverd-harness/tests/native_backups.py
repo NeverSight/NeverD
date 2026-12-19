@@ -84,6 +84,21 @@ def native_command(binary):
             yield ["dbus-run-session", "--", "bash", "-c", script, "fixture", binary], env
 
 
+def run_fixture(cmd, test, env, cwd=None):
+    # Windows GUI-subsystem executables need not write QtTest output to
+    # stdout. Require a positive result for the selected test on every OS.
+    with tempfile.TemporaryDirectory() as logs:
+        report = Path(logs) / "result.txt"
+        result = subprocess.run([*cmd, test, "-v2", "-o", f"{report},txt"],
+                                cwd=cwd, env=env, timeout=90)
+        lines = report.read_text(encoding="utf-8").splitlines()
+        passes = [line for line in lines if line.startswith("PASS")]
+        if result.returncode or not any(f"BackupTests::{test}()" in line for line in passes):
+            print("\n".join(lines[-20:]), flush=True)
+            raise RuntimeError(f"{test} did not pass")
+        print("\n".join(passes), flush=True)
+
+
 def exchange(root, system, stage):
     private = root / "identity.pem"
     if stage == "prepare":
@@ -102,8 +117,8 @@ def exchange(root, system, stage):
     with native_command(binary) as (cmd, env):
         if stage == "export":
             source = root / "source"
-            subprocess.run([*cmd, "recoverRotateAndTransfer", "-v2"], check=True, timeout=90,
-                           env=dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
+            run_fixture(cmd, "recoverRotateAndTransfer",
+                        dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
             # Stage only the encrypted directory, never the profile, DPAPI
             # blobs, unwrapped recovery file or transport private key.
             out = root / "outbox"
@@ -124,8 +139,7 @@ def exchange(root, system, stage):
                     subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
                                     *OAEP, "-in", folder / f"{system}.sealed",
                                     "-out", key], check=True)
-                    subprocess.run([*cmd, "importPeer", "-v2"], check=True, timeout=90,
-                                   cwd=folder, env=env)
+                    run_fixture(cmd, "importPeer", env, cwd=folder)
                 finally:
                     key.unlink(missing_ok=True)
                 print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",

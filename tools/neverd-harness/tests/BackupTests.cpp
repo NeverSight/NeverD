@@ -280,14 +280,22 @@ private:
 
   void device(const QString &dir, const QString &executable) {
     QVERIFY(QDir().mkpath(dir));
-    for (const auto *name :
-         {"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME",
-          "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
+    // macOS resolves the user's Keychain preferences through HOME. Keep
+    // the disposable runner's selected keychain and isolate the three
+    // clients via their explicit profile directories instead.
+#if !defined(Q_OS_MACOS) || !defined(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+    QVERIFY(qputenv("HOME", QFile::encodeName(dir)));
+#endif
+    for (const auto *name : {"USERPROFILE", "APPDATA", "XDG_CONFIG_HOME",
+                             "CODEX_HOME", "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
       QVERIFY(qputenv(name, QFile::encodeName(dir)));
     QVERIFY(qputenv("PI_CODING_AGENT_DIR", QFile::encodeName(dir + "/omp")));
     qunsetenv("OPENCODE_CONFIG");
     command = dir + "/" + executable;
     arguments = {"gateway", "--stdio", "--data-dir", dir + "/Harness"};
+    for (const auto &id : QStringList{"codex", "claude-code", "omp"})
+      QVERIFY(
+          edit("status", id).value("path").toString().startsWith(dir + "/"));
   }
 
   QVariantMap manage(const QStringList &args) const {
