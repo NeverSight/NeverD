@@ -143,6 +143,34 @@ neon_shift_left_unsigned:
   expectCompiles(C);
 }
 
+// Each spelling must supply its own target feature even without a PMULL in
+// the function. Clang diagnoses a missing feature only during code generation.
+TEST_F(AArch64_HighCIntrinsicSpelling, AesIntrinsicsDeclareTheirTargetFeature) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "assembling AArch64 requires Clang";
+  const struct {
+    const char *Instruction;
+    const char *Spelling;
+  } Cases[] = {{"aese v0.16b, v1.16b", "vaeseq_u8("},
+               {"aesd v0.16b, v1.16b", "vaesdq_u8("},
+               {"aesmc v0.16b, v1.16b", "vaesmcq_u8("},
+               {"aesimc v0.16b, v1.16b", "vaesimcq_u8("}};
+  for (const auto &Entry : Cases) {
+    SCOPED_TRACE(Entry.Instruction);
+    const std::string C = highCOf(
+        std::string(
+            ".text\n.global neon_feature\n.type neon_feature,%function\n"
+            "neon_feature:\n  ldp q0, q1, [x0]\n  ") +
+            Entry.Instruction +
+            "\n  str q0, [x1]\n  ret\n.size neon_feature,.-neon_feature\n",
+        "armv8-a+aes");
+    EXPECT_NE(C.find(Entry.Spelling), std::string::npos) << C;
+    EXPECT_NE(C.find("__attribute__((target(\"+aes\")))"), std::string::npos)
+        << C;
+    expectCompiles(C);
+  }
+}
+
 // The polynomial multiplies print by their shape: PMUL of 8 or 16 bytes,
 // PMULL of byte pairs, and PMULL of the 64-bit lanes, whose function takes
 // the AES feature vmull_p64 needs.
