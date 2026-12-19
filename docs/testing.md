@@ -28633,6 +28633,35 @@ reload, an ordered store and a scalar use. Each must block this inference.
 Run `SourceFrameBorrows.*` in `NeverDMedPrologueSavesTests` alongside it.
 The native borrow proof still excludes calls.
 
+`RecordOutputsMustStaySeparateFromSavedArguments` follows the saved pointer
+across basic blocks. It checks fallthrough and PHI edges as well as the
+separation between an output record and the saved word. In `NeverDLiftTests`,
+run `X86_64_FrameAlias.*` to check the resulting HighC. Whole `stat` fields
+can share one record, including nested fields in adjacent records. Partial
+reads and conflicting declarations must keep the original bytes.
+
+`OnlyConsistentByteReadsSupplyAPointee` and
+`EveryPathOfAByteCursorHasOneBase` check scalar and packed reads, including
+signed lanes and loops. All observed lanes must agree. Run
+`X86_64_RoundTrip.ExtendedByteIndicesKeepIntegerParameters` and
+`X86_64_RoundTrip.PackedByteReadsKeepByteAlignment` to check that offsets
+remain integers and a packed read still works at a byte boundary.
+
+`ACountMustBoundTheIndexedStores` checks that the callee compares the count
+with the cursor used for whole-element stores. The caller must also supply
+the extent and read distinct whole elements, including the last one.
+`X86_64_FrameAlias.IndexedOutputsKeepEachArrayTogether` checks the scalar
+and vectorized forms. `ACountAloneDoesNotEstablishArrayElements` checks
+that an unrelated constant cannot turn two stack slots into an array.
+
+`I386StackIntegersRequireAnExactLowSlice` checks the width and extension
+of every use of an ELF i386 cdecl word. Run
+`X86_32_PipelineE2E.NarrowStackIntegersRetainWordCarriers` through both C
+writers. The signature keeps the full word. A local variable names its
+signed or unsigned low byte or halfword. On Linux, the scalar cases of
+`HighCIntegerWidths.ArithmeticWrapsBeforeWideningWithoutSignedOverflow`
+also run with GCC at O0 and O2 with signed overflow checks enabled.
+
 `NativeSourceHints.LocalPointerForwardersRetainProvenPointees` checks local
 chains, diamonds, a 256-wrapper chain and reversed function order, through
 both recovered and explicit call operands. Clobbers, narrowing, scalar uses,
