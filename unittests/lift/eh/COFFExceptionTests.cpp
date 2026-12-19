@@ -618,6 +618,13 @@ TEST(COFFExceptionParser, RejectsInvalidX64V1CodeOrdering) {
   ExceptionFunction F = coff_loader::decodeX64ExceptionFunction(
       Img, Img.Base, 0x2000, 0x1000, 0x1040, 0x3000);
   EXPECT_EQ(F.ParseStatus, ExceptionParseStatus::Malformed);
+  // Keep only the fully decoded prefix, including its original bytes.
+  ASSERT_EQ(F.UnwindOperations.size(), 1u);
+  const auto &Push = F.UnwindOperations.front();
+  EXPECT_EQ(Push.Kind, UnwindOperationKind::PushNonVolatile);
+  ASSERT_EQ(Push.OperandBytes.size(), 2u);
+  EXPECT_EQ(Push.OperandBytes[0], X[4]);
+  EXPECT_EQ(Push.OperandBytes[1], X[5]);
 }
 
 TEST(COFFExceptionParser, AcceptsX64V1OperationsAtTheSameCodeOffset) {

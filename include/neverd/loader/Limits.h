@@ -35,6 +35,11 @@ namespace neverd::limits::loader {
 // include/neverd/loader/BinaryImageModel.h
 inline constexpr size_t kBinaryImageModelMaxDiagnostics = 64;
 
+// include/neverd/loader/ExceptionUnwindOp.h
+/// Fit the common unwind encodings in one word, with growable storage
+/// for longer or opaque operands.
+inline constexpr unsigned kInlineUnwindOperandBytes = sizeof(uint64_t);
+
 // include/neverd/loader/DWARF/LSDA.h
 inline constexpr size_t kLSDAMaxRecords = 1u << 16;
 
@@ -73,6 +78,9 @@ inline constexpr unsigned kCOFFExceptionMaxProofAttempts = 32;
 // lib/loader/COFF/eh/COFFExceptionDetail.h
 inline constexpr uint32_t kCOFFExceptionDetailMaxLanguageRecords = 1u << 16;
 inline constexpr unsigned kCOFFExceptionDetailMaxPersonalityVeneers = 8;
+
+// lib/loader/COFF/eh/COFFExceptionX64.cpp
+inline constexpr unsigned kInlineX64UnwindOperations = 8;
 
 // lib/loader/COFF/eh/COFFExceptionFH4.cpp
 inline constexpr uint64_t kCOFFExceptionFH4MaxBytes = 1u << 20;

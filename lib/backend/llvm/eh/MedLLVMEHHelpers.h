@@ -16,6 +16,7 @@
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/CallingConv.h"
 #include "llvm/IR/Constants.h"
@@ -139,7 +140,7 @@ inline bool attachRewriteWinEHSemanticToken(
   return true;
 }
 
-inline std::string hexBytes(const std::vector<uint8_t> &Bytes) {
+inline std::string hexBytes(llvm::ArrayRef<uint8_t> Bytes) {
   static constexpr char Digits[] = "0123456789abcdef";
   std::string Result;
   Result.reserve(Bytes.size() * 2);
