@@ -94,6 +94,8 @@ Après activation du chiffrement, ouvrez **Clés et transfert** dans la vue d’
 
 **Vérifier la restauration dans l’interface.** Le fichier `.ndkey` de la source déverrouille l’export, pas l’historique local de la destination. Pour tester sans toucher à vos profils, exécutez `gh workflow run harness-native-backups.yml --ref dev`. Sur les trois systèmes, le test pilote `neverd-harness-gui` avec des profils temporaires, crée des sauvegardes, renouvelle la clé, puis rétablit l’accès après un redémarrage sans l’identifiant système. Dans chacun des six sens de transfert, il vérifie que l’import laisse les réglages intacts avant de prévisualiser et de confirmer la restauration séparément.
 
+**Sélecteurs du système.** Dans « Clés et transfert », choisissez où enregistrer un nouveau fichier `.ndkey` ou ouvrez un fichier existant. Pour exporter, sélectionnez le dossier parent ; pour importer, sélectionnez le dossier `client-backups` lui-même. Le test vérifie les chemins obtenus et s’assure qu’une réouverture suivie d’une annulation conserve la sélection. Il exige AppKit sous macOS, la boîte de dialogue commune de Windows ou GTK 3 sous Linux. Le sélecteur de secours Qt Quick ne valide pas le test.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.

@@ -3197,11 +3197,24 @@ with `gh workflow run harness-native-backups.yml --ref dev`. Run the whole
 workflow, not just one failed job: the three hosted runners create fresh
 transport identities for each attempt. Use disposable runners, not a personal
 desktop. The Release build also sets `NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON`
-for the independent backend tests. The GUI always uses the production CLI.
+for the independent backend tests and the test plugin’s native picker
+drivers. The GUI always uses the production CLI.
 
-- The GUI uses native windows on macOS and Windows and X11 under Xvfb on
-  Linux. It submits file paths through the form, not native file pickers.
-  Each runner creates six versions, encrypts them, saves a recovery file,
+- The plugin clicks **Choose key file…** to save a new recovery file and
+  open an existing one. It clicks **Choose folder…** to select the export
+  parent and each peer’s `client-backups` folder for import. It operates
+  the actual AppKit sheets on macOS, Common Item Dialogs on Windows and
+  GTK 3 file choosers on Linux (Qt’s GTK platform theme, X11 under Xvfb).
+  A Qt Quick fallback fails the check. The test verifies the returned path,
+  reopens the picker and cancels, then checks that the path and confirmation
+  state stay unchanged. Saving selects a name; only **Apply changes** should
+  create the key. Look for `Native picker:` in the job log. The ordinary
+  offscreen test does not open a system dialog.
+  On the disposable Windows runner the shell keeps its own `USERPROFILE`
+  for the native dialog. The test redirects `APPDATA`, the Harness data
+  directory and all three writable client profiles, and checks their
+  paths before connecting any client.
+- Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
   file. The test checks both the completion notices and the actual files.
 - A restart uses a new temporary macOS Keychain or a new GNOME Keyring on

@@ -94,6 +94,8 @@ Una vez activado el cifrado, abre **Claves y transferencia** en el resumen de co
 
 **Comprobar la restauración en la interfaz.** El archivo `.ndkey` de origen desbloquea la exportación, no el historial local del destino. Para probar el proceso sin tocar tus perfiles, ejecuta `gh workflow run harness-native-backups.yml --ref dev`. La prueba maneja `neverd-harness-gui` con perfiles temporales en los tres sistemas, crea copias, rota la clave y recupera el acceso tras reiniciar sin la credencial del sistema. En los seis sentidos de transferencia comprueba que la importación no cambie los ajustes y luego abre la vista previa y confirma la restauración por separado.
 
+**Selectores del sistema.** En «Claves y transferencia», elige dónde guardar un nuevo archivo `.ndkey` o abre uno existente. Al exportar, selecciona la carpeta superior; al importar, selecciona la propia carpeta `client-backups`. La prueba comprueba las rutas devueltas y que al volver a abrir el selector y cancelar se conserve la selección. Requiere AppKit en macOS, el cuadro de diálogo común de Windows o GTK 3 en Linux. El selector alternativo de Qt Quick no cuenta como prueba superada.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

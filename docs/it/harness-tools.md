@@ -94,6 +94,8 @@ Dopo aver attivato la cifratura, apri **Chiavi e trasferimento** nella panoramic
 
 **Verificare il ripristino nell’interfaccia.** Il file `.ndkey` di origine sblocca l’esportazione, non la cronologia locale di destinazione. Per provare la procedura senza modificare i tuoi profili, esegui `gh workflow run harness-native-backups.yml --ref dev`. Sui tre sistemi il test usa `neverd-harness-gui` con profili temporanei, crea copie di backup, ruota la chiave e recupera l’accesso dopo un riavvio senza la credenziale di sistema. Per tutte e sei le direzioni di trasferimento verifica che l’importazione lasci invariate le impostazioni, poi visualizza l’anteprima e conferma separatamente il ripristino.
 
+**Finestre di selezione di sistema.** In «Chiavi e trasferimento» scegli dove salvare un nuovo file `.ndkey` o aprine uno esistente. Per esportare seleziona la cartella superiore, per importare seleziona la cartella `client-backups` stessa. Il test verifica i percorsi restituiti e controlla che riaprendo la finestra e annullando si conservi la scelta precedente. Richiede AppKit su macOS, la finestra di dialogo comune di Windows o GTK 3 su Linux. La finestra alternativa di Qt Quick non basta per superare il test.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.
