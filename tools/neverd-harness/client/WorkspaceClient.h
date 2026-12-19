@@ -85,6 +85,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QVariantList memory READ memory NOTIFY objectChanged)
   Q_PROPERTY(QVariantList sharedMemory READ sharedMemory NOTIFY objectChanged)
   Q_PROPERTY(QString dataDirectory READ dataDirectory CONSTANT)
+  Q_PROPERTY(int chatNameLimit READ chatNameLimit CONSTANT)
   Q_PROPERTY(QString guiPath READ guiPath NOTIFY settingsChanged)
   Q_PROPERTY(bool sharing READ sharing NOTIFY settingsChanged)
   Q_PROPERTY(bool useMemory READ useMemory NOTIFY settingsChanged)
@@ -136,6 +137,7 @@ public:
   bool initialize(const QString &project, QString &error,
                   bool automaticTitles = false);
   QString dataDirectory() const { return Directory; }
+  int chatNameLimit() const;
   SideChatClient *sideChat() const { return Side; }
   Q_INVOKABLE bool prepareClose();
   /// Ask the CLI to write later messages in interface \p language.
@@ -166,6 +168,10 @@ public:
                                  const QString &sideChatId,
                                  const QUrl &destination);
   Q_INVOKABLE bool exportCurrentSession(const QString &fileName, bool side);
+  Q_INVOKABLE bool renameSession(const QString &projectId,
+                                 const QString &sessionId,
+                                 const QString &sideChatId,
+                                 const QString &name);
   Q_INVOKABLE bool archiveSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool restoreSession(const QString &projectId, const QString &id);
   Q_INVOKABLE bool deleteSession(const QString &projectId, const QString &id);
@@ -210,6 +216,11 @@ public:
   Q_INVOKABLE bool updateModelSettings(const QVariantMap &settings,
                                        const QString &key, bool clearKey,
                                        const QString &mcpPath);
+  Q_INVOKABLE bool configureAdvisor(const QString &server, const QString &model,
+                                    bool automatic);
+  Q_INVOKABLE void askAdvisor(const QString &requestId, const QString &server,
+                              const QString &model, const QString &text);
+  Q_INVOKABLE void cancelAdvisor(const QString &requestId);
   Q_INVOKABLE void testConnection(const QVariantMap &settings,
                                   const QString &key, bool clearKey);
   Q_INVOKABLE void cancelConnectionTest();
@@ -254,6 +265,8 @@ public:
   Q_INVOKABLE bool createSideChat();
   Q_INVOKABLE QVariantMap previewNextContext(bool side);
   Q_INVOKABLE QVariantMap previewBranch(const QString &id, bool side);
+  Q_INVOKABLE bool rewindSession(const QString &id, bool side,
+                                 const QString &revision);
   Q_INVOKABLE bool branchFromMessage(const QString &id, bool side,
                                      const QString &revision);
   Q_INVOKABLE bool selectSideChat(const QString &id);
@@ -291,8 +304,11 @@ signals:
   void notice(const QString &message);
   void modelSettingsSaved();
   void gatewayTested(int requestId, const QVariantMap &result);
+  void backupEncryptionFinished(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
+  void advisorResolved(const QString &requestId, const QString &answer,
+                       const QString &error);
   void modelListResolved(int requestId, const QVariantList &models,
                          const QString &error);
   void evidenceOpened(const QString &id, const QString &title);

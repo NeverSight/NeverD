@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>Demander un second avis</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Revenir avant une question</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Copier la réponse ou un bloc · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Messages précédents : %1 · Suivants : %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Seul le texte public précédent est copié. Cette question devient un brouillon dans une nouvelle discussion. La discussion initiale et les fichiers ne changent pas.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Revenir</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Reprendre la lecture</translation>
@@ -1347,6 +1367,10 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Retirer et supprimer</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Renommer la conversation</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Exporter la conversation…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Vérifiez la demande de conseil et réessayez.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Le retour nécessite une discussion autonome sans tâche en cours.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Retour · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Terminez les requêtes en cours et videz la file avant de modifier l’accès aux outils.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>There are no messages to export.</source>
         <translation>Aucun message à exporter.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Saisissez un titre de conversation de %1 caractères maximum.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -3336,7 +3376,166 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Rétablir l’accès</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Reprendre la rotation</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Créer une clé de récupération</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Renouveler la clé de chiffrement</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Exporter les sauvegardes chiffrées</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Importer depuis un autre appareil</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Importer</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Aperçu de l’import</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Clés et transfert</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Rechiffrer tous les historiques. L’ancienne clé de récupération ne permettra plus de les ouvrir.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Créer ou remplacer la clé de récupération de cet appareil.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Choisissez un nouveau fichier .ndkey hors du répertoire de données Harness. Gardez-le à part et en lieu sûr. Toute personne disposant des fichiers et de la clé peut lire les sauvegardes.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Créer un dossier client-backups dans le répertoire sélectionné. Transférez la clé de récupération séparément.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Sélectionnez le dossier client-backups et sa clé de récupération. Les historiques existants sont ignorés. L’import ne modifie pas les réglages des clients.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Terminez la rotation interrompue avec la nouvelle clé. Les sauvegardes déjà converties sont conservées.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Utilisez le fichier de récupération correspondant pour enregistrer un nouvel identifiant système. Les réglages des clients ne changeront pas.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>Aucune clé de récupération n’a été configurée avant la perte d’accès.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Dossier de destination</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Choisir un dossier…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Fichier de clé de récupération</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Choisir la clé…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>Aucun nouvel historique à importer.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versions à importer : %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Ignoré : historique local ou profil indisponible</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Historiques importés : %1. Prévisualisez une restauration pour modifier une passerelle.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Historiques importés avant l’arrêt : %1. Relancez l’aperçu pour continuer.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Sauvegardes chiffrées exportées. Transférez la clé de récupération séparément.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotation interrompue. Reprenez-la dans Clés et transfert.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Opération bloquée. Vérifiez la clé, le dossier de sauvegarde et les autorisations. Enregistrez dans un nouvel emplacement.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Clé de sauvegarde mise à jour. Conservez le fichier de récupération en lieu sûr.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Chiffrement incomplet. Vérifiez le gestionnaire d’identifiants du système et les fichiers de sauvegarde, puis réessayez.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Les sauvegardes des profils actuels sont chiffrées.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Sauvegardes verrouillées. Déverrouillez le gestionnaire d’identifiants du système, puis actualisez.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Non exécuté</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Non confirmé · vérifiez les réglages actuels</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Chiffrer les sauvegardes existantes des profils actuels et toutes les nouvelles avec une clé conservée par le système. Sa perte les rendra illisibles. Les réglages des clients ne changeront pas.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Lot interrompu détecté. Consultez l’historique des restaurations. Aucune modification des clients n’a été rejouée.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Vérifier le chiffrement…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Chiffrer les sauvegardes…</translation>
+    </message>
     <message>
         <source>Gateway added</source>
         <translation>Passerelle ajoutée</translation>
@@ -3475,6 +3674,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Chiffrer les sauvegardes</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Historique des restaurations</translation>
@@ -4119,6 +4322,49 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD n’a pas conservé les modes de fonction tels qu’ils ont été saisis.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Conseiller</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Paramètres du conseiller enregistrés</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Autoriser la consultation automatique</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Consulter</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Dernière réponse</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Question ponctuelle</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Seul ce texte sera envoyé. La conversation restera intacte.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>Le conseiller n’a pas fourni de réponse textuelle complète.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>La question dépasse la fenêtre de contexte du conseiller.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>Le modèle principal peut poser une question par tour avec le contexte utile. Le conseiller n’a pas d’outils. Des jetons supplémentaires sont consommés.</translation>
     </message>
 </context>
 </TS>

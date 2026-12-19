@@ -24,6 +24,9 @@ struct ModelProfile {
   QString BaseUrl = "https://api.openai.com/v1";
   QString Model;
   QString CredentialId;
+  // An opt-in tool on the main conversation, not part of the router identity.
+  QString AdvisorModel;
+  bool AutomaticAdvisor = false;
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
   QString ReasoningEffort;

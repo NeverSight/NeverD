@@ -264,6 +264,18 @@ class Scores(unittest.TestCase):
         with self.assertRaises(ValueError):
             quality.route(model, "deepseek")
 
+    def test_chat_cache_aliases_match_the_workspace(self):
+        request = dict(kind="model_request", request=dict(model="fixture", messages=[]))
+        for name, usage, expected in quality.replay.cache_receipts():
+            with self.subTest(name=name):
+                response = dict(kind="model_response", usage=usage)
+                (post,) = quality.posts(
+                    [request, response], "fixture", (1, 10, 20), "chat-completions"
+                )
+                self.assertTrue(post["receipt"])
+                self.assertEqual(post.get("cached"), expected)
+                self.assertEqual(post["cost"] is None, expected is None)
+
     def test_live_accounting_omits_unverified_costs_and_content(self):
         request = dict(kind="model_request", request=dict(model="fixture", input="PRIVATE"))
         usage = dict(

@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>別の意見を求める</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>質問の直前に戻る</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>返信またはブロックをコピー · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>前のメッセージ：%1 件 · 後のメッセージ：%2 件</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>以前の公開テキストだけをコピーし、質問を新しいチャットの未送信の下書きに戻します。元の会話とファイルは変更しません。</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>巻き戻す</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>元の位置に戻る</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>記録ごと削除</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>会話の名前を変更</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>会話をエクスポート…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>相談内容を確認して、もう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>実行中のタスクがない独立した会話でのみ巻き戻せます。</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>巻き戻し · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>実行中のリクエストを終了し、キューを空にしてからツール権限を変更してください。</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>エクスポートするメッセージがありません。</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>会話のタイトルを %1 文字以内で入力してください。</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -3336,7 +3376,166 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>アクセスを復旧</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>鍵の更新を再開</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>復旧キーを作成</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>暗号鍵を更新</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>暗号化バックアップをエクスポート</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>他の端末からインポート</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>インポート</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>インポートのプレビュー</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>鍵と移行</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>すべてのバックアップ履歴を再暗号化します。以前の復旧キーでは開けなくなります。</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>この端末の復旧キーを作成または置き換えます。</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Harness データディレクトリの外に新しい .ndkey ファイルを指定してください。バックアップとは別に安全に保管してください。両方を持つ人はバックアップを読み取れます。</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>選択した場所に client-backups フォルダーを作成します。復旧キーは別に転送してください。</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>client-backups フォルダーと対応する復旧キーを選びます。既存の履歴はスキップします。クライアント設定は変更されません。</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>新しい鍵で中断した更新を完了します。変換済みのバックアップは保持されます。</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>対応する復旧ファイルでシステム資格情報を新たに保存します。クライアント設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>アクセスを失う前に復旧キーが設定されていません。</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>保存先フォルダー</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>フォルダーを選択…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>復旧キーファイル</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>鍵ファイルを選択…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>インポートできる新しい履歴はありません。</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>インポートする版の数：%1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>スキップ：既存の履歴あり、またはプロファイルが利用不可</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>履歴を %1 件インポートしました。ゲートウェイを変更するには復元をプレビューしてください。</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>履歴を %1 件インポートして停止しました。再度プレビューして続行してください。</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>暗号化バックアップをエクスポートしました。復旧キーは別に転送してください。</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>鍵の更新が中断されました。「鍵と移行」から再開してください。</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>操作がブロックされました。鍵、バックアップフォルダーと権限を確認し、新しい場所に保存してください。</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>バックアップの鍵を更新しました。復旧ファイルを安全に保管してください。</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>暗号化は未完了です。システムの資格情報ストアとバックアップファイルを確認し、再試行してください。</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>現在のプロファイルのバックアップは暗号化されています。</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>バックアップがロックされています。システムの資格情報ストアを解除して更新してください。</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>未実行</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>未確認 · 現在の設定を確認してください</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>システムに保管する鍵で、現在のプロファイルの既存のバックアップと今後のすべてのバックアップを暗号化します。鍵を紛失すると読み取れません。クライアント設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>中断された一括処理があります。復元履歴を確認してください。クライアント設定の変更は再実行していません。</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>暗号化を検証…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>バックアップを暗号化…</translation>
+    </message>
     <message>
         <source>Gateway added</source>
         <translation>ゲートウェイを追加</translation>
@@ -3475,6 +3674,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>バックアップを暗号化</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>復元履歴</translation>
@@ -4119,6 +4322,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD は入力どおりの関数モードを保持しませんでした。</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>アドバイザー</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>アドバイザーの設定を保存しました</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>必要に応じて自動で相談</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>今回だけ相談</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>直近の回答</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>今回の質問</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>このテキストのみを送信します。会話は変更されません。</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>アドバイザーの回答が不完全です。</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>質問がアドバイザーのコンテキスト上限を超えています。</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>有効にすると、メインモデルは各ターンで 1 回、関連情報を含めて相談できます。アドバイザーはツールを使用しません。追加のトークンを消費します。</translation>
     </message>
 </context>
 </TS>

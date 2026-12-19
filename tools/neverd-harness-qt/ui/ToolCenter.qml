@@ -30,7 +30,7 @@ Dialog {
 
     modal: true
     anchors.centerIn: parent
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: overview.encryptionRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     width: Math.min(720, parent.width - 48)
     height: Math.min(560, parent.height - 48)
     padding: Theme.dialogPadding
@@ -44,6 +44,7 @@ Dialog {
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
             : dialog.page === "history" ? qsTr("Backup history") + " · " + (dialog.historyClient.title || "")
             : dialog.page === "backups" ? (overview.previewing ? qsTr("Review backup changes")
+                : overview.managingKeys ? qsTranslate("BackupKeys", "Keys and transfer")
                 : overview.history ? qsTr("Restore history") : qsTr("Backup overview"))
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
@@ -152,6 +153,9 @@ Dialog {
             break
         case "backup-failed":
             problem = qsTr("%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.").arg(title)
+            break
+        case "backup-locked":
+            problem = qsTranslate("BackupOverview", "Backups locked. Unlock the system credential store and refresh.")
             break
         case "added":
             registration = qsTr("%1: gateway registered. Restart the client to load it.").arg(title)
@@ -815,7 +819,7 @@ Dialog {
             }
             GridLayout {
                 id: batchActions
-                visible: dialog.page === "backups" && !overview.previewing && !overview.history
+                visible: dialog.page === "backups" && overview.browsing
                 Layout.fillWidth: true
                 columns: width >= restorePreview.implicitWidth + cleanup.implicitWidth + columnSpacing ? 2 : 1
                 columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
@@ -837,22 +841,31 @@ Dialog {
             ActionButton {
                 objectName: "previewUndo"
                 visible: dialog.page === "backups" && overview.history && !overview.previewing
-                enabled: overview.batch.updated > overview.batch.undone
+                enabled: overview.undoSelection.length > 0
                 text: qsTr("Preview undo…")
                 onClicked: overview.review("undo")
             }
             Item { visible: !batchActions.visible; Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
-                text: dialog.adding || dialog.probeId || dialog.historyAction || (dialog.page === "backups" && overview.previewing)
+                enabled: !overview.encryptionRequest
+                text: dialog.adding || dialog.probeId || dialog.historyAction || (dialog.page === "backups" && (overview.previewing || overview.protecting))
                     ? qsTr("Cancel") : dialog.page === "list" ? qsTr("Close") : qsTr("Back")
                 onClicked: {
                     if (dialog.historyAction) dialog.historyAction = ""
-                    else if (dialog.page === "backups" && overview.previewing) overview.cancel()
+                    else if (dialog.page === "backups" && (overview.previewing || overview.protecting)) overview.cancel()
                     else if (dialog.page === "backups" && overview.history) overview.showHistory(false)
                     else if (dialog.page === "list") dialog.close()
                     else dialog.changePage(["probe", "history", "backups"].includes(dialog.page) ? "gateway" : "list")
                 }
+            }
+            ActionButton {
+                objectName: "confirmEncryption"
+                enabled: overview.canConfirm
+                visible: dialog.page === "backups" && overview.protecting
+                primary: true
+                text: overview.confirmText
+                onClicked: overview.encrypt()
             }
             ActionButton {
                 objectName: "confirmBackupBatch"

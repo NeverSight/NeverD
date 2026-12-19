@@ -1618,11 +1618,51 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   const auto UsesIncomingFrame = [&] {
     const ValueNode &Add = Values.node(Top);
     if (Add.Kind != ValueKind::Operation || Add.Opcode != NdOp::INT_ADD ||
-        Add.Size != Registers.AddressBytes ||
-        Values.asConstant(Add.B) != Registers.AddressBytes)
+        Add.Size != Registers.AddressBytes)
       return false;
     const ValueNode &Frame = Values.node(Add.A);
-    if (Frame.Kind != ValueKind::Entry || Frame.B != Graph->Entry)
+    const auto Advance = Values.asConstant(Add.B);
+    // A pointer passed on the stack can supply a whole saved context.
+    // Require consecutive full words from that pointer, still held in
+    // distinct saved registers. This proves the restores, not the target.
+    if (Frame.Kind == ValueKind::Load && !Frame.Aux &&
+        Frame.Size == Registers.AddressBytes && Values.isStack(Frame.A) &&
+        Values.stackOffset(Frame.A) >= Registers.AddressBytes && Advance) {
+      const unsigned Word = Registers.AddressBytes;
+      const uint64_t Words = *Advance / Word;
+      if (*Advance % Word || Words < 2 ||
+          Words > std::numeric_limits<uint64_t>::digits)
+        return false;
+      uint64_t Restored = 0;
+      for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
+        const auto &S = Cells[Cell];
+        if (!Registers.CallPreserved[Cell] || Cell == Registers.StackPointer ||
+            Registers.cellBytes(Cell) != Word || S.Stamp <= lostTick(Cell) ||
+            S.Part || S.Low != NoValue || S.V == NoValue)
+          continue;
+        const ValueNode &Load = Values.node(S.V);
+        if (Load.Kind != ValueKind::Load || Load.Aux || Load.Size != Word)
+          continue;
+        if (Load.A == Add.A) {
+          Restored |= 1;
+          continue;
+        }
+        const ValueNode &At = Values.node(Load.A);
+        if (At.Kind == ValueKind::Operation && At.Opcode == NdOp::INT_ADD &&
+            At.A == Add.A && At.Size == Word)
+          if (const auto Offset = Values.asConstant(At.B);
+              Offset && *Offset < *Advance && !(*Offset % Word))
+            Restored |= uint64_t(1) << (*Offset / Word);
+      }
+      return llvm::popcount(Restored) == Words;
+    }
+    if (Advance != Registers.AddressBytes || Frame.Kind != ValueKind::Entry)
+      return false;
+    // A jump to a separate epilogue gives the cell a new block entry.
+    // It still holds the incoming frame only if no predecessor wrote it.
+    if (Frame.B != Graph->Entry &&
+        (Frame.B != Current || Frame.A >= 64 ||
+         (writtenBefore(Current) & (uint64_t(1) << Frame.A))))
       return false;
     if (Frame.A == Registers.FramePointer)
       return true;

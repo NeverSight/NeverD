@@ -120,6 +120,8 @@ public:
   bool selectProject(const QString &id);
   QString sessionMarkdown(const QString &projectId, const QString &sessionId,
                           const QString &sideChatId);
+  bool renameSession(const QString &projectId, const QString &sessionId,
+                     const QString &sideChatId, const QString &name);
   bool archiveSession(const QString &projectId, const QString &id);
   bool restoreSession(const QString &projectId, const QString &id);
   bool deleteSession(const QString &projectId, const QString &id);
@@ -161,6 +163,11 @@ public:
   void organizeMemory(bool retryFailures = true);
   bool updateModelSettings(const QVariantMap &settings, const QString &key,
                            bool clearKey, const QString &mcpPath);
+  bool configureAdvisor(const QString &server, const QString &model,
+                        bool automatic);
+  void askAdvisor(const QString &requestId, const QString &server,
+                  const QString &model, const QString &text);
+  void cancelAdvisor(const QString &requestId);
   void testConnection(const QVariantMap &settings, const QString &key,
                       bool clearKey);
   void cancelConnectionTest();
@@ -204,6 +211,7 @@ public:
   bool createSideChat();
   QVariantMap previewNextContext(bool side);
   QVariantMap previewBranch(const QString &id, bool side);
+  bool rewindSession(const QString &id, bool side, const QString &revision);
   bool branchFromMessage(const QString &id, bool side, const QString &revision);
   bool selectSideChat(const QString &id);
   bool sendSideRequest();
@@ -226,8 +234,11 @@ signals:
   void credentialChanged();
   void modelSettingsSaved();
   void gatewayTested(int requestId, const QJsonObject &result);
+  void backupEncryptionFinished(int requestId, const QJsonObject &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QJsonObject &capabilities = {});
+  void advisorResolved(const QString &requestId, const QString &answer,
+                       const QString &error);
   void modelListResolved(int requestId, const QJsonArray &models,
                          const QString &error);
   void busyChanged();
@@ -270,6 +281,9 @@ private:
     return Conversations.value(activeSession());
   }
   bool loadSession(const Project &project, const QString &id, QString &error);
+  bool createSessionWithHistory(const QString &projectId,
+                                const QJsonObject &seed,
+                                const QJsonObject &context);
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);
@@ -341,7 +355,7 @@ private:
   QVariantMap branchHistory(const QString &id, bool side,
                             QJsonArray &kept) const;
   bool createBranch(const Project &project, const QJsonObject &conversation,
-                    const QJsonObject &context);
+                    const QJsonObject &context, bool rewind = false);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});
@@ -395,9 +409,12 @@ private:
   int CredentialJobs = 0;
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
+  QPointer<ModelClient> AdvisorClient;
+  QString AdvisorId;
   QPointer<ModelClient> TestClient;
   QPointer<GatewayProbe> Probe;
-  int ProbeId = 0;
+  int ToolRequestId = 0;
+  bool EncryptingBackups = false;
   QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;

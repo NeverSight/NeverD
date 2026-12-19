@@ -6,6 +6,18 @@ import NeverD.Harness
 // header and footer, with a separate hit area inside the trailing margin.
 ScrollView {
     id: form
+    property real wheelStep: 0
+    WheelScroll {
+        id: wheel
+        // Attach to the actual Flickable: it consumes the event before
+        // a handler on the surrounding ScrollView can see a mouse detent.
+        parent: form.contentItem
+        viewport: form.contentItem
+        enabled: form.wheelStep > 0 && form.contentHeight > form.availableHeight
+        step: Math.min(form.wheelStep, form.availableHeight * 0.75)
+    }
+    onVisibleChanged: if (!visible) wheel.stop()
+    onContentHeightChanged: wheel.stop()
     horizontalPadding: Theme.dialogPadding
     contentWidth: availableWidth
     implicitHeight: contentHeight
@@ -15,6 +27,7 @@ ScrollView {
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     ScrollBar.vertical: ThemedScrollBar {
         objectName: "formScrollBar"
+        onPressedChanged: if (pressed) wheel.stop()
         parent: form
         width: Theme.spaceMedium
         height: form.availableHeight
@@ -30,6 +43,7 @@ ScrollView {
     Component.onDestruction: focus = false
 
     function scrollToStart() {
+        wheel.stop()
         contentItem.cancelFlick()
         contentItem.contentY = contentItem.originY
     }
@@ -46,6 +60,7 @@ ScrollView {
             if (y >= 0 && bottom <= form.height) return
             const view = form.contentItem
             const delta = y < 0 ? y - Theme.controlHeight : bottom - form.height + Theme.spaceSmall
+            wheel.stop()
             view.cancelFlick()
             view.contentY = view.originY + Math.max(0, Math.min(view.contentHeight - view.height,
                                                                view.contentY - view.originY + delta))

@@ -97,6 +97,10 @@ HARNESS_ACTION(QString, sessionMarkdown,
                (const QString &projectId, const QString &sessionId,
                 const QString &sideChatId),
                (projectId, sessionId, sideChatId))
+HARNESS_ACTION(bool, renameSession,
+               (const QString &projectId, const QString &sessionId,
+                const QString &sideChatId, const QString &name),
+               (projectId, sessionId, sideChatId, name))
 HARNESS_ACTION(bool, archiveSession,
                (const QString &projectId, const QString &id), (projectId, id))
 HARNESS_ACTION(bool, restoreSession,
@@ -158,6 +162,14 @@ HARNESS_ACTION(bool, updateModelSettings,
                (const QVariantMap &settings, const QString &key, bool clearKey,
                 const QString &mcpPath),
                (settings, key, clearKey, mcpPath))
+HARNESS_ACTION(bool, configureAdvisor,
+               (const QString &server, const QString &model, bool automatic),
+               (server, model, automatic))
+HARNESS_ACTION(void, askAdvisor,
+               (const QString &requestId, const QString &server,
+                const QString &model, const QString &text),
+               (requestId, server, model, text))
+HARNESS_ACTION(void, cancelAdvisor, (const QString &requestId), (requestId))
 HARNESS_ACTION(void, testConnection,
                (const QVariantMap &settings, const QString &key, bool clearKey),
                (settings, key, clearKey))
@@ -216,6 +228,9 @@ HARNESS_ACTION(bool, createSideChat, (), ())
 HARNESS_ACTION(QVariantMap, previewNextContext, (bool side), (side))
 HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
                (id, side))
+HARNESS_ACTION(bool, rewindSession,
+               (const QString &id, bool side, const QString &revision),
+               (id, side, revision))
 HARNESS_ACTION(bool, branchFromMessage,
                (const QString &id, bool side, const QString &revision),
                (id, side, revision))

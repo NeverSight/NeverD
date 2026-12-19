@@ -1191,6 +1191,10 @@ ChatComposer {
   void cycleProjectChatsWithTheSidebarHidden() {
     checkMainWindow(WindowCheck::CycleChats);
   }
+  void advisorAndRewindStayLocalUntilConfirmed() {
+    checkMainWindow(WindowCheck::AdvisorAndRewind);
+  }
+  void nameChatsAndResumeByTitle() { checkMainWindow(WindowCheck::Names); }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
   }
@@ -1221,6 +1225,8 @@ private:
     Caption,
     CycleChats,
     SwitchChats,
+    Names,
+    AdvisorAndRewind,
     Commands,
     Export,
     Find,
@@ -1545,6 +1551,25 @@ private:
       QVERIFY(save.top() >= form->height());
 
       const auto start = rect(advanced).top();
+      const auto wheel = [&](int angle, int pixels,
+                             Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        const auto point =
+            form->mapToScene(form->boundingRect().center()).toPoint();
+        QWheelEvent event(point, window->mapToGlobal(point), {0, pixels},
+                          {0, angle}, Qt::NoButton, Qt::NoModifier, phase,
+                          false);
+        QCoreApplication::sendEvent(window, &event);
+      };
+      wheel(-120, -3);
+      QTRY_VERIFY(start - rect(advanced).top() >= 96);
+      QTest::qWait(120);
+      const auto moved = rect(advanced).top();
+      wheel(120, 17, Qt::ScrollUpdate);
+      QCOMPARE(rect(advanced).top(), moved + 17);
+      wheel(0, -8, Qt::ScrollMomentum);
+      QCOMPARE(rect(advanced).top(), moved + 9);
+      wheel(120, 0);
+      QTRY_COMPARE(rect(advanced).top(), start);
       const auto grip =
           bar->mapToScene(
                  QPointF(bar->width() / 2,
@@ -1709,6 +1734,142 @@ private:
       QCOMPARE(mainBar->property("current").toInt(), 1);
       QVERIFY(sideEditor->hasActiveFocus());
       QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
+      return;
+    }
+    if (check == WindowCheck::AdvisorAndRewind) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      QSignalSpy sends(main, SIGNAL(submitRequested()));
+      const auto command = [&](QQuickItem *editor, const QString &text) {
+        editor->forceActiveFocus();
+        editor->setProperty("text", text);
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      command(side, "/advisor Review this draft");
+      QTRY_VERIFY(find("advisorText"));
+      QCOMPARE(find("advisorText")->property("text").toString(),
+               "Review this draft");
+      QVERIFY(!find("askAdvisor")->isEnabled());
+      auto *thread = side->property("transcript").value<QQuickItem *>();
+      QVERIFY(thread);
+      thread->setProperty("messages",
+                          QVariantList{QVariantMap{{"id", "reply"},
+                                                   {"role", "assistant"},
+                                                   {"status", "succeeded"},
+                                                   {"text", "Last reply."}}});
+      auto *append = find("advisorReplyAction");
+      QVERIFY(append && QMetaObject::invokeMethod(append, "click"));
+      QCOMPARE(find("advisorText")->property("text").toString(),
+               "Review this draft\n\nLast reply.");
+      find("advisorModel")->setProperty("text", "Reviewer");
+      QVERIFY(find("askAdvisor")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorText"));
+      QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      command(main, "/advisor");
+      QTRY_VERIFY(find("advisorModel"));
+      QVERIFY(!find("askAdvisor")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorModel"));
+      main->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_Escape);
+      QVERIFY(!find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("confirmBranch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("confirmBranch"));
+      QCOMPARE(workspace.messages().size(), 2);
+      const auto project = workspace.activeId();
+      const auto oldId = workspace.activeProject()["sessionId"].toString();
+      command(main, "/rewind only");
+      QTRY_VERIFY(find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("confirmBranch"));
+      QVERIFY(QMetaObject::invokeMethod(find("confirmBranch"), "click"));
+      QTRY_VERIFY(workspace.activeProject()["sessionId"].toString() != oldId);
+      QTRY_COMPARE(main->property("text").toString(), "Only in main");
+      QCOMPARE(workspace.messages().size(), 1);
+      QCOMPARE(sends.count(), 0);
+      QVERIFY(workspace.selectSession(project, oldId));
+      QTRY_COMPARE(workspace.messages().size(), 2);
+      return;
+    }
+    if (check == WindowCheck::Names) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      QSignalSpy mainSends(main, SIGNAL(submitRequested()));
+      QSignalSpy sideSends(side, SIGNAL(submitRequested()));
+      const auto command = [&](QQuickItem *editor, const QString &text) {
+        editor->forceActiveFocus();
+        editor->setProperty("text", text);
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      command(main, "/rename Reading @");
+      QTRY_VERIFY(find("chatNameField"));
+      auto *name = find("chatNameField");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("text").toString(), "Reading @");
+      name->setProperty("text", "   ");
+      QVERIFY(!find("saveChatName")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+               "Before the fork");
+      QTRY_VERIFY(main->hasActiveFocus());
+      command(main, "/rename");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("selectedText").toString(), "Before the fork");
+      name->setProperty("text", "Reading <notes>");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.activeProject()["sessionTitle"].toString(),
+                   "Reading <notes>");
+      main->setProperty("text", "Keep this draft");
+      command(side, "/rename Glossary");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.sideChat()->title(), "Glossary");
+      QTRY_VERIFY(side->hasActiveFocus());
+      QCOMPARE(workspace.draft(), "Keep this draft");
+      QVERIFY(workspace.createProject("Journal", directory.filePath("book")));
+      const auto journal = workspace.activeId();
+      QTRY_COMPARE(window->property("lastProject").toString(), journal);
+      command(main, "/resume reaD Notes");
+      QTRY_VERIFY(find("chatSwitchQuery"));
+      auto *filter = find("chatSwitchQuery");
+      auto *rows = find("chatSwitchRows");
+      QVERIFY(rows && filter->hasActiveFocus());
+      QCOMPARE(filter->property("text").toString(), "reaD Notes");
+      QCOMPARE(rows->property("count").toInt(), 1);
+      QTRY_VERIFY(rows->property("currentItem").value<QQuickItem *>());
+      auto *row = rows->property("currentItem").value<QQuickItem *>();
+      QTRY_VERIFY(row->property("implicitContentHeight").toReal() > 0);
+      QVERIFY(row->property("availableHeight").toReal() >=
+              row->property("implicitContentHeight").toReal());
+      QTest::keyClick(window, Qt::Key_F2);
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("selectedText").toString(), "Reading <notes>");
+      name->setProperty("text", "Reading list");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!name->isVisible());
+      QCOMPARE(workspace.activeId(), journal);
+      command(main, "/resume LIST notes");
+      QTRY_VERIFY(filter->hasActiveFocus());
+      QCOMPARE(rows->property("count").toInt(), 1);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.activeProject()["sessionTitle"].toString(),
+                   "Reading list");
+      QTRY_COMPARE(main->property("text").toString(), "Keep this draft");
+      QCOMPARE(mainSends.count(), 0);
+      QCOMPARE(sideSends.count(), 0);
       return;
     }
     if (check == WindowCheck::SwitchChats) {
@@ -3466,6 +3627,69 @@ Rectangle {
     QVERIFY(!input->findChild<QQuickItem *>("composerCaret")->isVisible());
   }
 
+  void backupKeysBindConfirmationToPreview() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/BackupKeys.qml");
+    QVERIFY(!path.isEmpty());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(400, 360);
+    std::unique_ptr<QObject> form(component.createWithInitialProperties(
+        {{"backend", QVariantMap{}},
+         {"report", QVariantMap{{"recovery", true}}}}));
+    QVERIFY2(form, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(form.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    item->setSize(window.size());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *picker = item->findChild<QQuickItem *>("backupKeyAction");
+    auto *key = item->findChild<QQuickItem *>("backupKeyPath");
+    auto *folder = item->findChild<QQuickItem *>("backupFolderPath");
+    QVERIFY(picker && key && folder);
+    QQmlExpression request(QQmlEngine::contextForObject(item), item,
+                           "request().join('|')");
+    QVERIFY(!item->property("ready").toBool());
+    key->setProperty("text", "new.ndkey");
+    QCOMPARE(request.evaluate().toString(), "create-backup-key|new.ndkey");
+    picker->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Down);
+    QVERIFY(!item->property("ready").toBool());
+    key->setProperty("text", "next.ndkey");
+    QCOMPARE(request.evaluate().toString(), "rotate-backups|next.ndkey");
+    QTest::keyClick(&window, Qt::Key_Down);
+    folder->setProperty("text", "parent");
+    QCOMPARE(request.evaluate().toString(), "export-backups|parent");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QVERIFY(folder->isVisible() && key->isVisible());
+    key->setProperty("text", "source.ndkey");
+    QVERIFY(!item->property("ready").toBool());
+    folder->setProperty("text", "client-backups");
+    QCOMPARE(request.evaluate().toString(),
+             "preview-import|client-backups|source.ndkey");
+    item->setProperty("preview",
+                      QVariantMap{{"revision", "token"}, {"available", 0}});
+    QVERIFY(!item->property("ready").toBool());
+    item->setProperty("preview",
+                      QVariantMap{{"revision", "token"}, {"available", 1}});
+    QVERIFY(item->property("ready").toBool());
+    QCOMPARE(request.evaluate().toString(),
+             "import-backups|client-backups|source.ndkey|token");
+    key->setProperty("text", "other.ndkey");
+    QCOMPARE(request.evaluate().toString(),
+             "preview-import|client-backups|other.ndkey");
+    item->setProperty("report", QVariantMap{{"rotating", true}});
+    QVERIFY(QMetaObject::invokeMethod(item, "start"));
+    QVERIFY(item->property("ready").toBool());
+    QCOMPARE(request.evaluate().toString(), "resume-rotation");
+  }
+
   void toolCenterRegistersExternalClients() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -3706,6 +3930,46 @@ ApplicationWindow {
     file.close();
     click("backupOverview");
     QCOMPARE(dialog->property("page").toString(), "backups");
+    click("encryptBackups");
+    QVERIFY(visibleItem(window->contentItem(), "confirmEncryption"));
+    QVERIFY(!visibleItem(window->contentItem(), "previewRestore"));
+    click("toolCenterBack");
+    QVERIFY(visibleItem(window->contentItem(), "encryptBackups"));
+    QVERIFY(!workspace.manageTools({"backup-overview"})
+                 .value("encrypted")
+                 .toBool());
+    // Break the policy between review and confirmation. The async result
+    // must reach the dialog without ever asking for a real credential.
+    click("encryptBackups");
+    QFile marker(QDir(home).filePath("client-backups/protection"));
+    QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    QCOMPARE(marker.write("broken"), 6);
+    marker.close();
+    click("confirmEncryption");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
+    click("refreshBackupOverview");
+    auto *protection = visibleItem(window->contentItem(), "encryptBackups");
+    QVERIFY(protection && !protection->isEnabled());
+    click("manageBackupKeys");
+    auto *confirmKey = visibleItem(window->contentItem(), "confirmEncryption");
+    QVERIFY(confirmKey && !confirmKey->isEnabled());
+    click("toolCenterBack");
+    // A missing recovery file fails before any system credential operation.
+    QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    marker.write(R"({"version":3,"wrapped":"invalid"})");
+    marker.close();
+    click("refreshBackupOverview");
+    click("manageBackupKeys");
+    auto *keyPath = visibleItem(window->contentItem(), "backupKeyPath");
+    QVERIFY(keyPath && !confirmKey->isEnabled());
+    keyPath->setProperty("text", directory.filePath("missing.ndkey"));
+    QVERIFY(confirmKey->isEnabled());
+    click("confirmEncryption");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
+    QVERIFY(!QFileInfo::exists(directory.filePath("missing.ndkey")));
+    QVERIFY(marker.remove());
+    click("refreshBackupOverview");
+    QVERIFY(protection->isEnabled());
     const auto history = [&](const QString &client, const QString &path) {
       return workspace.manageTools({"history", client, path});
     };
@@ -3762,21 +4026,36 @@ ApplicationWindow {
     QVERIFY(!previewRestore->isEnabled());
     // A later, independent batch must not turn Undo into "restore latest".
     const auto openPath = directory.filePath("opencode/opencode.json");
-    const auto version = history("opencode", openPath)
-                             .value("versions")
-                             .toList()
-                             .first()
-                             .toMap()
-                             .value("id")
-                             .toString();
+    const auto ompPath = directory.filePath("mcp.json");
+    const auto latest = [&](const QString &client, const QString &path) {
+      return history(client, path)
+          .value("versions")
+          .toList()
+          .value(0)
+          .toMap()
+          .value("id")
+          .toString();
+    };
     const auto plan = workspace.manageTools(
-        {"preview-backups", "restore", "opencode", openPath, version});
+        {"preview-backups", "restore", "opencode", openPath,
+         latest("opencode", openPath), "omp", ompPath, latest("omp", ompPath)});
     const auto another =
         workspace.manageTools(QStringList{"apply-backups", "restore",
                                           plan.value("revision").toString()} +
                               plan.value("decisions").toStringList());
-    QCOMPARE(another.value("updated").toInt(), 1);
+    QCOMPARE(another.value("updated").toInt(), 2);
     click("refreshBackupOverview");
+    click("restoreHistory");
+    click("selectAllUndo");
+    click("undoClient-omp");
+    click("previewUndo");
+    QVERIFY(visibleItem(window->contentItem(), "batchDiff-omp"));
+    QVERIFY(!visibleItem(window->contentItem(), "batchDiff-opencode"));
+    click("toolCenterBack");
+    click("previewUndo");
+    click("confirmBackupBatch");
+    QCOMPARE(status("omp"), "missing");
+    QCOMPARE(status("opencode"), "connected");
     click("restoreHistory");
     auto *batches = visibleItem(window->contentItem(), "restoreBatchPicker");
     QVERIFY(batches);
@@ -3784,6 +4063,14 @@ ApplicationWindow {
     batches->forceActiveFocus();
     QTest::keyClick(window, Qt::Key_Down);
     QCOMPARE(batches->property("currentIndex").toInt(), 1);
+    auto *excluded = visibleItem(window->contentItem(), "undoClient-codex");
+    QVERIFY(excluded && !excluded->isEnabled());
+    auto *previewUndo = visibleItem(window->contentItem(), "previewUndo");
+    QVERIFY(previewUndo && previewUndo->isEnabled());
+    click("undoClient-claude-code");
+    QVERIFY(!previewUndo->isEnabled());
+    click("undoClient-claude-code");
+    QVERIFY(previewUndo->isEnabled());
     click("previewUndo");
     QVERIFY(!visibleItem(window->contentItem(), "restoreStatus-codex"));
     auto *removal = visibleItem(window->contentItem(), "batchDiff-claude-code");
@@ -4114,7 +4401,7 @@ ApplicationWindow {
     scroll(-120, -3);
     QTRY_VERIFY(offset() >= 3 * row && !list->property("scrolling").toBool());
     const qreal notch = offset();
-    QVERIFY(notch >= 3 * row && notch < list->height());
+    QVERIFY(notch >= 5 * row && notch < list->height());
     for (int i = 0; i < 4; ++i)
       scroll(-30, 0);
     QTRY_VERIFY(qAbs(offset() - 2 * notch) < 1);

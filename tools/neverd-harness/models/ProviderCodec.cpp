@@ -564,14 +564,21 @@ bool ProviderCodec::event(const QByteArray &data,
       return true;
     const auto choice = choices[0].toObject();
     const auto d = choice["delta"].toObject();
-    if (choice["finish_reason"].isString())
-      StopReason = choice["finish_reason"].toString();
+    const auto stop = choice["finish_reason"].toString();
     const auto calls = d["tool_calls"].toArray();
-    if (choices.size() != 1 || !textChatMessage(d) ||
-        choice.contains("error") || choice.contains("refusal"))
-      NonTextOutput = true;
+    const bool nonText = choices.size() != 1 || !textChatMessage(d) ||
+                         choice.contains("error") || choice.contains("refusal");
     const auto text = d["content"].toString();
     const auto reasoning = d["reasoning_content"].toString();
+    // A final choice can carry its last delta. After it, only metadata,
+    // usage and an identical finish reason may precede [DONE].
+    if (!StopReason.isEmpty() &&
+        ((!stop.isEmpty() && stop != StopReason) || !text.isEmpty() ||
+         !reasoning.isEmpty() || nonText))
+      return inconsistentStream("data after finish_reason");
+    if (!stop.isEmpty())
+      StopReason = stop;
+    NonTextOutput |= nonText;
     const auto bytes = text.toUtf8().size() + reasoning.toUtf8().size();
     // Charge the complete call records (including IDs and indices) but not
     // the repeated outer envelope. Check before retaining or emitting text.
@@ -610,6 +617,10 @@ bool ProviderCodec::event(const QByteArray &data,
     }
   } else {
     const int index = obj["index"].toInt(-1);
+    if (!StopReason.isEmpty() &&
+        (type == "message_start" || type == "content_block_start" ||
+         type == "content_block_delta"))
+      return inconsistentStream("data after stop_reason");
     if (type == "message_start") {
       const auto message = obj["message"].toObject();
       StreamModel = message["model"].toString();
@@ -651,7 +662,13 @@ bool ProviderCodec::event(const QByteArray &data,
         block["signature"] =
             block["signature"].toString() + d["signature"].toString();
     } else if (type == "message_delta") {
-      StopReason = obj["delta"].toObject()["stop_reason"].toString();
+      // A usage-only tail is not a new decision about the reply.
+      const auto stop = obj["delta"].toObject()["stop_reason"].toString();
+      if (!stop.isEmpty()) {
+        if (!StopReason.isEmpty() && stop != StopReason)
+          return inconsistentStream("conflicting stop_reason");
+        StopReason = stop;
+      }
       const auto usage = obj["usage"].toObject();
       for (auto it = usage.begin(); it != usage.end(); ++it)
         Usage[it.key()] = it.value();

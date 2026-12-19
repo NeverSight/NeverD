@@ -8,6 +8,7 @@
 /// Side conversations branch from a single project conversation and have their
 /// own runtime/history.
 //===----------------------------------------------------------------------===//
+#include "ConversationTitle.h"
 #include "HarnessController.h"
 
 #include <QCryptographicHash>
@@ -173,6 +174,7 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
       return {};
   }
   QString through;
+  bool canRewind = false;
   qsizetype end = 0;
   for (const auto &entry : source) {
     const auto m = entry.toObject();
@@ -205,8 +207,11 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
                             {"status", m["status"]},
                             {"createdAt", m["createdAt"]},
                             {"objectId", ""}});
-    if (selected)
+    if (selected) {
       through = m["id"].toString();
+      canRewind = user && !id.isEmpty() && !m["inherited"].toBool() &&
+                  m["goalId"].toString().isEmpty();
+    }
   }
   if (through.isEmpty())
     return {};
@@ -218,6 +223,7 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
            QString::fromLatin1(
                QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
                    .toHex())},
+          {"canRewind", canRewind},
           {"through", through},
           {"kept", kept.size()},
           {"summarized", 0},
@@ -230,6 +236,40 @@ QVariantMap HarnessController::previewBranch(const QString &id, bool side) {
   QJsonArray kept;
   return branchHistory(id, side, kept);
 }
+bool HarnessController::rewindSession(const QString &id, bool side,
+                                      const QString &revision) {
+  QJsonArray kept;
+  const auto preview = branchHistory(id, side, kept);
+  if (!preview.value("canRewind").toBool() ||
+      preview.value("revision").toString() != revision) {
+    emit operationError(
+        tr("The conversation changed. Preview the branch again."));
+    return false;
+  }
+  if (sessionBusy(activeSession()) ||
+      (!side && !WorkbenchAttachment.isEmpty())) {
+    emit operationError(
+        tr("Rewind requires an idle, standalone conversation."));
+    return false;
+  }
+  // Build from the public prefix, not the live router checkpoint: the
+  // latter may already summarize turns *after* this question.
+  const auto question = kept.takeAt(kept.size() - 1).toObject();
+  const QJsonObject seed{
+      {"messages", kept},
+      {"draft", question["text"]},
+      {"customTitle",
+       tr("Rewind · %1")
+           .arg(conversationTitle({{"messages", QJsonArray{question}}}))}};
+  const auto context = HarnessLoop::publicHistory(Profile, kept);
+  if (!side)
+    return createSessionWithHistory(ActiveId, seed, context);
+  if (!createBranch(*findProject(ActiveId), seed, context, true))
+    return false;
+  emit sideChatOpened();
+  return true;
+}
+
 bool HarnessController::branchFromMessage(const QString &id, bool side,
                                           const QString &revision) {
   QJsonArray kept;
@@ -323,11 +363,12 @@ bool HarnessController::createSideChat() {
 }
 bool HarnessController::createBranch(const Project &project,
                                      const QJsonObject &conversation,
-                                     const QJsonObject &context) {
+                                     const QJsonObject &context, bool rewind) {
   const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
   auto chat = std::make_unique<SideChat>(project, id);
   QString error;
-  if (!chat->load(error) || !chat->inherit(conversation, context, error)) {
+  if (!chat->load(error) ||
+      !chat->inherit(conversation, context, error, rewind)) {
     emit operationError(error);
     return false;
   }

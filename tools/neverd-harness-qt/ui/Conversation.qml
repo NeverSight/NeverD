@@ -20,6 +20,8 @@ Surface {
     signal filesRequested()
     signal modelSettingsRequested()
     signal effortRequested()
+    signal renameRequested(string suggestion)
+    signal resumeRequested(string query)
     signal goalRequested(string objective)
     signal settingsRequested()
     signal panelRequested(string kind)
@@ -273,6 +275,9 @@ Surface {
                             {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
                              run: () => conversation.panelRequested("chat")},
                             {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
+                            composer.renameCommand, composer.rewindCommand, composer.advisorCommand,
+                            {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
+                             acceptsText: true, run: query => conversation.resumeRequested(query)},
                             composer.exportCommand, composer.compactCommand, composer.copyCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
@@ -304,12 +309,13 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && !editingCommandArgument && !insertingPrompt && text.endsWith("@")) {
+                            if (activeFocus && text.endsWith("@") && !insertingPrompt && !editingCommandArgument()) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }
                         }
                         Component.onCompleted: restoreDraft(conversation.backend.draft)
+                        onRenameRequested: suggestion => conversation.renameRequested(suggestion)
                         onExportRequested: fileName => conversation.backend.exportCurrentSession(fileName, false)
                         contextUsage: conversation.backend.contextUsage
                         chatRunning: conversation.backend.running

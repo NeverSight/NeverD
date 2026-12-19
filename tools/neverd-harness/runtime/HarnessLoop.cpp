@@ -627,6 +627,26 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       }
       return;
     }
+    // The original answer is not a retry candidate once a draft exists.
+    // Only resend the current tool-free request before any output. Share
+    // the transient budget with the first POST and every other segment.
+    if (chatReply &&
+        (shortAnswer || RecoveringOverflow || !ContinuationPrefix.isEmpty()) &&
+        turn.Transient && StreamedText.isEmpty() && turn.Text.isEmpty() &&
+        turn.Output.isEmpty() && turn.Calls.isEmpty() && turn.Usage.isEmpty() &&
+        !turn.UsageIncomplete) {
+      if (!Budget->LimitReached && TransientRetries < transientRetryLimit()) {
+        AllowTextContinuation = shortAnswer;
+        scheduleRetry(turn);
+      } else if (ContinuationPrefix.isEmpty()) {
+        RecoveringOverflow = false;
+        StopReason = "no_answer";
+        rejectInput(turn.Error);
+      } else {
+        complete({}, turn.Error, false, ContinuationPrefix);
+      }
+      return;
+    }
     if ((shortAnswer || !ContinuationPrefix.isEmpty()) &&
         !acceptContinuation(turn))
       return;
@@ -648,9 +668,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     }
     if (RecoveringOverflow &&
         (!turn.Error.isEmpty() || !turn.TextOnly || !turn.Calls.isEmpty())) {
-      if (turn.OutputLimited && turn.TextOnly)
-        finishOutputLimit(turn.Text, true);
-      else
+      if (turn.OutputLimited && turn.TextOnly) {
+        if (!chatReply || !continueText(turn))
+          finishOutputLimit(turn.Text, true);
+      } else
         complete({},
                  turn.Error.isEmpty()
                      ? tr("The model did not return a text reply.")
@@ -896,7 +917,6 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                                           const QString &instructions,
                                           qint64 &estimate) {
   RequestedOverlap = 0;
-  JoinMarker.clear();
   QJsonArray input{ProviderCodec::message("user", Prompt)};
   if (RetryingEmpty) {
     input.append(ProviderCodec::message(
@@ -937,13 +957,34 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         QRegularExpression::CaseInsensitiveOption);
     const bool fenced = draft.contains(u"```") || draft.contains(u"~~~");
     const bool multiline = end.contains(u'\n') || end.contains(u'\r');
+    const bool repeated =
+        Profile.deepSeekFamily() && repeats.match(Prompt).hasMatch();
     if (Profile.deepSeekFamily() &&
-        (fenced || repeats.match(Prompt).hasMatch() ||
+        (fenced || repeated ||
          ((multiline || !shortLine) && QStringView(Prompt).contains(draft)) ||
          (multiline && draft.back().isLetterOrNumber() &&
           !draft.contains(u"\n#")))) {
-      JoinMarker =
-          "[join-" + QUuid::createUuid().toString(QUuid::Id128).left(8) + "]";
+      // A repeated line can itself be cut in the middle. Locate the cursor
+      // without treating a repeated prefix as proof of an accidental echo.
+      if (repeated && !fenced) {
+        auto line = end.sliced(end.lastIndexOf(u'\n') + 1);
+        if (!line.isEmpty() && line.front().isLowSurrogate())
+          line = line.sliced(1);
+        const auto tail = QJsonDocument(QJsonArray{line.toString()})
+                              .toJson(QJsonDocument::Compact);
+        resume +=
+            QStringLiteral(
+                "Count the entire draft toward the requested total. You are on "
+                "line %1. Its current ending (JSON data) is %2. Do not restart "
+                "this line or add extra copies. Put any required separator "
+                "AFTER the marker. ")
+                .arg(draft.count(u'\n') + 1)
+                .arg(QString::fromUtf8(tail));
+      }
+      // A transport retry is still the same join.
+      if (JoinMarker.isEmpty())
+        JoinMarker =
+            "[join-" + QUuid::createUuid().toString(QUuid::Id128).left(8) + "]";
       input.append(ProviderCodec::message(
           "user", resume +
                       "Start with the exact boundary marker below once, then "
@@ -1066,6 +1107,10 @@ bool HarnessLoop::continueText(const ModelTurn &turn) {
     return false;
   ContinuationPrefix += suffix;
   StreamedText.clear();
+  // Once public text advances, continue that draft, not the operation
+  // which produced it (blank recovery or the smaller post-overflow input).
+  RecoveringOverflow = RetryingEmpty = RequestedShorterReply = false;
+  JoinMarker.clear();
   ++TextFollowups;
   if (audit(
           {{"kind", "output_limit_continue_text"}, {"attempt", TextFollowups}}))
@@ -1084,7 +1129,7 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
   }
-  if (turn.OutputLimited && turn.TextOnly && !RetryingEmpty) {
+  if (turn.OutputLimited && turn.TextOnly) {
     if (continueText(turn))
       return false;
     if (ContinuationPrefix.isEmpty() && StreamedText.trimmed().isEmpty() &&
@@ -2223,8 +2268,10 @@ bool HarnessLoop::reserveRequest(ModelProfile &requestProfile,
   RequestEstimate = ContextUsage::estimate(request);
   RequestReservation = Budget->reserve(requestProfile, RequestEstimate);
   if (!RequestReservation) {
-    complete({}, tr("The remaining goal token budget cannot cover the "
-                    "next request."));
+    complete({},
+             tr("The remaining goal token budget cannot cover the "
+                "next request."),
+             false, ContinuationPrefix);
     return false;
   }
   return true;
@@ -2307,9 +2354,9 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     return;
   ContextUsage measured;
   measured.observe(Profile.Protocol, turn.Usage, {});
-  if (AllowTextContinuation && !RequestedShorterReply && !Usage.Compacting &&
-      (turn.OutputLimited || turn.EmptyReply) && !turn.UsageIncomplete &&
-      measured.Measured && measured.Input > 0 &&
+  if ((AllowTextContinuation || RecoveringOverflow) && !RequestedShorterReply &&
+      !Usage.Compacting && (turn.OutputLimited || turn.EmptyReply) &&
+      !turn.UsageIncomplete && measured.Measured && measured.Input > 0 &&
       measured.Input <= Profile.ContextTokens - Profile.OutputTokens)
     FullChatInput = measured.Input;
   auto &totals = Budget->Turn;
@@ -2456,9 +2503,13 @@ void HarnessLoop::next() {
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     qint64 estimate = 0;
+    // A post-overflow receipt covers the smaller history, not the input
+    // that was rejected before compaction.
+    if (RecoveringOverflow)
+      History = history(Checkpoint, PastGroups, Current);
     const auto input =
         RecoveringOverflow
-            ? history(Checkpoint, PastGroups, Current)
+            ? History
             : continuationInput(requestProfile, instructions, estimate);
     if (input.isEmpty()) {
       if (ContinuationPrefix.isEmpty())

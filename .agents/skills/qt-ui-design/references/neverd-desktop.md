@@ -2031,6 +2031,21 @@ the workbench.
   messages. Show the project even when two titles match. Activate by the
   project/session pair, never by title or a live sidebar index. Check
   the empty original session ID, a progress update, Escape and both drafts.
+  Let /resume prefilter this list. Keep title and project on separate lines;
+  hide the date before crowding them. F2 and the pencil edit the same
+  snapshotted conversation without activating it. No automatic title may
+  overwrite a manual name, even if its request finishes later.
+- Rewind by saved question ID, not by matching text. Keep repeated questions
+  distinct. Preview the cut and revalidate on confirmation. Start a peer
+  chat with only earlier public messages and the unsent question; neither
+  send nor restore files. Test stale previews, the first turn, side chats
+  and restart. Keep quick recall, jump, branch and rewind separate.
+- In /advisor, separate saving the advisor ID and automatic consent from
+  asking once. Never send on open or save. Let the user see and edit the
+  manual text, interrupt the request and copy the answer. Show the actual
+  automatic question and result in execution details, not a second chat
+  bubble. Check disabled, chat-only, duplicate calls, cancellation and
+  switching servers. Keep controls compact in each theme and in RTL.
 - Check the smallest window with a saved wide project list and the largest
   interface font. Search must stay on the conversation side of the grip.
   Keep the rate, context meter and send controls together. If the input tools
@@ -2105,7 +2120,10 @@ the workbench.
   not before the model reset.
 - In model, conversation, command and history results, share the wheel
   input rule with the transcript, not its prose distance. Move several
-  rows per detent with overlap. Accumulate fractional steps toward the
+  rows per detent with overlap. Aim for five rows in the seven-row model
+  picker; give the long model form four control heights capped at three
+  quarters of its viewport. Stop animation on thumb drag, focus reveal
+  or content resize. Accumulate fractional steps toward the
   pending destination, reverse from the visible position and clamp to
   the list. Follow trackpad pixels and momentum directly, with no second
   easing pass. Cancel wheel travel on filtering, key navigation, thumb

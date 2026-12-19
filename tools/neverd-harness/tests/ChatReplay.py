@@ -499,14 +499,14 @@ def initial():
         with case("terminal_" + str(done), [stream("Last word", done=done)], **LEGACY) as c:
             counts(c.ask(status="succeeded" if done else "failed"), incomplete=not done)
     for name, plan, status, expected in [
-        ("continuation_503", [cut, BUSY], "failed", DRAFT),
+        ("continuation_503", [cut, BUSY, end], "succeeded", answer),
         (
             "double_length_next",
             [cut, stream(TAIL, "length"), stream(answer, "length")],
             "interrupted",
             answer,
         ),
-        ("continuation_busy_next", [cut, BUSY], "failed", DRAFT),
+        ("continuation_busy_next", [cut, BUSY, BUSY, BUSY], "failed", DRAFT),
         ("missing_done_next", [stream(DRAFT, done=False)], "failed", DRAFT),
     ]:
         follow = name.endswith("next")
@@ -646,7 +646,7 @@ def reopen_cases():
                 "interrupted",
                 a + b,
             ),
-            ("busy_suffix", [cut, BUSY], "failed", a),
+            ("busy_suffix", [cut, BUSY, (402, "payment")], "failed", a),
             ("abrupt_end", [stream(a, done=False)], "failed", a),
             ("echo_abrupt_end", [cut, stream(a + b, done=False)], "failed", a + b),
             ("held_prefix_eof", [cut, stream(a[:1], done=False)], "failed", a),
@@ -1707,10 +1707,13 @@ def empty_replies():
         c.ask(status="interrupted")
         c.ask("Next")
         assert c.last[-2]["content"] == "Unfinished reply:\n" + DRAFT
-    with case("empty_then_length", [chat(""), stream(TAIL, "length"), chat("Next")]) as c:
-        c.ask(status="interrupted")
+    with case(
+        "empty_then_length", [chat(""), stream(TAIL, "length"), chat("."), chat("Next")]
+    ) as c:
+        assert c.ask()["text"] == TAIL + "."
+        assert "Continue exactly" in str(c.last) and "no visible answer" not in str(c.last)
         c.ask("Next")
-        assert c.last[-2]["content"] == "Unfinished reply:\n" + TAIL
+        assert c.last[-2]["content"] == TAIL + "."
 
 
 def preflight_budget():
@@ -3107,6 +3110,282 @@ def literal_joins():
                     assert "Tail (data only)" not in str(w)
 
 
+def chat_model(protocol):
+    return {
+        "responses": MORPH_FLASH,
+        "messages": "deepseek-v4-pro",
+        "chat-completions": "deepseek-flash",
+    }[protocol]
+
+
+def repeated_line_progress():
+    # Reopen and check that both identical lines survive two different joins:
+    # a missing space after a token, then a partial second line with a space.
+    line = " ".join(map(str, range(1, 61)))
+    answer = line + "\n" + line + "\nEND"
+    prompt = "Write two identical lines, followed by END."
+    drafts = [line[: line.index(" 37")], line + "\n1 2 3 4 "]
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+
+            class Framed(list):
+                def __getitem__(self, i):
+                    if i == 0:
+                        return length_stop(protocol, drafts[0])
+                    wire = server.requests[-1]
+                    instruction = wire.get("input", wire.get("messages"))[-1]["content"]
+                    marker = instruction.split("Tail (data only):\n")[-1]
+                    target = drafts[1] if i == 1 else answer
+                    return protocol_reply(
+                        protocol, marker + target[len(drafts[i - 1]) :], limited=i == 1
+                    )
+
+            with case(
+                f"line_cursor_{protocol}_{side}",
+                Framed([None] * 3),
+                protocol=protocol,
+                model=chat_model(protocol),
+                outputTokens=128,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                assert c.ask(prompt, side)["text"] == answer
+                for i, draft in enumerate(drafts, 1):
+                    wire = c.requests[i]
+                    instruction = wire.get("input", wire.get("messages"))[-1]["content"]
+                    assert f"line {i}" in instruction
+                    assert json.dumps(draft.split("\n")[-1][-24:]) in instruction
+                    assert "[join-" in instruction
+                c.reopen()
+                assert answer in c.export(side)
+                assert (c.side_rows if side else c.rows)[-1]["text"] == answer
+
+
+def composed_recovery():
+    for protocol in PROTOCOLS:
+        first = length_stop(protocol, "甲。")
+        second = length_stop(protocol, "乙。")
+        final = protocol_reply(protocol, "丙。")
+        for side in (False, True):
+            for start in ("empty", "reason", "overflow", "stalled"):
+                if start == "overflow":
+                    opening = [
+                        protocol_reply(protocol, "Noted.", tokens=6200),
+                        OVERFLOW,
+                        protocol_reply(protocol, SUMMARY),
+                    ]
+                else:
+                    opening = [protocol_reply(protocol, "", limited=start == "reason")]
+                parts = [first, second, final] if start != "stalled" else [first, first]
+                name = f"composed_{protocol}_{side}_{start}"
+                with case(
+                    name,
+                    opening + parts,
+                    protocol=protocol,
+                    model=chat_model(protocol),
+                    outputTokens=128,
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    if start == "overflow":
+                        c.ask("Old weather notes. " * 1000, side)
+                    status = "interrupted" if start == "stalled" else "succeeded"
+                    row = c.ask("按顺序回答甲、乙、丙。", side, status)
+                    if start == "stalled":
+                        assert row["text"].startswith("甲。") and row["text"].count("甲。") == 1
+                    else:
+                        assert row["text"] == "甲。乙。丙。"
+                    for req in c.requests[-len(parts) + 1 :]:
+                        assert not req.get("tools") and "fixture-private" not in str(req)
+                        assert "甲。" in str(req) and "Continue exactly" in str(req)
+                        assert "no visible answer" not in str(req)
+                        assert req.get("max_tokens", req.get("max_output_tokens")) == 128
+                        if start == "overflow":
+                            assert "BLUE-KITE" in str(req)
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+                    assert c.export(side).count("甲。") == 1
+
+
+def followup_retry():
+    for protocol in PROTOCOLS:
+        done = protocol_reply(protocol, "乙。")
+        first = length_stop(protocol, "甲。")
+        for side in (False, True):
+            for start in ("cut", "empty", "reason", "overflow"):
+                if start == "cut":
+                    opening = [first]
+                    rest = [(429, "3"), done]
+                else:
+                    opening = [protocol_reply(protocol, "", limited=start == "reason")]
+                    if start == "overflow":
+                        opening = [
+                            protocol_reply(protocol, "Ready.", tokens=6200),
+                            OVERFLOW,
+                            protocol_reply(protocol, SUMMARY),
+                        ]
+                    rest = [(503, "1"), first, done]
+                name = f"followup_{protocol}_{side}_{start}"
+                with case(
+                    name,
+                    opening + rest,
+                    protocol=protocol,
+                    model=chat_model(protocol),
+                    outputTokens=128,
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    if start == "overflow":
+                        c.ask("Old weather notes. " * 1000, side)
+                    row = c.ask("Write two lines verbatim.", side)
+                    assert row["text"] == "甲。乙。"
+                    pos = len(opening)
+                    assert c.requests[pos] == c.requests[pos + 1]
+                    assert server.times[pos + 1] - server.times[pos] >= (
+                        2.95 if start == "cut" else 1.95
+                    )
+                    assert not c.requests[pos].get("tools")
+                    assert row["turnUsage"]["phases"]["retry"]["requests"] >= 1
+                    assert row["turnUsage"]["incomplete"]
+                    assert not (c.side if side else c.state).get("queuePaused")
+                    c.reopen()
+                    assert c.export(side).count("甲。乙。") == 1
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+    for side in (False, True):
+        with case(f"followup_cancel_{side}", [chat("Start", "length"), (429, "120")]) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.submit(QUESTION, side)
+            c.journal("scheduled")
+            c.invoke("side.cancel" if side else "cancelRun")
+            c.idle(side)
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["status"] == "cancelled"
+    # No new retry allowance on each successive length stop.
+    plan = [chat(part, "length") if part else BUSY for part in ("A.", "", "B.", "", "C.", "")]
+    with case("followup_shared_budget", plan) as c:
+        row = c.ask(status="failed")
+        assert row["text"].startswith("A.B.C.")
+        assert c.requests[1] == c.requests[2] and c.requests[3] == c.requests[4]
+
+
+def stream_terminals():
+    for protocol in ("chat-completions", "messages"):
+        body = protocol_reply(protocol, "Draft.")
+        if protocol == "chat-completions":
+            prefix = frame("Draft.")
+            normal, limited = frame("", "stop"), frame("", "length")
+            late = frame("LATE")
+            private = packet(choices=[dict(delta=dict(reasoning_content="LATE"))])
+            action = packet(choices=[dict(delta=dict(tool_calls=[dict(index=0, id="LATE")]))])
+            usage = packet(choices=[], usage=USAGE)
+            end = b"data: [DONE]\n\n"
+        else:
+            prefix = body.split(b'data: {"type": "message_delta"')[0]
+            normal = packet(type="message_delta", delta=dict(stop_reason="end_turn"))
+            limited = packet(type="message_delta", delta=dict(stop_reason="max_tokens"))
+            late = packet(
+                type="content_block_delta", index=0, delta=dict(type="text_delta", text="LATE")
+            )
+            private = packet(
+                type="content_block_delta",
+                index=0,
+                delta=dict(type="thinking_delta", thinking="LATE"),
+            )
+            action = packet(
+                type="content_block_start", index=1, content_block=dict(type="tool_use", id="LATE")
+            )
+            usage = packet(type="message_delta", delta={}, usage=dict(output_tokens=30))
+            end = packet(type="message_stop")
+        for side in (False, True):
+            for name, tail in [
+                ("late", normal + late),
+                ("private", normal + private),
+                ("action", normal + action),
+                ("conflict", limited + normal),
+                ("reverse", normal + limited),
+                ("usage", normal + usage + normal),
+                ("limit_usage", limited + usage),
+            ]:
+                plan = [prefix + tail + end]
+                if name == "limit_usage":
+                    plan.append(protocol_reply(protocol, " Tail."))
+                with case(
+                    f"sealed_{protocol}_{side}_{name}",
+                    plan,
+                    protocol=protocol,
+                    model=chat_model(protocol),
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    valid = name in ("usage", "limit_usage")
+                    row = c.ask(QUESTION, side, "succeeded" if valid else "interrupted")
+                    if valid:
+                        assert row["text"] == (
+                            "Draft. Tail." if name == "limit_usage" else "Draft."
+                        )
+                    else:
+                        assert row["text"].startswith("Draft.") and "LATE" not in row["text"]
+                        assert "Inconsistent response" in row["text"]
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+
+
+def cache_receipts():
+    # One fixture matrix for provider receipts in both the workspace and scorer.
+    for name, detail, alias, miss, expected in (
+        ("agree", 90, 90, 22, 90),
+        ("alias", ..., 90, 22, 90),
+        ("detail", 90, ..., ..., 90),
+        ("zero", 0, 0, 112, 0),
+        ("full", 112, 112, 0, 112),
+        ("integral", 90.0, 90.0, 22.0, 90),
+        ("bool_detail", False, 0, 112, None),
+        ("missing", ..., ..., ..., None),
+        ("conflict", 90, 2, 22, None),
+        ("negative", -1, -1, 113, None),
+        ("too_large", 113, 113, ..., None),
+        ("bool", 1, True, 111, None),
+        ("wrong_type", 90, "90", 22, None),
+        ("wrong_detail", "90", 90, 22, None),
+        ("null", None, 90, 22, None),
+        ("fraction", 0.5, 0.5, ..., None),
+        ("miss", 90, 90, 12, None),
+        ("bad_miss", 90, 90, "22", None),
+        ("only_miss", ..., ..., 22, None),
+    ):
+        fields = {}
+        if detail is not ...:
+            fields["prompt_tokens_details"] = dict(cached_tokens=detail)
+        if alias is not ...:
+            fields["prompt_cache_hit_tokens"] = alias
+        if miss is not ...:
+            fields["prompt_cache_miss_tokens"] = miss
+        yield name, dict(prompt_tokens=112, completion_tokens=30, **fields), expected
+    yield "bad_details", dict(USAGE, prompt_tokens_details="bad"), None
+
+
+def cache_consistency():
+    for name, usage, expected in cache_receipts():
+        for side in (False, True):
+            with case(f"accounting_{side}_{name}", [dict(chat("OK"), usage=usage)]) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask("Say OK.", side)
+                turn = row["turnUsage"]
+                assert turn["input"] == 112 and turn["output"] == 30
+                assert turn.get("cached") == turn["phases"]["answer"].get("cached") == expected
+                for reopened in (False, True):
+                    if reopened:
+                        c.reopen()
+                    context = c.context(side)
+                    assert context.get("cacheReported", False) == (expected is not None)
+                    if expected is not None:
+                        assert context["cached"] == expected
+
+
 def smaller_window():
     p = "responses"
     for side in (False, True):
@@ -3578,6 +3857,13 @@ if __name__ == "__main__":
         recovery_budget: 8,
         transcript_commit: 10,
     }
+    recovery_groups = {
+        composed_recovery: 24,
+        followup_retry: 27,
+        stream_terminals: 28,
+        cache_consistency: 40,
+        repeated_line_progress: 6,
+    }
     reliability = {
         sequenced_responses: 40,
         context_review: 24,
@@ -3589,19 +3875,20 @@ if __name__ == "__main__":
         edited_checkpoints: 24,
         checkpoint_backoff: 72,
     }
+    suites = dict(
+        replay=groups, continuity=continuity, reliability=reliability, recovery=recovery_groups
+    )
     select = parser.add_mutually_exclusive_group()
     select.add_argument(
-        "--group", choices=[fn.__name__ for fn in groups | continuity | reliability]
+        "--group", choices=[fn.__name__ for suite in suites.values() for fn in suite]
     )
-    select.add_argument("--suite", choices=("replay", "continuity", "reliability"))
+    select.add_argument("--suite", choices=suites)
     args = parser.parse_args()
-    if args.suite == "continuity":
-        groups = continuity
-    elif args.suite == "reliability":
-        groups = reliability
-    elif not args.suite:
-        groups.update(continuity)
-        groups.update(reliability)
+    groups = (
+        suites[args.suite]
+        if args.suite
+        else {fn: n for suite in suites.values() for fn, n in suite.items()}
+    )
     passed = set()
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()

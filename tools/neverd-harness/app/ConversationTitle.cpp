@@ -26,6 +26,9 @@ QString prefix(const QString &text, qsizetype limit) {
 } // namespace
 
 QString conversationTitle(const QJsonObject &conversation) {
+  const auto custom = conversation["customTitle"].toString().simplified();
+  if (!custom.isEmpty())
+    return prefix(custom, kManualTitleCharacters);
   const auto saved = conversation["generatedTitle"].toString().simplified();
   if (!saved.isEmpty())
     return prefix(saved, kChatTitleCharacters);

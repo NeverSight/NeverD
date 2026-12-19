@@ -12,13 +12,18 @@ Popup {
     required property string detailRole
     required property var matches
     required property int checkedIndex
+    property alias input: filter
+    property alias results: list
+    property int maximumRows: 7
     property alias filterName: filter.objectName
     property alias listName: list.objectName
     readonly property string query: filter.text.trim().toLowerCase()
     signal chosen(var entry)
 
-    function show() {
-        filter.clear()
+    function show() { showWithQuery("") }
+    function showWithQuery(initialQuery) {
+        filter.text = initialQuery
+        filter.cursorPosition = filter.length
         highlightCurrent()
         open()
     }
@@ -88,7 +93,7 @@ Popup {
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         PickerList {
             id: list
-            readonly property int visibleRows: Math.min(7, Math.max(1, count))
+            readonly property int visibleRows: Math.min(picker.maximumRows, Math.max(1, count))
             Layout.fillWidth: true
             Layout.preferredHeight: rowHeight * visibleRows
             model: picker.matches

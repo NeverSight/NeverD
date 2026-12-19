@@ -157,39 +157,24 @@ ApplicationWindow {
         sequence: "Ctrl+K"
         enabled: mainChat.canSwitchByKey && switchButton.enabled && !settingsDialog.visible
         autoRepeat: false
-        onActivated: chatSwitcher.browse()
+        onActivated: chatSwitcher.browse(projectSidebar.conversationChoices())
     }
-    SearchPicker {
+    ConversationPicker {
         id: chatSwitcher
         parent: heading
+        backend: window.backend
         width: Math.min(480, window.width - 2 * margins)
         margins: windowFrame.shadowMargin + Theme.spaceSmall
         x: heading.LayoutMirroring.enabled ? heading.width - width : 0
-        filterName: "chatSwitchQuery"
-        listName: "chatSwitchRows"
-        placeholder: qsTr("Search projects and conversations")
-        emptyMessage: qsTr("No matching conversations")
-        titleRole: "title"
-        detailRole: "project"
-        property var chats: []
-        function browse() {
-            chats = projectSidebar.conversationChoices()
-            show()
-        }
-        matches: {
-            if (!query) return chats
-            const terms = query.split(/\s+/)
-            return chats.filter(chat => {
-                const text = (chat.project + " " + chat.title).toLowerCase()
-                return terms.every(term => text.includes(term))
-            })
-        }
-        checkedIndex: matches.findIndex(chat => chat.projectId === backend.activeId
-                                               && chat.sessionId === backend.activeProject.sessionId)
-        onClosed: chats = []
         onChosen: chat => {
             if (backend.selectSession(chat.projectId, chat.sessionId)) mainChat.focusComposer()
         }
+        onRenameRequested: chat => nameDialog.begin(chat.projectId, chat.sessionId, "", chat.title)
+    }
+    RenameConversation {
+        id: nameDialog
+        parent: Overlay.overlay
+        backend: window.backend
     }
     Shortcut {
         sequence: "Ctrl+F"
@@ -417,7 +402,7 @@ ApplicationWindow {
                             glyph: "chevron_down"
                             checked: chatSwitcher.visible
                             hint: qsTr("Switch conversation · %1").arg(switchChat.nativeText)
-                            onClicked: chatSwitcher.browse()
+                            onClicked: chatSwitcher.browse(projectSidebar.conversationChoices())
                         }
                     }
                     // Large interface fonts grow the strip, not the width
@@ -519,6 +504,11 @@ ApplicationWindow {
                             onFilesRequested: window.openSide("files", "")
                             onModelSettingsRequested: window.showModelSettings()
                             onEffortRequested: modelSettingsDialog.openEffort()
+                            onRenameRequested: suggestion => nameDialog.begin(backend.activeId, backend.activeProject.sessionId, "",
+                                                                             backend.activeProject.sessionTitle, suggestion)
+                            onResumeRequested: query => {
+                                if (switchButton.enabled) chatSwitcher.browse(projectSidebar.conversationChoices(), query)
+                            }
                             onGoalRequested: objective => goalEditor.openWithObjective(objective)
                             onSettingsRequested: window.showSettings()
                             onPanelRequested: kind => window.openSide(kind,
@@ -607,6 +597,8 @@ ApplicationWindow {
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
+        onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
+                                                                        id, title, suggestion)
         currentView: window.sideIndex
         onViewSelected: index => window.selectSide(index)
         onViewDismissed: index => window.dismissSide(index)
@@ -639,6 +631,11 @@ ApplicationWindow {
         property string sessionId
         property string sessionTitle
         property bool busy
+        ThemedMenuItem {
+            objectName: "renameSession"
+            text: qsTr("Rename conversation") + "…"
+            onTriggered: nameDialog.begin(sessionMenu.projectId, sessionMenu.sessionId, "", sessionMenu.sessionTitle)
+        }
         ThemedMenuItem {
             objectName: "exportSession"
             text: qsTr("Export conversation…")

@@ -133,7 +133,13 @@ bool SideChat::load(QString &error) {
   return flush(error);
 }
 bool SideChat::inherit(const QJsonObject &conversation,
-                       const QJsonObject &context, QString &error) {
+                       const QJsonObject &context, QString &error,
+                       bool rewind) {
+  if (rewind) {
+    Conversation["draft"] = conversation["draft"];
+    Conversation["customTitle"] = conversation["customTitle"];
+    Title = conversationTitle(Conversation);
+  }
   QJsonArray messages;
   for (const auto &entry : conversation["messages"].toArray()) {
     auto message = entry.toObject();
@@ -188,6 +194,21 @@ void SideChat::setDraft(const QString &text) {
   Dirty = true;
   SaveTimer.start();
   emit draftChanged();
+}
+bool SideChat::rename(const QString &title) {
+  auto updated = Conversation;
+  updated["customTitle"] = title;
+  QString error;
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(updated, &Runtime), error,
+          Id)) {
+    emit operationError(error);
+    return false;
+  }
+  Conversation = updated;
+  Title = title;
+  emit titleChanged();
+  return true;
 }
 bool SideChat::setContext(const QJsonArray &context, QString &error) {
   const auto previous = Conversation;
@@ -329,9 +350,12 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     Runtime.cancel();
     return false;
   }
-  if (AutomaticTitles && firstQuestion) {
+  if (AutomaticTitles && firstQuestion &&
+      !Conversation.contains("customTitle")) {
     requestConversationTitle(
         Runtime, profile, key, input->Text, [this](const QString &title) {
+          if (Conversation.contains("customTitle"))
+            return;
           auto updated = Conversation;
           updated["generatedTitle"] = title;
           QString error;

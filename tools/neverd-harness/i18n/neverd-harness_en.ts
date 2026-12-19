@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>Ask for a second opinion</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Rewind to a question</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Copy reply or block · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Earlier messages: %1 · Later messages: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Rewind</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Back to reading</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</translation>
         <translation>Remove and delete</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Rename conversation</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Export conversation…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Check the advisor request and try again.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Rewind requires an idle, standalone conversation.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Rewind · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Finish active requests and clear queued messages before changing tool access.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>There are no messages to export.</source>
         <translation>There are no messages to export.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Enter a conversation title of up to %1 characters.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -3336,7 +3376,166 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Recover access</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Resume rotation</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Create recovery key</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Rotate encryption key</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Export encrypted backups</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Import from another device</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Preview import</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Keys and transfer</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Create or replace the recovery key for this device.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Finish the interrupted rotation using the new key. Already converted backups are kept.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Use the matching recovery file to save a fresh system credential. Client settings will not change.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>No recovery key was set up before access was lost.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Destination folder</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Choose folder…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Recovery key file</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Choose key file…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>No new histories to import.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versions to import: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Skipped: local history or unavailable profile</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Histories imported: %1. Preview a restore to change a gateway.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Imported %1 histories before stopping. Preview again to continue.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Encrypted backups exported. Transfer the recovery key separately.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotation interrupted. Resume it in Keys and transfer.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Backup key updated. Keep your recovery file safe.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Encryption incomplete. Check the system credential store and backup files, then retry.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Current profiles’ backups are encrypted.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Backups locked. Unlock the system credential store and refresh.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Not run</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Unconfirmed · check current settings</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Interrupted batch detected. Check restore history. No client edits were replayed.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Verify encryption…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Encrypt backups…</translation>
+    </message>
     <message>
         <source>Gateway added</source>
         <translation>Gateway added</translation>
@@ -3475,6 +3674,10 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Encrypt backups</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Restore history</translation>
@@ -4119,6 +4322,49 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD did not keep the function modes as entered.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Advisor</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Advisor settings saved</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Allow automatic consultation</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Ask once</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Latest reply</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>One-time question</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Only this text will be sent. Your chat stays unchanged.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>The advisor did not return a complete text reply.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>The question exceeds the advisor&apos;s context window.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</translation>
     </message>
 </context>
 </TS>

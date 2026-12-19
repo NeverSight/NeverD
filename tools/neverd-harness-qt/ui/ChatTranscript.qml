@@ -28,9 +28,10 @@ ListView {
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
-    function previewBranch(id) {
+    function previewBranch(id, rewind = false) {
         const preview = backend.previewBranch(id, sideContext)
-        if (!preview?.revision) return
+        if (!preview?.revision || (rewind && !preview.canRewind)) return
+        branch.rewinding = rewind
         branch.selector = id
         branch.preview = preview
         branch.open()
@@ -39,6 +40,7 @@ ListView {
         id: branch
         objectName: "branchPreview"
         property string selector: ""
+        property bool rewinding: false
         property var preview: ({})
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -48,14 +50,19 @@ ListView {
         padding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-        onAccepted: messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
+        onAccepted: {
+            if (rewinding) messageList.backend.rewindSession(selector, messageList.sideContext, preview.revision)
+            else messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
+        }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 color: Theme.text; wrapMode: Text.Wrap
-                text: branch.selector ? qsTr("Branch from this message")
+                font.weight: Font.Medium
+                text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
+                     : branch.selector ? qsTr("Branch from this message")
                                       : qsTr("Branch before last compaction")
             }
             Label {
@@ -69,7 +76,9 @@ ListView {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 color: Theme.text; wrapMode: Text.Wrap
-                text: qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
+                text: branch.rewinding ? qsTr("Earlier messages: %1 · Later messages: %2")
+                    .arg((branch.preview.kept || 1) - 1).arg(branch.preview.later || 0)
+                    : qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
                     .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
                     .arg(branch.preview.later || 0)
             }
@@ -77,7 +86,9 @@ ListView {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 color: Theme.secondary; wrapMode: Text.Wrap
-                text: qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
+                text: branch.rewinding
+                      ? qsTr("Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.")
+                      : qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
             }
             GridLayout {
                 Layout.alignment: Qt.AlignRight
@@ -91,7 +102,7 @@ ListView {
                 ActionButton {
                     id: acceptButton
                     objectName: "confirmBranch"
-                    text: qsTr("Create branch")
+                    text: branch.rewinding ? qsTr("Rewind") : qsTr("Create branch")
                     primary: true
                     onClicked: branch.accept()
                 }
@@ -103,12 +114,13 @@ ListView {
                && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
     }
     // Take a snapshot only on opening the picker, not on every stream update.
-    function promptHistory(navigating = false) {
+    function promptHistory(navigating = false, savedOnly = false) {
         const result = [], seen = new Set()
         const items = messages
         for (let i = items.length - 1; i >= 0; --i) {
             const entry = items[i]
-            if (!isPrompt(entry) || (!navigating && seen.has(entry.text))) continue
+            if (!isPrompt(entry) || (savedOnly && entry.status !== "saved")
+                    || (!navigating && seen.has(entry.text))) continue
             if (!navigating) seen.add(entry.text)
             result.push({id: entry.id, text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
         }

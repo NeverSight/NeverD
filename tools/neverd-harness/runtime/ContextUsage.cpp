@@ -150,13 +150,24 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
     input += cached + created;
     CacheReported = usage.contains("cache_read_input_tokens");
   } else {
-    const auto details =
-        usage[chat ? "prompt_tokens_details" : "input_tokens_details"]
-            .toObject();
-    // DeepSeek's top-level counter is an alias of the detailed count.
-    CacheReported = chat && !details.contains("cached_tokens")
-                        ? count(usage, "prompt_cache_hit_tokens", cached)
-                        : count(details, "cached_tokens", cached);
+    const auto field =
+        usage[chat ? "prompt_tokens_details" : "input_tokens_details"];
+    const auto details = field.toObject();
+    // DeepSeek can report the same hits twice. Only a missing detail may
+    // fall back to the alias; conflicting counts do not invalidate totals.
+    CacheReported = count(details, "cached_tokens", cached);
+    if (chat && usage.contains("prompt_cache_hit_tokens")) {
+      qint64 hit;
+      if (!count(usage, "prompt_cache_hit_tokens", hit) ||
+          (!field.isUndefined() && !field.isObject())) {
+        CacheReported = false;
+      } else if (details.contains("cached_tokens")) {
+        CacheReported = CacheReported && cached == hit;
+      } else {
+        CacheReported = true;
+        cached = hit;
+      }
+    }
     if (cached > input)
       CacheReported = false;
     if (chat && usage.contains("prompt_cache_miss_tokens")) {

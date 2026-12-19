@@ -834,6 +834,62 @@ TEST(FastX86Windows, RecognizesAnIncomingSavedRegisterFrameAtAMachineReturn) {
   EXPECT_FALSE(View.Functions.back().LeftOut.empty());
 }
 
+TEST(FastX86Windows, FollowsAnUnmodifiedIncomingFrameAcrossADirectJump) {
+  // Both entries jump to MOV ESP,EBP / POP EBP / RET. The first
+  // prepares EAX. The second replaces EBP, losing the frame origin.
+  for (bool Replace : {false, true}) {
+    std::vector<uint8_t> Bytes = Replace
+                                     ? std::vector<uint8_t>{0x89, 0xcd}
+                                     : std::vector<uint8_t>{0xb8, 7, 0, 0, 0};
+    Bytes.insert(Bytes.end(), {0xeb, 1, 0xcc, 0x89, 0xec, 0x5d, 0xc3});
+    const auto Image = stackFixture(Bytes);
+    const std::vector<std::pair<va_t, std::string>> Entries{
+        {Text, "nd_fixture_373"}};
+    fast::FastDecompileOutput View;
+    ASSERT_FALSE(
+        static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+    ASSERT_EQ(View.Functions.size(), 1u);
+    const auto &Page = View.Functions.front();
+    if (Replace) {
+      EXPECT_FALSE(Page.LeftOut.empty()) << Page.Text;
+      continue;
+    }
+    ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+    EXPECT_NE(Page.Text.find("eax = 7;"), std::string::npos) << Page.Text;
+    EXPECT_NE(Page.Text.find("__asm__(\"ret\")"), std::string::npos);
+    EXPECT_NE(Page.Text.find("Stack pointer at RET"), std::string::npos);
+    EXPECT_EQ(Page.Text.find("return 7;"), std::string::npos);
+    ASSERT_EQ(Page.Instructions.size(), 5u);
+    EXPECT_EQ(Page.Instructions.back().first, Text + Bytes.size() - 1);
+    std::string Walk;
+    llvm::raw_string_ostream OS(Walk);
+    ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+    EXPECT_NE(Walk.find("stack pointer at the return"), std::string::npos);
+  }
+}
+
+TEST(FastX86Windows, KeepsRestoresFromAnIncomingStackArgument) {
+  // A stack argument supplies a new frame. Restore three saved
+  // registers from it. A single pop cannot establish the same pattern.
+  const auto Image = stackFixture({0x8b, 0x64, 0x24, 4, 0x5f, 0x5e, 0x5b, 0xc3,
+                                   0x8b, 0x64, 0x24, 4, 0x5f, 0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_368"}, {Text + 8, "nd_fixture_369"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("edi = "), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("esi = "), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("ebx = "), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("__asm__(\"ret\")"), std::string::npos);
+  EXPECT_NE(Page.Text.find("Stack pointer at RET"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("\n    return "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 5u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 7);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
 TEST(FastX86Windows, QuotesAnIndirectEntryCallWithContradictoryCleanup) {
   // The entry call is complete. Its continuation needs a negative
   // cleanup, so neither its argument list nor a C return is supported.
@@ -927,6 +983,42 @@ TEST(FastX86Windows, RejectsAnUnmappedTableWithoutInventingCases) {
   llvm::raw_string_ostream OS(Walk);
   ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
   EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
+}
+
+TEST(FastX86Windows, DropsACaseThatInvalidatesItsOwnIndexGuard) {
+  // The first visit is guarded. Case zero replaces EAX and jumps
+  // straight back to the dispatch, bypassing CMP on the second visit.
+  auto Image = stackFixture({0x83, 0xf8, 1, 0x77, 12, 0xff, 0x24, 0x85, 0, 0x20,
+                             0x40, 0, 0x89, 0xc8, 0xeb, 0xf5, 0xc3, 0xc3});
+  Image.LoadsAtLinkAddress = true;
+  const uint8_t Table[] = {0x0c, 0x10, 0x40, 0, 0x10, 0x10, 0x40, 0};
+  fasttest::mapBytes(Image, ".data", 0x402000, SegmentFlags::Readable,
+                     std::begin(Table), std::end(Table));
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_374"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("goto *"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("jump table"), std::string::npos) << Page.Text;
+  EXPECT_EQ(Page.Text.find("case "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions[2].first, Text + 5);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 17);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
+
+  // Returning from the case leaves the guard intact.
+  Image.Segments.front().Data[12] = 0xc3;
+  const auto Fixed = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Fixed.find("case 0:"), std::string::npos) << Fixed;
+  EXPECT_NE(Fixed.find("case 1:"), std::string::npos) << Fixed;
 }
 
 TEST(FastX86Windows, KeepsAMappedDispatchWithoutAssumingTableContents) {
@@ -1638,6 +1730,50 @@ TEST(FastX86Windows, KeepsLiteralWordsBeforeAnImpossibleCleanup) {
   ASSERT_EQ(Page.Instructions.size(), 2u);
   EXPECT_EQ(Page.Instructions.back().first, Text + 2);
   EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
+TEST(FastX86Windows, KeepsALiteralInsideALongerRunBeforeACleanupConflict) {
+  // Two register saves, a literal and another save. The second
+  // entry leaves only register saves before the same impossible call.
+  const auto Image = stackFixture({0x56, 0x57, 0x6a, 9,    0x53, 0xff, 0xd1,
+                                   0x83, 0xc4, 18,   0xc3, 0x56, 0x57, 0x55,
+                                   0x53, 0xff, 0xd1, 0x83, 0xc4, 18,   0xc3});
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      Image, {{Text, "nd_fixture_370"}, {Text + 11, "nd_fixture_371"}}, View)));
+  ASSERT_EQ(View.Functions.size(), 2u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find(" = 9;"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("(*ecx)"), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 4);
+  EXPECT_FALSE(View.Functions.back().LeftOut.empty());
+}
+
+TEST(FastX86Windows, KeepsTheIndirectMemoryReadAtAConflictingCleanup) {
+  // PUSH ESI / PUSH EDI / CALL [EAX+8]. Quoting this call must not
+  // assert which words it consumes or that the continuation is valid.
+  auto Image = stackFixture({0x56, 0x57, 0xff, 0x50, 8, 0x83, 0xc4, 10, 0xc3});
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_372"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("__asm__(\".byte 0xFF, 0x50, 0x8\")"),
+            std::string::npos)
+      << Page.Text;
+  EXPECT_NE(Page.Text.find("take off the stack does not"), std::string::npos);
+  EXPECT_EQ(Page.Text.find("\n    return "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 3u);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 2);
+  Image.Segments.front().Flags = Image.Sections.front().Flags =
+      SegmentFlags::Readable | SegmentFlags::Executable |
+      SegmentFlags::Writable;
+  EXPECT_TRUE(leftOut(fasttest::decompile(Image, Entries), "nd_fixture_372"));
 }
 
 TEST(FastX86Windows, ShowsALiteralNextToASavedWordBeforeACleanupConflict) {

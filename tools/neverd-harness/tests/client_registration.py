@@ -34,7 +34,8 @@ def workspace(cli, home, environment):
             frame = dict(command="invoke", method="manageTools", id=1, arguments=[args])
             result = exchange(frame, "response")["result"]
             if wait and "requestId" in result:
-                event = exchange(None, "gateway_tested")
+                event = exchange(None, "gateway_tested" if args[0] == "test"
+                                 else "backup_encryption_finished")
                 assert event["requestId"] == result["requestId"]
                 return event["result"]
             return result
@@ -503,6 +504,32 @@ def client_env(root):
                 APPDATA=str(root / "AppData"), XDG_CONFIG_HOME=str(root / ".config"),
                 CLAUDE_CONFIG_DIR="", CODEX_HOME="", PI_CODING_AGENT_DIR="",
                 OPENCODE_CONFIG="", COPILOT_HOME="", PATH=str(root / "bin"))
+
+
+def check_locked_keys(cli, root):
+    # Exercise the actual asynchronous workspace path without a personal
+    # keychain prompt. A malformed marker cannot authorize any key action.
+    home = root / "Harness"
+    marker = home / "client-backups" / "protection"
+    marker.parent.mkdir(parents=True)
+    data = b'{"version":3,"wrapped":"invalid"}'
+    marker.write_bytes(data)
+    path = (root / "key.ndkey").as_posix()
+    folder = (root / "client-backups").as_posix()
+    with workspace(cli, home, client_env(root)) as manage:
+        overview = manage("backup-overview")
+        assert overview["locked"] and overview["encrypted"]
+        for args in (("create-backup-key", path), ("rotate-backups", path),
+                     ("resume-rotation",), ("recover-backups", path),
+                     ("export-backups", root.as_posix()), ("preview-import", folder, path),
+                     ("import-backups", folder, path, "stale")):
+            assert manage(*args) == {"registration": "key-blocked"}
+        for row in manage("clients")["clients"]:
+            assert Path(row["path"]).is_relative_to(root)
+            assert manage("connect", row["id"])["registration"] == "backup-locked"
+            assert not Path(row["path"]).exists()
+        assert marker.read_bytes() == data
+        assert not Path(path).exists() and not Path(folder).exists()
 
 
 def undo(manage, name, index=0):
@@ -1039,8 +1066,8 @@ def check_batch_undo(cli, root):
         plan = manage("preview-backups", "restore", *args)
         return ["apply-backups", "restore", plan["revision"], *plan["decisions"]]
 
-    def preview(batch):
-        plan = manage("preview-backups", "undo", batch)
+    def preview(batch, *selected):
+        plan = manage("preview-backups", "undo", batch, *selected)
         assert plan["registration"] == "batch-preview" and plan["undo"]
         return plan, ["apply-backups", "undo", batch, plan["revision"], *plan["decisions"]]
 
@@ -1094,6 +1121,11 @@ def check_batch_undo(cli, root):
         for action in ("connect", "disconnect"):
             manage(action, "gemini")
         before = snapshot()
+        for wrong in (["cursor"], ["codex", "codex"], ["codex", "unknown"], ["kiro"]):
+            assert manage("preview-backups", "undo", batch, *wrong)["registration"] == "batch-blocked"
+        subset, partial = preview(batch, "codex", "opencode")
+        assert {r["id"] for r in subset["clients"]} == {"codex", "opencode"}
+        assert manage(*partial[:-4])["registration"] == "batch-blocked"
         plan, apply = preview(batch)
         rows = {r["id"]: r for r in plan["clients"]}
         assert set(rows) == {"codex", "claude-code", "opencode", "gemini"}
@@ -1106,8 +1138,13 @@ def check_batch_undo(cli, root):
         assert snapshot() == before
         paths["opencode"].write_bytes(b'{"late":true}')
         before = snapshot()
-        result = manage(*apply)
-        assert result["updated"] == 2 and result["skipped"] == 2
+        result = manage(*partial)
+        assert result["updated"] == result["skipped"] == 1
+        assert snapshot()[paths["claude-code"]] == before[paths["claude-code"]]
+        assert batches()[1]["undone"] == 1
+        assert manage("preview-backups", "undo", batch, "codex")["registration"] == "batch-blocked"
+        result = manage(*preview(batch, "claude-code")[1])
+        assert result["updated"] == 1
         assert paths["codex"].read_bytes().startswith(b'# later\r\n[mcp_servers.personal]\r\ncommand="keep"\r\n')
         assert manage("status", "codex")["registration"] == "connected"
         assert paths["claude-code"].read_bytes() == (
@@ -1138,6 +1175,73 @@ def check_batch_undo(cli, root):
         assert manage(*pending)["registration"] == "batch-blocked"
         assert manage("preview-backups", "undo", batch)["registration"] == "batch-blocked"
         assert snapshot() == before
+
+
+def check_interrupted_batch(cli, root):
+    # Reproduce both sides of the atomic profile commit using real receipts,
+    # including undo of a restore that deleted a Tool Center-created file.
+    def digest(data):
+        return hashlib.sha256(data).hexdigest() if data is not None else "absent"
+
+    def state(path):
+        return (path.read_bytes(), path.stat().st_mtime_ns) if path.exists() else (None, None)
+
+    for phase in ("before", "after", "conflict", "undo"):
+        folder = root / phase
+        home = folder / "Harness"
+        env = client_env(folder)
+        log = home / "client-restore-history.json"
+        with workspace(cli, home, env) as manage:
+            path = Path(manage("connect", "codex")["path"])
+            assert path.is_relative_to(folder)
+            head = next((home / "client-backups").glob("codex-*.json"))
+            prior, original = head.read_bytes(), path.read_bytes()
+            row = json.loads(prior)
+            plan = manage("preview-backups", "restore", "codex", path.as_posix(), row["id"])
+            batch = manage("apply-backups", "restore", plan["revision"], *plan["decisions"])["batchId"]
+            assert not path.exists()
+            doing_undo = phase == "undo"
+            if doing_undo:
+                prior, original = head.read_bytes(), None
+                plan = manage("preview-backups", "undo", batch, "codex")
+                assert manage("apply-backups", "undo", batch, plan["revision"], *plan["decisions"])["updated"] == 1
+                assert path.exists()
+            before, after = json.loads(prior), json.loads(head.read_bytes())
+            record = json.loads(log.read_bytes())
+            rows = record["batches"][0]["clients"]
+            if doing_undo:
+                del rows[0]["undone"]
+            else:
+                rows[0] = {"id": "codex", "status": "not-run"}
+                rows.append({"id": "cursor", "status": "not-run"})
+            record["pending"] = dict(batch=batch, client="codex", snapshot=after["id"],
+                                     prior=before["id"], priorDigest=before["sha256"],
+                                     before=digest(original), after=digest(state(path)[0]), undo=doing_undo)
+            del record["sha256"]
+            record["sha256"] = digest(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
+            log.write_text(json.dumps(record), encoding="utf-8")
+            if phase == "before":
+                path.write_bytes(original)
+            elif phase == "conflict":
+                path.write_bytes(b'# changed before restart\n')
+        live = state(path)
+        with workspace(cli, home, env) as manage:
+            assert "pending" not in json.loads(log.read_bytes())
+            receipt = state(log)
+            summary = manage("backup-overview")["batches"][0]
+            assert summary["interrupted"] and summary["id"] == batch
+            assert summary["updated"] == int(phase in ("after", "undo"))
+            assert summary["undone"] == int(doing_undo)
+            if not doing_undo:
+                assert summary["clients"][1]["registration"] == "not-run"
+            if phase == "before":
+                assert head.read_bytes() == prior
+                assert summary["clients"][0]["registration"] == "not-run"
+            if phase == "conflict":
+                assert summary["clients"][0]["registration"] == "uncertain"
+            plan = manage("preview-backups", "undo", batch)
+            assert bool(plan.get("changes")) == (phase == "after")
+            assert state(path) == live and state(log) == receipt
 
 
 def check_clients(cli, root):
@@ -1357,6 +1461,8 @@ if __name__ == "__main__":
         check_overview(sys.argv[1], Path(directory).resolve() / "overview")
         check_batch_restore(sys.argv[1], Path(directory).resolve() / "batch-restore")
         check_batch_undo(sys.argv[1], Path(directory).resolve() / "batch-undo")
+        check_interrupted_batch(sys.argv[1], Path(directory).resolve() / "interrupted")
+        check_locked_keys(sys.argv[1], Path(directory).resolve() / "locked-keys")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

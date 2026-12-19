@@ -21,7 +21,8 @@ inline constexpr int kToolProcessPollMs = 20;
 inline constexpr int kClientStatusPollMs = 250;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
-// A complete client file in Base64 plus its versioned restore metadata.
+// Base64 client file plus restore metadata, optionally sealed and Base64
+// encoded once more for the text-only private storage boundary.
 inline constexpr qint64 kMaxClientBackupBytes = 2 * kMaxStateBytes;
 // Count the newest snapshot too. Each retained version may contain an
 // entire client file, so bound disk usage per registration.
@@ -92,6 +93,9 @@ inline constexpr int kCaptureSettleMs = 200;
 // How long a second start waits to reach the window already running.
 inline constexpr int kInstanceProbeMs = 500;
 inline constexpr int kChatTitleCharacters = 24;
+// Automatic titles are short excerpts. Allow the full technical name in a
+// manual title, with the same 200-character budget as Claude Code /rename.
+inline constexpr int kManualTitleCharacters = 200;
 // A single optional request labels each new desktop conversation. Its output
 // allowance covers a reasoning model's thought as well as the title: such a
 // model spent several hundred tokens before writing 24 characters.
@@ -105,6 +109,8 @@ inline constexpr int kDefaultGoalRounds = 256;
 // A review is a separate, tool-free request, not a new work round.
 inline constexpr int kGoalReviewLimit = 3;
 inline constexpr int kGoalReviewOutputTokens = 2048;
+// One opt-in second opinion; enough space for reasoning and a short review.
+inline constexpr int kAdvisorOutputTokens = 4096;
 inline constexpr int kGoalStallRounds = 3;
 // Goal counters must round-trip through the JSON state and QML numbers.
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;

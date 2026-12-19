@@ -8,6 +8,7 @@
 
 #include "HarnessWorkspace.h"
 
+#include "ToolCommands.h"
 #include "client/HarnessProtocol.h"
 
 #include <QCoreApplication>
@@ -109,6 +110,7 @@ bool initializeWorkspace(HarnessController &controller, QLockFile &lock,
   }
   if (!controller.initialize(error))
     return false;
+  recoverGatewayBackups(directory);
   if (project.isEmpty())
     return true;
   const auto connection = QObject::connect(
@@ -149,10 +151,25 @@ HarnessWorkspace::HarnessWorkspace(
                    {"models", models},
                    {"text", error}});
       });
+  connect(&Controller, &HarnessController::advisorResolved, this,
+          [this](const QString &request, const QString &answer,
+                 const QString &error) {
+            postEvent({{"type", "advisor_resolved"},
+                       {"requestId", request},
+                       {"answer", answer},
+                       {"text", error}});
+          });
   connect(&Controller, &HarnessController::gatewayTested, this,
           [this](int requestId, const QJsonObject &result) {
             postEvent({{"type", "gateway_tested"},
-                       {"requestId", requestId}, {"result", result}});
+                       {"requestId", requestId},
+                       {"result", result}});
+          });
+  connect(&Controller, &HarnessController::backupEncryptionFinished, this,
+          [this](int requestId, const QJsonObject &result) {
+            postEvent({{"type", "backup_encryption_finished"},
+                       {"requestId", requestId},
+                       {"result", result}});
           });
   connect(&Controller, &HarnessController::modelContextResolved, this,
           [this](int requestId, int tokens, const QString &error,

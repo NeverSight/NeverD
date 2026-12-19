@@ -23,6 +23,8 @@ inline constexpr auto kGatewayRegistrationVar = "NEVERD_HARNESS_REGISTRATION";
 QVariantMap toolCommand(const QString &home, const QStringList &arguments);
 QVariantList gatewayClients(const QString &command,
                             const QStringList &arguments);
+/// Reconcile an interrupted batch under the workspace lock. No client writes.
+void recoverGatewayBackups(const QString &home);
 /// Review backup indexes and restore or undo a batch of gateway edits.
 QVariantMap gatewayBackups(const QStringList &request, const QString &command,
                            const QStringList &arguments);

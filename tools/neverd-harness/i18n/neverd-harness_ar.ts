@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>طلب رأي ثانٍ</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>العودة إلى ما قبل سؤال</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>نسخ رد أو مقطع · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>الرسائل السابقة: %1 · اللاحقة: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>يُنسخ النص العام السابق فقط. يصبح السؤال مسودة غير مرسلة في محادثة جديدة. لا تتغير المحادثة الأصلية ولا ملفات المشروع.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>رجوع</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>العودة إلى القراءة</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>إزالة وحذف</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>إعادة تسمية المحادثة</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>تصدير المحادثة…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>تحقق من طلب الاستشارة وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>يتطلب الرجوع محادثة مستقلة بلا مهام جارية.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>رجوع · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>أنهِ الطلبات النشطة وأفرغ قائمة الانتظار قبل تغيير صلاحيات الأدوات.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>لا توجد رسائل لتصديرها.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>أدخل عنوانًا للمحادثة لا يتجاوز %1 حرفًا.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -3336,7 +3376,166 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>استعادة الوصول</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>متابعة تدوير المفتاح</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>إنشاء مفتاح استرداد</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>تدوير مفتاح التشفير</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>تصدير النسخ المشفّرة</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>استيراد من جهاز آخر</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>استيراد</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>معاينة الاستيراد</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>المفاتيح والنقل</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>أعد تشفير جميع سجلات النسخ الاحتياطية. لن يفتحها مفتاح الاسترداد القديم بعد ذلك.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>أنشئ مفتاح استرداد لهذا الجهاز أو استبدل المفتاح الحالي.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>اختر ملف ‎.ndkey جديداً خارج مجلد بيانات Harness. احفظه منفصلاً وبسرية. يمكن لمن يملك الملفات والمفتاح معاً قراءة النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>أنشئ مجلد client-backups جديداً داخل المجلد المحدد. انقل مفتاح الاسترداد بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>اختر مجلد client-backups ومفتاح الاسترداد المطابق له. تُتخطى السجلات الموجودة. لا يغيّر الاستيراد إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>أكمل التدوير المتوقف بالمفتاح الجديد. تُحفظ النسخ التي حُوّلت بالفعل.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>استخدم ملف الاسترداد المطابق لحفظ بيانات اعتماد جديدة في النظام. لن تتغير إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>لم يُعدّ مفتاح استرداد قبل فقدان الوصول.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>مجلد الوجهة</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>اختيار مجلد…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>ملف مفتاح الاسترداد</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>اختيار ملف المفتاح…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>لا توجد سجلات جديدة للاستيراد.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>الإصدارات المراد استيرادها: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>تم التخطي لوجود سجل محلي أو لتعذر الوصول إلى ملف التعريف</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>السجلات المستوردة: %1. عاين الاستعادة لتغيير البوابة.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>استُورد %1 من السجلات قبل التوقف. أعد المعاينة للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>صُدّرت النسخ المشفّرة. انقل مفتاح الاسترداد بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>توقف تدوير المفتاح. تابعه من المفاتيح والنقل.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>حُظرت العملية. تحقق من المفتاح ومجلد النسخ والأذونات. استخدم وجهة جديدة عند الحفظ.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>حُدّث مفتاح النسخ الاحتياطية. احتفظ بملف الاسترداد في مكان آمن.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>لم يكتمل التشفير. تحقق من مخزن بيانات الاعتماد في النظام وملفات النسخ الاحتياطية ثم أعد المحاولة.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>نُسخ ملفات التعريف الحالية مشفّرة.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>النسخ الاحتياطية مقفلة. افتح مخزن بيانات الاعتماد في النظام ثم حدّث القائمة.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>لم يُنفّذ</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>غير مؤكّد · راجع الإعدادات الحالية</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>شفّر النسخ الموجودة لملفات التعريف الحالية وجميع النسخ الجديدة بمفتاح يحتفظ به النظام. إذا فقدت المفتاح فلن تتمكن من قراءتها. لن تتغير إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>اكتُشفت دفعة توقفت قبل الاكتمال. راجع سجل الاستعادة. لم تُعد أي تغييرات على العملاء.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>التحقق من التشفير…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>تشفير النسخ الاحتياطية…</translation>
+    </message>
     <message>
         <source>Gateway added</source>
         <translation>تمت إضافة البوابة</translation>
@@ -3475,6 +3674,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>تشفير النسخ الاحتياطية</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>سجل الاستعادة</translation>
@@ -4119,6 +4322,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>لم يحتفظ NeverD بأوضاع الدوال كما أُدخلت.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>المستشار</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>تم حفظ إعدادات المستشار</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>السماح بالاستشارة التلقائية</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>استشارة واحدة</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>آخر رد</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>سؤال لمرة واحدة</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>سيُرسل هذا النص فقط. لن تتغير محادثتك.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>لم يُعد المستشار ردًا نصيًا كاملًا.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>يتجاوز السؤال سعة سياق المستشار.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>عند التفعيل، يمكن للنموذج الرئيسي إرسال سؤال واحد مع السياق المناسب في كل دور. لا يستخدم المستشار أدوات. تُستهلك رموز إضافية.</translation>
     </message>
 </context>
 </TS>

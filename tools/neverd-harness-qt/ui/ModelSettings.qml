@@ -230,6 +230,7 @@ Dialog {
     contentItem: FormScrollView {
         id: form
         objectName: "modelForm"
+        wheelStep: Theme.controlHeight * Math.max(4, Qt.styleHints.wheelScrollLines)
         ColumnLayout {
             id: fields
             width: form.availableWidth

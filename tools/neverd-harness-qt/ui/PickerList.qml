@@ -8,45 +8,25 @@ ListView {
     id: rows
     property int rowHeight: Theme.rowHeight
     readonly property int pageRows: Math.max(1, Math.floor(height / rowHeight))
-    readonly property bool scrolling: moving || wheel.active || glide.running
+    readonly property bool scrolling: moving || wheel.scrolling
     clip: true
     highlightMoveDuration: 0
     boundsBehavior: Flickable.StopAtBounds
 
-    // Accumulate partial notches against the pending target. On reversal
-    // start from the visible frame, so there's no queued travel to undo.
-    VerticalWheel {
+    property int wheelRows: 3
+    WheelScroll {
         id: wheel
-        // Leave a row of overlap even on short menus.
-        step: rows.rowHeight * Math.min(Math.max(3, Qt.styleHints.wheelScrollLines),
+        viewport: rows
+        // Leave at least one row of overlap, even on short menus.
+        step: rows.rowHeight * Math.min(Math.max(rows.wheelRows, Qt.styleHints.wheelScrollLines),
                                        Math.max(1, rows.pageRows - 1))
-        onScroll: (distance, precise) => {
-            const extend = !precise && glide.running && (glide.to - rows.contentY) * distance > 0
-            const start = extend ? glide.to : rows.contentY
-            glide.stop()
-            rows.cancelFlick()
-            const end = rows.originY + Math.max(0, rows.contentHeight - rows.height)
-            const dest = Math.max(rows.originY, Math.min(end, start + distance))
-            if (precise) rows.contentY = dest
-            else if (rows.contentY !== dest) {
-                glide.to = dest
-                glide.start()
-            }
-        }
     }
-    NumberAnimation {
-        id: glide
-        target: rows
-        property: "contentY"
-        duration: 110
-        easing.type: Easing.OutCubic
-    }
-    onMovementStarted: glide.stop()
-    onModelChanged: glide.stop()
-    onVisibleChanged: if (!visible) glide.stop()
+    onMovementStarted: wheel.stop()
+    onModelChanged: wheel.stop()
+    onVisibleChanged: if (!visible) wheel.stop()
     ScrollBar.vertical: ThemedScrollBar {
         active: pressed || hovered || rows.scrolling
-        onPressedChanged: if (pressed) glide.stop()
+        onPressedChanged: if (pressed) wheel.stop()
     }
 
     // The editor or search field owns keys. Arrows wrap, pages stop.
@@ -54,7 +34,7 @@ ListView {
         const page = key === Qt.Key_PageUp || key === Qt.Key_PageDown
         if (!page && key !== Qt.Key_Up && key !== Qt.Key_Down) return false
         if (!count) return true
-        glide.stop()
+        wheel.stop()
         const up = key === Qt.Key_Up || key === Qt.Key_PageUp
         if (currentIndex < 0) {
             currentIndex = up ? count - 1 : 0

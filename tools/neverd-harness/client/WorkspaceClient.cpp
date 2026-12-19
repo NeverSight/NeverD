@@ -98,6 +98,8 @@ QVariantMap WorkspaceClient::modelDefaults(const QString &model,
           {"outputTokens", limits.OutputTokens}};
 }
 
+int WorkspaceClient::chatNameLimit() const { return kManualTitleCharacters; }
+
 WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
     : QObject(parent), Directory(directory) {
   NotifyTimer.setSingleShot(true);
@@ -382,10 +384,17 @@ void WorkspaceClient::notify() {
     else if (type == "gateway_tested")
       emit gatewayTested(event.value("requestId").toInt(),
                          event.value("result").toObject().toVariantMap());
+    else if (type == "backup_encryption_finished")
+      emit backupEncryptionFinished(
+          event.value("requestId").toInt(),
+          event.value("result").toObject().toVariantMap());
     else if (type == "model_context_resolved")
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "advisor_resolved")
+      emit advisorResolved(event.value("requestId").toString(),
+                           event.value("answer").toString(), text);
     else if (type == "model_list_resolved")
       emit modelListResolved(event.value("requestId").toInt(),
                              event.value("models").toArray().toVariantList(),

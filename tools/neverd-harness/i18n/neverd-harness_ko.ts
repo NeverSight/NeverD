@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>다른 의견 요청</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>질문 직전으로 돌아가기</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>답변 또는 블록 복사 · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>이전 메시지 %1개 · 이후 메시지 %2개</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>이전 공개 텍스트만 복사합니다. 질문은 새 대화의 미전송 초안으로 남습니다. 원래 대화와 프로젝트 파일은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>되감기</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>읽던 곳으로</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>제거 및 삭제</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>대화 이름 변경</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>대화 내보내기…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>자문 요청을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>실행 중인 작업이 없는 독립 대화에서만 되감을 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>되감기 · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>실행 중인 요청을 종료하고 메시지 대기열을 비운 후 도구 권한을 변경하세요.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>내보낼 메시지가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>대화 제목을 %1자 이내로 입력하세요.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -3336,7 +3376,166 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>액세스 복구</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>키 교체 재개</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>복구 키 만들기</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>암호화 키 교체</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>암호화된 백업 내보내기</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>다른 기기에서 가져오기</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>가져오기</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>가져오기 미리 보기</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>키 및 이전</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>모든 백업 기록을 다시 암호화합니다. 이전 복구 키로는 더 이상 잠금을 해제할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>이 기기의 복구 키를 만들거나 교체합니다.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Harness 데이터 디렉터리 밖에 새 .ndkey 파일을 지정하세요. 백업과 키를 모두 가진 사람은 백업을 읽을 수 있으니 분리해서 안전하게 보관하세요.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>선택한 디렉터리에 client-backups 폴더를 만듭니다. 복구 키는 별도로 전송하세요.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>client-backups 폴더와 해당 복구 키를 선택하세요. 기존 기록은 건너뜁니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>새 키로 중단된 교체를 마칩니다. 이미 변환된 백업은 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>일치하는 복구 파일로 새 시스템 자격 증명을 저장합니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>액세스 권한을 잃기 전에 복구 키를 설정하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>대상 폴더</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>폴더 선택…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>복구 키 파일</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>키 파일 선택…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>가져올 새 기록이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>가져올 버전 수: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>건너뜀: 로컬 기록이 있거나 프로필을 사용할 수 없음</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>기록 %1개를 가져왔습니다. 게이트웨이를 변경하려면 복원 미리 보기를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>기록 %1개를 가져온 후 중단했습니다. 다시 미리 보고 계속하세요.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>암호화된 백업을 내보냈습니다. 복구 키는 별도로 전송하세요.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>키 교체가 중단되었습니다. 키 및 이전에서 재개하세요.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>작업이 차단되었습니다. 키, 백업 폴더와 권한을 확인하세요. 저장할 때 새 위치를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>백업 키를 업데이트했습니다. 복구 파일을 안전하게 보관하세요.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>암호화가 완료되지 않았습니다. 시스템 자격 증명 저장소와 백업 파일을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>현재 프로필의 백업이 암호화되었습니다.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>백업이 잠겼습니다. 시스템 자격 증명 저장소를 잠금 해제한 후 새로 고치세요.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>실행 안 됨</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>미확인 · 현재 설정을 확인하세요</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>시스템에 저장된 키로 현재 프로필의 기존 백업과 앞으로 만들 모든 백업을 암호화합니다. 키를 잃어버리면 읽을 수 없습니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>중단된 일괄 작업이 있습니다. 복원 기록을 확인하세요. 클라이언트 변경 사항을 다시 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>암호화 확인…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>백업 암호화…</translation>
+    </message>
     <message>
         <source>Gateway added</source>
         <translation>게이트웨이 추가됨</translation>
@@ -3475,6 +3674,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>백업 암호화</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>복원 기록</translation>
@@ -4119,6 +4322,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD가 함수 모드를 입력한 대로 유지하지 않았습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>자문 모델</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>자문 설정을 저장했습니다</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>필요할 때 자동으로 자문 요청</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>한 번만 요청</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>최근 답변</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>일회성 질문</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>이 텍스트만 보냅니다. 대화는 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>자문 모델이 완전한 텍스트 답변을 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>질문이 자문 모델의 컨텍스트 창을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>사용하면 기본 모델이 턴당 한 번 관련 맥락과 함께 질문할 수 있습니다. 자문 모델은 도구를 사용할 수 없으며 추가 토큰이 소모됩니다.</translation>
     </message>
 </context>
 </TS>

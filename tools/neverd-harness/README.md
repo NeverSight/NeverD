@@ -277,7 +277,7 @@ Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
 ```sh
 cmake -S tools/neverd-harness-qt -B build-harness -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests --parallel 4
+python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessBackupTests --parallel 4
 ctest --test-dir build-harness -R '^NeverDHarness\.' --output-on-failure
 cmake --install build-harness --prefix harness-release
 ```
@@ -397,6 +397,11 @@ from the project and conversation titles in either order. This searches
 titles, not messages or archived chats. The check marks the open chat;
 arrows and **Page Up/Down** move the highlight. **Enter** opens that chat
 and **Esc** returns without switching. The sidebar can stay hidden.
+Use `/resume` with optional search words to open the same picker.
+**F2** or the pencil renames the highlighted chat without switching.
+In the main or side input, `/rename` or `/rename Reading notes` lets you
+edit a title before saving it. A manual name takes precedence over a
+generated one, including a suggestion still in flight.
 
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
@@ -494,6 +499,32 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
+- **Either chat:** `/rewind` (also `/undo`) searches saved questions by
+  occurrence. You can add search words, or press **Esc** twice within
+  800 ms in an idle, empty composer. Choose a question, check the preview,
+  then confirm. A new chat in the same pane gets the earlier public text
+  and the selected question as an editable, unsent draft. Switch back to
+  the original to see the later turns. This sends no model request and
+  does not undo file changes or replay attachments, tool calls or goals.
+  An active task or stale preview prevents confirmation.
+- **Either chat:** `/advisor` opens the advisor for the configured server.
+  Pick or type a model ID. **Save** remembers the choice without changing
+  the chat model. Changing the API endpoint or protocol clears it.
+  - **Ask once** sends just the editable question to this model, not
+    conversation history. `/advisor Check my reasoning` prefills it.
+    **Latest reply** appends the last completed answer for you to inspect
+    or redact first. The result is selectable and is not added to the chat.
+  - To let the main model consult the advisor when useful, enable
+    **Allow automatic consultation** and **Save**. This is off by default.
+    Starting with the next run, Full and Read-only allow the top-level
+    model in each chat to ask one self-contained question per turn through
+    `ask_advisor`. Chat-only and subagents do not get this tool. The model
+    chooses what context to include; check the question and response
+    under the turn's execution details. Advice is not verified evidence.
+    Clear the option and save to disable it for subsequent runs.
+  - Both modes cost additional model tokens. The advisor has no tools
+    or project access. Automatic consultation uses the same run budget
+    as the requesting turn. Manual consultation is a separate request.
 - **Either chat:** `/copy` opens a local picker for the last completed
   assistant reply. `/copy 2` chooses the second most recent one. Copy the
   original Markdown, a code block without fences, or a quotation as text.
@@ -1104,6 +1135,94 @@ the window reports it. Keep the directory private: owner-only files may
 contain credentials. Base64 is not encryption and SHA-256 detects corruption,
 not who wrote the file.
 
+**Optional encryption.** In **Backup overview**, choose **Encrypt backups…**
+and confirm the system prompt. This is opt-in per Harness data directory.
+An upgrade alone does not rewrite v1 backups. Enrollment checks each current
+registration and its referenced archives, then seals the records in place,
+preserving IDs, retention and restore history. All future backups use that
+key. Unrelated files and backups for other paths, commands or profiles are
+not scanned or converted; switch back to those profiles and use **Verify
+encryption…** to include them. This does not encrypt the live client files,
+the operation log, or copies you made elsewhere.
+
+- The system stores a random 32-byte key in macOS Keychain or Secret Service
+  on Linux. On Windows, DPAPI protects the key under `client-backups/credentials`.
+  Keep `client-backups/protection` with the snapshots. Without a matching
+  recovery file set up in advance, losing the system credential can make
+  them unreadable. Copying only the snapshots is not sufficient.
+- `NDB2:` wraps a complete v1 record using XChaCha20-Poly1305, a fresh
+  24-byte nonce and a 16-byte tag. The key ID and registration label are
+  authenticated. A missing key, bad marker or unreadable backup stops the
+  affected write, never replaces the key or writes a plaintext fallback.
+  If interrupted, some old files may still be plaintext. Unlock the store
+  and run **Verify encryption…** to check and finish conversion.
+- The workspace request `["encrypt-backups"]` returns a request ID.
+  The matching `backup_encryption_finished` event reports `encrypted`
+  with the updated overview or `encryption-blocked`. The overview's
+  `encrypted` flag means protection was enabled, not that every historical
+  file was verified. If `locked`, unlock the credential store and refresh.
+  The workspace never sends credentials or backup contents to the GUI.
+
+**Keys and transfer.** Open this page from **Backup overview** after
+enabling encryption. Existing v1 histories and two-line NDB2 markers
+remain readable. Creating a recovery key or rotating upgrades the marker
+to authenticated v3 metadata. Use a version of Harness that supports this
+marker on both devices; an older reader cannot unlock it.
+
+1. **Create recovery key** while you still have access. Save a new
+   `.ndkey` outside the Harness data directory. Store it privately, apart
+   from the backups. Anyone with both can read the snapshots, including
+   credentials inside them. No existing file is overwritten. A new file
+   replaces the current recovery method, not the data encryption key.
+   If the native credential is lost, choose **Recover access** with the
+   matching file and a writable system credential store. This enrolls
+   a fresh local credential without rewriting the snapshots. There is
+   no reset that recovers data after losing both keys or the marker.
+2. **Rotate encryption key** if a key may have been exposed. Choose a
+   new recovery file. Harness checks the indexes and archives, then
+   re-encrypts the encrypted histories, including inactive profiles,
+   keeping version IDs and retention. Finish any mixed plaintext history
+   with **Verify encryption…** in its original profile first. During
+   rotation the authenticated marker temporarily wraps the retiring key
+   under the new one. Writes to client settings are blocked. After an
+   interruption use **Resume rotation**, recovering access with the new
+   file first if necessary. The old key no longer opens the rotated
+   records, but **old exports still need their original recovery files**.
+3. **Export encrypted backups** creates a new `client-backups` folder
+   under the selected directory. It contains the current profiles’
+   encrypted snapshots, archives and marker with an authenticated
+   inventory, not system credentials, recovery files or batch receipts.
+   Transfer the entire folder and the matching key by separate means.
+   On the new device enable backup encryption first, then **Import from
+   another device**. Select that folder and the source recovery file.
+   Check **Preview import** before confirming. A profile with a local
+   index (even an empty one) or an unavailable path is skipped. Imported
+   versions receive local IDs and are encrypted with the destination key.
+   Set up a separate recovery file for the destination.
+4. Import changes **only backup history**. To change a client, select an
+   imported version and preview a normal restore. Only the managed
+   `neverd` entry is added or removed using the destination executable,
+   paths and arguments. NeverD does not run a command from the export,
+   copy old settings into the live file or take over a conflicting entry.
+
+The recovery file contains an independent random 32-byte wrapping key
+(`NDK1`), not the native credential. The existing NDB2 cipher authenticates
+the wrapped keys with distinct recovery and rotation labels. The overview
+reports `recovery` and `rotating`. The following workspace requests use the
+same request ID and completion event as encryption. Only file paths are
+passed in, not key material:
+
+- `["create-backup-key", newPath]` → `key-created`;
+  `["recover-backups", keyPath]` → `key-recovered`.
+- `["rotate-backups", newPath]` or `["resume-rotation"]` → `rotated`.
+- `["export-backups", parent]` → `exported`.
+- `["preview-import", folder, keyPath]` → `import-preview` with per-client
+  counts, availability and a revision. `["import-backups", folder, keyPath,
+  revision]` checks the preview again and returns `imported` with the
+  number of histories added. On `import-incomplete`, preview again to
+  continue without replacing previously imported histories. A rejected
+  operation returns `key-blocked`; refresh the overview before retrying.
+
 Open **Backup history** next to a client and select the version *before*
 the desired change. Review the proposed gateway addition or removal and
 any file creation or deletion, then choose **Restore** and restart the
@@ -1190,18 +1309,20 @@ client's retention policy. It does not replace unrelated settings.
   restored, unchanged, skipped and failed clients.
 
 **Undo a batch.** Open **Restore history** in **Backup overview**, choose
-a batch, and select **Preview undo…**. The list shows which gateways the
+a batch, uncheck any clients to leave alone, and select **Preview undo…**.
+The list shows which gateways the
 batch added or removed, which clients it skipped, and when individual
 changes were undone. Review the reverse gateway diffs, then choose **Undo
 batch**. Restart only the clients changed by the undo.
 
 - `["backup-overview"]` also returns `batches`, newest first. The Harness
   data directory's owner-only `client-restore-history.json` keeps the last
-  50 batches that changed at least one client. It stores times, IDs and
+  50 batches, including interrupted attempts. It stores times, IDs and
   outcomes, not client settings, paths, commands or credentials. This
   metadata is separate from the snapshot counts and byte totals.
-- `["preview-backups", "undo", batchId]` resolves only the batch's
-  successful, not-yet-undone edits. Each is pinned to its exact **Before
+- `["preview-backups", "undo", batchId, ...clientIds]` accepts a unique
+  subset of successful, not-yet-undone edits. Omit the IDs for all eligible
+  clients; the GUI disables preview for an empty selection. Each is pinned to its exact **Before
   restore** snapshot, not whichever backup is newest now. A missing or
   superseded snapshot is skipped even if the gateway looks identical.
 - `["apply-backups", "undo", batchId, revision, ...decisions]` verifies
@@ -1214,10 +1335,16 @@ batch**. Restart only the clients changed by the undo.
 There is no retroactive grouping. For older restores, use **Backup
 history** per client. A missing history file starts an empty list; an
 invalid file blocks batch writes without blocking individual recovery.
-The checksummed history is replaced atomically, but the batch is not a
-transaction across files. If interrupted, or if the history cannot be
-saved after client writes, inspect the individual client backups. A
-history entry cannot recover a deleted snapshot.
+The batch is not an all-or-nothing transaction. Before each actual restore
+or undo write, the workspace atomically saves completed outcomes and a
+`pending` receipt (snapshot IDs and before/after hashes, not file bytes).
+If journaling fails it stops. On restart or overview refresh, Harness
+reconciles the pending row with the private backup and live file. A matching
+commit counts as completed; if the original is intact, a verified prior
+private head can be put back. An interrupted batch is marked `interrupted`;
+`not-run` and `uncertain` entries are not counted as successful restores.
+No client edit is replayed. Check the individual history if the outcome
+cannot be confirmed. A receipt cannot recover a deleted snapshot.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
@@ -1765,6 +1892,13 @@ one read cannot turn an unfinished reply into a success or an automatic
 continuation. The visible draft remains available. These checks do not guess
 sequence numbers for unnumbered streams, or deduplicate repeated words.
 
+Chat Completions and Messages distinguish the end of content from the
+transport terminator. A final frame can contain the last text. After a
+finish or stop reason, a conflicting reason or another content delta
+interrupts the reply without appending that delta, running a tool, or
+starting a continuation. Matching repeated reasons, keep-alives and usage
+trailers are allowed. A trailer cannot erase a length stop.
+
 **Check server limits** (or **Follow model context limit** in manual mode)
 starts enabled for new configurations. Selecting a model can use limits in
 the fetched list without another request. Without a server response, known
@@ -2261,6 +2395,13 @@ is shown as 0%. If only some calls report cache usage, Harness labels the
 reported subtotal as partial and omits the rate. If none report it, the
 cache value is unavailable. The app leaves older usage lines unchanged.
 
+For DeepSeek Chat, the detailed `prompt_tokens_details.cached_tokens`
+and the top-level `prompt_cache_hit_tokens` represent the same hits. If
+both are present, both must be valid and equal. A reported miss count must
+also add up with hits to the total prompt tokens. The context meter and
+quality scorer treat conflicting or malformed counts as unknown, not a
+zero hit rate or a basis for a price. Valid input and output totals stand.
+
 The ring measures the current context against the compaction trigger.
 The per-question total counts input (including cached input) and output across
 all calls in a question and its subtasks. Estimated usage is marked with ≈.
@@ -2304,6 +2445,15 @@ closed without completing is not sent again. Completed tool
 calls stay in history and do not run again.
 If the first attempt produced no output, a successful plain-chat retry
 remains eligible for later text-only checkpoints and continuations.
+
+A temporary rejection of a tool-free follow-up (a concise retry, the
+smaller request after input overflow, or a continuation) can retry just
+that request before any new output. Retries use the same backoff,
+`Retry-After`, deadline and remaining budget as the original answer. The
+two transient retries are shared across segments, not renewed on every
+cutoff. A pending continuation keeps its boundary marker. On exhaustion
+Harness keeps the visible draft; with no text the question is available
+for manual retry.
 
 For ordinary chat, `runs/<run-id>/retry.json` records the session, operation
 ID, due time, attempt and phase, not a key, prompt or request body. Reopening
@@ -2354,7 +2504,11 @@ the missing text, without raising the per-request limit. This applies to
 ordinary main and side chats without project objects, attached context,
 workbench attachments or tool calls. If another cutoff adds new public
 text, Harness can continue again, up to three follow-ups in total. A
-context summary before the reply does not use this allowance.
+context summary before the reply does not use this allowance. If an
+empty-answer retry or the smaller post-overflow request now produces
+public text but reaches the output limit, that draft can continue too.
+Only new text advances a draft. A second input rejection, no progress,
+or insufficient window space does not restart the original request.
 
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
@@ -2370,7 +2524,9 @@ draft or final Markdown section starting at a complete heading. Section
 matching includes whitespace and is disabled for fenced code. For DeepSeek
 chats with code fences, explicit repetition requests or multiline joins
 sensitive to leading whitespace, Harness can request a separate one-use
-boundary marker instead. In that mode only an exact marker at the beginning
+boundary marker instead. For repetition requests it also identifies the
+current line and a bounded, quoted tail, so earlier copies count toward
+the requested total. In that mode only an exact marker at the beginning
 is removed. A missing marker leaves the text literal, even if it repeats a
 whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
@@ -2741,6 +2897,10 @@ index. Private conversations are not shared between projects.
   `gateway/ClientRegistration.cpp` reuses the MCP setup writer and checks
   existing user settings before committing an addition. It uses toml++ to
   read Codex tables while preserving the original TOML text.
+  `gateway/BackupCipher.*` uses [Monocypher 4.0.3](https://monocypher.org/)
+  (BSD-2-Clause; pinned source archive, notice installed in
+  `share/neverd/licenses/monocypher`) and the existing native credential
+  backends. See the [authenticated encryption API](https://monocypher.org/manual/aead).
   `runtime/ToolCatalog.*` validates user sources. `runtime/ToolHub.*` admits
   providers for one consumer and rechecks grants. `gateway/Gateway.*` exposes
   only its own external registrations over MCP.
@@ -2822,6 +2982,12 @@ protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with
 isolated homes and fixture executables. `NeverDHarness.Appearance` clicks
 through registration and connection tests for Codex, Claude, OpenCode and OMP.
+The client suite also reopens interrupted batch receipts and checks selective
+undo. `NeverDHarness.Backups` uses temporary profiles with a test-only
+in-memory keyring (Windows uses DPAPI) to exercise migration, tamper
+rejection, key loss, rotation and cross-device restore with different
+commands and profiles. The keyring double also injects a rotation failure
+to test resumption. No personal credentials are required.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).
@@ -2837,7 +3003,10 @@ and 48 route-policy comparisons. Another 195 cover 66 Responses consistency
 cases, 3 long-stream frame widths, 24 edits around the summary boundary,
 72 cross-turn backoff cases and 30 short draft joins. They check request
 contents and counts, visible status, drafts, exports and subsequent turns.
-No provider account or live endpoint is needed.
+`NeverDHarness.ChatRecovery` adds 125 scenarios: 24 nested recoveries, 27
+follow-up retry and cancellation cases, 28 stream endings, 40 cache
+receipts and 6 mid-line repetition cases. The runtime and the scorer use
+the same fixture counters. No provider account or live endpoint is needed.
 
 The `route_policy` group varies one setting at a time on loopback:
 70% instead of 80% for the trigger, 40% instead of 25% reserved for earlier
