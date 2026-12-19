@@ -1977,12 +1977,16 @@ Native DeepSeek Responses requests omit the unsupported `include` field;
 other Responses gateways retain their existing request format.
 
 When supplied, a response ID must be stable across events, including usage
-trailers. Chat Completions can omit choice metadata or send usage without
-choices. A content frame must not mix choices, change the integer choice
-index, or name a non-assistant role. A conflict interrupts the reply before
-the new fragment is shown. Earlier public deltas can survive as an unfinished
-draft, never a completed reply. A change in the reported model name alone
-is logged, not treated as a different reply: aliases can resolve mid-stream.
+trailers. Chat Completions accepts one choice in a JSON reply or a stream
+content frame. Its index may be omitted; if present it must be a stable
+nonnegative integer, not necessarily zero. A completed JSON message must
+name the assistant. Stream deltas and length stops can omit the role, but
+an explicit different role is never valid. Usage-only frames need no choice.
+A conflict stops processing before displaying the conflicting text, running
+calls or adding it to history. Earlier public deltas can survive as an
+unfinished draft, never a completed reply. A change in the reported model
+name alone is logged, not treated as a different reply: aliases can resolve
+mid-stream.
 
 Chat Completions and Messages distinguish the end of content from the
 transport terminator. A final frame can contain the last text. After a
@@ -2682,6 +2686,10 @@ composer. Review it and send to get a **separate reply** in this chat.
 **Repair in a copy** instead opens a side chat with earlier public text,
 the question, a snapshot of the saved prefix and an editable request for a
 complete replacement. Unverified JSON/CSV offers only the repair option.
+If that copy also needs repair, subsequent copies keep each saved prefix
+once, beside its question and still marked as a snapshot. Branching from
+a later message also keeps these pairs. A snapshot is not itself a branch
+point, and a live preview captured during generation is not a saved prefix.
 Neither action sends anything, replays tools, raises the token cap or
 rewrites the original answer. Reopening a chat does not resume a request.
 Finish active work and clear drafts, attachments and queued messages first.
@@ -3253,7 +3261,8 @@ invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
 
-`ChatResumption` adds 56 main/side replays at the recovery boundary.
+`ChatResumption` covers 56 main/side recovery cases, 56 JSON/stream
+choice checks and 31 repair-chain and live-snapshot cases.
 `ChatStudies` adds 28 dialogue trials and nine preview-policy trials.
 CI controls delivery of background replies with events, not by waiting
 for the host to be faster than a timer. The dedicated timing checks below
@@ -3269,8 +3278,9 @@ done
 `ChatIntegrity` covers 162 cold preflight, structured continuation and stream
 framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
 reopening and repeated compaction), 34 stream identity cases and 40 combined
-preflight failures followed by a separate 128-token text cutoff. The latter
-use loopback aliases, not a live service. `Models` checks the actual outgoing
+preflight failures followed by a separate 128-token text cutoff, plus 12
+running-total history checks. These use loopback aliases, not a live
+service. `Models` checks the actual outgoing
 wire fields on ten route/alias combinations at two budgets, and a synthetic
 tool exchange without executing a tool.
 

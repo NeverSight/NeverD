@@ -17,6 +17,33 @@
 
 namespace neverd::harness {
 namespace {
+// The Harness requests one answer. A gateway may omit the index or use
+// a stable nonzero index, but never select the first of several answers.
+const char *chatChoiceError(const QJsonArray &choices, qint64 &index,
+                            bool streaming) {
+  if (streaming && choices.isEmpty())
+    return nullptr; // A usage-only frame.
+  if (choices.size() != 1 || !choices.first().isObject())
+    return "choices";
+  const auto choice = choices.first().toObject();
+  if (choice.contains("index")) {
+    const auto n = choice["index"].toInteger(-1);
+    if (n < 0 || (index >= 0 && n != index))
+      return "choice index";
+    index = n;
+  }
+  const auto message = choice[streaming ? "delta" : "message"].toObject();
+  const auto role = message["role"];
+  // Later deltas need not repeat the role. A length stop may also end
+  // before the role arrives, but a completed message enters native history.
+  if (!role.isUndefined())
+    return role == "assistant" ? nullptr : "choice role";
+  const auto stop = choice["finish_reason"];
+  if (!streaming && (stop == "stop" || stop == "tool_calls"))
+    return "missing assistant role";
+  return nullptr;
+}
+
 bool textChatMessage(const QJsonObject &message) {
   // Apply the same test to stream deltas and a complete message. Never
   // collapse a non-text action or refusal into an empty string to retry.
@@ -609,24 +636,16 @@ bool ProviderCodec::event(const QByteArray &data,
       IdleBytes = 0;
   } else if (Protocol == ModelProtocol::ChatCompletions) {
     const auto choices = obj["choices"].toArray();
-    if (choices.size() > 1 ||
-        (obj.contains("choices") && !obj["choices"].isArray()))
+    if (obj.contains("choices") && !obj["choices"].isArray())
       return inconsistentStream("choices");
-    const auto choice =
-        choices.isEmpty() ? QJsonObject{} : choices[0].toObject();
-    const auto d = choice["delta"].toObject();
-    if (choice.contains("index")) {
-      const auto n = choice["index"].toInteger(-1);
-      if (n < 0 || (ChoiceIndex >= 0 && n != ChoiceIndex))
-        return inconsistentStream("choice index");
-      ChoiceIndex = n;
-    }
-    if (d.contains("role") && d["role"] != "assistant")
-      return inconsistentStream("choice role");
+    if (const auto *reason = chatChoiceError(choices, ChoiceIndex, true))
+      return inconsistentStream(reason);
     if (obj["usage"].isObject())
       Usage = obj["usage"].toObject();
     if (choices.isEmpty())
       return true;
+    const auto choice = choices.first().toObject();
+    const auto d = choice["delta"].toObject();
     const auto stop = choice["finish_reason"].toString();
     const auto calls = d["tool_calls"].toArray();
     const bool nonText = !textChatMessage(d) || choice.contains("error") ||
@@ -909,10 +928,19 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     }
     const auto choice = choices[0].toObject();
     stop = choice["finish_reason"].toString();
-    result.OutputLimited = stop == "length";
     const auto refusal = choice["message"].toObject().value("refusal");
     result.Rejected = stop == "content_filter" ||
                       (!refusal.isUndefined() && !refusal.isNull());
+    if (const auto *reason = chatChoiceError(choices, ChoiceIndex, false)) {
+      result.Error =
+          QString(
+              "Inconsistent chat completion (%1); no tool calls were executed.")
+              .arg(reason);
+      result.MalformedResponse = !result.Rejected;
+      result.TextOnly = false;
+      return result;
+    }
+    result.OutputLimited = stop == "length";
     if (stop == "aborted")
       result.Interrupted = ModelTurn::Interruption::Aborted;
     else if (stop == "insufficient_system_resource")
@@ -921,8 +949,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.Error = "Model stopped before completion: " + stop;
     const auto message = choice["message"].toObject();
     const auto content = message["content"];
-    answerEnvelope = stop == "stop" && choices.size() == 1 &&
-                     message["role"] == "assistant" &&
+    answerEnvelope = stop == "stop" &&
                      (content.isString() || content.isNull()) &&
                      !message.contains("annotations") &&
                      !choice.contains("refusal") && !choice.contains("error");

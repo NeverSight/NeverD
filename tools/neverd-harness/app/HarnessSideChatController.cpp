@@ -189,6 +189,7 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
   }
   QString through;
   bool canRewind = false;
+  bool inheritedQuestion = false;
   qsizetype end = 0;
   for (const auto &entry : source) {
     const auto m = entry.toObject();
@@ -203,17 +204,27 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
     }
     ++end;
     const bool user = m["role"] == "user";
+    // A repair copy stores just the committed public prefix, with no run
+    // handle. A live fork's snapshot still belongs to its running turn.
+    // Keep the former with its adjacent question, never as a cut itself.
+    const bool repairPrefix = inheritedQuestion && !selected &&
+                              m["status"] == "snapshot" &&
+                              m["inherited"].toBool() && !m.contains("runId") &&
+                              !m["edited"].toBool() && m["objectId"] == "";
     const bool publicText =
         user ? m["status"] == "saved"
              : m["role"] == "assistant" &&
-                   (m["status"] == "succeeded" || m["status"] == "partial") &&
+                   (m["status"] == "succeeded" || m["status"] == "partial" ||
+                    repairPrefix) &&
                    !kept.isEmpty() && kept.last().toObject()["role"] == "user";
+    inheritedQuestion = false;
     if (!publicText || m["text"].toString().trimmed().isEmpty()) {
       if (selected)
         return {};
       continue;
     }
     kept.append(branchMessage(m));
+    inheritedQuestion = side && user && m["inherited"].toBool();
     if (selected) {
       through = m["id"].toString();
       canRewind = user && !id.isEmpty() && !m["inherited"].toBool() &&
