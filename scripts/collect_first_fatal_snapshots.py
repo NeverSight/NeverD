@@ -282,6 +282,12 @@ def execution_timeout(test: dict) -> float:
 
 
 def ctest_selection(build: Path, names: list[str], owner: str) -> list[str]:
+    # Both retained owners register here. Even an anchored filter loads every
+    # registration below --test-dir. Use the same subtree for discovery and
+    # execution, still checking each selected row against the full inventory.
+    semantic = build / "unittests" / "semantic"
+    if (semantic / "CTestTestfile.cmake").is_file():
+        build = semantic
     escaped = [re.escape(name) for name in names]
     name_filter = "^" + (escaped[0] if len(escaped) == 1 else
                          "(" + "|".join(escaped) + ")") + "$"
