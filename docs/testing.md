@@ -29154,6 +29154,13 @@ Run `CImageObjects.MachOVariantUsesTheOriginalRoutinesHeader` to check that
 from `<sys/stat.h>`. An underscore lookalike and an unrelated suffix do
 not select that header.
 
+For Darwin imports, run `LibCArity.DarwinEventAndAttributeHeadersOwnTheirParameters`
+in `NeverDLibCTests` and `CImageObjects.DarwinRelativeWaitUsesHeaderPointerParameters`
+in `NeverDLiftTests`. Check `kevent` and `kqueue` together with `<sys/event.h>`,
+`getattrlist` with `<unistd.h>` and `pthread_cond_timedwait_relative_np` with
+`<pthread.h>`. A Mach-O caller passes the pointer arguments declared by these
+headers. The same names must leave ELF and COFF header selection unchanged.
+
 `LegacyBound/*` covers signed word/dword BOUND in both protected code widths,
 legacy paging/PAE, all CPLs, segment choices, conditional upper-field access,
 16/32-bit offset wrap and original #BR/#PF repair/IRET/retry. Repeat on each

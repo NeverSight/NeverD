@@ -47,6 +47,16 @@
 
 // Darwin's libSystem: BSD's sendfile, qsort_r and setlinebuf, and
 // pthread_setname_np naming only the calling thread.
+NEVERD_LIBC_VARIANT_ARITY(Darwin, "getattrlist", 5, 0)
+NEVERD_LIBC_VARIANT_POINTERS(Darwin, "getattrlist",
+                             (1 << 0) | (1 << 1) | (1 << 2), -1, "")
+NEVERD_LIBC_VARIANT_ARITY(Darwin, "kevent", 6, 0)
+NEVERD_LIBC_VARIANT_POINTERS(Darwin, "kevent",
+                             (1 << 1) | (1 << 3) | (1 << 5), -1, "")
+NEVERD_LIBC_VARIANT_ARITY(Darwin, "kqueue", 0, 0)
+NEVERD_LIBC_VARIANT_ARITY(Darwin, "pthread_cond_timedwait_relative_np", 3, 0)
+NEVERD_LIBC_VARIANT_POINTERS(Darwin, "pthread_cond_timedwait_relative_np",
+                             (1 << 0) | (1 << 1) | (1 << 2), -1, "")
 NEVERD_LIBC_VARIANT_ARITY(Darwin, "pthread_setname_np", 1, 0)
 NEVERD_LIBC_VARIANT_ARITY(Darwin, "sendfile", 6, 0)
 NEVERD_LIBC_VARIANT_POINTERS(Darwin, "sendfile", (1 << 3) | (1 << 4), -1, "")

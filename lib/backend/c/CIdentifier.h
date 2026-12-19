@@ -512,6 +512,7 @@ inline bool copiesHeaderRoutine(llvm::StringRef Name, BinaryFormat Format,
        Name == "sigsuspend"))
     return true;
   return libc::isKnownFunction(Name) ||
+         (Format == BinaryFormat::MachO && libc::headerFor(Name, Format)) ||
          (Format == BinaryFormat::COFF && libc::windowsHeadersDeclare(Name));
 }
 

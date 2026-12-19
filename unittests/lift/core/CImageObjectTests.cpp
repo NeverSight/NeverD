@@ -775,6 +775,33 @@ TEST(CImageObjects, LinkedMachOCallPreservesTheImportedSymbol) {
   EXPECT_TRUE(HasStub(Emit({Caller, Stub})));
 }
 
+TEST(CImageObjects, DarwinRelativeWaitUsesHeaderPointerParameters) {
+  auto Image = objectImage();
+  Image.Format = BinaryFormat::MachO;
+  const char *Symbol = "_pthread_cond_timedwait_relative_np";
+  Image.Imports.push_back({"libSystem.B.dylib", Symbol, 0, CallSlot});
+  auto Caller = function("_wait_relative", NdType::makeInt(4, true), TextVA);
+  auto Call =
+      HighExpr::makeCall(Symbol, CallSlot,
+                         {HighExpr::makeConst(1, 8), HighExpr::makeConst(2, 8),
+                          HighExpr::makeConst(3, 8)});
+  Call->Type = Caller.ReturnType;
+  Caller.Body = {returnStatement(Call)};
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  EXPECT_NE(Source.find("#include <pthread.h>"), NotFound) << Source;
+  const std::string Routine = "pthread_cond_timedwait_relative_np(";
+  const auto First = Source.find(Routine);
+  ASSERT_NE(First, NotFound) << Source;
+  EXPECT_EQ(First, Source.rfind(Routine)) << Source;
+  EXPECT_EQ(Source.find(Routine + "(void *"), First) << Source;
+}
+
 TEST(CImageObjects, MachOVariantUsesTheOriginalRoutinesHeader) {
   const auto Emit = [&](const char *Name) {
     auto Image = objectImage();

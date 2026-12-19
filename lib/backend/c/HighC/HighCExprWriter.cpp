@@ -4037,7 +4037,7 @@ bool HighCWriter::debugDeclaresCallee(const HighExpr &E) const {
   llvm::StringRef Symbol = E.CallTarget;
   if (!libc::isKnownFunction(Symbol.str()) && Symbol.starts_with("_"))
     Symbol = Symbol.drop_front();
-  return !libc::isKnownFunction(Symbol.str()) || !includesHeaderOf(Symbol);
+  return !includesHeaderOf(Symbol);
 }
 
 bool HighCWriter::headerTypeOfCallee(const HighExpr &E,
@@ -4059,7 +4059,7 @@ bool HighCWriter::headerTypeOfCallee(const HighExpr &E,
   llvm::StringRef Symbol = E.CallTarget;
   if (!libc::isKnownFunction(Symbol.str()) && Symbol.starts_with("_"))
     Symbol = Symbol.drop_front();
-  return libc::isKnownFunction(Symbol.str()) && includesHeaderOf(Symbol);
+  return includesHeaderOf(Symbol);
 }
 
 bool HighCWriter::includesHeaderOf(llvm::StringRef Name) const {
@@ -4106,7 +4106,9 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
   llvm::StringRef Symbol = E.CallTarget;
   if (!libc::isKnownFunction(Symbol.str()))
     Symbol = cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
-  if (!libc::isKnownFunction(Symbol.str()))
+  // A target-specific header may own a routine absent from the common
+  // registry, such as Darwin's pthread_cond_timedwait_relative_np.
+  if (!libc::isKnownFunction(Symbol.str()) && !includesHeaderOf(Symbol))
     return {};
   // A callee the unit declares under another identifier than the routine's,
   // an import's slot (`__imp_fputs`) or a stub's own copy

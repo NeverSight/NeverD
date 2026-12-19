@@ -510,6 +510,36 @@ TEST(LibCArity, NoArityWhereACountCannotSayIt) {
         << Name;
 }
 
+TEST(LibCArity, DarwinEventAndAttributeHeadersOwnTheirParameters) {
+  const struct {
+    const char *Symbol;
+    const char *Header;
+    int Arguments;
+    unsigned Pointers;
+  } Cases[] = {
+      {"_getattrlist", "unistd.h", 5, 0b00111},
+      {"_kevent", "sys/event.h", 6, 0b101010},
+      {"_kqueue", "sys/event.h", 0, 0},
+      {"_pthread_cond_timedwait_relative_np", "pthread.h", 3, 0b111},
+  };
+  for (const auto &Entry : Cases) {
+    SCOPED_TRACE(Entry.Symbol);
+    const char *Name = Entry.Symbol + 1;
+    EXPECT_STREQ(headerFor(Name, BinaryFormat::MachO), Entry.Header);
+    EXPECT_EQ(headerFor(Name, BinaryFormat::ELF), nullptr);
+    EXPECT_EQ(headerFor(Name, BinaryFormat::COFF), nullptr);
+    const auto Args = libcArityForSymbol(Entry.Symbol, LibCVariant::Darwin);
+    ASSERT_TRUE(Args);
+    EXPECT_EQ(Args->IntArgs, Entry.Arguments);
+    EXPECT_EQ(Args->FpArgs, 0);
+    for (int I = 0; I <= Entry.Arguments; ++I) {
+      EXPECT_EQ(isObjectPointerParameter(Name, I, LibCVariant::Darwin),
+                (Entry.Pointers & (1u << I)) != 0);
+      EXPECT_FALSE(isObjectPointerParameter(Name, I, LibCVariant::GNU));
+    }
+  }
+}
+
 TEST(LibCArity, PreservesDarwinErrorSymbolSpelling) {
   auto DarwinError = libcArityForSymbol("___error", LibCVariant::GNU);
   ASSERT_TRUE(DarwinError.has_value());

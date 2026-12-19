@@ -383,6 +383,14 @@ const char *headerFor(std::string_view Name) {
 }
 
 const char *headerFor(std::string_view Name, BinaryFormat Format) {
+  if (Format == BinaryFormat::MachO) {
+    if (Name == "pthread_cond_timedwait_relative_np")
+      return "pthread.h";
+    if (Name == "getattrlist")
+      return "unistd.h";
+    if (Name == "kevent" || Name == "kqueue")
+      return "sys/event.h";
+  }
   if (Format == BinaryFormat::COFF && Name == "_exit")
     return "stdlib.h";
   const auto *Prototype = libcPrototype(Name, Format);
