@@ -84,19 +84,71 @@ def native_command(binary):
             yield ["dbus-run-session", "--", "bash", "-c", script, "fixture", binary], env
 
 
+def require_pass(report, status, case):
+    # Windows GUI executables need not write to stdout. Neither a clean
+    # exit with no tests nor a skipped scenario counts as a GUI pass.
+    lines = report.read_text(encoding="utf-8").splitlines() if report.exists() else []
+    passes = [line for line in lines if line.startswith("PASS")]
+    if status or not any(f"{case}()" in line for line in passes):
+        print("\n".join(lines[-24:]), flush=True)
+        raise RuntimeError(f"{case} did not pass (exit {status})")
+    print("\n".join(passes), flush=True)
+
+
 def run_fixture(cmd, test, env, cwd=None):
-    # Windows GUI-subsystem executables need not write QtTest output to
-    # stdout. Require a positive result for the selected test on every OS.
     with tempfile.TemporaryDirectory() as logs:
         report = Path(logs) / "result.txt"
         result = subprocess.run([*cmd, test, "-v2", "-o", f"{report},txt"],
                                 cwd=cwd, env=env, timeout=90)
-        lines = report.read_text(encoding="utf-8").splitlines()
-        passes = [line for line in lines if line.startswith("PASS")]
-        if result.returncode or not any(f"BackupTests::{test}()" in line for line in passes):
-            print("\n".join(lines[-20:]), flush=True)
-            raise RuntimeError(f"{test} did not pass")
-        print("\n".join(passes), flush=True)
+        require_pass(report, result.returncode, f"BackupTests::{test}")
+
+
+def run_gui(cmd, plugins, test, profile, env, peer=None):
+    root = profile.as_posix()
+    home = root + "/Harness home"
+    settings = dict(env, QT_PLUGIN_PATH=str(plugins), QT_QUICK_BACKEND="software",
+                    CODEX_HOME=root, CLAUDE_CONFIG_DIR=root, COPILOT_HOME=root,
+                    PI_CODING_AGENT_DIR=root + "/omp", XDG_CONFIG_HOME=root,
+                    USERPROFILE=root, APPDATA=root, NEVERD_HARNESS_HOME=home,
+                    NEVERD_TEST_PEER=peer.as_posix() if peer else "")
+    settings.pop("OPENCODE_CONFIG", None)
+    if test == "automaticBackup":
+        # Ordinary CTest never requests encryption or uses the login desktop.
+        settings.update(HOME=root, QT_QPA_PLATFORM="offscreen")
+    elif sys.platform == "linux":
+        cmd = ["xvfb-run", "-a", *cmd]
+        settings["QT_QPA_PLATFORM"] = "xcb"
+    # macOS needs the hosted account's HOME for its temporary Keychain.
+    # The three writable client profiles are redirected individually above.
+    report = profile / "result.txt"
+    report.unlink(missing_ok=True)
+    result = subprocess.run([*cmd, "-plugin", f"neverd-backup-tests:{test}",
+                             "--show-tool-center", f"--data-dir={home}"],
+                            cwd=profile, env=settings, timeout=90)
+    require_pass(report, result.returncode, f"BackupGuiTests::{test}")
+
+
+def gui_round_trip(profile, peer=None):
+    gui = Path("build-native/bin/neverd-harness-gui").resolve()
+    if sys.platform == "win32":
+        gui = gui.with_suffix(".exe")
+    elif sys.platform == "darwin":
+        gui = gui.with_suffix(".app") / "Contents/MacOS/neverd-harness-gui"
+    plugins = Path("build-native/backup-tests/Release").resolve()
+    profile.mkdir(mode=0o700)
+    (profile / "config.toml").write_bytes(b"# local-only\n" if peer else b"# original-secret\n")
+    first, second = (("importPeer", "recoverAndRestore") if peer else
+                     ("enrollAndRotate", "recoverAndExport"))
+    with native_command(gui) as (cmd, env):
+        run_gui(cmd, plugins, first, profile, env, peer)
+    # Restart against a new empty Keychain / Secret Service, or drop only
+    # the fixture's one DPAPI blob. Keep the marker and all snapshots.
+    if sys.platform == "win32":
+        credentials = profile / "Harness home/client-backups/credentials"
+        blob, = credentials.glob("*.key")
+        blob.unlink()
+    with native_command(gui) as (cmd, env):
+        run_gui(cmd, plugins, second, profile, env, peer)
 
 
 def exchange(root, system, stage):
@@ -117,8 +169,8 @@ def exchange(root, system, stage):
     if stage == "export":
         source = root / "source"
         with native_command(binary) as (cmd, env):
-            run_fixture(cmd, "recoverRotateAndTransfer",
-                        dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
+            run_fixture(cmd, "recoverRotateAndTransfer", env)
+        gui_round_trip(source)
         # Stage only the encrypted directory, never the profile, DPAPI
         # blobs, unwrapped recovery file or transport private key.
         out = root / "outbox"
@@ -143,15 +195,23 @@ def exchange(root, system, stage):
                 # Never reuse an earlier peer's collection with a new password.
                 with native_command(binary) as (cmd, env):
                     run_fixture(cmd, "importPeer", env, cwd=folder)
+                gui_round_trip(root / f"destination-{peer}", folder)
             finally:
                 key.unlink(missing_ok=True)
-            print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",
+            print(f"PASS {peer} -> {system}: GUI import, local key loss, recovery, restore",
                   flush=True)
     else:
         raise ValueError("Unknown fixture stage")
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "smoke":
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp).resolve()
+            (profile / "config.toml").write_bytes(b"# original-secret\n")
+            run_gui([sys.argv[2]], Path(sys.argv[3]).resolve(), "automaticBackup",
+                    profile, os.environ)
+        sys.exit(0)
     if (os.environ.get("GITHUB_ACTIONS") != "true" or
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         sys.exit("Native backup qualification requires a disposable GitHub-hosted VM.")

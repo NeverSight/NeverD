@@ -424,12 +424,7 @@ private slots:
     QCOMPARE(edit("history", "codex"), history);
 #endif
     QCOMPARE(readFile(path), untouched);
-    auto parent = root + "/transfer";
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
-    if (!qEnvironmentVariableIsEmpty("NEVERD_TEST_EXPORT"))
-      parent = QDir::fromNativeSeparators(
-          qEnvironmentVariable("NEVERD_TEST_EXPORT"));
-#endif
+    const auto parent = root + "/transfer";
     const auto source = parent + "/client-backups";
     QVERIFY(QDir().mkpath(parent));
     QCOMPARE(run({"export-backups", parent}), "exported");
@@ -443,11 +438,6 @@ private slots:
     loseKey();
     if (QTest::currentTestFailed())
       return;
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
-    // The CI transport wraps this test-only key for each peer. It is
-    // never placed in the exported client-backups directory.
-    QVERIFY(QFile::copy(active, parent + "/fixture.ndkey"));
-#endif
     restoreTransfer(root + "/B", source, active, key);
     QCOMPARE(readFile(path), untouched);
   }

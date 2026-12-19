@@ -126,6 +126,24 @@ install(SCRIPT ${_harness_deploy_script})
 
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
+  if(QT6_IS_SHARED_LIBS_BUILD)
+    # Qt's -plugin option drives the actual desktop executable. The test
+    # plugin is never installed or placed on the application's search path.
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    qt_add_plugin(NeverDHarnessBackupGuiTests CLASS_NAME BackupGuiPlugin
+      tests/BackupGuiTests.cpp)
+    target_compile_features(NeverDHarnessBackupGuiTests PRIVATE cxx_std_20)
+    target_compile_definitions(NeverDHarnessBackupGuiTests PRIVATE QTEST_THROW_ON_FAIL)
+    target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE Qt6::Quick Qt6::Test)
+    set_target_properties(NeverDHarnessBackupGuiTests PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/backup-tests/$<CONFIG>/generic"
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/backup-tests/$<CONFIG>/generic")
+    add_dependencies(NeverDHarnessBackupGuiTests neverd-harness-gui)
+    add_test(NAME NeverDHarness.BackupGui COMMAND "${Python3_EXECUTABLE}" -IB
+      "${harness_dir}/tests/native_backups.py" smoke "$<TARGET_FILE:neverd-harness-gui>"
+      "$<TARGET_FILE_DIR:NeverDHarnessBackupGuiTests>/..")
+    set_tests_properties(NeverDHarness.BackupGui PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
     platform/HarnessAppearance.cpp app/MarkdownDocument.cpp ${harness_contrast}
     ${harness_client_sources})
