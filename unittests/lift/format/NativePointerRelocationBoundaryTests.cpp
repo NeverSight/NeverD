@@ -2923,7 +2923,7 @@ TEST_F(NativePointerRelocationBoundary,
     OS << R"c(#include <windows.h>
 typedef int(__cdecl *rand_fn)(unsigned int *);
 static int __cdecl own_rand(unsigned int *v) { *v = 4; return 0; }
-static UINT_PTR chosen;
+static volatile UINT_PTR chosen;
 __declspec(noinline) int pick(unsigned int *v) {
   FARPROC p = GetProcAddress(GetModuleHandleW(L"msvcrt.dll"), "rand_s");
   if (p) {
@@ -2936,9 +2936,12 @@ __declspec(noinline) int pick(unsigned int *v) {
 int main(void) { unsigned int v; return pick(&v); }
 )c";
   }
+  // Before C23, FARPROC's empty parameter list leaves the arguments
+  // unspecified. Keep the integer store observable even at -O2.
   const RunResult Built =
-      exec("x86_64-w64-mingw32-gcc", {"-O2", "-g", "-Wl,--no-insert-timestamp",
-                                      Source.string(), "-o", Exe.string()});
+      exec("x86_64-w64-mingw32-gcc",
+           {"-std=gnu17", "-O2", "-g", "-Wl,--no-insert-timestamp",
+            Source.string(), "-o", Exe.string()});
   ASSERT_TRUE(Built.ok()) << Built.err;
   const fs::path CFile = tmpFile("proc_address_decompiled.c");
   const RunResult C =
