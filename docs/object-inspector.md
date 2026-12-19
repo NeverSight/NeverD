@@ -205,8 +205,8 @@ set.
 
 ```sh
 python3 scripts/build.py build-release --config Release --parallel 4 \
-  --target NeverDObjectInspectorTests neverd-qt-object-inspector-tests \
-  neverd-qt-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
+  --target NeverDObjectInspectorTests neverd-gui-object-inspector-tests \
+  neverd-gui-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
   NeverDPEHeaderMappingTests NeverDSBFLoaderTests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
@@ -266,14 +266,14 @@ The input SHA-256 values are listed below.
 - Mach-O ARM64 `3b3503f30d3458fd2324d8d617b4c4f92a56ca64dfbab48b8cf0523a0b0c2328`
 
 ```sh
-python3 tools/neverd-qt/benchmarks/object_inspector_bench.py \
+python3 tools/neverd-gui/benchmarks/object_inspector_bench.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --linker-directory /path/to/lld/bin \
   --corpus build-release/object-inspector-corpus \
   --output build-release/object-inspector-benchmark.json --revision "$(git rev-parse HEAD)"
 python3 tools/neverd/tests/object_inspector_reference_test.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --llvm-directory /path/to/llvm/bin --corpus build-release/object-inspector-corpus
 ```

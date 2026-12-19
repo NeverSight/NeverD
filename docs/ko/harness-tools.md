@@ -10,7 +10,7 @@
 
 ## 도구 제공자 등록
 
-`neverd-harness-qt`에서 **작업 공간 설정 → 일반 → 도구 센터**를 열거나 `--show-tool-center` 옵션으로 시작합니다. 로컬 실행 파일을 선택하고 셸 따옴표 없이 한 칸에 인수 하나씩 입력합니다. 프로세스 플러그인은 매니페스트와 [도구 카탈로그](tools-layer.md)를 선택합니다. 등록 시 패키지를 설치하거나 프로젝트를 검색하지 않습니다.
+`neverd-harness-gui`에서 **작업 공간 설정 → 일반 → 도구 센터**를 열거나 `--show-tool-center` 옵션으로 시작합니다. 로컬 실행 파일을 선택하고 셸 따옴표 없이 한 칸에 인수 하나씩 입력합니다. 프로세스 플러그인은 매니페스트와 [도구 카탈로그](tools-layer.md)를 선택합니다. 등록 시 패키지를 설치하거나 프로젝트를 검색하지 않습니다.
 
 새 제공자는 기본적으로 활성화되지만 양쪽 모두 사용 권한이 없습니다. **NeverD Harness**(`agent`)와 **외부 클라이언트**(`external`) 중 하나 또는 둘 다 선택하면 즉시 저장됩니다. 아래 예에서는 문서 서버를 양쪽에 허용하고 계산 플러그인은 Harness에만 허용합니다. 경로는 실제 값으로 바꾸세요.
 
@@ -129,7 +129,7 @@ Qt와 클라이언트에서 같은 환경 변수를 사용하세요. 도구 센�
 ## 도구 호출 경로
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. 창은 기존 연결을 통해 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)를 호출합니다. CLI와 공통으로 쓰는 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp)와 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp)가 설정을 검증하고 원자적으로 저장합니다. 목록 조회는 프로그램을 시작하지도, 인수를 표시하지도 않습니다.
+1. 창은 기존 연결을 통해 [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml)를 호출합니다. CLI와 공통으로 쓰는 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp)와 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp)가 설정을 검증하고 원자적으로 저장합니다. 목록 조회는 프로그램을 시작하지도, 인수를 표시하지도 않습니다.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp)는 활성화되고 권한이 있는 제공자를 골라 해당 사용자의 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)에 등록합니다. [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp)는 모델 단계별로 또는 게이트웨이 연결별로 정확한 등록 항목을 고정합니다. `docs` 서버의 `search`는 `docs__search`로 표시됩니다. 길거나 지원되지 않는 문자가 포함된 이름에는 해시 접미사가 붙으므로 목록에 나온 이름을 사용하세요.
 

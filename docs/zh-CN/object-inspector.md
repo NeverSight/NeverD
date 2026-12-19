@@ -70,8 +70,8 @@ Release 验收使用真实 Qt 工作进程，覆盖位置、事务导出及现�
 
 ```sh
 python3 scripts/build.py build-release --config Release --parallel 4 \
-  --target NeverDObjectInspectorTests neverd-qt-object-inspector-tests \
-  neverd-qt-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
+  --target NeverDObjectInspectorTests neverd-gui-object-inspector-tests \
+  neverd-gui-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
   NeverDPEHeaderMappingTests NeverDSBFLoaderTests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
@@ -82,14 +82,14 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
 固定语料包含 PE、ELF 和 Mach-O 中各 24,000 个符号。离屏 Qt 通过真实工作进程测量首个可用表页、稳态筛选延迟及峰值 RSS。使用以下命令复现，固定输入的摘要和历史结果见英文基线。 [响应时间基线](../object-inspector.md#responsiveness-baseline).
 
 ```sh
-python3 tools/neverd-qt/benchmarks/object_inspector_bench.py \
+python3 tools/neverd-gui/benchmarks/object_inspector_bench.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --linker-directory /path/to/lld/bin \
   --corpus build-release/object-inspector-corpus \
   --output build-release/object-inspector-benchmark.json --revision "$(git rev-parse HEAD)"
 python3 tools/neverd/tests/object_inspector_reference_test.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --llvm-directory /path/to/llvm/bin --corpus build-release/object-inspector-corpus
 ```

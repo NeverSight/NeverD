@@ -14,13 +14,13 @@ Qt は任意で、`NEVERD_BUILD_GUI=ON` のときだけ検索されます。
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-python3 scripts/build.py build --target neverd neverd-qt
+python3 scripts/build.py build --target neverd neverd-gui
 ```
 
 デスクトップを素早く開発するには、バージョンが一致する既存の共有エンジンに対してビルドします。
 
 ```sh
-cmake -S tools/neverd-qt -B build-gui -G Ninja \
+cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
@@ -28,14 +28,16 @@ python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 ```
 
-| 用途 | コマンドライン | Qt アプリケーション |
+| 用途 | コマンドライン (CLI) | GUI |
 | --- | --- | --- |
-| バイナリを解析する | `neverd` | `neverd-qt` |
-| Harness プロジェクトを扱う | `neverd-harness` | `neverd-harness-qt` |
+| バイナリを解析する | `neverd` | `neverd-gui` |
+| Harness プロジェクトを扱う | `neverd-harness` | `neverd-harness-gui` |
 
-Windows では各名前に `.exe` が付きます。macOS ではビルドディレクトリの `bin/neverd-qt.app` または `bin/neverd-harness-qt.app` を開きます。パッケージ化された `NeverD.app` と `NeverD Harness.app` はワーカーをバンドル内に持ち、2 つの CLI コマンドは `bin/` に置かれます。Windows には ZIP、Linux には tar.xz アーカイブを提供し、Debian と Ubuntu にはオプションの `.deb`、Arch Linux にはネイティブの `.pkg.tar.zst` もあります。Linux では `build-gui/bin/neverd-qt FILE` を実行するか、インストールされたデスクトップエントリを使います。
+`bin/` の短縮コマンドは、NeverD が `nd` と `nd-gui`、Harness が `ndh` と `ndh-gui` です（それぞれ CLI、GUI の順）。Windows では `.cmd` スクリプト、macOS の GUI では起動スクリプトを使い、それ以外は相対シンボリックリンクを使います。不要な場合は構成時に `-DNEVERD_COMMAND_ALIASES=OFF` を指定してください。
 
-ビルドには C++20、CMake 3.24 以降、Qt 6.12 以降（Core、Gui、Widgets、Network、Svg、SQLite ドライバー付きの Sql、Concurrent、LinguistTools、および GuiPrivate と WidgetsPrivate のヘッダー）が必要で、テストと MCP アダプターには Python 3.10 以降も必要です。初回の構成では、固定した SHA-256 ダイジェストに照らして nlohmann/json 3.11.3 と KDDockWidgets 2.4.1 をダウンロードします。デスクトップ CI は Qt 6.12.0 に固定されています。必要なセキュリティパッチは[パッケージングガイド](../../tools/neverd-qt/PACKAGING.md#qt-baseline)を参照してください。配布物には、プライベートヘッダーのコンパイルに使った Qt ビルドそのものを同梱します。Windows では `NEVERD_ENGINE_LIBRARY` にランタイム DLL、`NEVERD_ENGINE_IMPLIB` にそのインポート `.lib` を設定します。ワーカーだけを Qt なしでビルドすることもでき、`NEVERD_BUILD_WORKER=ON` を使うか、`tools/neverd-worker` を単体で構成します。
+Windows では各名前に `.exe` が付きます。macOS ではビルドディレクトリの `bin/neverd-gui.app` または `bin/neverd-harness-gui.app` を開きます。パッケージ化された `NeverD.app` と `NeverD Harness.app` はワーカーをバンドル内に持ち、2 つの CLI コマンドは `bin/` に置かれます。Windows には ZIP、Linux には tar.xz アーカイブを提供し、Debian と Ubuntu にはオプションの `.deb`、Arch Linux にはネイティブの `.pkg.tar.zst` もあります。Linux では `build-gui/bin/neverd-gui FILE` を実行するか、インストールされたデスクトップエントリを使います。
+
+ビルドには C++20、CMake 3.24 以降、Qt 6.12 以降（Core、Gui、Widgets、Network、Svg、SQLite ドライバー付きの Sql、Concurrent、LinguistTools、および GuiPrivate と WidgetsPrivate のヘッダー）が必要で、テストと MCP アダプターには Python 3.10 以降も必要です。初回の構成では、固定した SHA-256 ダイジェストに照らして nlohmann/json 3.11.3 と KDDockWidgets 2.4.1 をダウンロードします。デスクトップ CI は Qt 6.12.0 に固定されています。必要なセキュリティパッチは[パッケージングガイド](../../tools/neverd-gui/PACKAGING.md#qt-baseline)を参照してください。配布物には、プライベートヘッダーのコンパイルに使った Qt ビルドそのものを同梱します。Windows では `NEVERD_ENGINE_LIBRARY` にランタイム DLL、`NEVERD_ENGINE_IMPLIB` にそのインポート `.lib` を設定します。ワーカーだけを Qt なしでビルドすることもでき、`NEVERD_BUILD_WORKER=ON` を使うか、`tools/neverd-worker` を単体で構成します。
 
 ## ファイルを開く
 
@@ -45,7 +47,7 @@ Windows では各名前に `.exe` が付きます。macOS ではビルドディ�
 
 末尾の TLS データや証明書データがない PE キャプチャは、取得できないメタデータを報告したうえで読み込まれます。使えないエントリポイントやインポートのメタデータは **出力** に報告され、不明なエントリポイントは、プログラムの OEP を再構築せずに、マップ済みのコード領域で閲覧用に開かれます。ローカルパスはすべてのプラットフォームで UTF-8 を使うので、日本語の名前、スペース、その他の Unicode 文字を、Windows のコードページを変えずに使えます。メニューとリストにはプラットフォーム既定のサイズで同梱の Noto ファミリを、コードビューには同梱の JetBrains Mono NL を使います。Ctrl とホイール（macOS では Command）でコードのフォントを変更でき、**フォントサイズをリセット** でプラットフォームの既定に戻ります。
 
-Windows では 13 論理ピクセル以上を使用し、画面の欧文には Noto Sans SemiBold、コードには JetBrains Mono NL Bold を使います。`neverd-qt --default-code-font` で起動すると、保存済みの設定を変えずに今回だけ同梱のコードフォントを試せます。
+Windows では 13 論理ピクセル以上を使用し、画面の欧文には Noto Sans SemiBold、コードには JetBrains Mono NL Bold を使います。`neverd-gui --default-code-font` で起動すると、保存済みの設定を変えずに今回だけ同梱のコードフォントを試せます。
 
 コードビューで関数名をダブルクリックすると、同じウィンドウでその関数へ移動します。「戻る」と「進む」は常にアクティブなコードウィンドウ内で動作し、離れた位置に戻ります。ジャンプのたびに履歴に 1 つの停止点が加わり、ジャンプ後のクリックやキー操作では増えません。ツールバーボタンの横の矢印には、到達できる停止点が一覧されます。goto ラベルをダブルクリックするとそのラベルが指すブロックへ移動し、「戻る」で goto に戻ります。
 
@@ -80,7 +82,7 @@ Windows では 13 論理ピクセル以上を使用し、画面の欧文には N
 
 ## リンク
 
-**編集 → リンクをコピー** は、フォーカスしているビューが示す場所（アドレス、関数や擬似コードの行、リストの行、ローカル型）への `neverd://` リンクをコピーします。形式は IDA のリンクに倣い、`neverd:///<input>/<resource>?rva=0x1240&view=pseudocode` で、アドレスはイメージベースからの相対値、さらに入力の SHA-256 の先頭の数桁が付くので、NeverD は別のビルドへのリンクを拒否できます。**ジャンプ → リンクへジャンプ** は、`neverd://` リンクまたは IDA の `ida://` リンクをたどります。`neverd-qt --list-instances` は実行中のワークベンチを一覧表示し、`neverd-qt neverd://…`（または `--link URL`）はそのプログラムを開いているワークベンチへリンクを送り、`neverd-qt --register-link-handler` はこの種のリンクをどこからでもこの方法で開けるようにします。サーバーはユーザーのランタイムディレクトリに置かれ、他のユーザーからの接続を拒否します。
+**編集 → リンクをコピー** は、フォーカスしているビューが示す場所（アドレス、関数や擬似コードの行、リストの行、ローカル型）への `neverd://` リンクをコピーします。形式は IDA のリンクに倣い、`neverd:///<input>/<resource>?rva=0x1240&view=pseudocode` で、アドレスはイメージベースからの相対値、さらに入力の SHA-256 の先頭の数桁が付くので、NeverD は別のビルドへのリンクを拒否できます。**ジャンプ → リンクへジャンプ** は、`neverd://` リンクまたは IDA の `ida://` リンクをたどります。`neverd-gui --list-instances` は実行中のワークベンチを一覧表示し、`neverd-gui neverd://…`（または `--link URL`）はそのプログラムを開いているワークベンチへリンクを送り、`neverd-gui --register-link-handler` はこの種のリンクをどこからでもこの方法で開けるようにします。サーバーはユーザーのランタイムディレクトリに置かれ、他のユーザーからの接続を拒否します。
 
 ## キーボード
 
@@ -189,12 +191,12 @@ neverd-mcp --attach /absolute/path/to/credentials.json
 `cmake --install build-gui --prefix dist` は Qt のデプロイスクリプトを呼び出して Widgets、Svg、Sql のプラグインを処理します。配布用パッケージには、一致するエンジンとその依存関係も含める必要があります。macOS では、アドホック署名の開発用バンドルを作成できます。
 
 ```sh
-python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
+python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
   --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
-これは開発用のアプリケーションで、公証済みのリリースではありません。オフスクリーンテストでは確認できないため、一般公開の前に、ネイティブダイアログ、IME、アクセシビリティ、混在 DPI の画面、プラットフォームのパッケージングを各ターゲットプラットフォームでテストしてください。`--startup-benchmark` は、メインエントリから最初に描画されたリストまでの起動マイルストーンを書き出します（[ベンチマークハーネス](../../tools/neverd-qt/benchmarks/README.md)を参照）。依存関係とライセンスの入力は[パッケージングガイド](../../tools/neverd-qt/PACKAGING.md)、計測した証拠と未達のリリース基準は[検証記録](gui-qualification.md)を参照してください。
+これは開発用のアプリケーションで、公証済みのリリースではありません。オフスクリーンテストでは確認できないため、一般公開の前に、ネイティブダイアログ、IME、アクセシビリティ、混在 DPI の画面、プラットフォームのパッケージングを各ターゲットプラットフォームでテストしてください。`--startup-benchmark` は、メインエントリから最初に描画されたリストまでの起動マイルストーンを書き出します（[ベンチマークハーネス](../../tools/neverd-gui/benchmarks/README.md)を参照）。依存関係とライセンスの入力は[パッケージングガイド](../../tools/neverd-gui/PACKAGING.md)、計測した証拠と未達のリリース基準は[検証記録](gui-qualification.md)を参照してください。
 
 ## インタラクティブなバイトパッチ
 

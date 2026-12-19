@@ -36,7 +36,7 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[1]
 ISA = REPOSITORY / "resources" / "isa"
 ENGINE_LANGUAGES = REPOSITORY / "lib" / "sdk" / "capi" / "InstructionHelpLanguages.def"
-GUI_LANGUAGES = REPOSITORY / "tools" / "neverd-qt" / "app" / "Languages.def"
+GUI_LANGUAGES = REPOSITORY / "tools" / "neverd-gui" / "app" / "Languages.def"
 EVM_OPCODES = REPOSITORY / "include" / "neverd" / "evm" / "bytecode" / "EVMOpcodes.def"
 SBF_OPCODES = REPOSITORY / "include" / "neverd" / "sbf" / "runtime" / "SBFOpcodes.def"
 

@@ -26,7 +26,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-GUI = REPOSITORY / "tools" / "neverd-qt"
+GUI = REPOSITORY / "tools" / "neverd-gui"
 ICONS = GUI / "resources" / "icons"
 RECORD = GUI / "app" / "IconSet.def"
 # An entry starts its line, which leaves out the record's own documentation of

@@ -81,7 +81,7 @@ target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
 target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
-target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
+target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-model-defaults Qt6::Core Qt6::Concurrent Qt6::Network neverd_tools neverd_binary_queries nlohmann_json_schema_validator::validator)
 if(NOT WIN32 AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
@@ -126,16 +126,19 @@ if(MSVC)
   target_compile_options(neverd-harness PRIVATE /utf-8 /W4)
 endif()
 install(TARGETS neverd-harness RUNTIME DESTINATION bin)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
+neverd_build_alias(neverd-harness ndh)
+neverd_install_alias(neverd-harness ndh)
 
 # The CLI and desktop clients use one catalog for each language.
 add_library(neverd-harness-translations OBJECT)
 target_link_libraries(neverd-harness-translations PRIVATE Qt6::Core)
 file(GLOB harness_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
-set(harness_qt_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-qt")
+set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
 qt_add_translations(neverd-harness-translations TS_FILES ${harness_catalogs}
   SOURCE_TARGETS neverd-harness neverd-harness-objects
-  SOURCES client "${harness_qt_dir}/main.cpp" "${harness_qt_dir}/app"
-    "${harness_qt_dir}/platform" "${harness_qt_dir}/ui"
+  SOURCES client "${harness_gui_dir}/main.cpp" "${harness_gui_dir}/app"
+    "${harness_gui_dir}/platform" "${harness_gui_dir}/ui"
   RESOURCE_PREFIX /i18n
   LUPDATE_TARGET neverd-harness_lupdate LRELEASE_TARGET neverd-harness_lrelease)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)

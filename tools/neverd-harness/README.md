@@ -4,12 +4,16 @@
 its commands. Both the Qt window and the workbench chat plugin start this
 same executable to access projects and conversations.
 
-[`neverd-harness-qt`](../neverd-harness-qt) opens the Qt Quick desktop workspace.
-On macOS, double-click `bin/neverd-harness-qt.app` in the build tree or the
+[`neverd-harness-gui`](../neverd-harness-gui) opens the Qt Quick desktop workspace.
+On macOS, double-click `bin/neverd-harness-gui.app` in the build tree or the
 packaged `NeverD Harness.app` in Finder. Windows builds
-`neverd-harness-qt.exe` and Linux installs a `neverd-harness-qt` desktop entry.
+`neverd-harness-gui.exe` and Linux installs a `neverd-harness-gui` desktop entry.
 All three use the NeverD logo. To open the built Mac window with a project,
-run `open build-harness/bin/neverd-harness-qt.app --args --project /path/to/project`.
+run `open build-harness/bin/neverd-harness-gui.app --args --project /path/to/project`.
+
+The [short commands](../neverd-gui/PACKAGING.md#short-commands) are `ndh` for
+the CLI and `ndh-gui` for the desktop workspace. For example, run
+`ndh --help` or `ndh-gui --show-settings` with `bin/` on your `PATH`.
 
 The desktop workspace starts each request in a single conversation. That
 conversation can work across the project's objects directly. When an
@@ -22,6 +26,12 @@ To share local MCP servers and process plugins with other clients, open the
 and describes how the gateway uses the existing Tools library.
 
 ## Upgrading
+
+Keep using `neverd-harness` for scripts. Launch the desktop workspace with
+`neverd-harness-gui`. The [desktop upgrade guide](../neverd-gui/PACKAGING.md#desktop-distribution)
+lists the previous executable names. An explicitly chosen workbench executable
+is still used if it exists. If it was renamed, Harness looks for `neverd-gui`
+in the same installation, not the `neverd` CLI or another installation on `PATH`.
 
 New installations use `~/.nd_harness` for user data and `.nd-harness` in each
 project. If the corresponding new directory is absent, Harness continues to
@@ -237,7 +247,7 @@ helpers in the same product directory. On Windows/Linux, the executables share
 workbench bundle's helpers. The CLI and the Qt frontend share the installation.
 
 With the GUI enabled, build `neverd-desktop` and install that build once. See the
-[desktop packaging recipe](../neverd-qt/PACKAGING.md). This builds the enabled
+[desktop packaging recipe](../neverd-gui/PACKAGING.md). This builds the enabled
 applications, worker, MCP and plugin-host CLI together. The standalone build
 below builds the Harness window and CLI together. To build only the CLI, use
 the commands below with a Qt kit that supplies Core, Concurrent, Network and
@@ -275,9 +285,9 @@ The build accepts it when it was made from the pinned, unmodified commit.
 Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
 
 ```sh
-cmake -S tools/neverd-harness-qt -B build-harness -G Ninja \
+cmake -S tools/neverd-harness-gui -B build-harness -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessBackupTests --parallel 4
+python scripts/build.py build-harness --target neverd-harness-gui NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessBackupTests --parallel 4
 ctest --test-dir build-harness -R '^NeverDHarness\.' --output-on-failure
 cmake --install build-harness --prefix harness-release
 ```
@@ -303,13 +313,13 @@ Qt deployment is part of the install step. Distribute the installed directory,
 including Qt libraries, plugins and QML imports, rather than copying the exe
 alone. The application uses the NeverD logo and Microsoft Codicons 0.0.36
 (CC BY 4.0). The local vector paths and source names are in
-[`Codicons.js`](../neverd-harness-qt/ui/Codicons.js); the
+[`Codicons.js`](../neverd-harness-gui/ui/Codicons.js); the
 [notices](../../THIRD_PARTY_NOTICES.md) and license ship in the application
-and under `share/neverd-harness-qt/licenses/icons`. No external agent source
+and under `share/neverd-harness-gui/licenses/icons`. No external agent source
 code or runtime is embedded.
 
 Open **Workspace settings** with **Ctrl+,** or launch
-`neverd-harness-qt --show-workspace-settings`. Use the search box to filter the
+`neverd-harness-gui --show-workspace-settings`. Use the search box to filter the
 left navigation and select **Appearance**. Language and theme each default
 to **Follow NeverD**. The desktop app reads the workbench's `ui/language` and
 `appearance/theme` at startup and when its window becomes active. Choose
@@ -332,7 +342,7 @@ Translation catalogs live in `i18n/`. Model instructions stay English and ask
 for replies in the language of the user's latest message.
 
 The Harness keeps the workbench's colors, window frame and window controls, and
-takes its shapes from a conversation application. Every color in `../neverd-harness-qt/ui/Theme.qml`
+takes its shapes from a conversation application. Every color in `../neverd-harness-gui/ui/Theme.qml`
 is a role of the workbench's `ChromeColors.def` (Visual Studio Code Dark+,
 Light+ and the high contrast themes), read through
 `HarnessAppearance::chromeColor`. There are no color literals, gradients, blur
@@ -607,8 +617,8 @@ logical window size without changing saved user settings. Captures wait for text
 layout and effect textures to settle; this delay does not affect normal startup.
 
 ```sh
-neverd-harness-qt --data-dir /path/to/agent-data
-neverd-harness-qt --project /path/to/research
+neverd-harness-gui --data-dir /path/to/agent-data
+neverd-harness-gui --project /path/to/research
 ```
 
 `--data-dir` overrides the default `<user home>/.nd_harness` and supports portable
@@ -1057,7 +1067,7 @@ and the terminal `run` command do not make title requests.
 ## Tool Center and external MCP clients
 
 Open **Workspace settings → General → Tool Center** in the standalone window
-or run `neverd-harness-qt --show-tool-center`. Add a local stdio MCP server
+or run `neverd-harness-gui --show-tool-center`. Add a local stdio MCP server
 or a process plugin with its manifest and Tools catalog. Enable access for
 **NeverD Harness** (`agent`) and **External clients** (`external`) separately.
 Both grants start off and apply to a whole source. Programs run as your user,
@@ -1437,7 +1447,7 @@ grant; revocation does not undo work that has already started. See the
 2. Click **+** next to **Analysis objects** or right-click the project name to
    add files. Files stay in place. SHA-256 calculation runs outside the UI thread.
 3. Open **Workspace settings → General → Configure model**
-   (`Ctrl+,` opens the workspace settings) or run `neverd-harness-qt --show-settings`.
+   (`Ctrl+,` opens the workspace settings) or run `neverd-harness-gui --show-settings`.
    Enter the protocol, API URL, model ID and any required key. You can also
    select an external MCP executable. Selecting or typing a known model fills
    both token limits. Edit either value for a custom budget, or select
@@ -2886,7 +2896,7 @@ index. Private conversations are not shared between projects.
   and memory exchange. It has no QML or model-provider dependency.
   `GoalState.*` owns persisted objective validation and interrupted-run recovery.
 - `platform/AppPaths.*` resolves user directories and executables.
-  `../neverd-harness-qt/platform/HarnessWindowFrame.*` adapts Qt Quick input to the same QWindow-only platform
+  `../neverd-harness-gui/platform/HarnessWindowFrame.*` adapts Qt Quick input to the same QWindow-only platform
   frame sources used by the ND workbench. Caption metrics and chrome colors
   also come from the workbench's definitions; no GUI widgets or analysis
   services are linked. No platform shell commands or developer-specific paths
@@ -2922,7 +2932,7 @@ index. Private conversations are not shared between projects.
   `SideChat.*` and `HarnessSideChatController.*` own forked conversations;
   `HarnessGoalController.*` owns goal transitions and round scheduling. Both reuse
   the same runtime, provider support and NPH tools.
-- `../neverd-harness-qt/ui/` contains the project sidebar, conversation and optional tool views.
+- `../neverd-harness-gui/ui/` contains the project sidebar, conversation and optional tool views.
   It paints its own caption, minimize/maximize/close controls, frame and shadow.
   The window manager still performs native movement, resizing and window-state
   transitions. Edge dragging from a maximized window restores it for resizing,
@@ -2958,11 +2968,11 @@ default as styled text when the text looks like markup, and fetch the image it
 names; so every `Label` and `Text` states `textFormat: Text.PlainText`
 (`scripts/check_harness_qml_text.py`), an `Image` takes a literal path in the
 application's resources, and the window's QML engine answers any request with
-an error instead of a connection (`../neverd-harness-qt/platform/OfflineQml.h`). The window reaches
+an error instead of a connection (`../neverd-harness-gui/platform/OfflineQml.h`). The window reaches
 no machine; model requests are made by `neverd-harness`.
 
 A right click or the menu key in a text input offers Undo, Redo, Cut, Copy,
-Paste and Select all in the Harness's own menu (`../neverd-harness-qt/ui/EditMenu.qml`). From Qt 6.9
+Paste and Select all in the Harness's own menu (`../neverd-harness-gui/ui/EditMenu.qml`). From Qt 6.9
 Qt Quick Controls gives every text input a context menu of its own, in the
 style's look and with Qt's words; each input names the Harness's menu as its
 `ContextMenu.menu` instead, which the same check requires.

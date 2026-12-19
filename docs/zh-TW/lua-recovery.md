@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - `unittests/lua/fixtures` 中的自有原始碼與編譯器清單涵蓋含除錯資訊與已移除除錯資訊的產物、控制流程、可變引數、整數子型別、元方法順序與終結處理。行為驗證指令碼會編譯這些自有輸入，核對記錄的位元組雜湊，並以相符的直譯器分別執行原始與還原出的**原始碼文字**。提交的位元組碼絕不會被執行。
 - 發行清單記錄編譯器、參數、輸入雜湊與獨立的指令觀測。以 `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH` 可重現其中一項。
-- `unittests/lua/LuaRecoveryTests.cpp` 涵蓋損毀的運算元、缺少的輔助字、代表性區塊的每個截斷前綴，以及取消。`tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` 比對真實的 CLI 與桌面匯出結果。
+- `unittests/lua/LuaRecoveryTests.cpp` 涵蓋損毀的運算元、缺少的輔助字、代表性區塊的每個截斷前綴，以及取消。`tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` 比對真實的 CLI 與桌面匯出結果。
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

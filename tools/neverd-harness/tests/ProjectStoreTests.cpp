@@ -195,12 +195,12 @@ private slots:
   }
 
   void discoversInstalledDesktopProgramsFromTheCliDirectory() {
-    const auto workbench = qEnvironmentVariable("NEVERD_TEST_QT_WORKBENCH");
+    const auto workbench = qEnvironmentVariable("NEVERD_TEST_GUI_WORKBENCH");
     if (workbench.isEmpty())
       QSKIP("Requires the joint desktop build.");
     QCOMPARE(QFileInfo(findDesktopExecutable({})), QFileInfo(workbench));
-    QCOMPARE(QFileInfo(findHarnessQtExecutable()),
-             QFileInfo(qEnvironmentVariable("NEVERD_TEST_QT_HARNESS")));
+    QCOMPARE(QFileInfo(findHarnessGuiExecutable()),
+             QFileInfo(qEnvironmentVariable("NEVERD_TEST_GUI_HARNESS")));
     QCOMPARE(QFileInfo(findHarnessCliExecutable()),
              QFileInfo(qEnvironmentVariable("NEVERD_TEST_HARNESS_CLI")));
   }
@@ -213,25 +213,46 @@ private slots:
 #else
     const QString suffix;
 #endif
-    const QString old = installation.filePath("neverd-gui" + suffix);
-    const QString current = installation.filePath("neverd-qt" + suffix);
-    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), current));
+    const QString old = installation.filePath("neverd-qt" + suffix);
+    const QString current = installation.filePath("neverd-gui" + suffix);
+    const QString cli = installation.filePath("neverd" + suffix);
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), cli));
+    QVERIFY(findDesktopExecutable(old).isEmpty());
+    QVERIFY(findDesktopExecutable(installation.path()).isEmpty());
+
+    QVERIFY(QFile::copy(cli, old));
+    QCOMPARE(findDesktopExecutable(installation.path()), old);
+    QVERIFY(QFile::copy(cli, current));
+    QCOMPARE(findDesktopExecutable(old), old);
+    QCOMPARE(findDesktopExecutable(installation.path()), current);
+    QVERIFY(QFile::remove(old));
     QCOMPARE(findDesktopExecutable(old), current);
+    QCOMPARE(findDesktopExecutable(QUrl::fromLocalFile(old).toString()),
+             current);
     QCOMPARE(findDesktopExecutable(installation.path()), current);
     QVERIFY(findDesktopExecutable(installation.filePath("custom" + suffix))
                 .isEmpty());
 #ifdef Q_OS_MACOS
-    const QString entry = "Contents/MacOS/neverd-qt";
-    const QString bundle = installation.filePath("neverd-qt.app");
+    const QString entry = "Contents/MacOS/neverd-gui";
+    const QString bundle = installation.filePath("neverd-gui.app");
     const QString program = QDir(bundle).filePath(entry);
     QVERIFY(QDir().mkpath(QFileInfo(program).absolutePath()));
     QVERIFY(QFile::rename(current, program));
-    const QString oldBundle = installation.filePath("neverd-gui.app");
+    const QString oldBundle = installation.filePath("neverd-qt.app");
+    const QString legacy = QDir(oldBundle).filePath("Contents/MacOS/neverd-qt");
+    QVERIFY(QDir().mkpath(QFileInfo(legacy).absolutePath()));
+    QVERIFY(QFile::copy(cli, legacy));
+    QCOMPARE(findDesktopExecutable(oldBundle), legacy);
+    QVERIFY(QFile::remove(program));
+    QCOMPARE(findDesktopExecutable(installation.path()), legacy);
+    QVERIFY(QFile::copy(cli, program));
+    QCOMPARE(findDesktopExecutable(installation.path()), program);
+    QVERIFY(QFile::remove(legacy));
+    QCOMPARE(findDesktopExecutable(oldBundle), program);
+    QVERIFY(QDir(oldBundle).removeRecursively());
     QCOMPARE(findDesktopExecutable(QUrl::fromLocalFile(oldBundle).toString()),
              program);
-    QCOMPARE(findDesktopExecutable(
-                 QDir(oldBundle).filePath("Contents/MacOS/neverd-gui")),
-             program);
+    QCOMPARE(findDesktopExecutable(legacy), program);
     const QString mcp = QDir(bundle).filePath("Contents/MacOS/neverd-mcp");
     QVERIFY(QFile::copy(program, mcp));
     QCOMPARE(findMcpExecutable(oldBundle, {}), mcp);
@@ -260,11 +281,12 @@ private slots:
     info.close();
     QCOMPARE(findDesktopExecutable(bin), gui);
     QCOMPARE(findDesktopExecutable(bundle), gui);
-    for (const auto *old : {"neverd-gui.app", "neverd-qt.app", "neverd-qt"})
+    for (const auto *old :
+         {"neverd-qt.app", "neverd-gui.app", "neverd-qt", "neverd-gui"})
       QCOMPARE(findDesktopExecutable(QDir(bin).filePath(QLatin1String(old))),
                gui);
     const QString current =
-        QDir(bin).filePath("neverd-qt.app/Contents/MacOS/neverd-qt");
+        QDir(bin).filePath("neverd-gui.app/Contents/MacOS/neverd-gui");
     QVERIFY(QDir().mkpath(QFileInfo(current).absolutePath()));
     QVERIFY(QFile::copy(gui, current));
     QCOMPARE(findDesktopExecutable(bin), current);

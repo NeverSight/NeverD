@@ -10,7 +10,7 @@
 
 ## 添加工具来源
 
-在 `neverd-harness-qt` 中打开**工作区设置 → 常规 → 工具中心**，或用 `--show-tool-center` 直接进入。选择本地可执行文件，每个参数单独填一项，不加 shell 引号。进程插件需要选择清单和[工具目录](tools-layer.md)。登记时不会安装软件包，也不会扫描项目。
+在 `neverd-harness-gui` 中打开**工作区设置 → 常规 → 工具中心**，或用 `--show-tool-center` 直接进入。选择本地可执行文件，每个参数单独填一项，不加 shell 引号。进程插件需要选择清单和[工具目录](tools-layer.md)。登记时不会安装软件包，也不会扫描项目。
 
 新增来源默认启用，但 Harness 和外部客户端都还没有使用权限。按需勾选 **NeverD Harness**（`agent`）、**外部客户端**（`external`）或两者，修改立即保存。请将下例中的路径换成本机实际路径。这里让双方都能使用文档服务器，但只允许 Harness 使用数学插件：
 
@@ -129,7 +129,7 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 ## 一次调用如何到达工具
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. 窗口通过已有连接调用 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)。桌面端与命令行共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 校验配置并原子保存。列出来源不会启动程序，也不显示启动参数。
+1. 窗口通过已有连接调用 [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml)。桌面端与命令行共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 校验配置并原子保存。列出来源不会启动程序，也不显示启动参数。
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) 选出已启用且对当前使用方授权的来源，注册到该使用方的 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)。每轮模型请求或每条网关连接都通过 [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) 固定本次使用的注册项。例如，`docs` 服务器的 `search` 对外名为 `docs__search`。过长或含不兼容字符的名称会加上摘要后缀，请使用实际列出的名称。
 

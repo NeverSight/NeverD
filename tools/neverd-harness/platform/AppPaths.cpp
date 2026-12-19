@@ -98,10 +98,10 @@ QString programInDirectory(const QString &directory, const QString &command) {
   const QDir dir(directory);
 #ifdef Q_OS_MACOS
   if (directory.endsWith(QStringLiteral(".app/Contents/MacOS")) &&
-      (command == "neverd-qt" || command == "neverd-harness-qt")) {
+      (command == "neverd-gui" || command == "neverd-harness-gui")) {
     // Only the bundle declares a product-named GUI entry. In a flat bin
     // directory a case-insensitive lookup for "NeverD" would launch the CLI.
-    const QString product = command == "neverd-qt"
+    const QString product = command == "neverd-gui"
                                 ? QStringLiteral("NeverD")
                                 : QStringLiteral("NeverD Harness");
     const QString candidate = executableFile(dir.filePath(product));
@@ -154,8 +154,9 @@ QStringList installationDirectories(const QString &app) {
        {peers.absolutePath(), prefix.filePath("bin" + config),
         prefix.absolutePath(), prefix.filePath("Applications" + config)}) {
     for (const auto *entry :
-         {"neverd-qt.app/Contents/MacOS", "neverd-harness-qt.app/Contents/MacOS",
-          "NeverD.app/Contents/MacOS", "NeverD Harness.app/Contents/MacOS"})
+         {"neverd-gui.app/Contents/MacOS",
+          "neverd-harness-gui.app/Contents/MacOS", "NeverD.app/Contents/MacOS",
+          "NeverD Harness.app/Contents/MacOS"})
       directories.append(QDir(root).filePath(QLatin1String(entry)));
   }
 #endif
@@ -188,20 +189,32 @@ QString ndProgramDirectory(const QString &location) {
 
 QString findDesktopExecutable(const QString &configuredPath) {
   if (configuredPath.isEmpty())
-    return findProgram("neverd-qt", {});
+    return findProgram("neverd-gui", {});
 
   const QFileInfo saved(localPath(configuredPath));
-  if (const auto selected = configuredExecutable(saved.filePath(), "neverd-qt");
+  if (const auto selected =
+          configuredExecutable(saved.filePath(), "neverd-gui");
       !selected.isEmpty())
     return selected;
   // Honor explicitly selected older installations.
   if (saved.isDir()) {
-    const auto legacy = configuredExecutable(saved.filePath(), "neverd-gui");
+    const auto legacy = configuredExecutable(saved.filePath(), "neverd-qt");
 #ifdef Q_OS_MACOS
-    if (legacy.isEmpty() &&
-        !saved.fileName().endsWith(".app", Qt::CaseInsensitive))
-      return installedProgram(
-          "neverd-qt", installationDirectories(saved.absoluteFilePath()));
+    // An upgrade can leave an empty development bundle next to its
+    // replacement. Never redirect an arbitrary user-selected bundle.
+    if (saved.fileName() == QStringLiteral("neverd-qt.app") && legacy.isEmpty())
+      return installedProgram("neverd-gui",
+                              installationDirectories(saved.absolutePath()));
+    if (!saved.fileName().endsWith(".app", Qt::CaseInsensitive)) {
+      const auto dirs = installationDirectories(saved.absoluteFilePath());
+      if (const auto current = installedProgram("neverd-gui", dirs);
+          !current.isEmpty())
+        return current;
+      if (legacy.isEmpty())
+        return executableFile(
+            QDir(saved.absoluteFilePath())
+                .filePath("neverd-qt.app/Contents/MacOS/neverd-qt"));
+    }
 #endif
     return legacy;
   }
@@ -217,27 +230,29 @@ QString findDesktopExecutable(const QString &configuredPath) {
     if (group.dirName() == QStringLiteral("Applications") ||
         QFileInfo(group.absolutePath()).dir().dirName() ==
             QStringLiteral("Applications"))
-      return installedProgram("neverd-qt",
+      return installedProgram("neverd-gui",
                               installationDirectories(group.absolutePath()));
   }
-  for (const auto *oldName : {"neverd-gui", "neverd-qt"}) {
+  for (const auto *oldName : {"neverd-qt", "neverd-gui"}) {
     const QString oldEntry =
         QStringLiteral("/Contents/MacOS/") + QLatin1String(oldName);
     const QFileInfo bundle(
         path.endsWith(oldEntry) ? path.chopped(oldEntry.size()) : path);
     if (bundle.fileName() == QLatin1String(oldName) + ".app" ||
         saved.fileName() == oldName)
-      return installedProgram("neverd-qt",
+      return installedProgram("neverd-gui",
                               installationDirectories(bundle.absolutePath()));
   }
 #endif
   // A stored path follows the rename only within the selected installation.
-  if (saved.fileName() == executableName("neverd-gui"))
-    return executableFile(saved.dir().filePath(executableName("neverd-qt")));
+  if (saved.fileName() == executableName("neverd-qt"))
+    return executableFile(saved.dir().filePath(executableName("neverd-gui")));
   return {};
 }
 
-QString findHarnessQtExecutable() { return findProgram("neverd-harness-qt", {}); }
+QString findHarnessGuiExecutable() {
+  return findProgram("neverd-harness-gui", {});
+}
 
 QString findHarnessCliExecutable() { return findProgram("neverd-harness", {}); }
 

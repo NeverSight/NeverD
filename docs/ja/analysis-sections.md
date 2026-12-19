@@ -107,7 +107,7 @@ CLI は、保存済みの状態を復元する **前** にプロジェクトの�
 `NeverDWorkerAnalysisSections` は実際の共有ライブラリを直接および IPC 経由でテストし、`NeverDGuiAnalysisSections` は実際のワーカーに対して本番の「解析セクションの追加」ダイアログを操作し、`NeverDAnalysisSectionsCLI` は x64 と AArch64 の PE32、PE64、ELF にわたって実際の追加、一覧、削除のサブプロセスを実行します。
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

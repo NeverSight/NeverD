@@ -4,7 +4,7 @@
 
 The desktop embeds unmodified Noto Sans, Noto Sans Arabic, Noto Sans Symbols 2,
 the Noto Sans CJK collection and JetBrains Mono NL under the SIL Open Font
-License 1.1. [Source revisions, hashes and original license notices](tools/neverd-qt/resources/fonts/README.md)
+License 1.1. [Source revisions, hashes and original license notices](tools/neverd-gui/resources/fonts/README.md)
 are kept with the font resources. The notices also ship beside the executable
 under `licenses/fonts` and in installed desktop packages.
 
@@ -13,8 +13,8 @@ under `licenses/fonts` and in installed desktop packages.
 Most desktop icons are [Codicons](https://github.com/microsoft/vscode-codicons),
 the icons of Visual Studio Code, © Microsoft Corporation, used unmodified under
 the Creative Commons Attribution 4.0 International license (CC BY 4.0). The
-[license text](tools/neverd-qt/resources/icons/Codicons-LICENSE.txt),
-[package version, source revision and hashes](tools/neverd-qt/resources/icons/README.md)
+[license text](tools/neverd-gui/resources/icons/Codicons-LICENSE.txt),
+[package version, source revision and hashes](tools/neverd-gui/resources/icons/README.md)
 are kept with the icon resources, and *About NeverD* credits the icons and
 links the license. The notices also ship beside the executable under
 `licenses/icons` and in installed desktop packages. The license grants no rights
@@ -23,10 +23,10 @@ glyph outlines of the JetBrains Mono NL font above. The logo, quick start
 glyphs and other custom controls are NeverD's.
 
 The workbench caption uses Microsoft's `chrome-close`. NeverD Harness uses
-the same Codicons release and license. [Harness glyphs](tools/neverd-harness-qt/ui/Codicons.js)
+the same Codicons release and license. [Harness glyphs](tools/neverd-harness-gui/ui/Codicons.js)
 retain the upstream SVG path data, combined by glyph and tinted for the current
 theme in Qt Quick. Comments identify each original icon. Notices and license
-are embedded in Harness and installed under `share/neverd-harness-qt/licenses/icons`.
+are embedded in Harness and installed under `share/neverd-harness-gui/licenses/icons`.
 
 ## SQLite
 

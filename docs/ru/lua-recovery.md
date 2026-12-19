@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - Собственные исходники и манифест компилятора в `unittests/lua/fixtures` охватывают артефакты с отладочной информацией и без неё, поток управления, varargs, целочисленные подтипы, порядок метаметодов и финализацию. Скрипт поведенческой квалификации компилирует собственные входные данные, проверяет записанные хеши байтов и запускает исходный и восстановленный **исходный текст** с соответствующим интерпретатором. Присланный байткод никогда не выполняется.
 - Манифест релизов фиксирует компилятор, флаги, хеш входных данных и независимые наблюдения за инструкциями. Чтобы воспроизвести одну запись, выполните `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`.
-- `unittests/lua/LuaRecoveryTests.cpp` проверяет повреждённые операнды, отсутствующие вспомогательные слова, каждый усечённый префикс типичных блоков и отмену. `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` сравнивает реальные результаты экспорта CLI и настольной среды.
+- `unittests/lua/LuaRecoveryTests.cpp` проверяет повреждённые операнды, отсутствующие вспомогательные слова, каждый усечённый префикс типичных блоков и отмену. `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` сравнивает реальные результаты экспорта CLI и настольной среды.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

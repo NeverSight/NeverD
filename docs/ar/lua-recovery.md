@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - تغطي المصادر الخاصة وبيان المترجم في `unittests/lua/fixtures` المخرجات التي تحوي معلومات التنقيح والمنزوعة منها، وتدفق التحكم، والمعاملات المتغيرة، وأنواع الأعداد الصحيحة الفرعية، وترتيب الدوال الوصفية، والإنهاء. ويترجم نص التأهيل السلوكي المدخلات الخاصة، ويتحقق من تجزئات البايتات المسجلة، ويشغّل **نص المصدر** الأصلي والمستعاد بالمفسّر المطابق لكل منهما. ولا تُنفَّذ الشيفرة البايتية المقدَّمة أبدًا.
 - يسجّل بيان الإصدارات المترجم والأعلام وتجزئة المدخل وملاحظات مستقلة عن التعليمات. ولإعادة إنتاج مدخل واحد شغّل `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`.
-- يغطي `unittests/lua/LuaRecoveryTests.cpp` المعاملات التالفة والكلمات المساعدة المفقودة وكل بادئة مقتطعة من كتل ممثِّلة والإلغاء. ويقارن `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` عمليات التصدير الفعلية من CLI وسطح المكتب.
+- يغطي `unittests/lua/LuaRecoveryTests.cpp` المعاملات التالفة والكلمات المساعدة المفقودة وكل بادئة مقتطعة من كتل ممثِّلة والإلغاء. ويقارن `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` عمليات التصدير الفعلية من CLI وسطح المكتب.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

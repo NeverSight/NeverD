@@ -10,7 +10,7 @@ Enregistrez chaque programme une seule fois dans Harness. Chaque CLI externe n�
 
 ## Enregistrer une source
 
-Dans `neverd-harness-qt`, ouvrez **Paramètres de l’espace de travail → Général → Centre d’outils** ou lancez l’application avec `--show-tool-center`. Sélectionnez un exécutable local et saisissez un argument par champ, sans guillemets de shell. Pour un plugin de processus, choisissez son manifeste et son [catalogue d’outils](tools-layer.md). L’enregistrement n’installe aucun paquet et ne parcourt pas le projet.
+Dans `neverd-harness-gui`, ouvrez **Paramètres de l’espace de travail → Général → Centre d’outils** ou lancez l’application avec `--show-tool-center`. Sélectionnez un exécutable local et saisissez un argument par champ, sans guillemets de shell. Pour un plugin de processus, choisissez son manifeste et son [catalogue d’outils](tools-layer.md). L’enregistrement n’installe aucun paquet et ne parcourt pas le projet.
 
 La source est activée par défaut, mais personne n’y a encore accès. Cochez **NeverD Harness** (`agent`), **Clients externes** (`external`) ou les deux. Les modifications sont enregistrées immédiatement. Remplacez les chemins ci-dessous : les deux clients auront accès au serveur documentaire, mais seul Harness pourra utiliser le plugin de calcul.
 
@@ -129,7 +129,7 @@ Les autres formats utilisent le même exécutable et le même tableau d’argume
 ## Parcours d’un appel
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. La fenêtre appelle [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) sur sa connexion existante. Elle partage avec la CLI [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) et [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) pour valider et enregistrer les paramètres de façon atomique. L’affichage de la liste ne lance aucun programme et masque les arguments.
+1. La fenêtre appelle [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) sur sa connexion existante. Elle partage avec la CLI [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) et [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) pour valider et enregistrer les paramètres de façon atomique. L’affichage de la liste ne lance aucun programme et masque les arguments.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) sélectionne les sources activées et autorisées pour le consommateur et les enregistre dans son instance de [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp). [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) fige les enregistrements pour chaque étape du modèle ou connexion à la passerelle. L’outil `search` du serveur `docs` apparaît sous le nom `docs__search`. Un suffixe de hachage est ajouté aux noms trop longs ou non portables. Utilisez le nom annoncé.
 

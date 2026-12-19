@@ -10,7 +10,7 @@
 
 ## تسجيل مصدر
 
-افتح **إعدادات مساحة العمل ← عام ← مركز الأدوات** في `neverd-harness-qt` أو شغّل البرنامج بالخيار `--show-tool-center`. اختر ملفًا تنفيذيًا محليًا وأدخل كل وسيطة في حقل مستقل دون علامات اقتباس الصدفة. لإضافة تعمل في عملية منفصلة، اختر ملف البيان و[دليل الأدوات](tools-layer.md). لا يؤدي التسجيل إلى تثبيت حزم أو فحص المشروع.
+افتح **إعدادات مساحة العمل ← عام ← مركز الأدوات** في `neverd-harness-gui` أو شغّل البرنامج بالخيار `--show-tool-center`. اختر ملفًا تنفيذيًا محليًا وأدخل كل وسيطة في حقل مستقل دون علامات اقتباس الصدفة. لإضافة تعمل في عملية منفصلة، اختر ملف البيان و[دليل الأدوات](tools-layer.md). لا يؤدي التسجيل إلى تثبيت حزم أو فحص المشروع.
 
 يكون المصدر الجديد مفعّلًا لكن لا يملك أي طرف إذن استخدامه بعد. اختر **NeverD Harness** ‏(`agent`) أو **العملاء الخارجيون** ‏(`external`) أو كليهما. تُحفظ التغييرات فورًا. استبدل المسارات في المثال التالي بمساراتك. سيتاح خادم الوثائق للطرفين، بينما تقتصر إضافة الحساب على Harness.
 
@@ -129,7 +129,7 @@ neverd-harness tools list
 ## مسار الاستدعاء إلى المزوّد
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. تستدعي النافذة [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) عبر الاتصال القائم. وتستخدم مع واجهة الأوامر المكوّنين [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) و[`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) للتحقق من الإعدادات وحفظها في عملية ذرّية. لا يؤدي عرض المصادر إلى تشغيل البرامج أو كشف وسيطاتها.
+1. تستدعي النافذة [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) عبر الاتصال القائم. وتستخدم مع واجهة الأوامر المكوّنين [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) و[`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) للتحقق من الإعدادات وحفظها في عملية ذرّية. لا يؤدي عرض المصادر إلى تشغيل البرامج أو كشف وسيطاتها.
 
 2. يختار [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) المصادر المفعّلة والمصرّح بها للمستهلك ويسجلها في نسخة [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp) الخاصة به. يثبّت [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) التسجيلات المحدّدة لكل خطوة للنموذج أو اتصال بالبوابة. تظهر أداة `search` في خادم `docs` باسم `docs__search`. تُضاف لاحقة مشتقة من بصمة الاسم إذا كان طويلًا أو غير متوافق. استخدم الاسم الظاهر في القائمة.
 

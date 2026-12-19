@@ -439,7 +439,7 @@ HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
         }),
     ),
     HistoryAllowance(
-        path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",
+        path="tools/neverd-gui/tests/WorkbenchUnitTests.cpp",
         rule="private-path",
         commits=frozenset({"df10caecf82edf2a11466af2e1a5db5b177508b5"}),
         line="",
@@ -1135,7 +1135,7 @@ HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
         }),
     ),
     HistoryAllowance(
-        path="tools/neverd-qt/benchmarks/results/linux-x86_64-20261010-linear-copy-performance.json",
+        path="tools/neverd-gui/benchmarks/results/linux-x86_64-20261010-linear-copy-performance.json",
         rule="private-path",
         commits=frozenset({
             "b3acf92849e63cfe95f25eeb25903f941f5289ce",
@@ -1170,7 +1170,7 @@ HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
         }),
     ),
     HistoryAllowance(
-        path="tools/neverd-qt/benchmarks/results/linux-x86_64-20261010-rust-pseudocode-round4.json",
+        path="tools/neverd-gui/benchmarks/results/linux-x86_64-20261010-rust-pseudocode-round4.json",
         rule="private-path",
         commits=frozenset({"8bf008bdedc5fb59bbe043e7185a0d91c2b1b567"}),
         line="",

@@ -333,7 +333,7 @@ No external source-IR renderer or F5 source provider is part of this series.
 
 NeverD Harness and `neverd-harness gateway --stdio` use the same Tools library.
 In the [Tool Center](harness-tools.md)
-of `neverd-harness-qt`, add a process plugin or stdio MCP server and grant
+of `neverd-harness-gui`, add a process plugin or stdio MCP server and grant
 access separately to Harness and external clients. Neither consumer scans
 projects or imports plugins from the workbench task pane.
 
