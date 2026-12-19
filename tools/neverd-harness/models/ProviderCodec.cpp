@@ -783,6 +783,8 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
                         contextExceeded(Final["error"].toObject());
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
+    if (r.OutputLimited)
+      r.ProviderStop = StopReason;
     r.Rejected = StopReason == "content_filter" ||
                  providerRejection(Final["error"].toObject());
     r.Usage = Usage;
@@ -958,6 +960,16 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     blocks = message["tool_calls"].toArray();
     result.TextOnly &= textChatMessage(message);
   }
+  // Keep known terminal codes, not arbitrary provider strings. For
+  // Responses the incomplete status alone doesn't identify the cause.
+  if (Protocol == ModelProtocol::Responses && stop == "incomplete")
+    stop = object["incomplete_details"].toObject()["reason"].toString();
+  if (stop == "completed" || stop == "max_output_tokens" ||
+      stop == "end_turn" || stop == "stop_sequence" || stop == "tool_use" ||
+      stop == "max_tokens" || stop == "refusal" || stop == "stop" ||
+      stop == "tool_calls" || stop == "length" || stop == "content_filter" ||
+      stop == "aborted" || stop == "insufficient_system_resource")
+    result.ProviderStop = stop;
   // A length stop can carry public prose even without streaming. Never
   // parse, validate or dispatch any calls from that unfinished turn.
   if (!result.Error.isEmpty() && !result.OutputLimited)

@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from copy import deepcopy
 import json
 import math
 from pathlib import Path
@@ -220,6 +221,113 @@ def report(rows):
     )
 
 
+def check_summary_segments():
+    # A 128-token reasoning-only cutoff can be retried with the same
+    # source or two smaller ranges. Compare overlaps, not just lengths.
+    for language, prompt in (
+        ("zh", "先记录蓝色🌿，再改为黄色。"),
+        ("en", "Replace blue🌿 with yellow."),
+    ):
+        source = json.dumps(dict(role="user", content=prompt), ensure_ascii=False) + "\n"
+        summary = live.replay.SUMMARY
+        state = dict(groups=[], checkpoint=summary)
+        expected = [("user", prompt)]
+
+        def size(text):
+            return len(text.encode("utf-16-le")) // 2
+
+        for fault in ("whole", "repeat", "split", "conflict", "gap", "stale"):
+            print(f"RUN summary_segments_{language}_{fault}", flush=True)
+            log = [
+                dict(
+                    kind="context_compaction_started",
+                    sourceCharacters=size(source),
+                    retainedTurns=0,
+                    preservedRequests=0,
+                )
+            ]
+
+            def segment(start, text, limited):
+                request = "Next ordered transcript segment (may continue a JSONL record):\n" + text
+                log.append(
+                    dict(
+                        kind="context_summary_request",
+                        offset=start,
+                        end=start + size(text),
+                        request=dict(input=[dict(role="user", content=request)]),
+                    )
+                )
+                log.append(
+                    dict(
+                        kind="context_summary_response",
+                        outputLimited=limited,
+                        output=[]
+                        if limited
+                        else [live.replay.response_item("{}" if fault == "stale" else summary)],
+                    )
+                )
+
+            if fault != "whole":
+                segment(0, source, True)
+            if fault in ("repeat", "whole"):
+                segment(0, source, False)
+            else:
+                split = source.index("🌿") + 1
+                segment(0, source[:split], False)
+                right = source[split:]
+                if fault == "conflict":
+                    right = "X" + right[1:]
+                segment(size(source[:split]) + int(fault == "gap"), right, False)
+            _, checks = holdout.summary_checks(log, expected, state, {})
+            assert len(checks) == len(log) // 2
+            assert all(c["sourceValid"] and c["actual"] == c["expected"] for c in checks) == (
+                fault in ("whole", "repeat", "split")
+            )
+            assert sum(c["retry"] for c in checks) == int(fault != "whole")
+
+
+def check_history(plan, index):
+    # Re-score the same delivered answers with damaged or absent receipts.
+    # A missing observation is not a lost message, and neither changes
+    # whether the model returned the right answer.
+    for language in ("en", "zh"):
+        for case, fault in (
+            ("twice", "summary"),
+            ("twice", "replacement"),
+            ("twice", "timeline"),
+            ("reopen", "missing"),
+            ("cancel", "stale"),
+            ("seam", "suffix"),
+            ("ledger", "wrong"),
+            ("ledger", "undelivered"),
+        ):
+            print(f"RUN dialogue_history_{language}_{fault}", flush=True)
+            sample = deepcopy(index[f"{case}-{language}", 1])
+            last = sample["trace"][-1]
+            checks = last["historyChecks"]
+            if fault == "summary":
+                assert [c["kind"] for c in checks] == ["summary", "answer"]
+                checks[0]["actual"] = "0" * 64
+            elif fault == "replacement":
+                assert checks[0]["excerpts"] == 2
+                checks[0]["sourceValid"] = False
+            elif fault == "missing":
+                del last["historyChecks"]
+            elif fault == "suffix":
+                assert checks[-1]["kind"] == "continuation"
+                checks[-1]["sourceValid"] = False
+            elif fault in ("stale", "timeline"):
+                checks[-1]["actual"] = "0" * 64
+            else:
+                last["answer"] = sample["publicAnswer"] = "19" if fault == "wrong" else ""
+            row = arena.qualify(plan, [sample])[1][arena.identifier(sample)]
+            metrics = holdout.dialogue_metrics([row])
+            assert metrics["delivered"]["passed"] == int(fault != "undelivered")
+            assert metrics["unknownHistory"] == int(fault == "missing")
+            assert metrics["history"]["passed"] == int(fault in ("wrong", "undelivered"))
+            assert metrics["correct"]["passed"] == int(fault not in ("wrong", "undelivered"))
+
+
 def check_holdout(cli, model, server):
     # Only NeverD runs here. Other slots test the scoring rules, not products.
     pin = arena.profile(cli, model)
@@ -245,6 +353,11 @@ def check_holdout(cli, model, server):
     assert all(
         r["metrics"]["qualified"]["passed"] == 28 for r in results["coverage"] if "metrics" in r
     )
+    metrics = results["coverage"][0]["dialogue"]
+    assert all(metrics[k]["passed"] == 28 for k in ("delivered", "history", "correct")), metrics
+    assert all(row["passed"] == row["n"] > 0 for row in metrics["byPhase"].values())
+    check_history(plan, index)
+    check_summary_segments()
     pairs = results["comparison"]["overall"][0]["pairs"]
     assert len(pairs) == 10 and all(p["taskDelta"]["tasks"] == 14 for p in pairs)
     victim = next(r for r in samples if r["case"] == "ledger-en" and r["track"] == "matched")

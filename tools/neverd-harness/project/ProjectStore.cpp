@@ -683,10 +683,15 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   for (const auto &reference : value["context"].toArray())
     if (!EvidenceStore::validateReference(reference.toObject(), error))
       return false;
+  if (value.contains("recoveryDraft") && !value["recoveryDraft"].isBool()) {
+    error = Text::tr("Invalid project conversation format: %1").arg(path);
+    return false;
+  }
   if (value.contains("stashedDraft")) {
     const auto saved = value.value("stashedDraft").toObject();
     const auto cursor = savedDraftCursor(value);
     if (!saved.value("text").isString() || !saved.value("context").isArray() ||
+        (saved.contains("recoveryDraft") && !saved["recoveryDraft"].isBool()) ||
         cursor < 0 || cursor > saved.value("text").toString().size()) {
       error = Text::tr("Invalid project conversation format: %1").arg(path);
       return false;
@@ -789,8 +794,11 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
       const auto prompt = messages[i - 2].toObject();
       if (prompt["role"] == "user" && prompt["status"] == "saved" &&
           prompt["objectId"].toString().isEmpty() &&
-          prompt["context"].toArray().isEmpty())
+          prompt["context"].toArray().isEmpty()) {
         value["draft"] = prompt["text"];
+        if (prompt["textRecovery"].toBool())
+          value["recoveryDraft"] = true;
+      }
     }
     break;
   }

@@ -61,6 +61,7 @@ public:
   void retireEngines() { Runtime.retireEngines(); }
   bool reviewPending() const { return Runtime.reviewPending(); }
   void setDraft(const QString &text);
+  void setRecoveryDraft(const QString &text);
   void cancel();
   void resumeQueue();
   bool rename(const QString &title);

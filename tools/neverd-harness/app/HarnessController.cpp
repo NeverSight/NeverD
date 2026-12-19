@@ -1495,6 +1495,8 @@ void HarnessController::setDraft(const QString &text) {
   if (ActiveId.isEmpty() || draft() == text)
     return;
   Conversations[activeSession()]["draft"] = text;
+  if (text.isEmpty())
+    Conversations[activeSession()].remove("recoveryDraft");
   DraftDirty = true;
   DraftTimer.start();
 }
@@ -1516,6 +1518,7 @@ bool HarnessController::saveRequest(const QString &objectId) {
                   {"status", "saved"}});
   next["messages"] = messages;
   next["draft"] = "";
+  next.remove("recoveryDraft");
   if (!commitConversation(activeSession(), next))
     return false;
   emit notice(tr("Request saved."));

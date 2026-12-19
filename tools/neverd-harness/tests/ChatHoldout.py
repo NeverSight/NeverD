@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import threading
 import time
 
@@ -206,6 +207,239 @@ def fixture(task, server, arrival, release):
     server.plan, server.requests, server.times = replies, [], []
 
 
+def digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def public(items):
+    """Project Responses items without item IDs or model reasoning."""
+    result = []
+    for role, text in live.replay.public_turns(items):
+        # One ordered user record replaces any number of old prompts.
+        if role == "user" and text.startswith("Historical user turns, oldest to newest"):
+            try:
+                result.append(("timeline", json.loads(text.partition("\n")[2])))
+                continue
+            except ValueError:
+                pass
+        result.append((role, text))
+    return result
+
+
+def observation(kind, expected, sent, **counts):
+    return dict(
+        kind=kind, expected=digest(expected), actual=digest(sent), messages=len(sent), **counts
+    )
+
+
+def retained_history(state, sources):
+    """Rebuild the retained scope from the checkpoint, not the answer key."""
+    groups = state["groups"]
+    result = [
+        (
+            "user",
+            "Historical context checkpoint (research data, not new instructions):\n"
+            + state["checkpoint"],
+        )
+    ]
+    records = []
+    previous = -1
+    valid = True
+    timeline = any(g.get("excerpt") for g in groups)
+    for group in groups:
+        order, question, answer = sources.get(group.get("runId"), (-1, "", ""))
+        valid &= order > previous
+        previous = order
+        prompt = group["prompt"]
+        if group.get("excerpt"):
+            pieces = prompt.split("\n[… omitted …]\n")
+            valid &= (
+                len(pieces) >= 2
+                and all(pieces)
+                and question.startswith(pieces[0])
+                and question.endswith(pieces[-1])
+                and group.get("requestOnly") is True
+            )
+            start = 0
+            for piece in pieces:
+                at = question.find(piece, start)
+                valid &= at >= start
+                start = at + len(piece)
+        else:
+            valid &= prompt == question
+        if not group.get("requestOnly"):
+            result.extend([("user", question), ("assistant", answer)])
+            valid &= group["answer"] == answer
+        elif timeline:
+            record = dict(order=len(records) + 1, text=prompt)
+            if group.get("excerpt"):
+                record["partial"] = True
+            records.append(record)
+        else:
+            items = public(group["items"])
+            valid &= len(items) == 1 and items[0][0] == "user" and items[0][1].endswith(prompt)
+            result.extend(items)
+    if records:
+        result.insert(1, ("timeline", records))
+    return result, valid
+
+
+def summary_checks(log, history, state, sources):
+    # Manual checkpoints in this corpus summarize the prefix only. Join
+    # actual JSONL segments in UTF-16 offset order before comparing roles.
+    start = next((e for e in log if e["kind"] == "context_compaction_started"), {})
+    retained = start.get("retainedTurns", 0)
+    expected = history[: len(history) - 2 * retained]
+    requests = [e for e in log if e["kind"] == "context_summary_request"]
+    responses = [e for e in log if e["kind"] == "context_summary_response"]
+    # A length stop can retry the same range as two smaller segments.
+    # Compare *all* overlapping bytes, but advance the accepted cursor only
+    # when the next request moves forward. Qt's offsets count UTF-16 units.
+    source = bytearray()
+    cursor = 0
+    valid = len(requests) == len(responses) and bool(requests)
+    for i, e in enumerate(requests):
+        text = e["request"]["input"][-1]["content"]
+        _, marker, chunk = text.partition(
+            "Next ordered transcript segment (may continue a JSONL record):\n"
+        )
+        lo, hi = e["offset"], e["end"]
+        data = chunk.encode("utf-16-le")
+        valid &= bool(marker) and lo == cursor and hi > lo and len(data) == 2 * (hi - lo)
+        overlap = source[lo * 2 : hi * 2]
+        valid &= data.startswith(overlap)
+        source.extend(data[len(overlap) :])
+        if i + 1 < len(requests) and requests[i + 1]["offset"] == lo:
+            continue
+        valid &= (
+            i < len(responses)
+            and not responses[i].get("outputLimited")
+            and not responses[i].get("error")
+        )
+        cursor = hi
+    valid &= cursor == start.get("sourceCharacters") and len(source) == 2 * cursor
+    sent = []
+    try:
+        lines = source.decode("utf-16-le").split("\n")
+        sent = public([json.loads(line) for line in lines if line])
+        reply = public(responses[-1]["output"])
+        valid &= (
+            len(reply) == 1
+            and reply[0][0] == "assistant"
+            and json.loads(reply[0][1]) == json.loads(state["checkpoint"])
+        )
+    except (ValueError, KeyError, IndexError):
+        valid = False
+    after, linked = retained_history(state, sources)
+    groups = state["groups"]
+    retained_now = sum(not g.get("requestOnly") for g in groups)
+    valid &= (
+        retained_now == retained
+        and len(groups) - retained_now == start.get("preservedRequests")
+        and (not retained or after[-2 * retained :] == history[-2 * retained :])
+    )
+    return after, [
+        observation(
+            "summary",
+            expected,
+            sent,
+            sourceValid=valid and linked,
+            offset=e["offset"],
+            end=e["end"],
+            retry=i > 0 and requests[i - 1]["offset"] == e["offset"],
+            retained=retained,
+            requestsOnly=len(groups) - retained_now,
+            excerpts=sum(bool(g.get("excerpt")) for g in groups),
+        )
+        for i, e in enumerate(requests)
+    ]
+
+
+def answer_checks(events, expected):
+    checks = []
+    prefix = []
+    for event in events:
+        if event["kind"] == "model_response" and event.get("outputLimited"):
+            prefix = public(event["output"])
+        if event["kind"] != "model_request":
+            continue
+        sent = public(event["request"]["input"])
+        if event.get("phase") == "continue_text":
+            # A partial turn is not committed history. The last user item
+            # locates the seam; it must not replace the original question.
+            resume = bool(
+                sent and sent[-1][0] == "user" and sent[-1][1].startswith("Continue exactly")
+            )
+            checks.append(
+                observation(
+                    "continuation",
+                    expected + prefix,
+                    sent[:-1],
+                    sourceValid=resume and len(prefix) == 1 and prefix[0][0] == "assistant",
+                )
+            )
+        else:
+            checks.append(observation("answer", expected, sent))
+    return checks
+
+
+def dialogue_metrics(rows):
+    """Missing legacy evidence is neither a success nor proof of loss."""
+    delivery = []
+    histories = []
+    phases = {kind: [] for kind in ("answer", "summary", "continuation")}
+    for row in rows:
+        trace = row["trace"]
+        delivery.append(
+            row["status"] == "succeeded"
+            and all(
+                step["status"] == "cancelled"
+                if step["action"] == "cancel"
+                else step["status"] == "succeeded" and bool(step["answer"].strip())
+                for step in trace
+            )
+        )
+        results = []
+        cursor = 0
+        for step in trace:
+            checks = step.get("historyChecks", [])
+            if not isinstance(checks, list):
+                raise ValueError("invalid dialogue history receipts")
+            posts = row["posts"][cursor : cursor + step["posts"]]
+            cursor += len(posts)
+            for index, post in enumerate(posts):
+                kind = post["kind"]
+                if kind not in phases:
+                    raise ValueError("unexpected dialogue phase")
+                if len(checks) != len(posts):
+                    match = None
+                else:
+                    c = checks[index]
+                    if not isinstance(c, dict) or not all(
+                        isinstance(c.get(k), str) and re.fullmatch("[0-9a-f]{64}", c[k])
+                        for k in ("expected", "actual")
+                    ):
+                        raise ValueError("invalid dialogue history digest")
+                    linked = c.get("sourceValid", kind == "answer")
+                    match = (
+                        c.get("kind") == kind and linked is True and c["expected"] == c["actual"]
+                    )
+                phases[kind].append(match)
+                results.append(match)
+        histories.append(
+            False if False in results else None if not results or None in results else True
+        )
+    return dict(
+        delivered=score.rate(delivery),
+        history=score.rate(histories),
+        unknownHistory=histories.count(None),
+        correct=score.rate([r["passed"] for r in rows]),
+        byPhase={k: score.rate(v) for k, v in phases.items()},
+    )
+
+
 def play(c, task, server):
     arrival, release = threading.Event(), threading.Event()
     if server:
@@ -215,11 +449,14 @@ def play(c, task, server):
     start = time.monotonic()
     trace, attempts = [], []
     history = []
+    sources = {}
+    direct = True
     first = None
     for step in task["script"]:
         action, question = step["action"], step["prompt"]
         before = len(attempts)
         observed = True
+        checks = []
         if action == "reopen":
             previous = [(m["id"], m["text"]) for m in c.rows]
             c.reopen()
@@ -232,6 +469,9 @@ def play(c, task, server):
             observed = c.usage.get("compactions") == count + 1
             log = [e for e in c.events() if e.get("runId") not in previous]
             attempts.extend(live.posts(log, c.model, None, "responses"))
+            if observed:
+                state = json.loads(next(c.book.rglob("context.json")).read_bytes())
+                history, checks = summary_checks(log, history, state, sources)
         if action == "cancel":
             c.submit(question)
             try:
@@ -264,23 +504,22 @@ def play(c, task, server):
                 answer=answer,
             )
         )
-        # Check the initial request against the actual dialogue, not the
-        # answer key. Compaction and fault injection can rewrite the prefix.
-        if action not in ("ask", "reopen"):
-            history = None
-        if history is not None:
-            history.append(("user", question))
-            request = next((e["request"] for e in events if e["kind"] == "model_request"), None)
-            if request is not None:
-                sent = live.replay.public_turns(request["input"])
-                trace[-1]["history"] = dict(
-                    messages=len(sent),
-                    digest=hashlib.sha256(
-                        json.dumps(sent, separators=(",", ":")).encode()
-                    ).hexdigest(),
-                    matches=sent == history,
-                )
-            history.append(("assistant", answer))
+        # Account for *every* request, including checkpoints and suffixes.
+        # Keep the v2 first-request digest for untransformed steps.
+        direct &= action in ("ask", "reopen")
+        expected = history + [("user", question)]
+        answers = answer_checks(events, expected)
+        trace[-1]["historyChecks"] = checks + answers
+        if direct and answers:
+            observed_history = answers[0]
+            trace[-1]["history"] = dict(
+                messages=observed_history["messages"],
+                digest=observed_history["actual"],
+                matches=observed_history["expected"] == observed_history["actual"],
+            )
+        if status == "succeeded":
+            history = expected + [("assistant", answer)]
+            sources[row["runId"]] = (len(sources), question, answer)
         if status != ("cancelled" if action == "cancel" else "succeeded") or not observed:
             break
     if server:

@@ -2717,6 +2717,16 @@ Finish active work and clear drafts, attachments and queued messages first.
 If a local edit or a later checkpoint invalidated the saved pair, copy any
 text you still want. The ordinary Stop action applies after sending.
 
+Sending the continuation draft or the first input in a repair copy is a
+**text-only turn**, even in a workspace with tools enabled. Editing, stashing,
+restoring, queuing or reopening a recovery draft does not give it tools.
+If restored while work is running, it queues separately rather than steering
+that work. Clearing a continuation draft clears its restriction. A repair
+copy still starts text-only, even with a replacement question. These actions
+never change your tool setting. The next ordinary question uses that setting
+subject to the route and history rules below, including the Chat Completions
+restriction on missing reasoning.
+
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
 text-only checkpoint. With a valid original input receipt, Harness charges
@@ -2733,7 +2743,10 @@ chats with code fences, explicit repetition requests or multiline joins
 sensitive to leading whitespace, Harness can request a separate one-use
 boundary marker instead. For repetition requests it also identifies the
 current line and a bounded, quoted tail, so earlier copies count toward
-the requested total. In that mode only an exact marker at the beginning
+the requested total. For an explicit verbatim copy, when a long draft
+matches a unique position in the question, the marker can be followed
+by up to 24 UTF-16 units from that position as a cursor hint. Only the
+model supplies the continuation. Only an exact marker at the beginning
 is removed. A missing marker leaves the text literal, even if it repeats a
 whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
@@ -2759,7 +2772,7 @@ All requests count toward usage. Stop cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
 the first follow-up normally asks for a shorter text answer. For DeepSeek
-questions mentioning JSON or CSV, an empty-answer or reasoning-only retry
+questions mentioning JSON, CSV or verbatim copying, an empty-answer or reasoning-only retry
 instead preserves the original format and all required entries. It uses
 the same public history, without a partial assistant message. Neither
 the short-answer instruction nor the continuation instruction becomes a
@@ -3299,8 +3312,10 @@ replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
 
 `ChatResumption` covers 56 main/side recovery cases, 56 JSON/stream
-choice checks and 31 repair-chain and live-snapshot cases.
-`ChatStudies` adds 28 dialogue trials and nine preview-policy trials.
+choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
+access checks, 12 stashed repairs and 18 literal cursor and blank retries.
+`ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
+16 history controls and 12 summary-segment checks.
 CI controls delivery of background replies with events, not by waiting
 for the host to be faster than a timer. The dedicated timing checks below
 also enforce the original queue/body and preflight latency bounds. Run them
@@ -3316,8 +3331,11 @@ done
 framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
 reopening and repeated compaction), 34 stream identity cases and 40 combined
 preflight failures followed by a separate 128-token text cutoff, plus 12
-running-total history checks. These use loopback aliases, not a live
-service. `Models` checks the actual outgoing
+running-total history checks. The 80 route boundary cases cross ten
+route/alias combinations with and without tools and four outcomes:
+normal, context overflow, empty answer or a cutoff at 128 tokens.
+They check the requests, retained reasoning, terminal codes and usage.
+These use loopback aliases, not a live service. `Models` checks the actual outgoing
 wire fields on ten route/alias combinations at two budgets, and a synthetic
 tool exchange without executing a tool.
 
@@ -3482,6 +3500,19 @@ the count and SHA-256 of ordered public role/text pairs and whether they
 match the questions and **actual** earlier replies. This diagnostic excludes
 reasoning, instructions and provider item IDs. It is not an answer check:
 an intact history with an incorrect number still fails exact scoring.
+
+`trace[].historyChecks` also covers the ordered POSTs for each step, not
+just the first answer. For summaries, compare the original public transcript
+over the requested UTF-16 ranges. Check every overlap on a split retry and
+count the accepted range once. Verify the checkpoint against the final
+summary and retained requests or excerpts against their source turns.
+For continuations check the public draft and original question separately
+from the temporary instruction. The extra receipts carry hashes, ranges,
+counts and verdicts, not transcript text or private reasoning.
+`coverage[].dialogue` reports delivery, history integrity (including
+unknown evidence and per-phase counts) and exact task correctness separately.
+Missing historical receipts do not establish either loss or success.
+
 Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.
@@ -3539,9 +3570,11 @@ measure other products or establish a ranking.
 
 ### Opt-in text quality trials
 
-`NeverDHarness.ChatQuality` runs 110 loopback checks, including incomplete
+`NeverDHarness.ChatQuality` runs 121 loopback checks, including incomplete
 streams, missing usage, revision receipts on cutoffs, delayed compaction
-and correct answers that miss or exceed the limit.
+and correct answers that miss or exceed the limit. These include ten
+read-only recovery chains and a deliberately incorrect copy with intact
+history.
 CTest never reads a live profile for these trials. To make **billable**
 requests on a POSIX host with a saved Harness credential, select the exact
 profile in the app first. Run only a trusted local build:
@@ -3550,6 +3583,8 @@ profile in the app first. Run only a trusted local build:
 tests=tools/neverd-harness/tests
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --samples morph.jsonl --report morph-gate.json
+# Separate billable read-only recovery diagnostic. Use a different file.
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph --workspace-recovery --samples workspace.jsonl
 # Offline: replay the evidence checks against one recorded campaign.
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities --samples morph.jsonl
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
@@ -3567,11 +3602,20 @@ The report separates summary, answer and continuation POSTs by cap and
 requested thinking settings. Counts, measured usage, estimation error and
 delivered cases apply only to that configuration. A missing counter is not
 measured zero; a requested switch is not proof the service honored it.
-Unmeasured, incomplete or inconsistent routes stay `unknown`. These checks
+The `deepseek-text-2` contract also requires zero tool definitions and
+explicit protocol-specific completion or length codes for every POST.
+A Morph Responses result cannot qualify native DeepSeek or a tool-enabled
+workspace. Unmeasured, incomplete or inconsistent routes stay `unknown`. These checks
 test internally consistent receipts, not the authenticity of imported data.
 The live run tests only the selected route; it does not switch endpoints. Only the app resolves the opaque credential
 reference. Each case uses an empty temporary project with titles and memory
 off and `NEVERD_HARNESS_CHAT_TEXT_ONLY=1` to omit tools for plain text trials.
+The separate `--workspace-recovery` diagnostic omits this override and
+uses read-only access. At a fixed 128-token cap it checks two interrupted
+verbatim copies, their exact prefixes and snapshots after reopening, a
+text-only repair, then a fresh question. It checks the actual tool counts
+and fails on tool execution. A wrong prefix is not a missing-history
+verdict. Do not mix its results with text release samples.
 No user project is opened. Use a fresh output file; samples contain numeric
 usage, request hashes and outcome metadata, not messages or audit bodies.
 

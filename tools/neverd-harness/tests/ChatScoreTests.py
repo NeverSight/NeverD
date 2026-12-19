@@ -84,6 +84,10 @@ def campaign(spec):
                         fingerprint="d" * 64,
                         cost=None,
                         limited=bool(last and not off),
+                        toolCount=0,
+                        providerStop=quality.replay.CHAT_STOPS[spec["protocol"]][
+                            bool(last and not off)
+                        ],
                         reportedModelHash="a" * 64,
                         reportedModelChanged=False,
                         requestedEffort="none" if off and responses else None,
@@ -184,6 +188,10 @@ class Scores(unittest.TestCase):
             dict(output=129),
             dict(thinkingOff=False),
             dict(reasoningEvidence="positive"),
+            dict(toolCount=1),
+            dict(toolCount=False),
+            dict(providerStop=None),
+            dict(providerStop="stop"),
         ):
             replacement = campaign(next(quality.capabilities()))[-1]
             replacement["posts"][-1].update(bad)
@@ -198,6 +206,8 @@ class Scores(unittest.TestCase):
         for spec in specs:
             rows = campaign(spec)
             (measured,) = [s for s in quality.capabilities(rows) if s["evidence"] == "verified"]
+            self.assertEqual(measured["scope"], "text-only")
+            self.assertEqual(measured["workspaceEvidence"], "unknown")
             for key in ("service", "protocol", "model", "endpoint"):
                 self.assertEqual(measured[key], spec[key])
             observations = measured["campaign"]["observations"]

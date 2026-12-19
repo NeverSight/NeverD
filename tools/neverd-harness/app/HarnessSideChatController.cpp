@@ -307,7 +307,7 @@ bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
     const auto instruction = tr(
         "Continue from the end of the unfinished reply without repeating it.");
     if (chat) {
-      chat->setDraft(instruction);
+      chat->setRecoveryDraft(instruction);
       if (!chat->flush(error)) {
         emit operationError(error);
         return false;
@@ -316,6 +316,7 @@ bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
     }
     auto value = activeConversation();
     value["draft"] = instruction;
+    value["recoveryDraft"] = true;
     return commitConversation(activeSession(), value);
   }
   // A repair is a new text-only branch. Never copy provider items or make
@@ -329,6 +330,7 @@ bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
   kept.append(snapshot);
   const QJsonObject seed{
       {"messages", kept},
+      {"recoveryDraft", true},
       {"draft", tr("Repair the unfinished reply and return the complete result "
                    "in the requested format.")}};
   if (!createBranch(*project, seed, HarnessLoop::publicHistory(Profile, kept),

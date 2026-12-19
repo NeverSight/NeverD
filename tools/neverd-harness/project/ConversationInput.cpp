@@ -26,11 +26,16 @@ bool exchangeDraft(QJsonObject &conversation, int cursor) {
   const bool occupied = !text.isEmpty() || !context.isEmpty();
   if (cursor < 0 || cursor > text.size() || (!occupied && saved.isEmpty()))
     return false;
-  if (occupied)
-    conversation["stashedDraft"] =
-        QJsonObject{{"text", text}, {"cursor", cursor}, {"context", context}};
-  else
+  if (occupied) {
+    QJsonObject slot{{"text", text}, {"cursor", cursor}, {"context", context}};
+    if (conversation.value("recoveryDraft").toBool())
+      slot["recoveryDraft"] = true;
+    conversation["stashedDraft"] = slot;
+  } else {
     conversation.remove("stashedDraft");
+  }
+  // Undefined removes the flag when the incoming slot is an ordinary draft.
+  conversation["recoveryDraft"] = saved.value("recoveryDraft");
   conversation["draft"] = saved.value("text").toString();
   conversation["context"] = saved.value("context").toArray();
   return true;
@@ -57,23 +62,30 @@ ConversationInput::fromJson(const QJsonObject &value, QString &error) {
         QUuid(object).toString(QUuid::WithoutBraces) != object)) ||
       !QDateTime::fromString(value["createdAt"].toString(), Qt::ISODateWithMs)
            .isValid() ||
-      !value["context"].isArray()) {
+      !value["context"].isArray() ||
+      (value.contains("textRecovery") && !value["textRecovery"].isBool())) {
     error = "Invalid saved pending conversation input.";
     return std::nullopt;
   }
   for (const auto &reference : value["context"].toArray())
     if (!EvidenceStore::validateReference(reference.toObject(), error))
       return std::nullopt;
-  return ConversationInput{id, value["text"].toString(), object,
+  return ConversationInput{id,
+                           value["text"].toString(),
+                           object,
                            value["createdAt"].toString(),
-                           value["context"].toArray()};
+                           value["context"].toArray(),
+                           value["textRecovery"].toBool()};
 }
 QJsonObject ConversationInput::toJson() const {
-  return {{"id", Id},
-          {"text", Text},
-          {"objectId", ObjectId},
-          {"createdAt", CreatedAt},
-          {"context", Context}};
+  QJsonObject result{{"id", Id},
+                     {"text", Text},
+                     {"objectId", ObjectId},
+                     {"createdAt", CreatedAt},
+                     {"context", Context}};
+  if (TextRecovery)
+    result["textRecovery"] = true;
+  return result;
 }
 void ConversationInput::enqueue(QJsonObject &conversation) const {
   auto pending = conversation["pendingInputs"].toArray();
@@ -81,7 +93,10 @@ void ConversationInput::enqueue(QJsonObject &conversation) const {
   // A stop with nothing waiting does not block the next fresh question.
   if (pending.isEmpty())
     conversation["queuePaused"] = false;
-  pending.append(toJson());
+  auto entry = toJson();
+  if (conversation.take("recoveryDraft").toBool())
+    entry["textRecovery"] = true;
+  pending.append(entry);
   conversation["pendingInputs"] = pending;
 }
 QJsonObject ConversationInput::message(const QString &status) const {

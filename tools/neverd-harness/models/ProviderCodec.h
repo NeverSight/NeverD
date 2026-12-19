@@ -63,6 +63,8 @@ struct ModelTurn {
   // A provider may return a revision, an alias or no model at all.
   QString ReportedModel;
   bool ReportedModelChanged = false;
+  // The provider's terminal code, distinct from our run's final status.
+  QString ProviderStop;
 };
 
 class ProviderCodec {
