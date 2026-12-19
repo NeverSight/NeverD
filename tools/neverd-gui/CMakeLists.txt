@@ -539,7 +539,8 @@ if(BUILD_TESTING)
     target_link_libraries(NeverDHarnessHandoffTests PRIVATE neverd_gui_app
       neverd-harness-model-defaults neverd-harness-translations Qt6::Quick Qt6::Test)
     add_dependencies(NeverDHarnessHandoffTests neverd-harness-ui neverd-harness neverd-worker)
-    add_test(NAME NeverDHarness.Handoff COMMAND NeverDHarnessHandoffTests)
+    add_test(NAME NeverDHarness.Handoff COMMAND NeverDHarnessHandoffTests
+      -o "${CMAKE_BINARY_DIR}/Handoff-qtest.txt,txt" -o "-,txt")
     set_tests_properties(NeverDHarness.Handoff PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
       LABELS "NeverDHarness;NeverDGui" TIMEOUT 240)

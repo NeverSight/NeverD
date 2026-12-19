@@ -488,12 +488,19 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           export NEVERD_HARNESS_ND_WORKER="$GITHUB_WORKSPACE/build-handoff/bin/neverd-worker$suffix"
           export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
-          ctest --test-dir build-handoff -C Release --no-tests=error -V \
-            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log
-          # A warning printed from a case is not proof that it passed.
+          # On Windows CTest can report success without forwarding QtTest
+          # output. Read the two logs from those same invocations, not a retry.
+          status=0
+          ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
+            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log || status=$?
+          cat build-handoff/{Handoff,ChangeReview}-qtest.txt | tee -a handoff.log
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          # Check the named tests, not CTest's version-dependent summary.
+          for suite in Handoff HandoffStudy ChangeReview gateway_protocol; do
+            grep -E "Test +#[0-9]+: NeverDHarness[.]$suite +[. ]*Passed" handoff.log
+          done
           grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::markedRenameRejectsReuseAndInterveningHistory\(\)' handoff.log
-          grep -F '0 tests failed out of 4' handoff.log
           if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi
