@@ -15,6 +15,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -210,7 +211,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   // that object, or about the value stored through it.
   using Prefix = X86LinuxPatchSites::Logger::Prefix;
   auto ContextAccess = [&](const MedOp &Op) {
-    return (Log->Form == Prefix::Context || Log->Form == Prefix::LogLevel ||
+    return (Log->Form == Prefix::Context || Log->Form == Prefix::Kobject ||
+            Log->Form == Prefix::LogLevel ||
             Log->Form == Prefix::ContextOffset) &&
            Fixed > 1 &&
            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
@@ -644,6 +646,22 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       llvm::erase_if(B.Phis,
                      [&](const PhiNode &P) { return Joined(P.Output); });
   F.Params.resize(Fixed);
+  // A format forwarded straight to an indirect va_list consumer can
+  // have a positional placeholder instead of a bound SSA parameter.
+  // With the frame proved, bind only a matching full entry marker.
+  for (auto &Param : F.Params) {
+    if (Param.Id >= 0)
+      continue;
+    for (const auto &Op : Entry.Ops) {
+      if (Op.Opcode != NdOp::COPY)
+        break;
+      if (Op.Output.Size == Param.Size &&
+          med_calling_conv_detail::isEntryLiveInCopy(Op, Param.RegOff)) {
+        Param.Id = Op.Output.Id;
+        break;
+      }
+    }
+  }
   if (F.TypedParams.size() > Fixed)
     F.TypedParams.resize(Fixed);
   // A wrapper can forward a format or a level string without reading

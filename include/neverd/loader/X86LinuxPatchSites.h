@@ -92,6 +92,7 @@ struct X86LinuxPatchSites {
       Device,        // class, parent, dev_t, data, format
       Factory,       // pointers, format; returns a pointer
       Clock,         // clock, connection id, optional device format
+      Kobject,       // object, optional type/parent, optional name format
       Worker,        // optional int cpu, unsigned flags, format
       Audit,         // audit context, gfp_t, int type, format
       ContextInts,   // context, int depth, int error, format
@@ -121,7 +122,8 @@ std::pair<va_t, va_t> x86LinuxLogData(const BinaryImage &Image);
 /// Require every byte (including the terminator) to be stable at runtime.
 bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size);
 
-/// Known fixed-arity kernel interfaces that consume a pathname by content.
+/// Known fixed-arity kernel interfaces that consume a path or service
+/// name by content, without retaining its address.
 bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
                             unsigned Arity, unsigned Index);
 
