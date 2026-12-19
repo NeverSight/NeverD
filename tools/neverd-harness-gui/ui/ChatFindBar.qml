@@ -149,7 +149,7 @@ FocusScope {
         const hit = matches[current]
         if (!hit || opening) return
         transcript.forceLayout()
-        transcript.cancelFlick()
+        transcript.stopReadingMotion()
         if (transcript.followTail && !transcript.atYEnd) transcript.positionViewAtEnd()
         const body = transcript.itemAtIndex(hit.row)?.messageBody
         if (!body || !inView(body, hit.start)) {

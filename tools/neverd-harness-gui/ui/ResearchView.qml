@@ -14,7 +14,7 @@ ColumnLayout {
         model: view.backend.sideChat ? [qsTr("Main conversation"), qsTr("Current side chat")] : [qsTr("Main conversation")]
         onActivated: view.refresh()
     }
-    ScrollView {
+    ScrollPane {
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
         ColumnLayout {
             width: parent.width; spacing: 14

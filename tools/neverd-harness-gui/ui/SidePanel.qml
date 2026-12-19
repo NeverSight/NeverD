@@ -99,16 +99,15 @@ Surface {
                 HoverHandler { id: pathHover }
                 ThemedToolTip { visible: pathHover.hovered; text: parent.text }
             }
-            ListView {
+            ScrollList {
                 id: fileList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 model: panel.backend.files
-                ScrollBar.vertical: ThemedScrollBar {}
                 delegate: ActionButton {
                     required property var modelData
-                    width: fileList.width
+                    width: fileList.width - fileList.bar.width
                     id: fileRow
                     readonly property int indent: Theme.spaceSmall + modelData.depth * 14
                     text: modelData.name
@@ -168,7 +167,7 @@ Surface {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
-            ScrollView {
+            ScrollPane {
                 visible: panel.activeView.kind === "progress" && objectPicker.count > 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true

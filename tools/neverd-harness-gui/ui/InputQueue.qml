@@ -89,7 +89,7 @@ Rectangle {
                 }
             }
         }
-        ListView {
+        ScrollList {
             id: rows
             objectName: "queuedInputs"
             visible: !fold.checked
@@ -103,9 +103,8 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             snapMode: ListView.SnapToItem
             model: queue.inputs
-            ScrollBar.vertical: ThemedScrollBar {
-                policy: rows.count > rows.capacity ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            }
+            wheelStep: Math.max(1, capacity - 1) * Theme.navigationHeight
+            bar.policy: count > capacity ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             delegate: ItemDelegate {
                 id: row
                 required property var modelData
@@ -234,11 +233,10 @@ Rectangle {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }
-            ScrollView {
+            ScrollPane {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(180, queue.Window.height * 0.25)
                 clip: true
-                ScrollBar.vertical: ThemedScrollBar {}
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 TextArea {
                     id: body

@@ -222,11 +222,11 @@ Dialog {
                     }
                 }
             }
-            ScrollView {
+            ScrollPane {
+                wheelInput.outerWheel: form.wheelInput
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(136, Theme.baseMetrics.height * 8)
                 clip: true
-                ScrollBar.vertical: ThemedScrollBar {}
                 TextArea {
                     id: body
                     objectName: "advisorText"

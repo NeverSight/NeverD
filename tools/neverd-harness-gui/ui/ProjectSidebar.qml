@@ -157,7 +157,7 @@ Surface {
             Layout.bottomMargin: 8
             elide: Text.ElideRight
         }
-        ScrollView {
+        ScrollPane {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: Theme.spaceSmall

@@ -14,16 +14,8 @@ Dialog {
     readonly property string apiVersion: selectedProtocol === "messages"
                                          ? version.text : (baseline.anthropicVersion || "")
     property var capabilities: ({})
-    readonly property bool nativeDeepSeek: !!defaults.deepSeekServer
     property string selectedEffort: ""
-    readonly property var efforts: {
-        const levels = capabilities.effort?.supported_levels || ["low", "medium", "high", "max"]
-        if (!nativeDeepSeek) return [""].concat(levels)
-        return ["", "off"].concat(["low", "high", "max"].filter(key =>
-            levels.includes(key) || (key === "high" && levels.includes("medium"))))
-    }
-    readonly property var effortLabels: ({"": qsTr("Server default"), off: qsTr("Off"), low: qsTr("Low"), medium: qsTr("Medium"),
-                                          high: qsTr("High"), max: qsTr("Maximum")})
+    readonly property alias efforts: effort.levels
     function applyCapabilities(caps) {
         capabilities = caps || {}
     }
@@ -230,7 +222,6 @@ Dialog {
     contentItem: FormScrollView {
         id: form
         objectName: "modelForm"
-        wheelStep: Theme.controlHeight * Math.max(4, Qt.styleHints.wheelScrollLines)
         ColumnLayout {
             id: fields
             width: form.availableWidth
@@ -554,16 +545,13 @@ Dialog {
                     validator: IntValidator { bottom: 0 }
                     Layout.fillWidth: true
                 }
-                ChoiceField {
+                ReasoningChoice {
                     id: effort
                     objectName: "modelReasoningEffort"
-                    Accessible.name: effortLabel.text
-                    readonly property string defaultKey: dialog.nativeDeepSeek ? "high" : (dialog.capabilities.effort?.default_level || "")
-                    model: dialog.efforts.map(key => key === "" && defaultKey
-                        ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
-                        : dialog.effortLabels[key])
-                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeDeepSeek && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
-                    onActivated: index => dialog.selectedEffort = dialog.efforts[index]
+                    nativeDeepSeek: !!dialog.defaults.deepSeekServer
+                    capabilities: dialog.capabilities
+                    selection: dialog.selectedEffort
+                    onPicked: key => dialog.selectedEffort = key
                     Layout.fillWidth: true
                 }
                 Caption {

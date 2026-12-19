@@ -121,7 +121,7 @@ Dialog {
     function previewVersion(index) {
         const info = historyClient
         preview = backend.manageTools(["preview", info.id, info.path, versions[index].id])
-        diffScroll.ScrollBar.vertical.position = 0
+        diffScroll.scrollToStart()
     }
     function editHistory(action) {
         const info = historyClient
@@ -372,12 +372,11 @@ Dialog {
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
             }
-            ListView {
+            ScrollList {
                 id: sources
                 anchors.fill: parent
                 anchors.margins: Theme.spaceSmall
                 clip: true
-                ScrollBar.vertical: ThemedScrollBar {}
                 // Keep the row and keyboard focus when a grant changes.
                 model: dialog.providers.length
                 delegate: ColumnLayout {
@@ -447,11 +446,10 @@ Dialog {
                 }
             }
         }
-        ScrollView {
+        ScrollPane {
             visible: dialog.adding
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true; contentWidth: availableWidth
-            ScrollBar.vertical: ThemedScrollBar {}
             ColumnLayout {
                 width: parent.width
                 spacing: Theme.spaceSmall
@@ -567,15 +565,14 @@ Dialog {
             color: dialog.problem ? Theme.error : Theme.text
             wrapMode: Text.Wrap
         }
-        ScrollView {
+        ScrollPane {
             id: clientScroll
             visible: dialog.page === "gateway"
             Layout.fillWidth: true; Layout.fillHeight: true
             contentWidth: availableWidth
             clip: true
-            ScrollBar.vertical: ThemedScrollBar {}
             ColumnLayout {
-                width: clientScroll.availableWidth - Theme.spaceMedium
+                width: clientScroll.availableWidth
                 spacing: Theme.spaceMedium
                 Repeater {
                     model: dialog.clients
@@ -701,12 +698,11 @@ Dialog {
                     return dialog.operationLabel(dialog.preview.operation)
                 }
             }
-            ScrollView {
+            ScrollPane {
                 id: diffScroll
                 visible: !dialog.historyAction && dialog.canRestore
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
-                ScrollBar.vertical: ThemedScrollBar {}
                 GatewayText {
                     objectName: "restoreDiff"
                     text: dialog.preview.diff || ""
@@ -755,13 +751,12 @@ Dialog {
                 font.weight: Font.Medium
                 wrapMode: Text.Wrap
             }
-            ListView {
+            ScrollList {
                 objectName: "discoveredTools"
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 spacing: Theme.spaceSmall
                 model: dialog.discovered
-                ScrollBar.vertical: ThemedScrollBar {}
                 delegate: ColumnLayout {
                     id: tool
                     required property var modelData

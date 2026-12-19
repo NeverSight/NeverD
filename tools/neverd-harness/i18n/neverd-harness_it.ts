@@ -1961,6 +1961,17 @@ Revisione dell’analisi %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Sforzo: %1</translation>
+    </message>
+</context>
+<context>
     <name>ReviewView</name>
     <message>
         <source>Verifying and saving NeverD changes…</source>

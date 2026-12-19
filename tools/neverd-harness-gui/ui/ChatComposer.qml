@@ -304,6 +304,11 @@ TextArea {
             if (!event.isAutoRepeat) browseQuestions()
             return
         }
+        if (transcript && event.key === Qt.Key_R && event.modifiers === (Qt.ControlModifier | Qt.AltModifier)) {
+            if (!event.isAutoRepeat) renameRequested("")
+            event.accepted = true
+            return
+        }
         if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
             searchPrompts()
             event.accepted = true
@@ -326,6 +331,11 @@ TextArea {
             return
         }
         if (commandMenu.handleKey(event)) {
+            event.accepted = true
+            return
+        }
+        // Preserve selection, IME and cursor navigation in a non-empty draft.
+        if (!length && transcript?.count && transcript.readPage(event.key)) {
             event.accepted = true
             return
         }

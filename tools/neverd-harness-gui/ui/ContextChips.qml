@@ -23,14 +23,23 @@ Flickable {
     contentHeight: strip.implicitHeight
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ThemedScrollBar {}
+    WheelScroll {
+        id: wheel
+        viewport: chips
+        step: chips.rowHeight + strip.spacing
+    }
+    ScrollBar.vertical: ThemedScrollBar {
+        active: pressed || hovered || chips.moving || wheel.scrolling
+        onPressedChanged: if (pressed) wheel.stop()
+    }
     function reveal(chip) {
+        wheel.stop()
         if (chip.y < contentY) contentY = chip.y
         else if (chip.y + chip.height > contentY + height) contentY = chip.y + chip.height - height
     }
     Flow {
         id: strip
-        width: Math.max(0, chips.width - (chips.removable || chips.contentHeight > chips.height ? 12 : 0))
+        width: Math.max(0, chips.width - (chips.removable || chips.contentHeight > chips.height ? chips.ScrollBar.vertical.width : 0))
         layoutDirection: chips.removable ? Qt.LeftToRight : Qt.RightToLeft
         spacing: 6
         property int previousCount: 0
@@ -158,12 +167,11 @@ Flickable {
                 color: Theme.secondary
                 font.pointSize: Theme.smallPointSize
             }
-            ScrollView {
+            ScrollPane {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(Math.ceil(referenceText.implicitHeight), (details.parent?.height || 0) * 0.6)
                 contentWidth: availableWidth
                 clip: true
-                ScrollBar.vertical: ThemedScrollBar {}
                 TextArea {
                     id: referenceText
                     objectName: "referenceText"

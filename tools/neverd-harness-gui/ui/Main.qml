@@ -961,7 +961,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             Label { textFormat: Text.PlainText; text: qsTr("Record a confirmed fact and its evidence source."); color: Theme.secondary; Layout.fillWidth: true }
-            ScrollView {
+            ScrollPane {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 220
                 TextArea {

@@ -242,7 +242,7 @@ ToolButton {
             Info {
                 text: qsTr("Kept: %1 turns, %2 earlier requests").arg(review.snapshot.turns || 0).arg(review.snapshot.requests || 0)
             }
-            ListView {
+            ScrollList {
                 id: edits
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(contentHeight, review.parent ? review.parent.height * 0.38 : 240)
@@ -250,12 +250,11 @@ ToolButton {
                 clip: true
                 spacing: Theme.spaceMedium
                 model: review.snapshot.sources || review.snapshot.entries || []
-                ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
                     id: source
                     required property var modelData
                     objectName: "contextSource" + modelData.number
-                    width: edits.width - 12
+                    width: edits.width - edits.bar.width
                     padding: Theme.spaceSmall
                     enabled: !!modelData.id
                     highlighted: enabled && review.selected?.id === modelData.id

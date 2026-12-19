@@ -63,7 +63,8 @@ Dialog {
                       : qsTr("Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.")
                           .arg(editor.goal.stallLimit || "")
             }
-            ScrollView {
+            ScrollPane {
+                wheelInput.outerWheel: form.wheelInput
                 Layout.fillWidth: true; Layout.preferredHeight: Math.max(104, 5 * Theme.baseMetrics.height); clip: true
                 TextArea {
                     id: objective

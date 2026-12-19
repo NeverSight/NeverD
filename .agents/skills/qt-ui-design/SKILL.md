@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.65"
+  version: "1.66"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate rewind from navigation and manual consultation from automatic advice. Test saved chat names and model scrolling."
+  changelog: "Group composer tools by task. Keep tool access in General, share model effort choices and test nested wheel input."
 ---
 # Qt UI Design
 
@@ -64,6 +64,12 @@ Rewind the second of two identical questions. Verify the previous chat,
 the new draft and the actual next model input. Save an advisor without
 sending anything. Check one explicit consultation and one requested by
 the main model; inspect the tool trace and the chat-only setting.
+Keep workspace permissions in General, separate from the per-request
+scope. Try changing them, cancelling, then saving with a paused queue.
+Switch effort in each composer, check the other one and the model form,
+then cancel an edit in that form. Never show a guessed default.
+Scroll a nested editor to its limit, then scroll the surrounding form.
+Test a burst, reversal and thumb drag, then Page Up in an empty draft.
 Open model settings at minimum height, collapse advanced settings, then
 reopen with /effort. Check the focused row, the footer and the scrollbar
 hit area in both layout directions. Check protocol changes with unfinished

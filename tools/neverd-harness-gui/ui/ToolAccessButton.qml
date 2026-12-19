@@ -8,8 +8,8 @@ import NeverD.Harness
 ActionButton {
     id: control
     objectName: "toolAccessButton"
-    required property var backend
-    readonly property string mode: backend.toolAccess || ""
+    required property string mode
+    signal chosen(string value)
     readonly property var choices: [
         {key: "full", label: qsTr("Full access"), detail: qsTr("Use granted tools. Existing approvals still apply.")},
         {key: "read-only", label: qsTr("Read only"), detail: qsTr("Use built-in project reads only. No edits or external tools.")},
@@ -17,19 +17,25 @@ ActionButton {
     ]
     readonly property int selected: choices.findIndex(choice => choice.key === mode)
     visible: selected >= 0
-    quiet: true
-    chip: true
-    font.pointSize: Theme.smallPointSize
     text: selected >= 0 ? choices[selected].label : ""
     hint: qsTr("Tool access · All chats") + " · " + text
-    Layout.maximumWidth: 132
-    contentItem: Text {
-        text: control.text
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        font: control.font
-        color: control.enabled && control.mode === "full" ? Theme.fullAccessText : control.foreground
-        verticalAlignment: Text.AlignVCenter
+    horizontalPadding: 10
+    background: Rectangle {
+        color: control.down || menu.visible ? Theme.pressed : control.hovered ? Theme.hover : Theme.raised
+        radius: Theme.controlRadius
+        border.color: control.visualFocus || menu.visible ? Theme.focusBorder : Theme.inputBorder
+    }
+    contentItem: RowLayout {
+        spacing: Theme.spaceSmall
+        Text {
+            Layout.fillWidth: true
+            text: control.text
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: control.font
+            color: control.foreground
+        }
+        Icon { name: "chevron_down"; color: Theme.quiet; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
     }
     onClicked: {
         menu.popup(control.LayoutMirroring.enabled ? control.width - menu.width : 0, -menu.height - Theme.spaceTiny)
@@ -72,7 +78,7 @@ ActionButton {
                 bottomPadding: Theme.spaceSmall
                 rightPadding: leftPadding
                 implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
-                onTriggered: if (!active) control.backend.updateToolAccess(modelData.key)
+                onTriggered: if (!active) control.chosen(modelData.key)
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
                     ColumnLayout {

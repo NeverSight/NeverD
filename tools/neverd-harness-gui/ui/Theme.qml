@@ -122,8 +122,6 @@ QtObject {
     readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
     readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")
     readonly property color accent: chrome("Accent")
-    readonly property color fullAccessText: highContrast ? text
-        : Qt.tint(chrome("IconWarning"), tint(text, light ? 0.32 : 0.16))
     readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.36) : chrome("Link")
     readonly property color focus: chrome("Focus")
     // Send, Save and other primary actions share one inverse face. Reserve

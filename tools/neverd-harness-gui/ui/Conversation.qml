@@ -102,7 +102,7 @@ Surface {
             backend: conversation.backend
             onEditRequested: conversation.goalRequested("")
         }
-        ScrollView {
+        ScrollPane {
             visible: conversation.backend.previewTitle.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -245,7 +245,7 @@ Surface {
                 anchors.fill: parent
                 anchors.margins: 14
                 spacing: 10
-                ScrollView {
+                ScrollPane {
                     Layout.fillWidth: true
                     // Two lines to begin with, eight before it scrolls, by
                     // the lines as they are laid out: a line of mixed
@@ -331,6 +331,11 @@ Surface {
                     Layout.fillWidth: true
                     // Wrap whole groups, not individual actions. At maximum
                     // text size even the two left groups may need separate rows.
+                    // Show as much of the model ID as survives between the two
+                    // fixed groups. Shrink its name before adding another row.
+                    readonly property real modelSpace: composerColumn.width - inputTools.implicitWidth
+                        - sendTools.implicitWidth - 3 * columnSpacing
+                        - (effortMenu.visible ? effortMenu.implicitWidth + columnSpacing : 0)
                     readonly property real leftWidth: inputTools.implicitWidth + columnSpacing + analysisTools.implicitWidth
                     columns: leftWidth > composerColumn.width ? 1
                            : leftWidth + columnSpacing + sendTools.implicitWidth > composerColumn.width ? 2 : 3
@@ -340,7 +345,6 @@ Surface {
                         id: inputTools
                         spacing: composerActions.columnSpacing
                         ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
-                        ToolAccessButton { backend: conversation.backend }
                         ActionButton {
                             visible: messageList.count > 2
                             objectName: "browseQuestions"
@@ -349,20 +353,17 @@ Surface {
                             enabled: !messageList.editingId && composer.enabled
                             onClicked: composer.browseQuestions()
                         }
-                    }
-                    RowLayout {
-                        id: analysisTools
-                        Layout.fillWidth: true
-                        spacing: composerActions.columnSpacing
                         ChoiceField {
                             id: scope
+                            objectName: "requestScope"
                             quiet: true
                             font.pointSize: Theme.smallPointSize
-                            // As wide as the chosen scope's name, so a longer
-                            // language does not cut it, within a third of the row.
+                            // Allow more room on a narrow pane where model and send
+                            // actions can wrap onto their own row.
                             TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
-                            Layout.preferredWidth: Math.min(Math.ceil(scopeText.width) + scope.leftPadding + scope.rightPadding + 4,
-                                                            composerColumn.width / 3)
+                            Layout.preferredWidth: Math.min(Math.ceil(scopeText.advanceWidth) + scope.leftPadding + scope.rightPadding + 6,
+                                                            composerColumn.width * (composerColumn.width < 480 ? 0.60 : 1 / 3))
+                            popup.y: -popup.height - Theme.spaceTiny
                             textRole: "name"
                             valueRole: "id"
                             model: [{id: "", name: qsTr("Whole project")}].concat(conversation.backend.activeProject.objects || [])
@@ -373,7 +374,10 @@ Surface {
                                 const project = conversation.backend.activeProject
                                 return project.id + "/" + project.sessionId
                             }
-                            onActivated: selections[sessionKey()] = currentValue
+                            onActivated: {
+                                selections[sessionKey()] = currentValue
+                                composer.forceActiveFocus()
+                            }
                             onModelChanged: {
                                 const id = selections[sessionKey()]
                                 currentIndex = id ? Math.max(0, model.findIndex(item => item.id === id)) : 0
@@ -384,16 +388,30 @@ Surface {
                             palette.base: Theme.raised
                             Accessible.name: qsTr("Analysis scope for this request")
                         }
+                    }
+                    RowLayout {
+                        id: analysisTools
+                        Layout.fillWidth: true
+                        spacing: composerActions.columnSpacing
+                        Item { Layout.fillWidth: true }
                         ActionButton {
+                            objectName: "composerModel"
                             chip: text.length > 0
                             font.pointSize: Theme.smallPointSize
-                            text: conversation.width >= 660 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
+                            elideMode: Text.ElideMiddle
+                            text: composerActions.modelSpace >= 128 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
                             glyph: "options"
                             hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
-                            Layout.maximumWidth: 200
+                            Layout.maximumWidth: text ? Math.min(200, composerActions.modelSpace) : implicitWidth
                             onClicked: conversation.modelSettingsRequested()
                         }
-                        Item { Layout.fillWidth: true }
+                        ReasoningChoice {
+                            id: effortMenu
+                            objectName: "quickEffort"
+                            backend: conversation.backend
+                            compact: composerColumn.width < 585
+                            onPicked: composer.forceActiveFocus()
+                        }
                     }
                     RowLayout {
                         id: sendTools

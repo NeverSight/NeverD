@@ -2051,16 +2051,15 @@ the workbench.
   Keep the rate, context meter and send controls together. If the input tools
   and send group no longer fit side by side, move the whole send group to
   the next line, not just its last button. If that still overflows, wrap
-  the scope and model together below Add, permissions and history. Test
+  the model and effort together below Add, history and request scope. Test
   an 800 × 560 window, a wide sidebar and 28 px type. Check both composers
   and keep their text and keyboard actions available.
-- Put the **effective** agent tool mode next to Add context in both
-  composers. Use a short text action, not a warning badge. Reserve a muted
-  warning ink for Full access; in high contrast use normal text. Label the
-  menu's scope, explain each choice and mark the saved mode with a check,
-  independent of hover and the current keyboard row. Keep the project/object
-  selector separate. Do not show a new permission until the workspace
-  accepts it. Test a failed save, a running side chat and a paused queue.
+- Put workspace-wide tool access in **Settings → General**, alongside
+  object approval, with matching fields and a short description of the
+  selected policy. The check marks the pending choice; only Save changes
+  the effective grant. Test Cancel, a failed save, a running side chat and
+  a paused queue. Keep the request's scope in the composer, with no
+  permanent warning color or duplicate permission controls.
   A restricted UI must have a matching tool policy, including discovery,
   dispatch and startup of external providers. Do not call this OS isolation.
 - For local reply copying, number completed replies backwards in the focused
@@ -2083,6 +2082,12 @@ the workbench.
   the inputs. Show the version only for Messages and the output field
   only for Chat Completions. Switch away from a half-entered version:
   the hidden edit must not change the other protocol's saved profile.
+  Show effort beside the model as a quiet choice, not a second model
+  form. Use the same levels, translated labels, native server mapping
+  and advertised default in both pickers. Auto means no explicit effort,
+  not a guessed level. A direct choice updates the saved profile for
+  future requests; the form stages changes until Save. Verify failed
+  writes, unrelated fields, credentials, side chat and large text.
   From main chat, `/effort` focuses the supported reasoning choices.
   Exercise this straight after collapsing the section; settle its grid
   before scrolling to it. Escape must leave the saved value alone.
@@ -2121,9 +2126,19 @@ the workbench.
 - In model, conversation, command and history results, share the wheel
   input rule with the transcript, not its prose distance. Move several
   rows per detent with overlap. Aim for five rows in the seven-row model
-  picker; give the long model form four control heights capped at three
-  quarters of its viewport. Stop animation on thumb drag, focus reveal
-  or content resize. Accumulate fractional steps toward the
+  picker. Share ScrollPane and ScrollList across settings, the project
+  tree, details, queues, popups and editors. Start moving on the input
+  frame. Use four control or row heights, capped at three quarters of the
+  view, except for row-based pickers and short queues. Only pass a new
+  outward detent to the outer form when the inner editor is already at
+  its limit. Reserve a trailing gutter or use the form margin. Do not
+  let the thumb cover text or shrink the hit area when the ink fades.
+  In a software-rendered model, goal or advisor form, check that a
+  scrolled viewport stays opaque between controls and matches the dialog
+  on both contrast themes. Check alpha as well as color: a transparent
+  hole can pass for a black background in an image viewer.
+  Stop animation on thumb drag, focus reveal or content resize.
+  Accumulate fractional steps toward the
   pending destination, reverse from the visible position and clamp to
   the list. Follow trackpad pixels and momentum directly, with no second
   easing pass. Cancel wheel travel on filtering, key navigation, thumb
@@ -2288,7 +2303,9 @@ the workbench.
   carry a tiny pixel hint. Scale its angle once by desktop lines and body
   metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
   scrolling up owns the position until reaching the end or choosing the
-  return arrow. Test this while the next chunk arrives. Give the arrow
+  return arrow. Test this while the next chunk arrives. Let Page Up/Down
+  move by half a view and Home/End reach the edges only in an empty
+  draft. Do not steal keys from the IME, picker or a text selection. Give the arrow
   a **New reply** label only for new public reply text, not a status
   change, an edit or an updated count. Clear it on returning to the end.
 - For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together

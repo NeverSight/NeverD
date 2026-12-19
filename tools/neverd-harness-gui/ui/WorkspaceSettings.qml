@@ -25,9 +25,11 @@ Popup {
     Overlay.modal: Item {}
 
     property int page: 0
+    property string pendingAccess: ""
     property string saveError: ""
     property string originalAppearance: ""
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
+        || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
         || useMemoryCheck.checked !== backend.useMemory
         || generateMemoryCheck.checked !== backend.generateMemory
@@ -59,6 +61,7 @@ Popup {
     }
     function setWorkbenchPath(path) { guiField.text = path }
     onAboutToShow: {
+        pendingAccess = ""
         search.clear()
         archiveFilter.clear()
         page = 0
@@ -70,10 +73,12 @@ Popup {
         generateMemoryCheck.checked = backend.generateMemory
         objectApprovalMode.currentIndex = backend.autoAddAnalysisObjects ? 1 : 0
         guiField.text = backend.guiPath
-        content.contentItem.contentY = 0
+        content.scrollToStart()
     }
-    onPageChanged: content.contentItem.contentY = 0
+    onPageChanged: content.scrollToStart()
     function save() {
+        if (pendingAccess && pendingAccess !== backend.toolAccess && !backend.updateToolAccess(pendingAccess))
+            return
         const autoAdd = objectApprovalMode.currentIndex === 1
         if ((sharingCheck.checked !== backend.sharing || guiField.text !== backend.guiPath ||
              autoAdd !== backend.autoAddAnalysisObjects) &&
@@ -209,7 +214,7 @@ Popup {
                             if (button.visible) { button.click(); break }
                     }
                 }
-                ScrollView {
+                ScrollPane {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     contentWidth: availableWidth
@@ -230,7 +235,7 @@ Popup {
                             objectName: "settingsGeneral"
                             number: 0
                             glyph: "options"
-                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
+                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
                         }
                         SectionButton {
                             id: appearanceTab
@@ -291,8 +296,12 @@ Popup {
                     WindowControl { kind: "close"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                 }
             }
-            ScrollView {
+            ScrollPane {
                 id: content
+                // The form already leaves a margin for the thumb. Keep its
+                // fields aligned with the fixed footer in both directions.
+                leftPadding: 0
+                rightPadding: 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
@@ -358,6 +367,31 @@ Popup {
                         }
                         Rule {}
                         RowLayout {
+                            visible: accessChoice.selected >= 0
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceMedium
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spaceTiny
+                                Caption {
+                                    id: accessLabel
+                                    text: qsTranslate("ToolAccessButton", "Tool access · All chats")
+                                    color: Theme.text
+                                    font.pointSize: Theme.basePointSize
+                                }
+                                Caption {
+                                    text: accessChoice.choices[accessChoice.selected]?.detail || ""
+                                }
+                            }
+                            ToolAccessButton {
+                                id: accessChoice
+                                mode: settings.pendingAccess || settings.backend.toolAccess || ""
+                                Layout.preferredWidth: objectApprovalMode.menuWidth
+                                onChosen: value => settings.pendingAccess = value
+                            }
+                        }
+                        Rule { visible: accessChoice.selected >= 0 }
+                        RowLayout {
                             Layout.fillWidth: true
                             Caption {
                                 id: permissionLabel
@@ -368,7 +402,9 @@ Popup {
                             ChoiceField {
                                 id: objectApprovalMode
                                 model: [qsTr("Require approval each time"), qsTr("Allow automatically")]
-                                Layout.preferredWidth: Math.min(fittingWidth, content.availableWidth * 0.48)
+                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth),
+                                                                           content.availableWidth * 0.48)
+                                Layout.preferredWidth: menuWidth
                                 Accessible.name: permissionLabel.text
                             }
                         }
@@ -522,6 +558,7 @@ Popup {
                     }
                     Item { Layout.fillWidth: true }
                     ActionButton {
+                        objectName: "cancelWorkspaceSettings"
                         text: qsTr("Cancel")
                         onClicked: settings.close()
                     }

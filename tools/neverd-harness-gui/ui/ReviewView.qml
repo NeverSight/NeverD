@@ -12,7 +12,7 @@ ColumnLayout {
         Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary
         text: view.backend.reviewBusy ? qsTr("Verifying and saving NeverD changes…") : qsTr("Review each change and its evidence before applying it to the NeverD database. The original binary is not modified.")
     }
-    ScrollView {
+    ScrollPane {
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
         ColumnLayout {
             width: parent.width; spacing: 14

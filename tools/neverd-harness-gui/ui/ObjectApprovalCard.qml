@@ -42,13 +42,12 @@ Surface {
             }
         }
 
-        ScrollView {
+        ScrollPane {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(pathPreview.implicitHeight, 76)
             contentWidth: availableWidth
             clip: true
             background: Rectangle { radius: Theme.controlRadius; color: Theme.code }
-            ScrollBar.vertical: ThemedScrollBar {}
             TextEdit {
                 id: pathPreview
                 width: parent.width
@@ -61,12 +60,11 @@ Surface {
             }
         }
 
-        ScrollView {
+        ScrollPane {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(details.implicitHeight, 80)
             contentWidth: availableWidth; contentHeight: details.implicitHeight
             clip: true
-            ScrollBar.vertical: ThemedScrollBar {}
             ColumnLayout {
                 id: details
                 width: parent.width

@@ -165,7 +165,7 @@ ColumnLayout {
                 Loader {
                     Layout.fillWidth: true; Layout.preferredHeight: active ? 180 : 0
                     active: row.detail
-                    sourceComponent: ScrollView {
+                    sourceComponent: ScrollPane {
                         clip: true
                         TextArea {
                             id: callText

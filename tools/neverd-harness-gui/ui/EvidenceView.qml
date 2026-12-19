@@ -55,7 +55,7 @@ ColumnLayout {
         ActionButton { quiet: true; glyph: "plus"; text: qsTr("Attach as reference"); onClicked: view.backend.attachEvidence(view.record.id) }
         ActionButton { quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openInGui(view.record.objectId) }
     }
-    ScrollView {
+    ScrollPane {
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
         MarkdownView {
             width: parent.width

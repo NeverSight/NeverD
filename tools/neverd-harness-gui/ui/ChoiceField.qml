@@ -7,6 +7,7 @@ ComboBox {
     // `quiet` shows the choice as a tool button does: no field around it
     // until the pointer is on it, for a picker inside another surface.
     property bool quiet: false
+    wheelEnabled: false
     // The width that shows the longest choice whole, for a picker beside
     // its label: a fixed width cut a longer language's choices.
     readonly property int fittingWidth: {
@@ -54,7 +55,7 @@ ComboBox {
         width: ListView.view ? ListView.view.width : control.width - 8
         implicitHeight: Theme.rowHeight - 2
         leftPadding: 8
-        rightPadding: 8
+        rightPadding: 8 + (ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0)
         text: control.textRole ? modelData[control.textRole] : modelData
         highlighted: control.highlightedIndex === index
         contentItem: Text { text: parent.text; textFormat: Text.PlainText; color: parent.highlighted || parent.hovered ? Theme.menuSelectionText : Theme.menuText; font: control.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
@@ -66,6 +67,7 @@ ComboBox {
         }
     }
     popup: Popup {
+        margins: Theme.spaceTiny
         y: control.height + 4
         // A quiet picker is only as wide as its choice; its list is as wide
         // as a menu.
@@ -73,12 +75,11 @@ ComboBox {
         padding: 4
         implicitHeight: contentItem.implicitHeight + 8
         background: Surface { glass: true; radius: Theme.radius }
-        contentItem: ListView {
+        contentItem: ScrollList {
             clip: true
             implicitHeight: Math.min(contentHeight, 280)
             model: control.popup.visible ? control.delegateModel : null
             currentIndex: control.highlightedIndex
-            ScrollIndicator.vertical: ScrollIndicator {}
         }
     }
 }

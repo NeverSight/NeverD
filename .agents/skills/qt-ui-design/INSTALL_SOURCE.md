@@ -238,3 +238,11 @@ as a separate chat. Compare the opt-in advisor in the
 [Pi advisor extension](https://github.com/philipbrembeck/pi-advisor).
 The isolated one-shot request, tool limits and scrolling distances are
 NeverD choices. No external code or assets were imported.
+
+The 1.66 pass compares [Codex model and effort selection](https://learn.chatgpt.com/docs/codex/cli),
+[Codex rename keys](https://learn.chatgpt.com/docs/reference/commands),
+[Claude Code effort settings](https://code.claude.com/docs/en/model-config)
+and [page navigation](https://code.claude.com/docs/en/keybindings).
+NeverD shares the saved profile across both composers, stages tool access
+in General and reserves the draft's editing keys. Wheel timing and nested
+scroll handoff are local Qt choices. No external code or assets were imported.

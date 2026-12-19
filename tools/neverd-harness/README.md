@@ -371,11 +371,19 @@ copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. Headings sit closer to the text
 they introduce. Paragraph gaps and cell padding follow the reading size.
 Tables have a single header band; code blocks share its tint. A mouse wheel
-scrolls in steps scaled to the conversation font and system settings. Precision gestures keep
-their pixel distances. Scroll up to pause following a reply, then scroll to
+moves a few lines immediately and eases through the rest of the step,
+scaled to the conversation font and system settings. Forms, lists and
+editors scroll by several controls at a time. Scroll again at the end of a
+goal or advisor text box to move the outer form. Trackpads keep their
+pixel distances and momentum. Scroll up to pause following a reply, then scroll to
 the end or choose **Jump to latest** to resume. While paused, the arrow
 says **New reply** when new answer text arrives. A status or usage update
 alone does not change it.
+
+In an empty draft, **Page Up/Down** reads half a screen at a time.
+**Home/End** moves to the start or latest reply. With text in the draft
+those keys still edit the draft. With a composer focused, **Ctrl+Alt+R**
+(**⌘⌥R** on macOS) opens Rename without clearing your draft.
 
 Use **Ctrl++** or **Ctrl+=** to enlarge the text in both chats and
 **Ctrl+-** to reduce it (**⌘** instead of **Ctrl** on macOS). **Ctrl+0**
@@ -502,6 +510,11 @@ are desktop actions, not shell commands or requests to the model.
 - **Main chat:** `/history` searches previous questions (optionally followed by
   search words). `/effort` opens model settings at **Reasoning effort**.
   Choose a level and save, or cancel without changing the profile.
+  For a quicker change, use the effort menu beside the model in the main
+  composer or in the side chat. Picking a level there saves it immediately
+  for future requests in both chats. **Auto** leaves the level to the
+  server; the menu shows its default when known. The menu and the form
+  use the same supported levels. Neither action submits your draft.
   Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
   `/progress`, `/research`, `/evidence`, `/review`, `/memory`, `/settings`.
   When idle, `/goal Organize the notes` prefills the goal editor for review;
@@ -1547,9 +1560,10 @@ project's selected conversation. The workbench keeps its own separate chat.
 
 ### Tool access in the desktop app
 
-Use the text button next to **+** in either composer. The selection is saved
-for all projects and chats in this workspace, independently of the request's
-object selector. Finish running requests, pause active goals and send or
+Open **Settings → General → Tool access · All chats**. Review the
+description and choose **Save settings** to apply the change to all projects
+and chats in this workspace. Cancel leaves the previous access in effect.
+This setting is independent of the object selector in the composer. Finish running requests, pause active goals and send or
 discard pending messages (including paused queues) before switching.
 
 | Mode | Tools the model can use |

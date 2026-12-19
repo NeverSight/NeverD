@@ -178,6 +178,8 @@ private slots:
     appendLine();
     QTest::qWait(35);
     scroll(120, 3);
+    QVERIFY(!list->property("followTail").toBool());
+    QTRY_VERIFY(!list->property("wheelGliding").toBool());
     const qreal paused = y();
     appendLine();
     QTest::qWait(180);
@@ -190,6 +192,7 @@ private slots:
     scroll(120, 3);
     // The step is immediate, even on desktops configured for one line.
     QVERIFY(end - y() > 20);
+    QTRY_VERIFY(!list->property("wheelGliding").toBool());
     const qreal notch = end - y();
     QVERIFY(notch < list->height());
     QVERIFY(!list->property("followTail").toBool());
@@ -202,6 +205,7 @@ private slots:
     QVERIFY(latest->property("text").toString().isEmpty());
     for (int i = 0; i < 4; ++i)
       scroll(30, 0);
+    QTRY_VERIFY(!list->property("wheelGliding").toBool());
     QVERIFY(qAbs(end - y() - 2 * notch) < 1);
     const qreal beforeGesture = y();
     scroll(120, 18, Qt::ScrollUpdate);
@@ -1474,6 +1478,13 @@ private:
       QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
+    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption) {
+      auto config = workspace.modelSettings();
+      config["model"] = "scroll-test";
+      config["url"] = "https://example.invalid/v1";
+      config["reasoningEffort"] = "high";
+      QVERIFY(workspace.updateModelSettings(config, {}, false, {}));
+    }
 
     QQmlEngine engine;
     auto *context = engine.rootContext();
@@ -1557,6 +1568,17 @@ private:
         editor->setProperty("text", command);
         QTest::keyClick(window, Qt::Key_Return);
       };
+      // The inline effort menu writes the saved profile, not the dialog
+      // draft. Switching it must not reset other options or submit a chat.
+      auto *quick = find("quickEffort");
+      QVERIFY(quick);
+      QCOMPARE(quick->property("selection").toString(), "high");
+      auto expected = workspace.modelSettings();
+      expected["reasoningEffort"] = "low";
+      QVERIFY(QMetaObject::invokeMethod(quick, "activated", Q_ARG(int, 1)));
+      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(quick->property("selection").toString(), "low");
+      QTRY_VERIFY(editor->hasActiveFocus());
       open("/model");
       QTRY_VERIFY(find("saveModelSettings"));
       auto *form = find("modelForm");
@@ -1564,6 +1586,7 @@ private:
       auto *effort = find("modelReasoningEffort");
       auto *bar = find("formScrollBar");
       QVERIFY(form && advanced && effort && bar);
+      QTRY_COMPARE(effort->property("selection").toString(), "low");
       const auto rect = [form](QQuickItem *item) {
         return item->mapRectToItem(form, item->boundingRect());
       };
@@ -1623,6 +1646,7 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
       QCOMPARE(workspace.modelSettings(), profile);
+      QCOMPARE(quick->property("selection").toString(), "low");
       open("/effort");
       QTRY_VERIFY(effort->hasActiveFocus());
       QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
@@ -2099,11 +2123,17 @@ private:
       QVERIFY(actions);
       QTRY_COMPARE(actions->width(), actions->parentItem()->width());
       QTRY_VERIFY(actions->width() < 360);
-      auto *permissions = find("toolAccessButton");
-      QVERIFY(permissions);
-      QVERIFY(permissions->width() >= permissions->height());
-      QVERIFY(permissions->mapToItem(actions, {permissions->width(), 0}).x() <=
-              actions->width());
+      QVERIFY(!find("toolAccessButton"));
+      for (const char *name :
+           {"requestScope", "composerModel", "quickEffort"}) {
+        auto *control = find(name);
+        QVERIFY(control);
+        if (control->isVisible()) {
+          QVERIFY(control->mapToItem(actions, QPointF{}).x() >= 0);
+          QVERIFY(control->mapToItem(actions, {control->width(), 0}).x() <=
+                  actions->width());
+        }
+      }
       QVERIFY(send->mapToItem(actions, {send->width(), 0}).x() <=
               actions->width());
       return;
@@ -3236,6 +3266,7 @@ Item {
     }
     ChatTranscript {
         id: thread
+        objectName: "readingThread"
         width: 360; height: 300
         messages: [
             {id:"1", role:"assistant", status:"succeeded", text:"Older\n\n~~~cpp\n  keep indent\n~~~"},
@@ -3253,7 +3284,11 @@ Item {
         conversationKey: "one"
         commands: [copyCommand]
     }
-    ToolAccessButton { x: 28; y: 372; backend: parent }
+    ToolAccessButton {
+        x: 28; y: 372
+        mode: parent.toolAccess
+        onChosen: value => parent.updateToolAccess(value)
+    }
 }
 )",
         QUrl::fromLocalFile(path).resolved(QUrl("ComposerTools.qml")));
@@ -3290,6 +3325,28 @@ Item {
 
     editor->forceActiveFocus();
     QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    auto *thread = root->findChild<QQuickItem *>("readingThread");
+    QVERIFY(thread);
+    QTRY_VERIFY(thread->property("atYEnd").toBool() &&
+                thread->property("contentHeight").toReal() > thread->height());
+    key(Qt::Key_PageUp);
+    QTRY_VERIFY(!thread->property("wheelGliding").toBool());
+    QVERIFY(!thread->property("followTail").toBool());
+    key(Qt::Key_Home);
+    QTRY_VERIFY(thread->property("atYBeginning").toBool());
+    key(Qt::Key_PageDown);
+    QTRY_VERIFY(!thread->property("atYBeginning").toBool());
+    key(Qt::Key_End);
+    QTRY_VERIFY(thread->property("followTail").toBool() &&
+                thread->property("atYEnd").toBool());
+    editor->setProperty("text", "keep my draft");
+    key(Qt::Key_Home);
+    QCOMPARE(editor->property("cursorPosition").toInt(), 0);
+    QVERIFY(thread->property("atYEnd").toBool());
+    QSignalSpy rename(editor, SIGNAL(renameRequested(QString)));
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(rename.size(), 1);
+    QCOMPARE(editor->property("text").toString(), "keep my draft");
     editor->setProperty("text", "/copy 2");
     key(Qt::Key_Return);
     QTRY_VERIFY(picker->property("visible").toBool());
@@ -4247,6 +4304,7 @@ ApplicationWindow {
     width: 840
     height: 600
     property string action: ""
+    function reopen() { sheet.open() }
     WorkspaceSettings {
         id: sheet
         width: host.width
@@ -4259,6 +4317,14 @@ ApplicationWindow {
             property bool generateMemory: false
             property bool autoAddAnalysisObjects: false
             property string dataDirectory: "workspace-data"
+            objectName: "generalBackend"
+            property string toolAccess: "full"
+            property bool busy: false
+            function updateToolAccess(value) {
+                if (busy) return false
+                toolAccess = value
+                return true
+            }
             property string guiPath: ""
             property var modelSettings: ({model:"Test"})
             property var projects: [{id:"p",name:"Sample",directory:"/study",
@@ -4268,7 +4334,6 @@ ApplicationWindow {
         onExportRequested: (projectId, sessionId) => host.action = "export:" + projectId + "/" + sessionId
         onDeleteRequested: (projectId, sessionId, title) => host.action = "confirm:" + projectId + "/" + sessionId
     }
-    Component.onCompleted: sheet.open()
 }
 )",
                       QUrl::fromLocalFile(QFileInfo(path).absolutePath() +
@@ -4278,6 +4343,8 @@ ApplicationWindow {
     auto *view = qobject_cast<QQuickWindow *>(window.get());
     QVERIFY(view);
     view->show();
+    QVERIFY(QTest::qWaitForWindowActive(view));
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
     const auto find = [view](const QString &name) {
       return visibleItem(view->contentItem(), name);
     };
@@ -4288,6 +4355,31 @@ ApplicationWindow {
       QTest::mouseClick(view, Qt::LeftButton, {}, center.toPoint());
       QCoreApplication::processEvents();
     };
+    QTRY_VERIFY(find("settingsSearch"));
+    auto *access = find("toolAccessButton");
+    auto *backend = window->findChild<QObject *>("generalBackend");
+    QVERIFY(access && backend);
+    const auto choose = [&] {
+      QVERIFY(QMetaObject::invokeMethod(access, "chosen",
+                                        Q_ARG(QString, "read-only")));
+      QCOMPARE(access->property("mode").toString(), "read-only");
+    };
+    choose();
+    click("cancelWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(backend->property("toolAccess").toString(), "full");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+    QTRY_COMPARE(access->property("mode").toString(), "full");
+    choose();
+    backend->setProperty("busy", true);
+    click("saveWorkspaceSettings");
+    QVERIFY(find("settingsSearch"));
+    QCOMPARE(backend->property("toolAccess").toString(), "full");
+    backend->setProperty("busy", false);
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(backend->property("toolAccess").toString(), "read-only");
+    QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
     QTRY_VERIFY(find("settingsSearch"));
     auto *general = find("settingsGeneral");
     QVERIFY(general);
@@ -4374,6 +4466,82 @@ ApplicationWindow {
     QCOMPARE(closed.size(), 4);
   }
 
+  void wheelMovesNestedEditorsThenHandsOffToTheForm() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+FormScrollView {
+    id: form
+    width: 400; height: 420
+    Column {
+        width: form.availableWidth
+        Item { width: parent.width; height: 180 }
+        ScrollPane {
+            id: pane
+            objectName: "nested"
+            width: parent.width; height: 128
+            wheelInput.outerWheel: form.wheelInput
+            TextArea { text: "Line\n".repeat(100); cursorPosition: 0 }
+        }
+        Item { width: parent.width; height: 1600 }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/FormScrollView.qml"))
+            .resolved(QUrl("WheelTest.qml")));
+    QQuickWindow window;
+    window.resize(400, 420);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    qobject_cast<QQuickItem *>(root.get())->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    auto *pane = root->findChild<QQuickItem *>("nested");
+    QVERIFY(pane);
+    auto *view = pane->property("contentItem").value<QQuickItem *>();
+    auto *form = root->property("contentItem").value<QQuickItem *>();
+    QVERIFY(view && form);
+    QTRY_VERIFY(view->property("contentHeight").toReal() > 300);
+    QVERIFY(view->width() < pane->width());
+    const auto wheel = [&](int angle, int pixels = 0) {
+      const auto point =
+          view->mapToScene(view->boundingRect().center()).toPoint();
+      QWheelEvent event(point, window.mapToGlobal(point), {0, pixels},
+                        {0, angle}, Qt::NoButton, Qt::NoModifier,
+                        pixels ? Qt::ScrollUpdate : Qt::NoScrollPhase, false);
+      QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto y = [](QQuickItem *item) {
+      return item->property("contentY").toReal();
+    };
+    wheel(-120);
+    QVERIFY(y(view) > 0);
+    QTRY_VERIFY(y(view) >= 90);
+    QCOMPARE(y(form), 0);
+    const qreal end = view->property("contentHeight").toReal() - view->height();
+    wheel(-12000);
+    QTRY_COMPARE(y(view), end);
+    QCOMPARE(y(form), 0);
+    wheel(-120);
+    QVERIFY(y(form) > 0);
+    QTRY_VERIFY(y(form) >= 100);
+    QCOMPARE(y(view), end);
+    wheel(120, 13);
+    QCOMPARE(y(view), end - 13);
+    const auto stopped = y(form);
+    QTest::qWait(130);
+    QCOMPARE(y(form), stopped);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "scrollToStart"));
+    QCOMPARE(y(form), 0);
+  }
+
   void modelPickerWheelAndTrackpad() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -4428,10 +4596,14 @@ ApplicationWindow {
     for (int i = 0; i < 4; ++i)
       scroll(-30, 0);
     QTRY_VERIFY(qAbs(offset() - 2 * notch) < 1);
-    // Opposite input discards any queued travel at once.
+    // The first frame moves immediately. Opposite input discards queued
+    // travel and reverses from the displayed offset, not the old target.
     scroll(-240, 0);
+    const auto reverseAt = offset();
+    QVERIFY(reverseAt > 2 * notch && reverseAt < 4 * notch);
     scroll(120, 0);
-    QTRY_VERIFY(qAbs(offset() - notch) < 1);
+    QVERIFY(offset() < reverseAt);
+    QTRY_VERIFY(qAbs(offset() - (reverseAt - notch)) < 1);
     // Precision input interrupts an outstanding notch, including momentum.
     scroll(-120, 0);
     const auto before = offset();

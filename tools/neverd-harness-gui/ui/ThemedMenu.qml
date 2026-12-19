@@ -19,6 +19,15 @@ Menu {
         width = Math.min(Math.max(180, Math.ceil(widest) + leftPadding + rightPadding), 440)
     }
     onAboutToShow: fit()
+    // The view owns its pointer handler. Reparenting a WheelHandler from
+    // a not-yet-open Popup can enter popup hit testing before it has a window.
+    contentItem: ScrollList {
+        model: menu.contentModel
+        currentIndex: menu.currentIndex
+        implicitHeight: contentHeight
+        interactive: contentHeight > height
+        clip: true
+    }
     delegate: ThemedMenuItem {}
     background: Rectangle {
         implicitWidth: menu.width

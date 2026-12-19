@@ -15,8 +15,8 @@ ListView {
     property bool sideContext: false
     // Keep unsaved text outside virtualized rows and separate from the composer.
     property string editingId: ""
+    onEditingIdChanged: readingWheel.stop()
     property string editBuffer: ""
-    property bool editorHovered: false
     readonly property var owner: sideContext ? backend?.sideChat : backend
     readonly property bool canEdit: !!owner && !owner.running && !backend.reviewBusy
     function closeEditor() {
@@ -185,10 +185,10 @@ ListView {
         followTail = atYEnd
     }
     function moveToRow(row) {
+        stopReadingMotion()
         flash.clear()
         selection.dismiss()
         destination = null
-        cancelFlick()
         followTail = false
         positionViewAtIndex(row, ListView.Beginning)
     }
@@ -290,6 +290,7 @@ ListView {
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
         if (reset) {
+            readingWheel.stop()
             destination = null
             flash.clear()
             if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
@@ -321,7 +322,7 @@ ListView {
     }
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
-    onHeightChanged: { selection.dismiss(); scheduleFollow() }
+    onHeightChanged: { readingWheel.stop(); selection.dismiss(); scheduleFollow() }
     // A conversation of several turns is laid out from its first message, so
     // the end is found by going there again as the content is measured.
     // The messages near the end have to outlive those moves: one created
@@ -382,32 +383,48 @@ ListView {
             if (point) messageList.destination = {row: point.row, point: point}
         }
     }
-    VerticalWheel {
-        id: readingWheel
-        enabled: !messageList.editorHovered
-        // Two lines of prose per system scroll line with overlap on short panes.
-        step: Math.min(messageList.height * 0.75,
-                       2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
-        onScroll: distance => {
-            messageList.destination = null
-            messageList.cancelFlick()
-            const top = messageList.originY
-            const end = top + Math.max(0, messageList.contentHeight - messageList.height)
-            messageList.followTail = false
-            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + distance))
-            messageList.followTail = messageList.atYEnd
-        }
+    function stopReadingMotion() {
+        readingWheel.stop()
+        cancelFlick()
     }
-    onMovementStarted: { destination = null; followTail = false }
+    function readPage(key) {
+        if (editingId || !visible || contentHeight <= height) return false
+        const half = height / 2
+        if (key === Qt.Key_PageUp || key === Qt.Key_PageDown) {
+            readingWheel.advance(key === Qt.Key_PageUp ? -half : half, false)
+        } else if (key === Qt.Key_Home || key === Qt.Key_End) {
+            stopReadingMotion()
+            destination = null
+            followTail = key === Qt.Key_End
+            if (followTail) positionViewAtEnd()
+            else positionViewAtBeginning()
+        } else return false
+        return true
+    }
+    WheelScroll {
+        id: readingWheel
+        viewport: messageList
+        // Two lines of prose per system scroll line, with overlap on short panes.
+        step: Math.min(messageList.height * 0.75,
+                       2 * bodyMetrics.lineSpacing * Math.max(4, Qt.styleHints.wheelScrollLines))
+        onStarting: {
+            messageList.destination = null
+            messageList.followTail = false
+        }
+        onSettled: messageList.followTail = messageList.atYEnd
+    }
+    readonly property bool wheelGliding: readingWheel.gliding
+    onMovementStarted: { readingWheel.stop(); destination = null; followTail = false }
     onMovementEnded: if (!destination) followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
-    onWidthChanged: { selection.dismiss(); scheduleFollow() }
+    onWidthChanged: { readingWheel.stop(); selection.dismiss(); scheduleFollow() }
+    onVisibleChanged: if (!visible) readingWheel.stop()
     model: messageModel
     ScrollBar.vertical: ThemedScrollBar {
-        active: readingWheel.active || pressed || hovered || messageList.moving
+        active: readingWheel.scrolling || pressed || hovered || messageList.moving
         onPressedChanged: {
-            if (pressed) messageList.destination = null
+            if (pressed) { readingWheel.stop(); messageList.destination = null }
             messageList.followTail = !pressed && messageList.atYEnd
         }
     }
@@ -456,7 +473,7 @@ ListView {
         onClicked: {
             messageList.destination = null
             messageList.readingPoint = null
-            messageList.cancelFlick()
+            messageList.stopReadingMotion()
             messageList.followTail = true
             messageList.positionViewAtEnd()
             messageList.scheduleFollow()
@@ -564,7 +581,8 @@ ListView {
                     }
                     contentItem: ColumnLayout {
                         spacing: 0
-                        ScrollView {
+                        ScrollPane {
+                            wheelInput.outerWheel: readingWheel
                             Layout.fillWidth: true
                             // Keep the scroll bar in the gutter and the actions outside the scroll area.
                             Layout.leftMargin: -editPanel.padding
@@ -573,17 +591,11 @@ ListView {
                                                                         Math.floor(messageList.height * 0.45)))
                             clip: true
                             contentWidth: availableWidth
-                            ScrollBar.vertical: ThemedScrollBar {}
                             TextArea {
                                 id: body
                                 objectName: "messageEditor"
                                 Accessible.name: qsTr("Edit message")
                                 hoverEnabled: true
-                                Binding {
-                                    target: messageList
-                                    property: "editorHovered"
-                                    value: body.hovered
-                                }
                                 ContextMenu.menu: EditMenu { editor: body }
                                 textFormat: TextEdit.PlainText
                                 selectByMouse: true

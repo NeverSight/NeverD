@@ -143,7 +143,7 @@ ColumnLayout {
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
-            ScrollView {
+            ScrollPane {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 ChatComposer {
                     id: composer
@@ -195,7 +195,6 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: composerActions.columnSpacing
                     ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
-                    ToolAccessButton { backend: view.backend }
                     ActionButton {
                         visible: messageList.count > 2
                         objectName: "browseQuestions"
@@ -204,7 +203,15 @@ ColumnLayout {
                         enabled: !messageList.editingId && composer.enabled
                         onClicked: composer.browseQuestions()
                     }
+                    ReasoningChoice {
+                        objectName: "sideQuickEffort"
+                        backend: view.backend
+                        compact: composerColumn.width < 360
+                        onPicked: composer.forceActiveFocus()
+                        Layout.maximumWidth: composerColumn.width / 2
+                    }
                     Label {
+                        visible: !view.backend.modelConfigured || !!view.objectApproval || !!view.chat?.running
                         textFormat: Text.PlainText
                         text: view.objectApproval ? qsTr("Waiting for approval")
                               : view.chat && view.chat.running && view.chat.contextUsage.run?.revision > 0

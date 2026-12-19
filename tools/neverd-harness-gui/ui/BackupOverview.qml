@@ -52,13 +52,13 @@ ColumnLayout {
         protecting = false
         plan = ({})
         request = []
-        list.ScrollBar.vertical.position = 0
+        list.scrollToStart()
     }
     function showHistory(show) {
         history = show
         notice = ""
         outcomes = ({})
-        list.ScrollBar.vertical.position = 0
+        list.scrollToStart()
         if (show) {
             selectBatch()
             batchPicker.forceActiveFocus()
@@ -66,7 +66,7 @@ ColumnLayout {
     }
     function selectBatch() {
         undoSelection = undoCandidates
-        list.ScrollBar.vertical.position = 0
+        list.scrollToStart()
     }
     function encrypt() {
         if (!canConfirm) return
@@ -157,7 +157,7 @@ ColumnLayout {
         request = ["apply-backups", choice, ...(result.undo ? [batch.id] : []), result.revision,
             ...(result.restore ? result.decisions : args)]
         plan = result
-        list.ScrollBar.vertical.position = 0
+        list.scrollToStart()
     }
     function apply() {
         const result = backend.manageTools(request)
@@ -363,15 +363,14 @@ ColumnLayout {
             ? qsTranslate("ToolCenter", "This cannot be undone. Client settings will not change.") : page.notice
     }
     Item { visible: page.protecting && !page.managingKeys; Layout.fillHeight: true }
-    ScrollView {
+    ScrollPane {
         id: list
         visible: !page.protecting
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true
-        ScrollBar.vertical: ThemedScrollBar {}
         ColumnLayout {
-            width: list.availableWidth - Theme.spaceMedium
+            width: list.availableWidth
             spacing: Theme.spaceMedium
             Repeater {
                 model: page.history && !page.previewing ? page.batch.clients : []
