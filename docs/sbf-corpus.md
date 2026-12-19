@@ -545,6 +545,15 @@ equivalence or security. Whole-program dispatcher output and unresolved account
 or call facts remain visible; official VM and behavioral qualification retain
 their separate gates described in `docs/sbf.md`.
 
+## CALLX coverage evidence tooling
+
+[`scripts/sbf_callx_evidence`](../scripts/sbf_callx_evidence/README.md) holds
+the analysis and witness tooling of the corpus's CALLX coverage campaign. It
+gives each of the 7,574 indirect calls of the 72 programs a proven target, an
+unreachability proof under stated premises, an execution witness, or only a
+target upper bound. The tools run against an evidence tree in an ignored build
+directory; the README lists what it needs and the environment settings.
+
 ## 2026-10-26 P3 qualification
 
 Qualified code: `48b34933ca43b6d7760bb8b30da08de48ec68f20`; worker SHA-256 `5a40173becae26bbbf8931b4d43a97a894c5fa3f063a7c0c525d7817d18abc6a`. The pinned snapshot contains 72 SOs. This local macOS arm64 Release run uses the official LLVM r6 prebuilt package, pinned SBPF/Agave gates, and the original profiles and budgets: 60 seconds/request, sampled process-group RSS 8 GiB, output 512 MiB, jobs 2. Context limits remain 8,388,608 instruction visits, 64 MiB retained-state estimate, and four specialized summaries per entry.
