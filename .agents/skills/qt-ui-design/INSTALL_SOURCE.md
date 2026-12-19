@@ -302,3 +302,10 @@ Qt's [input method events](https://doc.qt.io/qt-6/qinputmethodevent.html)
 and [TextEdit editing signal](https://doc.qt.io/qt-6/qml-qtquick-textedit.html#textEdited-signal)
 informed the separate commit and preedit checks. The Harness keeps its
 existing conversation shortcut and local actions. No code or assets copied.
+
+The 1.75 review compared [Codex MCP status](https://developers.openai.com/codex/mcp/)
+with [Claude Code setup diagnostics](https://code.claude.com/docs/en/troubleshooting).
+[VS Code color roles](https://code.visualstudio.com/api/references/theme-color)
+informed the distinction between navigation, counts and error messages.
+The presentation and contextual checks are local to Harness. No outside
+code or assets were added.

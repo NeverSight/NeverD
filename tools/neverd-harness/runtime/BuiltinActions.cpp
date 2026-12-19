@@ -1177,7 +1177,7 @@ bool ResearchRuntime::analysisToolsAvailable(const QString &bound,
     // that offers them: a model told of them sooner assumes modes for
     // literal pools and code NeverD reads already.
     if (tools.contains(binary_tools::arm_modes::AssumeOperation) &&
-        !UnknownModeObjects.contains(object.Id))
+        !reportedUnknownMode(object.Id))
       continue;
     // Discovery shares the normal object connection. An unopened object can
     // still advertise these tools once its analysis connection is established,

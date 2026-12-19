@@ -495,7 +495,18 @@ QVariantMap HarnessController::selectedObject() const {
   const auto *project = findProject(ActiveId);
   const auto *object =
       project ? findObject(*project, SelectedObjectId) : nullptr;
-  return object ? objectView(*object) : QVariantMap{};
+  if (!object)
+    return {};
+  auto view = objectView(*object);
+  // The override writes beside the file. Offer it only after a concrete
+  // refusal in the current conversation, never from a file name or suffix.
+  const auto *runtime = Runtimes.value(activeSession());
+  auto *side = sideChat();
+  if ((runtime && runtime->reportedUnknownMode(object->Id)) ||
+      (side && side->chatRuntime()->reportedUnknownMode(object->Id)))
+    view["canSetFunctionModes"] =
+        view.value("exists").toBool() && !resolveWorker().isEmpty();
+  return view;
 }
 
 QVariantList HarnessController::messages() const {

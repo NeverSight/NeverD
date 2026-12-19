@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.74"
+  version: "1.75"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate command search from the draft. Test slash retries via keys and input methods, focus return and preedit cancellation in both chats."
+  changelog: "Keep eligible reply tools visible at rest. Distinguish log counts from errors and test empty, failed and populated panels across themes."
 ---
 # Qt UI Design
 
@@ -27,7 +27,9 @@ For the standalone Harness, use [the conversation and composer rules](references
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
 Compare the same conversation before and after the change. Include a code
-fence, a parked draft and a finished tool call. Hover, resize to side-pane
+fence, a parked draft and a finished tool call. Check Copy, Edit and More
+before moving the pointer. Include one failed tool in an otherwise successful
+reply. Check a project with no objects before using a populated one. Hover, resize to side-pane
 width, then expand the log. The controls should wrap, not the reading
 column. Open a project with a saved draft at startup, not just after
 interacting. Check the last sidebar icon below the scroll boundary.

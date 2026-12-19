@@ -2402,7 +2402,12 @@ the workbench.
   already be taller than its layout. Try a distant quote, return to the
   exact line, then find a match in the first message. Do not change
   the view's current index to keep a reply alive during measurement.
-- Treat a reply's folded log, timing and hover actions as one group at
+- Show the eligible reply actions in both chats at rest. Keep the time and
+  question actions contextual. Hover may increase contrast, never move the
+  buttons. Check actual opacity with the pointer **outside** the answer;
+  a visible item can still paint nothing. Copying partial text does not
+  grant permission to edit a live, inherited or otherwise locked message.
+- Treat a reply's folded log, timing and actions as one group at
   the reading edge. Decide from the available column and the controls'
   natural widths, including hidden-by-opacity actions, never the grid's
   own allocated width. Test 760 → 260 → 760 and keep the expanded log
@@ -2410,6 +2415,20 @@ the workbench.
   measure the actual language and translated count; omit the count before
   it reaches Quote or Copy. Use a quiet count and a navigation accent
   only for an explicit language, not every panel.
+- Give a failure one place to speak. Use secondary ink for the folded
+  failure count and chevron, attention for an incomplete answer, and error
+  ink for an actionable failure or a failed row inside the log. Derive the
+  two status inks from the workbench warning and error **icon** roles, not
+  a disassembly marker. Keep the unblended contrast roles and the literal
+  status. Check ink on paper, dialog, raised field and sidebar in all themes.
+- In forms, distinguish **no object**, **read failed** and **save refused**.
+  Offer an import instead of an empty chooser. Preserve independent actions
+  such as project memory. Never offer Save for data that was not loaded;
+  preserve editable input on a rejected save. Gate exceptional overrides on
+  a report about this object, not its suffix. Keep optional corrections
+  separate from temporary inferences. Use the same compact painted face
+  for both footer buttons without shrinking their targets. Test translated
+  labels, large fonts, RTL and the smallest floating sidebar.
 - Keep elapsed time quiet and operable. Show token and cache details on
   request with click or Space. Preserve the existing counts and estimate
   markers. At 260 pixels wide, try an edited, interrupted reply with

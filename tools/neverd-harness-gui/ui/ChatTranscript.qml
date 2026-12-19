@@ -1002,7 +1002,9 @@ ListView {
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
                 text: messageRow.recoveryText || messageRow.statusText
-                color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
+                color: messageRow.entry.status === "save_pending" ? Theme.error
+                     : messageRow.entry.status === "failed" || messageRow.entry.status === "partial"
+                       ? Theme.attention : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
@@ -1073,7 +1075,8 @@ ListView {
                         if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                     }
                 }
-                // Under a message, reveal its time and actions on hover or focus.
+                // Replies have discoverable tools at rest. Keep timestamps and
+                // question actions contextual, without changing the row's size.
                 RowLayout {
                     id: actions
                     readonly property bool clipped: Theme.clipsGlyph(actions, messageList)
@@ -1086,6 +1089,9 @@ ListView {
                                                   || moreButton.hovered || moreButton.activeFocus
                                                   || (messageMenu.visible && messageMenu.messageId === messageRow.entry.id)
                                                   || reuseButton.hovered || reuseButton.activeFocus
+                    readonly property bool reply: messageRow.entry.role === "assistant"
+                    readonly property bool showTools: shown || reply
+                    readonly property color toolInk: shown ? Theme.secondary : Theme.quiet
                     // Keep timing visible, and the full accounting one click
                     // away. Reserve the whole column for it, even in side chat.
                     ActionButton {
@@ -1116,17 +1122,20 @@ ListView {
                     }
                     ActionButton {
                         id: copyButton
+                        objectName: "copyMessage:" + messageRow.entry.id
+                        visible: !actions.reply || !!messageRow.entry.text
                         clipGlyph: actions.clipped
                         glyph: copyTimer.running ? "check" : "copy"
-                        glyphColor: copyTimer.running ? Theme.resultInk : Theme.secondary
+                        glyphColor: copyTimer.running ? Theme.resultInk : actions.toolInk
                         hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
-                        opacity: parent.shown ? 1 : 0
+                        opacity: actions.showTools ? 1 : 0
                         implicitHeight: 28
                         onClicked: { messageText.copyMessage(); copyTimer.restart() }
                         Timer { id: copyTimer; interval: 1500 }
                     }
                     ActionButton {
                         id: editButton
+                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         objectName: "editMessage:" + messageRow.entry.id
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
@@ -1136,7 +1145,7 @@ ListView {
                                  && messageList.canEdit && !messageList.editingId
                         glyph: "edit"
                         hint: qsTr("Edit message")
-                        opacity: parent.shown ? 1 : 0
+                        opacity: actions.showTools ? 1 : 0
                         implicitHeight: 28
                         onClicked: {
                             messageList.followTail = false
@@ -1158,16 +1167,18 @@ ListView {
                     }
                     ActionButton {
                         id: quoteButton
+                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
                         glyph: "quote"
                         hint: qsTr("Quote in the main conversation draft")
-                        opacity: parent.shown ? 1 : 0
+                        opacity: actions.showTools ? 1 : 0
                         implicitHeight: 28
                         onClicked: messageList.quoteRequested(messageRow.entry.id)
                     }
                     ActionButton {
                         id: moreButton
+                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         objectName: "messageActions:" + messageRow.entry.id
                         glyph: "more"
@@ -1177,7 +1188,7 @@ ListView {
                                  && (messageRow.fromUser ? messageRow.entry.status === "saved"
                                     : messageRow.entry.role === "assistant" &&
                                       (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
-                        opacity: parent.shown ? 1 : 0
+                        opacity: actions.showTools ? 1 : 0
                         implicitHeight: 28
                         onClicked: messageMenu.showFor(moreButton, messageRow)
                     }

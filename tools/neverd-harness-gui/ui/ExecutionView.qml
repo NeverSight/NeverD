@@ -183,7 +183,8 @@ ColumnLayout {
             Layout.fillWidth: !trace.active
             Layout.maximumWidth: implicitWidth
             Layout.minimumWidth: trace.active ? implicitHeight : 0
-            glyphColor: trace.failures ? Theme.error : trace.active ? Theme.activityInk : Theme.resultInk
+            // The chevron opens the log. A failed tool is not necessarily a failed answer.
+            glyphColor: trace.active ? Theme.activityInk : trace.failures ? Theme.secondary : Theme.resultInk
             glyph: trace.expanded ? "chevron_down" : "chevron_right"
             text: trace.active ? "" : executionRange.visible && !trace.showAll ? qsTr("Execution")
                 : trace.recordCount ? qsTr("Execution · %1").arg(trace.recordCount) : qsTr("Execution")
@@ -197,7 +198,7 @@ ColumnLayout {
             visible: !trace.active && !trace.expanded && trace.failures > 0
             textFormat: Text.PlainText
             text: qsTr("Failed") + ": " + trace.failures
-            color: Theme.error
+            color: Theme.secondary
             font.pointSize: Theme.smallPointSize
         }
         ActionButton {

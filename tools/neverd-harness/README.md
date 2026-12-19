@@ -501,6 +501,12 @@ same text without searching. None of these actions sends a message or
 restores old attachments. Pending messages, goals and inherited turns are
 excluded.
 
+In a project with no objects, **Add analysis context** and the empty
+**Progress** and **Evidence** sidebars offer **Add analysis object…** instead of an empty selector. You
+can add the file without leaving the reference picker, then decide whether
+to attach the whole object or a function. Import alone does not send a
+message. Project memory is available without an object.
+
 Select text in a question, reply or code block. **Quote** attaches the
 passage to the current draft without replacing what you typed. **Ask in
 side chat** opens a new side draft about it, leaving the main draft alone.
@@ -520,8 +526,10 @@ references also open as text. Other references show their full records.
 **×** removes only that reference from the draft. Scroll the chips if there
 are more than two rows. Sent quotes have no remove button.
 
-In the main or a side chat, hover or tab to **Edit message** under a question
-or answer. Edit the original Markdown in place. **Enter** adds a line;
+In the main or a side chat, the available **Copy**, **Edit message** and
+**Message actions** buttons stay visible below replies. Hover over a
+question or tab to its actions. **Edit message** opens the original Markdown
+in place. **Enter** adds a line;
 **Save** or **Ctrl+Enter** (**⌘Enter** on macOS) saves, and **Cancel** or
 **Esc** discards the edit. The buttons stay inside the bubble while you
 scroll through a long edit. In a narrow chat they stack when needed.
@@ -1746,10 +1754,15 @@ Once a read names such a function, NeverD's own worker also offers the model
 `assume_arm_modes`: after reading the entry's bytes it may assume the entry's
 mode for its own session, and NeverD decodes the file again with that mode,
 read-only, without saving it. A listing that fails at a bare address does not
-offer it, since those bytes can as well be a literal pool. An answer given after a refusal is asked, once,
-to name the entries and modes the model inferred, and one given after an
-assumption to name each mode it assumed, so its notes say what to assert. Right-click the
-object and choose **ARM/Thumb function modes…** to assert the modes, as
+offer it, since those bytes can as well be a literal pool. After a refusal
+the model is asked once to disclose its assumptions and any unresolved
+entries, not to make the user configure a decoder.
+
+The **ARM/Thumb function modes…** override only appears in the object's
+context menu when the current conversation or its selected side chat
+encountered such a function in its latest run and the file and a matching
+worker are available. A filename alone never enables it. No override is
+needed for ordinary analysis. To persist a verified correction, enter e.g.
 `0x1874:arm, 0x1880:thumb`. NeverD
 decodes as told and checks an assertion only as far as one instruction
 decoding there, so after saving the sheet shows what each function begins
@@ -2940,8 +2953,9 @@ tool results remain available, pending calls are labelled pending, and unmatched
 native calls are not replayed. Creating a side conversation sends no model request.
 Expand **Inherited messages** to inspect what was copied.
 
-For an earlier cut, hover or focus a saved question or a completed or partial
-answer in either chat and choose **… → Branch from this message**. The
+For an earlier cut, choose **… → Branch from this message** under a completed
+or partial answer, or hover over a saved question or focus its actions to
+open the same menu. The
 same menu on a saved question offers **Rewind to this question** with a
 preview. On a reply, choose **Jump to question** to visit the prompt or
 **Add to draft** to append its answer without sending. Alternatively

@@ -193,7 +193,14 @@ QtObject {
     readonly property color closeText: chrome("WindowCloseText")
     readonly property color windowEdge: chrome("WindowEdge")
     readonly property color windowShadow: chrome("WindowShadow")
-    readonly property color error: appearance.themeColor("ListingError", mode)
+    // Diagnostics are read as prose here, not as listing markers. Keep
+    // unfinished work distinct from an error requiring intervention.
+    function statusInk(role) {
+        const signalColor = chrome(role)
+        return highContrast ? signalColor : Qt.tint(secondary, tint(signalColor, light ? 0.60 : 0.52))
+    }
+    readonly property color error: statusInk("IconError")
+    readonly property color attention: statusInk("IconWarning")
     // Keep notes, sheet headings and the empty state relative to the
     // interface. Reading and code sizes can be changed independently.
     readonly property real smallPointSize: basePointSize * 0.91

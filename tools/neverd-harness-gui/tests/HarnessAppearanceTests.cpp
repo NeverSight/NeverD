@@ -410,6 +410,13 @@ private slots:
     QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
     QCOMPARE(saved.size(), 0);
 
+    // A failed read cannot be repaired by saving a blank or stale field.
+    hold({{"name", "validate"}, {"state", "failed"}, {"error", "No worker."}});
+    QVERIFY(status->isVisible());
+    QVERIFY(!field->isVisible() && !save->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 0);
+
     hold({{"name", "validate"}, {"state", "ready"}, {"text", "0x1874:arm"}});
     QVERIFY(field->isEnabled() && save->isEnabled());
     QCOMPARE(field->property("text").toString(), QString("0x1874:arm"));
@@ -1347,6 +1354,7 @@ ChatComposer {
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
+  void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
@@ -1378,6 +1386,7 @@ private:
     Find,
     Zoom,
     SideChat,
+    Context,
     Selection,
     Repeat
   };
@@ -1677,6 +1686,30 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Context) {
+      // Keep the picker open across import, including in a side chat.
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      QVERIFY(QMetaObject::invokeMethod(window, "showContextPicker",
+                                        Q_ARG(QVariant, true)));
+      QTRY_VERIFY(find("addContextObject"));
+      QVERIFY(!find("attachContextObject"));
+      QFile file(directory.filePath("test.sys"));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write("Sample document");
+      file.close();
+      workspace.addObject(file.fileName());
+      QTRY_VERIFY(find("attachContextObject"));
+      QVERIFY(!find("addContextObject"));
+      QVERIFY(find("attachContextObject")->isEnabled());
+      QVERIFY(
+          !workspace.selectedObject().value("canSetFunctionModes").toBool());
+      QVERIFY(QMetaObject::invokeMethod(find("attachContextObject"), "click"));
+      QTRY_COMPARE(workspace.sideChat()->draftContext().size(), 1);
+      QVERIFY(workspace.draftContext().isEmpty());
+      return;
+    }
     if (check == WindowCheck::SideChat) {
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       QVERIFY(main);
@@ -3152,9 +3185,11 @@ Item {
     component.setData(
         R"(
 import QtQuick
+import NeverD.Harness
 ChatTranscript {
     id: list
     width: 480; height: 420
+    property color neutral: Theme.secondary
     property string attached: ""
     property int reads: 0
     backend: QtObject {
@@ -3202,6 +3237,9 @@ ChatTranscript {
     };
     QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
     QTRY_VERIFY(find("executionToggle"));
+    // A recovered tool failure does not turn the disclosure into an alarm.
+    QCOMPARE(find("executionToggle")->property("glyphColor"),
+             list->property("neutral"));
     QCOMPARE(find("executionToggle")->property("text").toString(),
              "Execution · 9");
     QCOMPARE(list->property("reads").toInt(), 0);
@@ -3584,6 +3622,12 @@ ChatTranscript {
       return item && QMetaObject::invokeMethod(item, "click");
     };
     QTRY_VERIFY(action("messageActions:q"));
+    // No pointer in the reply. The toolbar belongs to the answer, not
+    // to a hover state; streaming still disallows changes.
+    QTest::mouseMove(&window, {1, 1});
+    QTRY_VERIFY(action("messageActions:a"));
+    QCOMPARE(action("messageActions:a")->opacity(), 1.0);
+    QVERIFY(!action("editMessage:r"));
     QVERIFY(!action("messageActions:r"));
     QVERIFY(click("messageActions:q"));
     QTRY_VERIFY(action("rewindMessage"));
@@ -3732,6 +3776,11 @@ ChatTranscript {
     for (const auto *theme : {"dark", "light", "hc-dark", "hc-light"}) {
       prefs["theme"] = theme;
       QVERIFY(appearance.save(prefs).isEmpty());
+      QTest::mouseMove(&window, {1, 1});
+      for (const auto *name : {"editMessage:a", "copyMessage:a"}) {
+        QTRY_VERIFY(visibleItem(list, name));
+        QCOMPARE(visibleItem(list, name)->opacity(), 1.0);
+      }
       QTRY_VERIFY(visibleItem(list, "editMessage:u"));
       QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:u"),
                                         "click"));

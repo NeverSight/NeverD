@@ -631,6 +631,7 @@ ApplicationWindow {
         backend: controller
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
+        onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
@@ -719,8 +720,9 @@ ApplicationWindow {
         }
         ThemedMenuItem {
             text: qsTr("ARM/Thumb function modes…")
-            visible: window.menuObject.length > 0
-            enabled: !backend.reviewBusy
+            visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
+                     && !!backend.selectedObject.canSetFunctionModes
+            enabled: visible && !backend.reviewBusy
             onTriggered: functionModesDialog.show(backend.activeId, window.menuObject)
         }
         ThemedMenuItem { text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
@@ -870,10 +872,12 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             RowLayout {
-                Layout.topMargin: 10
+                Layout.topMargin: Theme.spaceSmall
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: removeDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: removeDialog.close() }
                 ActionButton {
+                    compactFace: true
                     id: removeButton
                     // The button says what it will do.
                     text: removeRecords.checked ? qsTr("Remove and delete") : qsTr("Remove project")
@@ -932,10 +936,12 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
             }
             RowLayout {
-                Layout.topMargin: 10
+                Layout.topMargin: Theme.spaceSmall
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: createDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: createDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Create project")
                     primary: true
                     enabled: projectName.text.trim().length > 0 && projectFolder.text.trim().length > 0
@@ -982,9 +988,11 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.fillWidth: true
+                spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { id: keepSession; text: qsTr("Cancel"); onClicked: deleteSessionDialog.close() }
+                ActionButton { id: keepSession; compactFace: true; text: qsTr("Cancel"); onClicked: deleteSessionDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Delete conversation")
                     onClicked: {
                         deleteSessionDialog.close()
@@ -1019,8 +1027,9 @@ ApplicationWindow {
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
-                ActionButton { text: qsTr("Cancel"); onClicked: memoryDialog.close() }
+                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: memoryDialog.close() }
                 ActionButton {
+                    compactFace: true
                     text: qsTr("Save memory"); primary: true; enabled: memoryText.text.trim().length > 0
                     onClicked: {
                         const ok = window.memoryRecordId ? backend.editMemory(window.memoryObject, window.memoryRecordId, memoryText.text) : backend.addMemory(window.memoryObject, memoryText.text)
@@ -1038,6 +1047,7 @@ ApplicationWindow {
             spacing: 16
             Label { id: failureText; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
             ActionButton {
+                compactFace: true
                 text: startupError ? qsTr("Quit") : qsTr("OK")
                 primary: true
                 Layout.alignment: Qt.AlignRight
@@ -1045,7 +1055,11 @@ ApplicationWindow {
             }
         }
     }
-    ContextPicker { id: contextPicker; backend: window.backend }
+    ContextPicker {
+        id: contextPicker
+        backend: window.backend
+        onAddObjectRequested: objectFileDialog.open()
+    }
     Connections {
         target: backend
         function onEvidenceOpened(id, title) { window.showEvidence(id, title) }

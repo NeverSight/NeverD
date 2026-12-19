@@ -351,10 +351,32 @@ Dialog {
             Layout.fillWidth: true
             visible: dialog.page === "list"
             spacing: Theme.spaceSmall
-            ActionButton { text: qsTr("Add MCP server…"); primary: true; onClicked: dialog.changePage("mcp") }
-            ActionButton { text: qsTr("Add process plugin…"); onClicked: dialog.changePage("plugin") }
-            Item { Layout.fillWidth: true }
-            ActionButton { text: qsTr("Refresh"); glyph: "refresh"; onClicked: dialog.manage(["list"]) }
+            // Keep Refresh in reach even when translated commands need a
+            // second line. Their natural widths must not widen the dialog.
+            Flow {
+                id: sourceActions
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                ActionButton {
+                    text: qsTr("Add MCP server…")
+                    compactFace: true
+                    primary: true
+                    width: Math.min(sourceActions.width, implicitWidth)
+                    onClicked: dialog.changePage("mcp")
+                }
+                ActionButton {
+                    text: qsTr("Add process plugin…")
+                    compactFace: true
+                    width: Math.min(sourceActions.width, implicitWidth)
+                    onClicked: dialog.changePage("plugin")
+                }
+            }
+            ActionButton {
+                Layout.alignment: Qt.AlignTop
+                hint: qsTr("Refresh")
+                glyph: "refresh"
+                onClicked: dialog.manage(["list"])
+            }
         }
         Rectangle {
             visible: dialog.page === "list"
@@ -821,6 +843,7 @@ Dialog {
                 ActionButton {
                     id: restorePreview
                     objectName: "previewRestore"
+                    compactFace: true
                     enabled: overview.canRestore
                     text: qsTr("Preview restore…")
                     onClicked: overview.review("restore")
@@ -828,6 +851,7 @@ Dialog {
                 ActionButton {
                     id: cleanup
                     objectName: "previewCleanup"
+                    compactFace: true
                     enabled: overview.canClean
                     text: qsTr("Clear old backups…")
                     onClicked: overview.review("clear-old")
@@ -835,6 +859,7 @@ Dialog {
             }
             ActionButton {
                 objectName: "previewUndo"
+                compactFace: true
                 visible: dialog.page === "backups" && overview.history && !overview.previewing
                 enabled: overview.undoSelection.length > 0
                 text: qsTr("Preview undo…")
@@ -842,6 +867,7 @@ Dialog {
             }
             Item { visible: !batchActions.visible; Layout.fillWidth: true }
             ActionButton {
+                compactFace: true
                 objectName: "toolCenterBack"
                 enabled: !overview.encryptionRequest
                 text: dialog.adding || dialog.probeId || dialog.historyAction || (dialog.page === "backups" && (overview.previewing || overview.protecting))
@@ -855,6 +881,7 @@ Dialog {
                 }
             }
             ActionButton {
+                compactFace: true
                 objectName: "confirmEncryption"
                 enabled: overview.canConfirm
                 visible: dialog.page === "backups" && overview.protecting
@@ -863,6 +890,7 @@ Dialog {
                 onClicked: overview.encrypt()
             }
             ActionButton {
+                compactFace: true
                 objectName: "confirmBackupBatch"
                 visible: dialog.page === "backups" && overview.previewing
                 primary: true
@@ -871,12 +899,14 @@ Dialog {
                 onClicked: overview.apply()
             }
             ActionButton {
+                compactFace: true
                 objectName: "confirmHistoryDelete"
                 visible: !!dialog.historyAction
                 text: qsTr("Delete")
                 onClicked: dialog.editHistory(dialog.historyAction)
             }
             ActionButton {
+                compactFace: true
                 objectName: "confirmRestore"
                 visible: dialog.page === "history" && !dialog.historyAction
                 text: qsTr("Restore"); primary: true
@@ -884,18 +914,21 @@ Dialog {
                 onClicked: dialog.changeClient(dialog.historyClient, "restore")
             }
             ActionButton {
+                compactFace: true
                 objectName: "retestClient"
                 visible: dialog.page === "probe" && !dialog.probeId
                 text: qsTr("Test again")
                 onClicked: dialog.testClient(dialog.testing)
             }
             ActionButton {
+                compactFace: true
                 visible: dialog.adding
                 text: qsTr("Add"); primary: true
                 enabled: program.text.length > 0 && (dialog.page === "mcp" ? sourceId.text.trim().length > 0 : catalog.text.length > 0)
                 onClicked: dialog.addSource()
             }
             ActionButton {
+                compactFace: true
                 visible: dialog.page === "gateway"
                 primary: true
                 text: copied.running ? qsTr("Copied") : qsTr("Copy configuration")
