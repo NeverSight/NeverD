@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86AddressIndex.h"
@@ -105,7 +106,8 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
       if (Value.Kind == MedVar::Param)
         IndexParams.insert(Value.Id);
     }
-  auto Unwrap = [](const HighExpr *E) -> const HighExpr * {
+  const auto PointerBytes = getTargetRegInfo(TargetArch).PointerSize;
+  auto Unwrap = [&](const HighExpr *E) -> const HighExpr * {
     unsigned Depth = 0;
     while (
         E && !E->Operands.empty() &&
@@ -113,8 +115,14 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
             ::neverd::limits::ir::
                 kHighTypeInferenceMedToHighConverterInferTypesUnwrapDepthLimit &&
         (E->Kind == ExprKind::Cast || E->Kind == ExprKind::BitCast ||
-         E->Kind == ExprKind::UnaryOp))
+         E->Kind == ExprKind::UnaryOp)) {
+      // Extending a narrow index makes a full-width offset. Looking through
+      // that extension would turn the original integer into a second pointer.
+      if (E->Operands[0] && E->Operands[0]->Type &&
+          E->Operands[0]->Type->Size < PointerBytes)
+        return nullptr;
       E = E->Operands[0].get();
+    }
     return E;
   };
   auto NoteAddress = [&](const ExprPtr &Addr) {

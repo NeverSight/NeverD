@@ -39,6 +39,74 @@ TEST_F(X86_64_RoundTrip, DecompileProducesC) {
   ASSERT_TRUE(fs::exists(CFile));
 }
 
+// The index can come before or after the base in the sum. Its sign or
+// zero extension gives an integer offset, even with no scale factor.
+TEST_F(X86_64_RoundTrip, ExtendedByteIndicesKeepIntegerParameters) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  const auto Assembly = tmpFile("byte_indices.s");
+  const auto Object = tmpFile("byte_indices.o");
+  std::ofstream(Assembly) << R"asm(
+.text
+.globl signed_at
+.type signed_at, @function
+signed_at:
+  movslq %esi, %rax
+  movzbl (%rdi,%rax), %eax
+  retq
+.size signed_at, .-signed_at
+.globl unsigned_at
+.type unsigned_at, @function
+unsigned_at:
+  movl %esi, %eax
+  movzbl (%rdi,%rax), %eax
+  retq
+.size unsigned_at, .-unsigned_at
+.globl signed_reversed
+.type signed_reversed, @function
+signed_reversed:
+  movslq %edi, %rax
+  movzbl (%rax,%rsi), %eax
+  retq
+.size signed_reversed, .-signed_reversed
+.globl wide_at
+.type wide_at, @function
+wide_at:
+  movzbl (%rdi,%rsi), %eax
+  retq
+.size wide_at, .-wide_at
+)asm";
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Assembly.string(), "-o", Object.string()});
+  ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
+  for (bool LLVMPath : {false, true}) {
+    SCOPED_TRACE(LLVMPath);
+    const auto Result =
+        LLVMPath ? decompileToC(Object) : decompileToHighC(Object);
+    ASSERT_EQ(Result.exitCode, 0) << Result.err;
+    const auto Output =
+        tmpFile(LLVMPath ? "decompiled.c" : "decompiled_high.c");
+    std::ofstream(Output, std::ios::app) << R"C(
+int main(void) {
+  unsigned char data[] = {23, 7, 11, 29};
+  return signed_at(data + 1, -1) != 23 ||
+         unsigned_at(data, 2) != 11 ||
+         signed_reversed(-2, data + 3) != 7 ||
+         wide_at(data, 3) != 29;
+}
+)C";
+    const auto Executable =
+        tmpFile(std::string("indices") + neverd::test::executableSuffix());
+    const auto Recompiled =
+        exec(NEVERD_TEST_CLANG, {"-std=gnu11", "-O2", "-fno-strict-aliasing",
+                                 "-Werror=int-conversion", Output.string(),
+                                 "-o", Executable.string()});
+    ASSERT_EQ(Recompiled.exitCode, 0) << Recompiled.err;
+    EXPECT_TRUE(exec(Executable.string(), {}).ok());
+  }
+}
+
 TEST_F(X86_64_RoundTrip, DecompiledCHasFunctionNames) {
   auto R = decompileToHighC(roundtripObj());
   ASSERT_EQ(R.exitCode, 0) << R.err;
