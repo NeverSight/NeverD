@@ -61,3 +61,21 @@ Verification (always an absolute `--out`; a relative one nests the replay direct
 reads as not reproduced):
 
     cd ../concolic && python3 -B verify_hits.py --runs "$X/witness/w2" --out "$X/concolic/verify-w2"
+
+# Account-value witnesses (w4)
+
+Fixtures derived from existing realized fixtures by changing the data of constructed, non-signing
+accounts so that a logged value takes a form the earlier inputs never produced. Same realizability
+rules and verification as w1/w2; probes go to `w4probe`.
+
+- `tools/perena_stables.py <set> <parent stem> <counts> <weights>`: perena `Compound` with more
+  stables (`num_stables` at pool data offset 3893; pairs copied cyclically with their own
+  `pair_index`; each added stable's remaining accounts are fresh constructed copies, with the pair's
+  `x_mint`/`x_vault` and the copied token accounts' mint pointing at them).
+- `tools/mutprobe.py <set> <program> <parent> <acct>:<off>:<hex>[+...]...`: account-data mutations of
+  a parent fixture (for lifinity-v1, the Pyth price of account 11 set to a whole number, so the
+  logged float has a zero part).
+- `tools/collect4.py <program>...`: writes `w4/<program>/result.json` from the fixtures kept in
+  `w4/<program>/fixtures` (one per open site reached; parents may live in other sets).
+
+    cd ../concolic && python3 -B verify_hits.py --runs "$X/witness/w4" --out "$X/concolic/verify-w4"
